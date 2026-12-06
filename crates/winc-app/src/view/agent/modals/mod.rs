@@ -18,7 +18,7 @@ use cpui_render::{Frame, Rect};
 use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Hover};
 use crate::icons;
-use crate::theme::RADIUS_POPUP;
+use crate::theme::RADIUS_CARD;
 use crate::view::{center, draw_button, draw_card, ui_text};
 
 /// 在编辑区之上绘制 `Ctrl/Cmd+K` 内联快速编辑浮条。
@@ -38,11 +38,11 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
     frame.rect(win, p.scrim);
 
     let (target_w, target_h): (f32, f32) = match modal_kind {
-        ModalKind::Connect => (540.0, 440.0),
-        ModalKind::Picker => (520.0, 420.0),
-        ModalKind::Tree => (560.0, 440.0),
-        ModalKind::Goal => (520.0, 360.0),
-        ModalKind::Inspector => (640.0, 480.0),
+        ModalKind::Connect => (560.0, 470.0),
+        ModalKind::Picker => (520.0, 430.0),
+        ModalKind::Tree => (580.0, 460.0),
+        ModalKind::Goal => (540.0, 390.0),
+        ModalKind::Inspector => (660.0, 500.0),
     };
     let card_w = target_w.min((win.w - 40.0).max(280.0));
     let card_h = target_h.min((win.h - 48.0).max(240.0));
@@ -53,7 +53,7 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         card_h,
     );
 
-    draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
+    draw_card(frame, p, card, RADIUS_CARD, p.popup_bg);
     app.hits.agent.modal_card = Some(card);
 
     match modal_kind {
@@ -84,7 +84,7 @@ fn modal_tag(app: &App) -> Option<ModalKind> {
     }
 }
 
-/// 绘制全部模态弹窗共用的头部标题与右上角关闭按钮，返回主体内容起点 `y`。
+/// 绘制全部模态弹窗共用的头部标题、主图标与校准尺寸右上角关闭按钮，返回主体内容起点 `y`。
 pub(super) fn draw_modal_header(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -96,9 +96,11 @@ pub(super) fn draw_modal_header(
         Hover::Agent(h) => Some(h),
         _ => None,
     };
-    let head = Rect::new(card.x + 16.0, card.y + 10.0, card.w - 32.0, 28.0);
-    ui_text(frame, app, head.x, head, title, p.text, head);
-    let close_r = Rect::new(head.right() - 24.0, head.y + 2.0, 24.0, 24.0);
+    let head = Rect::new(card.x + 18.0, card.y + 12.0, card.w - 36.0, 28.0);
+    let cy = head.y + head.h / 2.0;
+    icons::sparkle(frame, (head.x + 8.0, cy), p.accent, head);
+    ui_text(frame, app, head.x + 22.0, head, title, p.text, head);
+    let close_r = Rect::new(head.right() - 26.0, head.y + 1.0, 26.0, 26.0);
     draw_button(
         frame,
         p,
@@ -107,10 +109,10 @@ pub(super) fn draw_modal_header(
         hover == Some(AgentHit::ModalClose),
         false,
     );
-    icons::close(frame, center(close_r), 0.95, p.text_muted, head);
+    icons::close(frame, center(close_r), 8.0, p.text_muted, head);
     app.hits.agent.push(close_r, AgentHit::ModalClose);
 
-    let line = Rect::new(card.x, head.bottom() + 6.0, card.w, 1.0);
-    frame.rect(line, p.border);
-    line.bottom() + 10.0
+    let line = Rect::new(card.x, head.bottom() + 8.0, card.w, 1.0);
+    frame.rect(line, p.separator);
+    line.bottom() + 12.0
 }

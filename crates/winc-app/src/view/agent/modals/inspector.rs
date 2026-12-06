@@ -5,8 +5,10 @@ use cpui_render::{Frame, Rect};
 use super::draw_modal_header;
 use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Hover};
-use crate::view::{ButtonRole, draw_action_button, truncate_end, ui_text_small};
+use crate::theme::RADIUS_ROW;
 use crate::view::agent::markdown::wrap_text_lines;
+use crate::view::agent::ui;
+use crate::view::{ButtonRole, draw_action_button, ui_text_small};
 
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let top_y = draw_modal_header(app, frame, card, "系统提示词与工具暴露审查 (/system-prompt)");
@@ -20,39 +22,52 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     };
 
     let body = Rect::new(
-        card.x + 16.0,
+        card.x + 18.0,
         top_y,
-        (card.w - 32.0).max(120.0),
-        (card.bottom() - top_y - 14.0).max(80.0),
+        (card.w - 36.0).max(120.0),
+        (card.bottom() - top_y - 16.0).max(80.0),
     );
     let snap = &ins.snapshot;
 
-    // 1. 顶部元信息摘要
-    let meta1 = format!(
-        "模型: {} ({}) · 模式: {} · 工具策略: {} · {}",
-        snap.model_label,
-        snap.api_protocol,
-        snap.execution_mode,
-        snap.tool_mode,
-        if snap.frozen { "KV 前缀已锁定" } else { "实时预览" }
-    );
-    let m1 = truncate_end(frame, &meta1, app.fonts.ui_small, body.w);
-    ui_text_small(frame, app, body.x, Rect::new(body.x, body.y, body.w, 18.0), &m1, p.accent, body);
+    // 1. 顶部元信息参数胶囊条
+    let mut cx = body.x;
+    let cy = body.y + 10.0;
+    let frozen_lbl = if snap.frozen { "KV 已冻结" } else { "首轮预览" };
+    let pills = [
+        snap.model_label.clone(),
+        snap.api_protocol.clone(),
+        snap.execution_mode.clone(),
+        snap.tool_mode.clone(),
+        frozen_lbl.to_string(),
+        format!("固定前缀 {} toks", snap.total_prefix_tokens()),
+    ];
+    for (idx, txt) in pills.iter().enumerate() {
+        let pw = ui::measure_pill_w(app, frame, txt);
+        if cx + pw > body.right() {
+            break;
+        }
+        let col = if idx == 4 && snap.frozen {
+            p.git_added
+        } else if idx == 5 {
+            p.accent
+        } else {
+            p.text_muted
+        };
+        cx = ui::draw_pill_badge(
+            app,
+            frame,
+            cx,
+            cy,
+            txt,
+            p.group_bg,
+            Some(p.separator),
+            col,
+            body,
+        ) + 6.0;
+    }
 
-    let meta2 = format!(
-        "静态提示词 {} toks + 直连工具({}) {} toks = 固定前缀 {} toks · 延迟发现 {} 个 · {}",
-        snap.system_prompt_tokens,
-        snap.direct_tools.len(),
-        snap.direct_tools_tokens,
-        snap.total_prefix_tokens(),
-        snap.deferred_tools.len(),
-        snap.skills_summary
-    );
-    let m2 = truncate_end(frame, &meta2, app.fonts.ui_small, body.w);
-    ui_text_small(frame, app, body.x, Rect::new(body.x, body.y + 19.0, body.w, 18.0), &m2, p.text_muted, body);
-
-    // 2. 切换正文 / 工具列表视图按钮
-    let toggle_r = Rect::new(body.x, body.y + 42.0, 170.0, 26.0);
+    // 2. 切换正文 / 工具视图按钮与直连统计
+    let toggle_r = Rect::new(body.x, body.y + 28.0, 178.0, 28.0);
     let toggle_lbl = if ins.show_tools {
         "查看系统提示词原文"
     } else {
@@ -69,13 +84,37 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     );
     app.hits.agent.push(toggle_r, AgentHit::InspectorToggleTools);
 
-    // 3. 可滚动正文区域
-    let viewport = Rect::new(
+    let skills_part = if snap.skills_summary.contains("技能") {
+        snap.skills_summary.clone()
+    } else {
+        format!("技能 {}", snap.skills_summary)
+    };
+    let stat_raw = format!(
+        "直连工具 {} 个 ({} toks) · 延迟发现 {} 个 · {}",
+        snap.direct_tools.len(),
+        snap.direct_tools_tokens,
+        snap.deferred_tools.len(),
+        skills_part
+    );
+    let stat_x = toggle_r.right() + 12.0;
+    let stat_txt = crate::view::truncate_end(
+        frame,
+        &stat_raw,
+        app.fonts.ui_small,
+        (body.right() - stat_x).max(40.0),
+    );
+    ui_text_small(frame, app, stat_x, toggle_r, &stat_txt, p.text_dim, body);
+
+    // 3. 带 1px 描边的内凹代码查看区
+    let box_rect = Rect::new(
         body.x,
         toggle_r.bottom() + 10.0,
         body.w,
         (body.bottom() - (toggle_r.bottom() + 10.0)).max(40.0),
     );
+    ui::draw_bordered_card(frame, box_rect, RADIUS_ROW, p.separator, p.editor_bg, body);
+    let viewport = box_rect.inset(10.0, 8.0);
+
     let content = if ins.show_tools {
         let mut out = String::from("=== 直连工具（每轮自动下发） ===\n");
         for t in &snap.direct_tools {
@@ -93,7 +132,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     } else {
         snap.system_prompt.clone()
     };
-    let lines = wrap_text_lines(frame, &content, app.fonts.ui_small, (viewport.w - 8.0).max(60.0));
+    let lines = wrap_text_lines(frame, &content, app.fonts.ui_small, (viewport.w - 4.0).max(60.0));
     frame.within(viewport, |frame| {
         let mut y = viewport.y - ins.scroll;
         for line in &lines {

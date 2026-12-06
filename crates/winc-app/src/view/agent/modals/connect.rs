@@ -1,12 +1,14 @@
 //! `/connect` 供应商接入向导模态界面（预设选择 -> 参数与协议编辑 -> 异步模型拉取 -> 模型多选保存）。
 
-use cpui_render::{Font, Frame, Rect};
+use cpui_render::{Frame, Rect};
 
 use super::draw_modal_header;
 use crate::app::agent::connect::ConnectPreset;
 use crate::app::agent::{AgentHit, AgentModal, ConnectFormField, ConnectStep};
 use crate::app::{App, Focus, Hover};
+use crate::icons::{self, Direction};
 use crate::theme::RADIUS_ROW;
+use crate::view::agent::ui;
 use crate::view::{
     ButtonRole, draw_action_button, draw_bar_field, draw_button, field_box, truncate_end,
     ui_text, ui_text_small,
@@ -15,10 +17,26 @@ use crate::view::{
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let top_y = draw_modal_header(app, frame, card, "接入 AI 模型供应商 (/connect)");
     let body = Rect::new(
-        card.x + 16.0,
+        card.x + 18.0,
         top_y,
-        (card.w - 32.0).max(100.0),
-        (card.bottom() - top_y - 14.0).max(80.0),
+        (card.w - 36.0).max(100.0),
+        (card.bottom() - top_y - 16.0).max(80.0),
+    );
+
+    let step_idx = match app.agent.modal.as_ref() {
+        Some(AgentModal::Connect(wiz)) => match &wiz.step {
+            ConnectStep::ChoosePreset { .. } => 0,
+            ConnectStep::EditForm { .. } => 1,
+            ConnectStep::Fetching { .. } | ConnectStep::SelectModels { .. } => 2,
+        },
+        _ => return,
+    };
+    let content_top = draw_step_bar(app, frame, body, step_idx);
+    let inner = Rect::new(
+        body.x,
+        content_top,
+        body.w,
+        (body.bottom() - content_top).max(60.0),
     );
 
     let Some(mut modal) = app.agent.modal.take() else {
@@ -27,7 +45,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     if let AgentModal::Connect(wiz) = &mut modal {
         match &mut wiz.step {
             ConnectStep::ChoosePreset { presets, selected } => {
-                draw_preset_step(app, frame, body, presets, *selected);
+                draw_preset_step(app, frame, inner, presets, *selected);
             }
             ConnectStep::EditForm {
                 provider_id,
@@ -41,7 +59,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                 draw_edit_form_step(
                     app,
                     frame,
-                    body,
+                    inner,
                     provider_id,
                     base_url,
                     api_key,
@@ -56,7 +74,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                 base_url,
                 ..
             } => {
-                draw_fetching_step(app, frame, body, provider_label, base_url);
+                draw_fetching_step(app, frame, inner, provider_label, base_url);
             }
             ConnectStep::SelectModels {
                 provider_id,
@@ -70,7 +88,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                 draw_select_models_step(
                     app,
                     frame,
-                    body,
+                    inner,
                     provider_id,
                     models,
                     filter,
@@ -84,6 +102,35 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     app.agent.modal = Some(modal);
 }
 
+fn draw_step_bar(app: &App, frame: &mut Frame<'_>, body: Rect, active_step: usize) -> f32 {
+    let p = &*app.palette;
+    let steps = ["1. 选择供应商", "2. 接口与鉴权", "3. 选择模型"];
+    let mut x = body.x;
+    let cy = body.y + 10.0;
+    for (i, title) in steps.iter().enumerate() {
+        let active = i == active_step;
+        let done = i < active_step;
+        let (bg, border, ink) = if active {
+            (
+                ui::tinted_surface(p.group_bg, p.accent, 0.14),
+                Some(p.accent.alpha(0.45)),
+                p.accent,
+            )
+        } else if done {
+            (p.group_bg, Some(p.separator), p.git_added)
+        } else {
+            (p.group_bg, None, p.text_dim)
+        };
+        let right = ui::draw_pill_badge(app, frame, x, cy, title, bg, border, ink, body);
+        x = right + 8.0;
+        if i + 1 < steps.len() {
+            icons::chevron(frame, (x, cy), 5.5, Direction::Right, p.text_dim, body);
+            x += 10.0;
+        }
+    }
+    body.y + 28.0
+}
+
 fn draw_preset_step(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -91,54 +138,82 @@ fn draw_preset_step(
     presets: &[ConnectPreset],
     selected: usize,
 ) {
-    let p = &*app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
     let hover = match app.pointer.hover {
         Hover::Agent(h) => Some(h),
         _ => None,
     };
-    ui_text_small(
-        frame,
-        app,
-        body.x,
-        Rect::new(body.x, body.y, body.w, 20.0),
-        "1. 选择预设或已配置供应商（点击进入参数核对与模型拉取）",
-        p.text_muted,
-        body,
-    );
 
-    let mut y = body.y + 26.0;
+    let mut y = body.y + 2.0;
     for (idx, preset) in presets.iter().enumerate() {
-        if y + 46.0 > body.bottom() - 38.0 {
+        if y + 48.0 > body.bottom() - 38.0 {
             break;
         }
-        let row = Rect::new(body.x, y, body.w, 42.0);
+        let row = Rect::new(body.x, y, body.w, 44.0);
         let hit = AgentHit::ConnectPreset(idx);
         let active = idx == selected;
-        frame.rect_clipped(
-            row,
-            RADIUS_ROW,
-            if active { p.selected } else { p.group_bg },
-            body,
-        );
-        draw_button(frame, p, row, body, hover == Some(hit), false);
+        let fill = if active {
+            p.selected
+        } else if hover == Some(hit) {
+            p.hover
+        } else {
+            p.group_bg
+        };
+        let border = if active { p.accent.alpha(0.6) } else { p.separator };
+        ui::draw_bordered_card(frame, row, RADIUS_ROW + 2.0, border, fill, body);
 
-        let bw = frame.measure(Font::ui(app.fonts.ui_small), &preset.badge) + 12.0;
-        let badge_r = Rect::new(row.right() - bw - 8.0, row.y + 11.0, bw, 20.0);
         let badge_col = if preset.is_existing { p.git_added } else { p.accent };
-        frame.rect_clipped(badge_r, 4.0, p.selected_inactive, row);
-        ui_text_small(frame, app, badge_r.x + 6.0, badge_r, &preset.badge, badge_col, badge_r);
+        let bw = ui::measure_pill_w(app, frame, &preset.badge);
+        let badge_x = row.right() - bw - 26.0;
+        ui::draw_pill_badge(
+            app,
+            frame,
+            badge_x,
+            row.y + row.h / 2.0,
+            &preset.badge,
+            p.selected_inactive,
+            Some(p.separator),
+            badge_col,
+            row,
+        );
+        icons::chevron(
+            frame,
+            (row.right() - 12.0, row.y + row.h / 2.0),
+            6.0,
+            Direction::Right,
+            p.text_dim,
+            row,
+        );
 
-        let label = truncate_end(frame, &preset.label, app.fonts.ui, (badge_r.x - row.x - 16.0).max(40.0));
-        ui_text(frame, app, row.x + 10.0, Rect::new(row.x, row.y + 3.0, row.w, 20.0), &label, p.text, row);
+        let max_tw = (badge_x - row.x - 18.0).max(40.0);
+        let label = truncate_end(frame, &preset.label, app.fonts.ui, max_tw);
+        ui_text(
+            frame,
+            app,
+            row.x + 12.0,
+            Rect::new(row.x, row.y + 4.0, row.w, 20.0),
+            &label,
+            p.text,
+            row,
+        );
 
-        let detail = truncate_end(frame, &preset.detail, app.fonts.ui_small, (badge_r.x - row.x - 16.0).max(40.0));
-        ui_text_small(frame, app, row.x + 10.0, Rect::new(row.x, row.y + 22.0, row.w, 16.0), &detail, p.text_dim, row);
+        let detail = truncate_end(frame, &preset.detail, app.fonts.ui_small, max_tw);
+        ui_text_small(
+            frame,
+            app,
+            row.x + 12.0,
+            Rect::new(row.x, row.y + 23.0, row.w, 16.0),
+            &detail,
+            p.text_dim,
+            row,
+        );
 
         app.hits.agent.push(row, hit);
-        y += 46.0;
+        y += 48.0;
     }
 
-    let next_r = Rect::new(body.right() - 104.0, body.bottom() - 28.0, 104.0, 28.0);
+    let next_r = Rect::new(body.right() - 108.0, body.bottom() - 30.0, 108.0, 30.0);
     draw_action_button(
         app,
         frame,
@@ -164,8 +239,16 @@ fn draw_connect_labeled_field(
     focused_field: ConnectFormField,
 ) -> f32 {
     let p = std::sync::Arc::clone(&app.palette);
-    ui_text_small(frame, app, body.x, Rect::new(body.x, y, body.w, 18.0), lbl, p.text_muted, body);
-    let r = Rect::new(body.x, y + 19.0, body.w, 28.0);
+    ui_text_small(
+        frame,
+        app,
+        body.x,
+        Rect::new(body.x, y, body.w, 17.0),
+        lbl,
+        p.text_muted,
+        body,
+    );
+    let r = Rect::new(body.x, y + 18.0, body.w, 28.0);
     let is_focus = app.focus == Focus::AgentModal && focused_field == kind;
     field_box(app, frame, r, p.popup_bg, is_focus, false);
     let caret = draw_bar_field(app, frame, r.inset(8.0, 0.0), tf, ph, is_focus);
@@ -196,14 +279,51 @@ fn draw_edit_form_step(
     };
 
     let mut y = body.y;
-    y = draw_connect_labeled_field(app, frame, body, y, "供应商标识 (provider_id)", "如 openai / deepseek / anthropic", provider_id, ConnectFormField::ProviderId, focused_field);
-    y = draw_connect_labeled_field(app, frame, body, y, "接口地址 (base_url)", "如 https://api.openai.com/v1", base_url, ConnectFormField::BaseUrl, focused_field);
-    y = draw_connect_labeled_field(app, frame, body, y, "API Key（可留空使用环境变量）", "sk-...", api_key, ConnectFormField::ApiKey, focused_field);
+    y = draw_connect_labeled_field(
+        app,
+        frame,
+        body,
+        y,
+        "供应商标识 (provider_id)",
+        "如 openai / deepseek / anthropic",
+        provider_id,
+        ConnectFormField::ProviderId,
+        focused_field,
+    );
+    y = draw_connect_labeled_field(
+        app,
+        frame,
+        body,
+        y,
+        "接口地址 (base_url)",
+        "如 https://api.openai.com/v1",
+        base_url,
+        ConnectFormField::BaseUrl,
+        focused_field,
+    );
+    y = draw_connect_labeled_field(
+        app,
+        frame,
+        body,
+        y,
+        "API Key（可留空并复用环境变量）",
+        "sk-...",
+        api_key,
+        ConnectFormField::ApiKey,
+        focused_field,
+    );
 
-    // 协议模式切换按钮行
-    ui_text_small(frame, app, body.x, Rect::new(body.x, y, body.w, 18.0), "接口协议家族", p.text_muted, body);
-    let proto_r = Rect::new(body.x, y + 19.0, body.w, 28.0);
-    let proto_lbl = format!("协议: {}  （点击切换自动/OpenAI/Anthropic/Gemini）", protocol.label());
+    ui_text_small(
+        frame,
+        app,
+        body.x,
+        Rect::new(body.x, y, body.w, 17.0),
+        "接口协议",
+        p.text_muted,
+        body,
+    );
+    let proto_r = Rect::new(body.x, y + 18.0, body.w, 28.0);
+    let proto_lbl = format!("{}  · 点击轮换协议家族", protocol.label());
     draw_action_button(
         app,
         frame,
@@ -221,7 +341,7 @@ fn draw_edit_form_step(
         frame,
         body,
         y,
-        "手填备选模型 ID（当供应商未开放 /models 列表时可选填写）",
+        "手填备选模型 ID（可选，未开放 /models 时直接补全）",
         "如 gpt-4o / claude-sonnet-4-5",
         manual_model,
         ConnectFormField::ManualModelId,
@@ -234,11 +354,27 @@ fn draw_edit_form_step(
         ui_text_small(frame, app, err_r.x, err_r, &msg, p.error, err_r);
     }
 
-    let back_r = Rect::new(body.x, body.bottom() - 28.0, 92.0, 28.0);
-    let next_r = Rect::new(body.right() - 126.0, body.bottom() - 28.0, 126.0, 28.0);
-    draw_action_button(app, frame, back_r, "上一步", ButtonRole::Normal, true, hover == Some(AgentHit::ConnectBack));
+    let back_r = Rect::new(body.x, body.bottom() - 30.0, 92.0, 30.0);
+    let next_r = Rect::new(body.right() - 130.0, body.bottom() - 30.0, 130.0, 30.0);
+    draw_action_button(
+        app,
+        frame,
+        back_r,
+        "上一步",
+        ButtonRole::Normal,
+        true,
+        hover == Some(AgentHit::ConnectBack),
+    );
     app.hits.agent.push(back_r, AgentHit::ConnectBack);
-    draw_action_button(app, frame, next_r, "探测模型列表", ButtonRole::Primary, true, hover == Some(AgentHit::ConnectNext));
+    draw_action_button(
+        app,
+        frame,
+        next_r,
+        "探测可用模型",
+        ButtonRole::Primary,
+        true,
+        hover == Some(AgentHit::ConnectNext),
+    );
     app.hits.agent.push(next_r, AgentHit::ConnectNext);
 }
 
@@ -254,26 +390,46 @@ fn draw_fetching_step(
         Hover::Agent(h) => Some(h),
         _ => None,
     };
+    let box_r = Rect::new(body.x, body.y + 36.0, body.w, 84.0);
+    ui::draw_bordered_card(frame, box_r, RADIUS_ROW + 2.0, p.separator, p.group_bg, body);
+    icons::spinner(
+        frame,
+        (box_r.x + 22.0, box_r.y + 30.0),
+        6.0,
+        icons::spin_turn(),
+        p.accent,
+        box_r,
+    );
     ui_text(
         frame,
         app,
-        body.x,
-        Rect::new(body.x, body.y + 40.0, body.w, 24.0),
-        &format!("正在探测供应商 {provider_label} 的可用模型列表…"),
+        box_r.x + 38.0,
+        Rect::new(box_r.x, box_r.y + 18.0, box_r.w, 24.0),
+        &format!("正在探测供应商 {provider_label} 的可用模型…"),
         p.text,
-        body,
+        box_r,
     );
+    let url = truncate_end(frame, base_url, app.fonts.ui_small, (box_r.w - 50.0).max(40.0));
     ui_text_small(
         frame,
         app,
-        body.x,
-        Rect::new(body.x, body.y + 68.0, body.w, 20.0),
-        base_url,
+        box_r.x + 38.0,
+        Rect::new(box_r.x, box_r.y + 44.0, box_r.w, 20.0),
+        &url,
         p.text_dim,
-        body,
+        box_r,
     );
-    let back_r = Rect::new(body.x, body.bottom() - 28.0, 92.0, 28.0);
-    draw_action_button(app, frame, back_r, "返回修改", ButtonRole::Normal, true, hover == Some(AgentHit::ConnectBack));
+
+    let back_r = Rect::new(body.x, body.bottom() - 30.0, 96.0, 30.0);
+    draw_action_button(
+        app,
+        frame,
+        back_r,
+        "返回修改",
+        ButtonRole::Normal,
+        true,
+        hover == Some(AgentHit::ConnectBack),
+    );
     app.hits.agent.push(back_r, AgentHit::ConnectBack);
 }
 
@@ -289,29 +445,51 @@ fn draw_select_models_step(
     _set_default: bool,
     enriched_count: usize,
 ) {
-    let p = &*app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
     let hover = match app.pointer.hover {
         Hover::Agent(h) => Some(h),
         _ => None,
     };
     let head = format!(
-        "供应商 {provider_id} · 共发现 {} 个模型（能力元信息 {} 个）",
-        models.len(),
-        enriched_count
+        "{provider_id} · 共发现 {} 个模型（能力解析 {enriched_count} 个）",
+        models.len()
     );
-    ui_text_small(frame, app, body.x, Rect::new(body.x, body.y, body.w, 18.0), &head, p.text_muted, body);
+    ui_text_small(
+        frame,
+        app,
+        body.x,
+        Rect::new(body.x, body.y, body.w, 18.0),
+        &head,
+        p.text_muted,
+        body,
+    );
 
-    let filter_r = Rect::new(body.x, body.y + 22.0, body.w, 26.0);
+    let filter_r = Rect::new(body.x, body.y + 22.0, body.w, 28.0);
     let focused = app.focus == Focus::AgentModal;
     field_box(app, frame, filter_r, p.popup_bg, focused, false);
-    let caret = draw_bar_field(app, frame, filter_r.inset(8.0, 0.0), filter, "筛选模型名称…", focused);
+    icons::search(
+        frame,
+        (filter_r.x + 14.0, filter_r.y + 14.0),
+        0.85,
+        p.text_dim,
+        filter_r,
+    );
+    let caret = draw_bar_field(
+        app,
+        frame,
+        Rect::new(filter_r.x + 26.0, filter_r.y, (filter_r.w - 34.0).max(20.0), filter_r.h),
+        filter,
+        "筛选模型名称…",
+        focused,
+    );
     if focused {
         app.ime.cursor = caret;
     }
 
     let q = filter.text().trim().to_ascii_lowercase();
     let list_top = filter_r.bottom() + 8.0;
-    let list_bottom = body.bottom() - 36.0;
+    let list_bottom = body.bottom() - 38.0;
     let mut y = list_top;
     for (idx, m) in models.iter().enumerate() {
         if !q.is_empty()
@@ -320,29 +498,52 @@ fn draw_select_models_step(
         {
             continue;
         }
-        if y + 26.0 > list_bottom {
+        if y + 28.0 > list_bottom {
             break;
         }
-        let row = Rect::new(body.x, y, body.w, 25.0);
+        let row = Rect::new(body.x, y, body.w, 26.0);
         let hit = AgentHit::ConnectModel(idx);
         let is_cursor = idx == selected_idx;
         if is_cursor {
-            frame.rect_clipped(row, RADIUS_ROW, p.selected, body);
+            ui::draw_bordered_card(frame, row, RADIUS_ROW, p.accent.alpha(0.5), p.selected, body);
         } else {
             draw_button(frame, p, row, body, hover == Some(hit), m.selected);
         }
-        let mark = if m.selected { "[x] " } else { "[ ] " };
-        let raw_line = format!("{mark}{}", m.id);
-        let line = truncate_end(frame, &raw_line, app.fonts.ui_small, row.w - 16.0);
-        ui_text_small(frame, app, row.x + 8.0, row, &line, p.text, row);
+        icons::checkbox(
+            frame,
+            (row.x + 12.0, row.y + row.h / 2.0),
+            m.selected.then_some(true),
+            p.accent,
+            p.text_dim.alpha(0.65),
+            p.text_on_accent,
+            row,
+        );
+        let line = truncate_end(frame, &m.id, app.fonts.ui_small, row.w - 34.0);
+        ui_text_small(frame, app, row.x + 24.0, row, &line, p.text, row);
         app.hits.agent.push(row, hit);
-        y += 27.0;
+        y += 28.0;
     }
 
-    let back_r = Rect::new(body.x, body.bottom() - 28.0, 92.0, 28.0);
-    let save_r = Rect::new(body.right() - 140.0, body.bottom() - 28.0, 140.0, 28.0);
-    draw_action_button(app, frame, back_r, "上一步", ButtonRole::Normal, true, hover == Some(AgentHit::ConnectBack));
+    let back_r = Rect::new(body.x, body.bottom() - 30.0, 92.0, 30.0);
+    let save_r = Rect::new(body.right() - 140.0, body.bottom() - 30.0, 140.0, 30.0);
+    draw_action_button(
+        app,
+        frame,
+        back_r,
+        "上一步",
+        ButtonRole::Normal,
+        true,
+        hover == Some(AgentHit::ConnectBack),
+    );
     app.hits.agent.push(back_r, AgentHit::ConnectBack);
-    draw_action_button(app, frame, save_r, "保存并生效", ButtonRole::Primary, true, hover == Some(AgentHit::ConnectSave));
+    draw_action_button(
+        app,
+        frame,
+        save_r,
+        "保存并生效",
+        ButtonRole::Primary,
+        true,
+        hover == Some(AgentHit::ConnectSave),
+    );
     app.hits.agent.push(save_r, AgentHit::ConnectSave);
 }

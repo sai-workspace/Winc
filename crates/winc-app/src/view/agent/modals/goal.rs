@@ -1,4 +1,4 @@
-//! `/goal` 长程自治目标设置、预算调控与启停状态管理弹窗。
+//! `/goal` 长程自治目标设置、预算进度可视化与启停控制弹窗。
 
 use cpui_render::{Frame, Rect};
 use winc_agent::acp::ThreadGoalStatus;
@@ -6,8 +6,11 @@ use winc_agent::acp::ThreadGoalStatus;
 use super::draw_modal_header;
 use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Focus, Hover};
+use crate::icons;
+use crate::theme::RADIUS_ROW;
+use crate::view::agent::ui;
 use crate::view::{
-    ButtonRole, draw_action_button, draw_bar_field, draw_check_option, field_box, ui_text_small,
+    ButtonRole, draw_action_button, draw_bar_field, draw_button, field_box, ui_text_small,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -23,8 +26,16 @@ fn draw_goal_field_row(
     focused_field: usize,
 ) -> f32 {
     let p = std::sync::Arc::clone(&app.palette);
-    ui_text_small(frame, app, body.x, Rect::new(body.x, y, body.w, 18.0), lbl, p.text_muted, body);
-    let r = Rect::new(body.x, y + 19.0, body.w, 28.0);
+    ui_text_small(
+        frame,
+        app,
+        body.x,
+        Rect::new(body.x, y, body.w, 17.0),
+        lbl,
+        p.text_muted,
+        body,
+    );
+    let r = Rect::new(body.x, y + 18.0, body.w, 28.0);
     let is_focus = app.focus == Focus::AgentModal && focused_field == idx;
     field_box(app, frame, r, p.popup_bg, is_focus, false);
     let caret = draw_bar_field(app, frame, r.inset(8.0, 0.0), tf, ph, is_focus);
@@ -32,7 +43,7 @@ fn draw_goal_field_row(
         app.ime.cursor = caret;
     }
     app.hits.agent.push(r, AgentHit::GoalField(idx as u8));
-    r.bottom() + 8.0
+    r.bottom() + 10.0
 }
 
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
@@ -43,10 +54,10 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         _ => None,
     };
     let body = Rect::new(
-        card.x + 16.0,
+        card.x + 18.0,
         top_y,
-        (card.w - 32.0).max(120.0),
-        (card.bottom() - top_y - 14.0).max(80.0),
+        (card.w - 36.0).max(120.0),
+        (card.bottom() - top_y - 16.0).max(80.0),
     );
 
     let Some(mut modal) = app.agent.modal.take() else {
@@ -63,7 +74,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             frame,
             body,
             y,
-            "自治目标描述 (Objective)",
+            "目标描述 (Objective)",
             "例如：重构鉴权模块并确保全部集成测试通过",
             &mut g.objective,
             0,
@@ -74,7 +85,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             frame,
             body,
             y,
-            "Token 预算上限（可选，留空不限制）",
+            "Token 预算上限（可选，留空表示不限制）",
             "如 500000",
             &mut g.token_budget,
             1,
@@ -92,33 +103,75 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             ff,
         );
 
-        let toggle_r = Rect::new(body.x, y + 2.0, 220.0, 26.0);
-        let _ = draw_check_option(app, frame, toggle_r, "空闲时自动延续下一推进轮次", g.auto_continue);
+        let toggle_r = Rect::new(body.x, y, 224.0, 28.0);
+        draw_button(
+            frame,
+            &p,
+            toggle_r,
+            body,
+            hover == Some(AgentHit::GoalAutoToggle),
+            false,
+        );
+        icons::checkbox(
+            frame,
+            (toggle_r.x + 10.0, toggle_r.y + 14.0),
+            g.auto_continue.then_some(true),
+            p.accent,
+            p.text_dim.alpha(0.65),
+            p.text_on_accent,
+            toggle_r,
+        );
+        ui_text_small(
+            frame,
+            app,
+            toggle_r.x + 22.0,
+            toggle_r,
+            "空闲时自动延续下一推进轮次",
+            p.text,
+            toggle_r,
+        );
         app.hits.agent.push(toggle_r, AgentHit::GoalAutoToggle);
 
         if let Some(goal) = &app.agent.current_goal {
-            let status_txt = format!(
-                "当前状态: {} · 已消耗 {} tokens / {}s",
+            let status_card = Rect::new(body.x, toggle_r.bottom() + 8.0, body.w, 40.0);
+            ui::draw_bordered_card(frame, status_card, RADIUS_ROW, p.separator, p.group_bg, body);
+            let scy = status_card.y + 12.0;
+            let bx = ui::draw_pill_badge(
+                app,
+                frame,
+                status_card.x + 10.0,
+                scy,
                 goal.status.display_label(),
-                goal.tokens_used,
-                goal.time_used_seconds
+                ui::tinted_surface(p.popup_bg, p.accent, 0.14),
+                None,
+                p.accent,
+                status_card,
+            );
+            let txt = format!(
+                "已消耗 {} tokens · {}s",
+                goal.tokens_used, goal.time_used_seconds
             );
             ui_text_small(
                 frame,
                 app,
-                body.x,
-                Rect::new(body.x, toggle_r.bottom() + 6.0, body.w, 18.0),
-                &status_txt,
-                p.accent,
-                body,
+                bx + 8.0,
+                Rect::new(bx + 8.0, status_card.y + 4.0, (status_card.right() - bx - 16.0).max(20.0), 18.0),
+                &txt,
+                p.text_muted,
+                status_card,
             );
+            if let Some(budget) = goal.token_budget.filter(|&b| b > 0) {
+                let frac = (goal.tokens_used as f32 / budget as f32).clamp(0.0, 1.0);
+                let fill = if frac >= 0.85 { p.warning } else { p.accent };
+                let bar = Rect::new(status_card.x + 10.0, status_card.bottom() - 10.0, status_card.w - 20.0, 4.0);
+                ui::draw_progress_bar(frame, bar, frac, p.separator, fill, status_card);
+            }
         }
     }
     app.agent.modal = Some(modal);
 
-    // 底部按钮行
-    let foot_y = body.bottom() - 28.0;
-    let start_r = Rect::new(body.right() - 106.0, foot_y, 106.0, 28.0);
+    let foot_y = body.bottom() - 30.0;
+    let start_r = Rect::new(body.right() - 110.0, foot_y, 110.0, 30.0);
     let start_lbl = if has_goal { "更新目标" } else { "设定并启动" };
     draw_action_button(
         app,
@@ -132,7 +185,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     app.hits.agent.push(start_r, AgentHit::GoalStart);
 
     if has_goal {
-        let clear_r = Rect::new(body.x, foot_y, 88.0, 28.0);
+        let clear_r = Rect::new(body.x, foot_y, 88.0, 30.0);
         draw_action_button(
             app,
             frame,
@@ -144,7 +197,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         );
         app.hits.agent.push(clear_r, AgentHit::GoalStop);
 
-        let toggle_r = Rect::new(clear_r.right() + 8.0, foot_y, 88.0, 28.0);
+        let toggle_r = Rect::new(clear_r.right() + 8.0, foot_y, 88.0, 30.0);
         if goal_status == Some(ThreadGoalStatus::Paused) {
             draw_action_button(
                 app,

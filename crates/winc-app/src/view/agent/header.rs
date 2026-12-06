@@ -1,22 +1,24 @@
-//! Agent 面板顶部控制栏绘制：
+//! Agent 面板顶部控制栏绘制（与 Winc 顶栏/终端栏 `BAR_HEIGHT` 高度一致）：
 //! - 严格避让左上角收起状态下的侧栏开关按钮与右上角 Windows/Linux 窗口控制按钮；
-//! - 提供会话切换胶囊、+新建、/tree、/connect、/goal、/system-prompt、自动跟随与最大化/收起操作。
+//! - 胶囊型会话切换器配真实矢量下拉箭头，右侧分组图标按钮配统一分隔细线与校准图标尺寸。
 
 use cpui_render::{Frame, Rect};
 
 use super::icons as agent_icons;
+use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
-use crate::icons;
-use crate::theme::BUTTON_SMALL;
-use crate::view::{center, draw_button, draw_toggle, ellipsize, ui_text, ui_text_small};
+use crate::icons::{self, Direction};
+use crate::theme::{BAR_HEIGHT, BUTTON_SMALL, RADIUS_ROW};
+use crate::view::{center, draw_button, draw_toggle, ellipsize, ui_text};
 
-/// Agent 面板顶栏高度（逻辑像素）。
-pub(super) const AGENT_HEADER_H: f32 = 34.0;
+/// Agent 面板顶栏高度（逻辑像素，对齐 Winc 标准顶栏 `BAR_HEIGHT`）。
+pub(super) const AGENT_HEADER_H: f32 = BAR_HEIGHT;
 
 /// 绘制 Agent 面板顶栏并返回底部纵坐标。
 pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> f32 {
-    let p = &*app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
     let h = AGENT_HEADER_H;
     let bar = Rect::new(panel.x, panel.y, panel.w, h);
     let hover = match app.pointer.hover {
@@ -24,8 +26,8 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         _ => None,
     };
 
-    // 1. 计算左右可安全排布控件的区间，避免与窗口按钮或悬停侧栏开关重叠
-    let mut left_x = bar.x + 10.0;
+    // 1. 避让左侧悬停侧栏开关与右侧系统窗口按钮
+    let mut left_x = bar.x + 12.0;
     if app.layout.sidebar_button.w > 0.0
         && app.layout.sidebar_button.y < bar.bottom()
         && app.layout.sidebar_button.right() > bar.x
@@ -33,23 +35,23 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         left_x = left_x.max(app.layout.sidebar_button.right() + 6.0);
     }
 
-    let mut right_edge = bar.right() - 8.0;
+    let mut right_edge = bar.right() - 10.0;
     if app.layout.controls.w > 0.0
         && app.layout.controls.y < bar.bottom()
         && app.layout.controls.x < bar.right()
         && app.layout.controls.right() > bar.x
     {
-        right_edge = right_edge.min(app.layout.controls.x - 6.0);
+        right_edge = right_edge.min(app.layout.controls.x - 8.0);
     }
 
-    // 2. 右侧功能按钮群（从右向左依次排布，保证收窄时至少保留关键开关与线程胶囊）
     let cy = bar.y + h / 2.0;
     let btn_y = (cy - BUTTON_SMALL / 2.0).round();
     let step = BUTTON_SMALL + 3.0;
     let mut cursor_right = right_edge;
 
+    // 2. 面板级视口动作组（关闭 / 最大化 / 自动跟随）
     let close_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
-    if close_rect.x > left_x + 70.0 {
+    if close_rect.x > left_x + 74.0 {
         draw_button(
             frame,
             p,
@@ -58,14 +60,14 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
             hover == Some(AgentHit::HeaderClose),
             false,
         );
-        icons::close(frame, center(close_rect), 1.0, p.text_muted, bar);
+        icons::close(frame, center(close_rect), 8.5, p.text_muted, bar);
         app.hits.agent.push(close_rect, AgentHit::HeaderClose);
         cursor_right = close_rect.x - 3.0;
     }
 
     let max_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
-    if max_rect.x > left_x + 70.0 {
-        draw_button(
+    if max_rect.x > left_x + 74.0 {
+        draw_toggle(
             frame,
             p,
             max_rect,
@@ -84,7 +86,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     }
 
     let follow_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
-    if follow_rect.x > left_x + 90.0 {
+    if follow_rect.x > left_x + 96.0 {
         draw_toggle(
             frame,
             p,
@@ -96,18 +98,25 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         let fc = if app.agent.auto_follow { p.accent } else { p.text_muted };
         agent_icons::follow_bottom(frame, center(follow_rect), fc, bar);
         app.hits.agent.push(follow_rect, AgentHit::HeaderAutoFollow);
-        cursor_right = follow_rect.x - 3.0;
+        cursor_right = follow_rect.x - 6.0;
     }
 
-    // 工具型快捷键组：按宽度富裕程度渐进展示
+    // 工具组分隔细线
+    if cursor_right - step > left_x + 118.0 {
+        let sep = Rect::new(cursor_right, bar.y + 10.0, 1.0, h - 20.0);
+        frame.rect(sep, p.separator);
+        cursor_right -= 6.0;
+    }
+
+    // 3. 高阶会话工具组（审查 / 目标 / 分支树 / 连接向导 / 新建）
     let optional_tools = [
-        (AgentHit::HeaderInspector, false, false),
-        (AgentHit::HeaderGoal, app.agent.current_goal.is_some(), false),
-        (AgentHit::HeaderTree, false, false),
-        (AgentHit::HeaderConnect, false, app.agent.host.as_ref().is_none_or(|_| false)),
+        (AgentHit::HeaderInspector, false),
+        (AgentHit::HeaderGoal, app.agent.current_goal.is_some()),
+        (AgentHit::HeaderTree, false),
+        (AgentHit::HeaderConnect, false),
     ];
-    for (hit, active, _highlight) in optional_tools {
-        if cursor_right - step < left_x + 110.0 {
+    for (hit, active) in optional_tools {
+        if cursor_right - step < left_x + 114.0 {
             break;
         }
         let r = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
@@ -124,8 +133,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         cursor_right -= step;
     }
 
-    // + 新建对话按钮
-    if cursor_right - step >= left_x + 68.0 {
+    if cursor_right - step >= left_x + 70.0 {
         let new_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
         draw_button(
             frame,
@@ -135,31 +143,27 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
             hover == Some(AgentHit::HeaderNewThread),
             false,
         );
-        icons::plus(frame, center(new_rect), 11.0, p.text_muted, bar);
+        icons::plus(frame, center(new_rect), 10.0, p.text_muted, bar);
         app.hits.agent.push(new_rect, AgentHit::HeaderNewThread);
-        cursor_right = new_rect.x - 4.0;
+        cursor_right = new_rect.x - 6.0;
     }
 
-    // 3. 左侧会话标题与下拉切换胶囊
-    let avail_w = (cursor_right - left_x).max(40.0);
+    // 4. 左侧会话切换胶囊按钮（柔色圆角描边 + 状态光点 + 矢量下拉箭头）
     let title_raw = app
         .agent
         .transcript
         .title
         .as_deref()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or("新对话");
-    let switch_rect = Rect::new(left_x, btn_y, avail_w, BUTTON_SMALL);
-    draw_button(
-        frame,
-        p,
-        switch_rect,
-        bar,
-        hover == Some(AgentHit::HeaderThreadSwitcher),
-        false,
-    );
+        .unwrap_or("新对话线程");
+    let max_pill_w = (cursor_right - left_x).max(48.0);
+    let text_measured = cpui_render::Font::ui(app.fonts.ui);
+    let ideal_w = (frame.measure(text_measured, title_raw) + 42.0).clamp(86.0, max_pill_w);
+    let pill = Rect::new(left_x, btn_y, ideal_w.min(max_pill_w), BUTTON_SMALL);
+    let pill_hovered = hover == Some(AgentHit::HeaderThreadSwitcher);
+    let pill_fill = if pill_hovered { p.hover } else { p.group_bg };
+    ui::draw_bordered_card(frame, pill, RADIUS_ROW, p.separator, pill_fill, bar);
 
-    let icon_cx = left_x + 10.0;
     let dot_color = if app.agent.permission.is_some() || app.agent.elicitation.is_some() {
         p.warning
     } else if app.agent.busy {
@@ -167,22 +171,23 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     } else {
         p.git_added
     };
-    agent_icons::status_dot(frame, (icon_cx, cy), 3.0, dot_color, switch_rect);
+    agent_icons::status_dot(frame, (pill.x + 12.0, cy), 3.0, dot_color, pill);
 
-    let text_x = left_x + 19.0;
-    let max_title_w = (switch_rect.right() - 22.0 - text_x).max(16.0);
+    let text_x = pill.x + 21.0;
+    let max_title_w = (pill.right() - 20.0 - text_x).max(16.0);
     let title = ellipsize(frame, title_raw, app.fonts.ui, max_title_w);
-    let end_x = ui_text(frame, app, text_x, switch_rect, &title, p.text, switch_rect);
-    if end_x + 14.0 <= switch_rect.right() {
-        let chev = Rect::new(end_x + 4.0, btn_y, 12.0, BUTTON_SMALL);
-        ui_text_small(frame, app, chev.x, chev, "v", p.text_dim, switch_rect);
-    }
-    app.hits
-        .agent
-        .push(switch_rect, AgentHit::HeaderThreadSwitcher);
+    ui_text(frame, app, text_x, pill, &title, p.text, pill);
+    icons::chevron(
+        frame,
+        (pill.right() - 10.0, cy + 0.5),
+        6.5,
+        Direction::Down,
+        p.text_dim,
+        pill,
+    );
+    app.hits.agent.push(pill, AgentHit::HeaderThreadSwitcher);
 
-    // 底部分隔细线
     let line = Rect::new(panel.x, bar.bottom() - 1.0, panel.w, 1.0);
-    frame.rect(line, p.border);
+    frame.rect(line, p.separator);
     bar.bottom()
 }

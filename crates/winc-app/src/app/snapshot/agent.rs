@@ -76,7 +76,7 @@ fn cursor_right_dock_and_codex_maximized_layout_render_cleanly() {
     let dir = sample_folder("agent-layout-dock-max");
     let mut app = app_with(&dir.join("short.rs"), false);
     open_agent_for_test(&mut app);
-    paint(&mut app);
+    shoot_if_asked(&mut app, "agent-dock-hero");
 
     assert!(app.layout.agent.w >= DEFAULT_AGENT_WIDTH - 1.0);
     assert!(app.layout.agent_divider.w > 0.0);
@@ -100,7 +100,7 @@ fn cursor_right_dock_and_codex_maximized_layout_render_cleanly() {
     app.agent.maximized = true;
     app.agent.grow = None;
     app.relayout();
-    paint(&mut app);
+    shoot_if_asked(&mut app, "agent-codex-max");
 
     assert_eq!(app.layout.agent, app.layout.column);
     assert_eq!(app.layout.editor.w, 0.0);
@@ -150,6 +150,9 @@ fn sidebar_agent_view_and_parallel_thread_parking() {
     assert!(rows.iter().any(|r| r.session_id == "sess-alpha" && r.changed_count == 1));
     assert!(rows.iter().any(|r| r.session_id == "sess-beta" && r.is_active));
 
+    app.relayout();
+    shoot_if_asked(&mut app, "agent-sidebar");
+
     app.agent.sidebar_filter.set_text("alpha");
     let filtered = app.agent_thread_rows();
     assert_eq!(filtered.len(), 1);
@@ -175,7 +178,7 @@ fn tri_trigger_completion_menu_and_acceptance() {
     let menu = app.agent.completion_menu.as_ref().expect("command menu");
     assert_eq!(menu.kind, CompletionKind::Command);
     assert!(menu.items.iter().any(|i| i.label == "/connect"));
-    paint(&mut app);
+    shoot_if_asked(&mut app, "agent-completion");
     assert!(app.hits.agent.completion_card.is_some());
 
     // 2. `@` 工作区文件补全与 Enter/Tab 采纳
@@ -274,7 +277,7 @@ fn rich_transcript_read_group_diff_view_code_copy_insert_and_png_preview() {
         images: Vec::new(),
     });
 
-    paint(&mut app);
+    shoot_if_asked(&mut app, "agent-rich-transcript");
 
     assert!(app.hits.agent.timeline_rect.h > 40.0);
     assert!(!app.hits.agent.code_blocks.is_empty());
@@ -288,7 +291,7 @@ fn rich_transcript_read_group_diff_view_code_copy_insert_and_png_preview() {
     assert!(app.agent.plan_expanded);
     app.handle_agent_hit_click(AgentHit::ToggleFilesStrip, 0.0, 0.0);
     assert!(app.agent.files_strip_expanded);
-    paint(&mut app);
+    shoot_if_asked(&mut app, "agent-rich-expanded");
 
     app.handle_agent_hit_click(AgentHit::CodeCopy(cid), 0.0, 0.0);
     assert_eq!(app.clipboard.copied.as_deref(), Some("let answer = 42;"));
@@ -341,7 +344,7 @@ fn connect_wizard_drawers_modals_and_inline_quick_edit() {
         ],
         audit_escalation: None,
     }));
-    paint(&mut app);
+    shoot_if_asked(&mut app, "agent-permission");
     assert!(
         app.hits
             .agent
@@ -394,7 +397,7 @@ fn connect_wizard_drawers_modals_and_inline_quick_edit() {
         },
         request_id: 1,
     }));
-    paint(&mut app);
+    shoot_if_asked(&mut app, "agent-connect");
     assert!(app.hits.agent.modal_card.is_some());
     app.connect_pick_preset(0);
     assert!(matches!(
@@ -414,7 +417,7 @@ fn connect_wizard_drawers_modals_and_inline_quick_edit() {
         description: String::new(),
     }];
     app.open_agent_picker(AgentPickerKind::Mode);
-    paint(&mut app);
+    shoot_if_asked(&mut app, "agent-picker");
     assert!(app.hits.agent.modal_card.is_some());
     let _ = app.close_agent_modal();
 
@@ -446,7 +449,7 @@ fn connect_wizard_drawers_modals_and_inline_quick_edit() {
         scroll: 0,
         fork_mode: false,
     }));
-    paint(&mut app);
+    shoot_if_asked(&mut app, "agent-tree");
     let _ = app.close_agent_modal();
 
     app.agent.modal = Some(AgentModal::Goal(GoalModalState {
@@ -456,7 +459,7 @@ fn connect_wizard_drawers_modals_and_inline_quick_edit() {
         auto_continue: true,
         focused_field: 0,
     }));
-    paint(&mut app);
+    shoot_if_asked(&mut app, "agent-goal");
     let _ = app.close_agent_modal();
 
     app.agent.modal = Some(AgentModal::Inspector(InspectorModalState {
@@ -480,7 +483,7 @@ fn connect_wizard_drawers_modals_and_inline_quick_edit() {
         scroll: 0.0,
         show_tools: false,
     }));
-    paint(&mut app);
+    shoot_if_asked(&mut app, "agent-inspector");
     let _ = app.close_agent_modal();
 
     // 3. Ctrl/Cmd+K 内联编辑浮条
@@ -488,7 +491,7 @@ fn connect_wizard_drawers_modals_and_inline_quick_edit() {
     app.relayout();
     app.open_agent_inline_edit();
     assert_eq!(app.focus, Focus::AgentInlineEdit);
-    paint(&mut app);
+    shoot_if_asked(&mut app, "agent-inline-edit");
     assert!(app.hits.agent.inline_edit_card.is_some());
     app.close_agent_inline_edit();
     assert_eq!(app.focus, Focus::Editor);
@@ -549,6 +552,63 @@ fn acp_events_drive_config_usage_and_turn_completion() {
     });
     assert!(!app.agent.busy);
     assert_eq!(app.agent.transcript.context_used, 4000);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dark_theme_rich_transcript_and_codex_rail_render_cleanly() {
+    let dir = sample_folder("agent-dark-theme");
+    let file_path = dir.join("short.rs");
+    let mut app = app_with(&file_path, true);
+    open_agent_for_test(&mut app);
+
+    app.agent.transcript.session_id = Some("sess-dark-1".into());
+    app.agent.transcript.title = Some("重构渲染管线".into());
+    app.agent
+        .transcript
+        .push_user("请优化代码块渲染并补充长行防遮挡方案".into(), Vec::new());
+    app.agent.transcript.append_thought("正在检查 Markdown 缓存与顶栏偏移。");
+    app.agent.transcript.upsert_tool(
+        "d1".into(),
+        Some("read_file".into()),
+        Some("读取 markdown.rs".into()),
+        Some("read".into()),
+        Some("completed".into()),
+        None,
+        Some("ok".into()),
+        Vec::new(),
+    );
+    let diff = ToolDiff {
+        path: file_path.to_string_lossy().into_owned(),
+        old_text: "old\n".into(),
+        new_text: "new\n".into(),
+    };
+    app.agent.changed_files.push(diff.clone());
+    app.agent.transcript.upsert_tool(
+        "d2".into(),
+        Some("edit_file".into()),
+        Some("更新代码块顶栏样式".into()),
+        Some("edit".into()),
+        Some("completed".into()),
+        None,
+        Some("已更新 2 处".into()),
+        vec![diff],
+    );
+    app.agent.transcript.append_assistant(
+        "已为代码块增加独立顶栏：\n\n```rust\nlet very_long_identifier_line = compute_header_height(rect.width(), CODE_BLOCK_HEADER_H);\n```\n",
+    );
+    app.agent.transcript.context_used = 42_000;
+    app.agent.transcript.context_window = 128_000;
+
+    shoot_if_asked(&mut app, "agent-dark-dock");
+    assert!(!app.hits.agent.code_blocks.is_empty());
+
+    app.agent.maximized = true;
+    app.agent.grow = None;
+    app.relayout();
+    shoot_if_asked(&mut app, "agent-dark-codex");
+    assert!(app.hits.agent.thread_list_rect.w > 180.0);
 
     std::fs::remove_dir_all(dir).unwrap();
 }

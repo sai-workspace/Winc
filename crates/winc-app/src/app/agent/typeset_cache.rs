@@ -11,13 +11,17 @@ use winc_typeset::{Colors, Cx, Env, LaidBlock, Memo};
 
 use crate::theme::PROSE_FONT;
 
+/// 代码块顶部操作栏高度（逻辑像素，展示语言标签与复制/插入按钮）。
+pub(crate) const CODE_BLOCK_HEADER_H: f32 = 28.0;
+
 /// 单条助手消息的 Markdown 解析与排版缓存条目。
 pub(crate) struct CachedMarkdownEntry {
     pub(crate) source_len: usize,
     pub(crate) width_bits: u32,
     pub(crate) dark: bool,
     pub(crate) base_size_bits: u32,
-    pub(crate) blocks: Vec<Arc<LaidBlock>>,
+    /// `(纵坐标偏移, 横坐标偏移, 已排版块)`，与绘制层严格一一对齐。
+    pub(crate) blocks: Vec<(f32, f32, Arc<LaidBlock>)>,
     pub(crate) total_height: f32,
     /// 代码块原文及起止坐标，供「复制 / 插入编辑器」交互按钮命中。
     pub(crate) code_blocks: Vec<CodeBlockMeta>,
@@ -28,8 +32,10 @@ pub(crate) struct CachedMarkdownEntry {
 pub(crate) struct CodeBlockMeta {
     pub(crate) lang: String,
     pub(crate) code: String,
-    /// 相对本条消息顶部的纵坐标（逻辑像素）。
+    /// 相对本条消息顶部的代码卡片起始纵坐标（逻辑像素）。
     pub(crate) top_y: f32,
+    /// 代码正文排版块高度（不含顶部操作栏，逻辑像素）。
+    pub(crate) body_h: f32,
 }
 
 /// Agent 对话流的 Markdown 解析与字形缓存容器。
@@ -126,15 +132,27 @@ impl AgentMarkdownCache {
             cx.chars = 0;
             cx.toggles.clear();
             cx.memo.take_touched();
-            let flow = cx.block(block, 0.0, 0.0, lay_width, env, &mut out);
+            let is_code = matches!(block, Block::Code { .. });
+            let block_w = if is_code {
+                (lay_width - 2.0).max(78.0)
+            } else {
+                lay_width
+            };
+            let flow = cx.block(block, 0.0, 0.0, block_w, env, &mut out);
             let h = flow.height;
-            if let Block::Code { lang, text, .. } = block {
+            let (block_x, block_y) = if let Block::Code { lang, text, .. } = block {
+                let card_top = y;
                 code_blocks.push(CodeBlockMeta {
                     lang: lang.clone(),
                     code: text.clone(),
-                    top_y: y,
+                    top_y: card_top,
+                    body_h: h,
                 });
-            }
+                y += CODE_BLOCK_HEADER_H;
+                (1.0, y)
+            } else {
+                (0.0, y)
+            };
             let laid = LaidBlock::new(
                 h,
                 out.items,
@@ -143,8 +161,8 @@ impl AgentMarkdownCache {
                 cx.chars,
                 cx.memo.take_touched(),
             );
-            blocks.push(Arc::new(laid));
-            y += h + 6.0;
+            blocks.push((block_y, block_x, Arc::new(laid)));
+            y += h + if is_code { 8.0 } else { 6.0 };
         }
 
         let entry = CachedMarkdownEntry {

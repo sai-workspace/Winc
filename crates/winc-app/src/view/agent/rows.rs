@@ -1,21 +1,24 @@
 //! Agent 对话时间线单条条目与聚合分组卡片渲染：
-//! - 用户消息气泡（含截图标签）
-//! - 可折叠思考卡片（收起 / 预览末尾 3 行 / 全文展开）
-//! - 连续只读工具聚合成组（`ReadGroup` 折叠条）
-//! - 工具卡片（命令/编辑/差异/Jev/通用），支持 Diff 直达对比与内联 PNG 图像渲染
-//! - 助手 Markdown 正文（复用 `AgentMarkdownCache` + `winc_typeset`）与代码块 Copy/Insert 按钮
+//! - 用户消息卡片（柔色描边气泡与清爽附图胶囊）
+//! - 思考过程步骤（极简中性引导线 + 折叠箭头 + 耗时徽章）
+//! - 连续只读探索组聚合条（带搜索矢量图标与明细切换）
+//! - 语义化工具执行卡片（Bash / Read / Edit / Search / Jev，配备实时状态与独立控制台输出框）
+//! - 助手 Markdown 正文渲染（接入 `markdown::draw_assistant_entry`）
 
 use std::sync::Arc;
 
-use cpui_render::{Font, Frame, Rect};
+use cpui_render::Frame;
+use cpui_render::Rect;
 use winc_agent::transcript::{Entry, EntryKind, ThoughtDisplay};
 use winc_preview::image::{decode_bytes, load_full};
 
-use super::icons as agent_icons;
 use super::markdown::{draw_assistant_entry, wrap_text_lines};
+use super::tool_card::{draw_read_group, draw_tool_entry};
+use super::ui;
 use crate::app::agent::{AgentDecodedImage, AgentHit};
 use crate::app::{App, Hover};
-use crate::theme::RADIUS_ROW;
+use crate::icons::{self, Direction};
+use crate::theme::{RADIUS_CARD, RADIUS_ROW};
 use crate::view::{draw_button, truncate_end, ui_text, ui_text_small};
 
 /// 时间线可渲染单元：单条记录或聚合后的连续只读工具组。
@@ -135,10 +138,12 @@ pub(super) fn prepare_unit_assets(
                                 .and_then(|p| load_full(p).ok())
                         });
                     if let Some(px) = decoded {
-                        let max_logical = (content_w - 20.0).clamp(120.0, 420.0);
-                        let target_w = ((px.width as f32).min(max_logical * scale)).round().max(1.0) as u32;
+                        let max_logical = (content_w - 24.0).clamp(120.0, 420.0);
+                        let target_w =
+                            ((px.width as f32).min(max_logical * scale)).round().max(1.0) as u32;
                         let aspect = (px.height as f32 / px.width.max(1) as f32).max(0.05);
-                        let target_h = ((target_w as f32 * aspect).round().max(1.0) as u32).min((240.0 * scale) as u32);
+                        let target_h = ((target_w as f32 * aspect).round().max(1.0) as u32)
+                            .min((240.0 * scale) as u32);
                         let scaled = if target_w != px.width || target_h != px.height {
                             px.bilinear_region((target_w, target_h), [0, 0, target_w, target_h])
                         } else {
@@ -174,30 +179,32 @@ pub(super) fn measure_unit_height(
         RenderUnit::ReadGroup { group_id, entries } => {
             let expanded = app.agent.expanded_read_groups.contains(group_id);
             if expanded {
-                28.0 + entries.len() as f32 * 22.0 + 8.0
+                32.0 + entries.len() as f32 * 22.0 + 8.0
             } else {
-                30.0
+                32.0
             }
         }
         RenderUnit::Single(entry) => match &entry.kind {
             EntryKind::User { images } => {
-                let inner_w = (content_w - 24.0).max(60.0);
+                let inner_w = (content_w - 28.0).max(60.0);
                 let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, inner_w);
-                let img_h = if images.is_empty() { 0.0 } else { 24.0 };
-                14.0 + lines.len().max(1) as f32 * 19.0 + img_h + 4.0
+                let img_h = if images.is_empty() { 0.0 } else { 26.0 };
+                18.0 + lines.len().max(1) as f32 * 20.0 + img_h
             }
             EntryKind::Thought { display, .. } => {
                 let expanded = app.agent.expanded_thoughts.contains(&entry.id)
                     || *display == ThoughtDisplay::Expanded;
-                if *display == ThoughtDisplay::Collapsed && !app.agent.expanded_thoughts.contains(&entry.id) {
-                    28.0
+                if *display == ThoughtDisplay::Collapsed
+                    && !app.agent.expanded_thoughts.contains(&entry.id)
+                {
+                    26.0
                 } else {
-                    let inner_w = (content_w - 20.0).max(60.0);
+                    let inner_w = (content_w - 28.0).max(60.0);
                     let mut lines = wrap_text_lines(frame, &entry.text, app.fonts.ui_small, inner_w);
                     if !expanded && lines.len() > 3 {
                         lines.drain(..lines.len() - 3);
                     }
-                    28.0 + lines.len().max(1) as f32 * 16.0 + 8.0
+                    26.0 + lines.len().max(1) as f32 * 17.0 + 6.0
                 }
             }
             EntryKind::Tool {
@@ -209,14 +216,14 @@ pub(super) fn measure_unit_height(
                 ..
             } => {
                 let is_open = *expanded || app.agent.expanded_tools.contains(&entry.id);
-                let mut h = 30.0;
+                let mut h = 32.0;
                 if is_open && !output.trim().is_empty() {
-                    let inner_w = (content_w - 22.0).max(60.0);
+                    let inner_w = (content_w - 30.0).max(60.0);
                     let lines = wrap_text_lines(frame, output.trim(), app.fonts.ui_small, inner_w);
-                    h += lines.len().min(14) as f32 * 16.0 + 8.0;
+                    h += lines.len().min(14) as f32 * 16.0 + 16.0;
                 }
                 if !diffs.is_empty() {
-                    h += diffs.len().min(6) as f32 * 24.0 + 4.0;
+                    h += diffs.len().min(6) as f32 * 25.0 + 4.0;
                 }
                 if !images.is_empty() && !*image_collapsed {
                     for (i, img) in images.iter().enumerate() {
@@ -225,7 +232,7 @@ pub(super) fn measure_unit_height(
                             .clone()
                             .unwrap_or_else(|| format!("entry:{}:img:{i}", entry.id));
                         if let Some(cached) = app.agent.image_cache.get(&key) {
-                            h += cached.height as f32 + 10.0;
+                            h += cached.height as f32 + 12.0;
                         } else {
                             h += 24.0;
                         }
@@ -244,17 +251,17 @@ pub(super) fn measure_unit_height(
                         let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, content_w);
                         lines.len().max(1) as f32 * 20.0
                     });
-                let done_h = if done_line.is_some() { 20.0 } else { 4.0 };
+                let done_h = if done_line.is_some() { 22.0 } else { 4.0 };
                 md_h + done_h + 6.0
             }
             EntryKind::Plan { items, .. } => {
                 let count = items.len().min(5);
-                28.0 + count as f32 * 18.0 + 6.0
+                30.0 + count as f32 * 20.0 + 6.0
             }
             EntryKind::Notice { .. } => {
-                let inner_w = (content_w - 22.0).max(60.0);
+                let inner_w = (content_w - 28.0).max(60.0);
                 let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui_small, inner_w);
-                12.0 + lines.len().max(1) as f32 * 17.0
+                14.0 + lines.len().max(1) as f32 * 18.0
             }
         },
     }
@@ -273,8 +280,12 @@ pub(super) fn draw_unit(
             draw_read_group(app, frame, *group_id, entries, box_rect, clip);
         }
         RenderUnit::Single(entry) => match &entry.kind {
-            EntryKind::User { images } => draw_user_entry(app, frame, entry, images, box_rect, clip),
-            EntryKind::Thought { elapsed, display, .. } => {
+            EntryKind::User { images } => {
+                draw_user_entry(app, frame, entry, images, box_rect, clip);
+            }
+            EntryKind::Thought {
+                elapsed, display, ..
+            } => {
                 draw_thought_entry(app, frame, entry, *elapsed, *display, box_rect, clip);
             }
             EntryKind::Tool {
@@ -310,7 +321,9 @@ pub(super) fn draw_unit(
                 draw_assistant_entry(app, frame, entry, done_line.as_deref(), box_rect, clip);
             }
             EntryKind::Plan { items, .. } => draw_inline_plan(app, frame, items, box_rect, clip),
-            EntryKind::Notice { is_error } => draw_notice_entry(app, frame, &entry.text, *is_error, box_rect, clip),
+            EntryKind::Notice { is_error } => {
+                draw_notice_entry(app, frame, &entry.text, *is_error, box_rect, clip);
+            }
         },
     }
 }
@@ -324,27 +337,36 @@ fn draw_user_entry(
     clip: Rect,
 ) {
     let p = &*app.palette;
-    frame.rect_clipped(rect, RADIUS_ROW + 3.0, p.group_bg, clip);
-    let inner_w = (rect.w - 24.0).max(40.0);
+    let fill = ui::tinted_surface(ui::elevated_surface(p), p.accent, 0.06);
+    ui::draw_bordered_card(frame, rect, RADIUS_CARD - 2.0, p.tab_edge, fill, clip);
+
+    let inner_w = (rect.w - 28.0).max(40.0);
     let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, inner_w);
-    let mut y = rect.y + 7.0;
+    let mut y = rect.y + 9.0;
     for line in &lines {
-        let row = Rect::new(rect.x + 12.0, y, inner_w, 19.0);
+        let row = Rect::new(rect.x + 14.0, y, inner_w, 20.0);
         ui_text(frame, app, row.x, row, line, p.text, clip);
-        y += 19.0;
+        y += 20.0;
     }
     if !images.is_empty() {
-        let mut cx = rect.x + 12.0;
+        let mut cx = rect.x + 14.0;
+        let cy = y + 11.0;
         for img in images {
-            let tag = format!("[附图: {}]", img.label);
-            let tw = frame.measure(Font::ui(app.fonts.ui_small), &tag) + 12.0;
-            if cx + tw > rect.right() - 8.0 {
+            if cx + 48.0 > rect.right() - 10.0 {
                 break;
             }
-            let chip = Rect::new(cx, y + 2.0, tw, 18.0);
-            frame.rect_clipped(chip, 4.0, p.selected_inactive, clip);
-            ui_text_small(frame, app, chip.x + 6.0, chip, &tag, p.text_muted, clip);
-            cx = chip.right() + 6.0;
+            let right = ui::draw_pill_badge(
+                app,
+                frame,
+                cx,
+                cy,
+                &img.label,
+                p.selected_inactive,
+                Some(p.separator),
+                p.accent,
+                clip,
+            );
+            cx = right + 6.0;
         }
     }
 }
@@ -358,207 +380,69 @@ fn draw_thought_entry(
     rect: Rect,
     clip: Rect,
 ) {
-    let p = &*app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
     let hover = match app.pointer.hover {
         Hover::Agent(h) => Some(h),
         _ => None,
     };
     let hit = AgentHit::ThoughtToggle(entry.id);
-    frame.rect_clipped(rect, RADIUS_ROW, p.selected_unfocused.alpha(p.selected_unfocused.a * 0.45), clip);
-    let head = Rect::new(rect.x, rect.y, rect.w, 26.0);
-    draw_button(frame, p, head, clip, hover == Some(hit), false);
-    let dur = elapsed
-        .map(|d| format!(" · {:.1}s", d.as_secs_f32()))
-        .unwrap_or_default();
-    let title = format!("思考过程{dur}");
-    ui_text_small(frame, app, head.x + 10.0, head, &title, p.text_muted, clip);
     let toggled = app.agent.expanded_thoughts.contains(&entry.id);
     let is_expanded = toggled || display == ThoughtDisplay::Expanded;
-    let tip = if is_expanded { "收起" } else { "展开" };
-    let tw = frame.measure(Font::ui(app.fonts.ui_small), tip);
-    ui_text_small(frame, app, head.right() - tw - 10.0, head, tip, p.text_dim, clip);
+    let collapsed = display == ThoughtDisplay::Collapsed && !toggled;
+
+    let head = Rect::new(rect.x, rect.y, rect.w, 24.0);
+    draw_button(frame, p, head, clip, hover == Some(hit), false);
+    let cy = head.y + head.h / 2.0;
+    icons::chevron(
+        frame,
+        (head.x + 10.0, cy),
+        6.0,
+        if collapsed {
+            Direction::Right
+        } else {
+            Direction::Down
+        },
+        p.text_dim,
+        clip,
+    );
+    let tx = ui_text_small(frame, app, head.x + 20.0, head, "思考过程", p.text_muted, clip);
+    if let Some(d) = elapsed {
+        let dur = format!("{:.1}s", d.as_secs_f32());
+        ui::draw_pill_badge(
+            app,
+            frame,
+            tx + 8.0,
+            cy,
+            &dur,
+            p.group_bg,
+            Some(p.separator),
+            p.text_dim,
+            clip,
+        );
+    }
     app.hits.agent.push(head.intersect(clip), hit);
 
-    if display == ThoughtDisplay::Collapsed && !toggled {
+    if collapsed {
         return;
     }
-    let inner_w = (rect.w - 20.0).max(40.0);
+
+    let inner_w = (rect.w - 28.0).max(40.0);
     let mut lines = wrap_text_lines(frame, &entry.text, app.fonts.ui_small, inner_w);
     if !is_expanded && lines.len() > 3 {
         lines.drain(..lines.len() - 3);
     }
-    let mut y = head.bottom();
+    let body_top = head.bottom() + 2.0;
+    let body_h = (lines.len().max(1) as f32 * 17.0).max(8.0);
+    // 极简中性竖向导引线（使用中性 separator 色且圆角柔和）
+    let guide = Rect::new(rect.x + 10.0, body_top + 2.0, 2.0, body_h - 4.0);
+    frame.rect_clipped(guide, 1.0, p.separator, clip);
+
+    let mut y = body_top;
     for line in &lines {
-        let row = Rect::new(rect.x + 10.0, y, inner_w, 16.0);
+        let row = Rect::new(rect.x + 20.0, y, inner_w, 17.0);
         ui_text_small(frame, app, row.x, row, line, p.text_dim, clip);
-        y += 16.0;
-    }
-}
-
-fn draw_read_group(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    group_id: u64,
-    entries: &[&Entry],
-    rect: Rect,
-    clip: Rect,
-) {
-    let p = &*app.palette;
-    let hover = match app.pointer.hover {
-        Hover::Agent(h) => Some(h),
-        _ => None,
-    };
-    let hit = AgentHit::ReadGroupToggle(group_id);
-    frame.rect_clipped(rect, RADIUS_ROW, p.group_bg, clip);
-    let head = Rect::new(rect.x, rect.y, rect.w, 28.0);
-    draw_button(frame, p, head, clip, hover == Some(hit), false);
-    agent_icons::status_dot(frame, (head.x + 11.0, head.y + 14.0), 2.8, p.accent, clip);
-    let summary = format!("检索与读取 · 共 {} 步操作", entries.len());
-    ui_text_small(frame, app, head.x + 21.0, head, &summary, p.text_muted, clip);
-    let expanded = app.agent.expanded_read_groups.contains(&group_id);
-    let tag = if expanded { "收起" } else { "详情" };
-    let tw = frame.measure(Font::ui(app.fonts.ui_small), tag);
-    ui_text_small(frame, app, head.right() - tw - 10.0, head, tag, p.text_dim, clip);
-    app.hits.agent.push(head.intersect(clip), hit);
-
-    if expanded {
-        let mut y = head.bottom();
-        for e in entries {
-            let title = match &e.kind {
-                EntryKind::Tool { title, name, .. } => {
-                    if title.trim().is_empty() { name } else { title }
-                }
-                _ => &e.text,
-            };
-            let row = Rect::new(rect.x + 14.0, y, (rect.w - 24.0).max(20.0), 21.0);
-            let txt = truncate_end(frame, title, app.fonts.ui_small, row.w);
-            ui_text_small(frame, app, row.x, row, &txt, p.text_dim, clip);
-            y += 22.0;
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_tool_entry(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    entry_id: u64,
-    name: &str,
-    title: &str,
-    kind: &str,
-    status: &str,
-    output: &str,
-    diffs: &[winc_agent::acp::ToolDiff],
-    images: &[winc_agent::acp::ToolImage],
-    expanded: bool,
-    image_collapsed: bool,
-    rect: Rect,
-    clip: Rect,
-) {
-    let p = &*app.palette;
-    let hover = match app.pointer.hover {
-        Hover::Agent(h) => Some(h),
-        _ => None,
-    };
-    let hit = AgentHit::ToolToggle(entry_id);
-    frame.rect_clipped(rect, RADIUS_ROW, p.group_bg, clip);
-
-    let head = Rect::new(rect.x, rect.y, rect.w, 28.0);
-    draw_button(frame, p, head, clip, hover == Some(hit), false);
-    let s_low = status.to_ascii_lowercase();
-    let dot_col = if matches!(s_low.as_str(), "failed" | "error") {
-        p.error
-    } else if matches!(s_low.as_str(), "in_progress" | "running" | "pending") {
-        p.accent
-    } else {
-        p.git_added
-    };
-    agent_icons::status_dot(frame, (head.x + 11.0, head.y + 14.0), 2.8, dot_col, clip);
-
-    let verb = if title.trim().is_empty() {
-        name.to_string()
-    } else {
-        title.to_string()
-    };
-    let badge = if kind.is_empty() { "TOOL" } else { kind };
-    let status_txt = match s_low.as_str() {
-        "in_progress" | "running" => "运行中",
-        "failed" | "error" => "失败",
-        "completed" | "done" | "succeeded" => "完成",
-        _ => status,
-    };
-    let sw = frame.measure(Font::ui(app.fonts.ui_small), status_txt);
-    ui_text_small(
-        frame,
-        app,
-        head.right() - sw - 10.0,
-        head,
-        status_txt,
-        dot_col,
-        clip,
-    );
-    let label_max = (head.w - sw - 38.0).max(20.0);
-    let header_line = format!("[{badge}] {verb}");
-    let txt = truncate_end(frame, &header_line, app.fonts.ui_small, label_max);
-    ui_text_small(frame, app, head.x + 21.0, head, &txt, p.text, clip);
-    app.hits.agent.push(head.intersect(clip), hit);
-
-    let mut y = head.bottom() + 2.0;
-    let is_open = expanded || app.agent.expanded_tools.contains(&entry_id);
-    if is_open && !output.trim().is_empty() {
-        let inner_w = (rect.w - 22.0).max(40.0);
-        let lines = wrap_text_lines(frame, output.trim(), app.fonts.ui_small, inner_w);
-        for line in lines.iter().take(14) {
-            let row = Rect::new(rect.x + 11.0, y, inner_w, 16.0);
-            ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
-            y += 16.0;
-        }
-        y += 4.0;
-    }
-
-    for diff in diffs.iter().take(6) {
-        let row = Rect::new(rect.x + 8.0, y, (rect.w - 16.0).max(30.0), 21.0);
-        let diff_idx = app.hits.agent.tool_diffs.len();
-        app.hits.agent.tool_diffs.push(diff.clone());
-        let diff_hit = AgentHit::ToolDiffOpen(diff_idx);
-        draw_button(frame, p, row, clip, hover == Some(diff_hit), false);
-        let path = truncate_end(frame, &diff.path, app.fonts.ui_small, (row.w - 72.0).max(16.0));
-        ui_text_small(frame, app, row.x + 8.0, row, &path, p.accent, clip);
-        ui_text_small(frame, app, row.right() - 56.0, row, "查看对比", p.text_dim, clip);
-        app.hits.agent.push(row.intersect(clip), diff_hit);
-        y += 23.0;
-    }
-
-    if !images.is_empty() && !image_collapsed {
-        for (i, img) in images.iter().enumerate() {
-            let key = img
-                .path
-                .clone()
-                .unwrap_or_else(|| format!("entry:{entry_id}:img:{i}"));
-            let idx = app.hits.agent.image_keys.len();
-            app.hits.agent.image_keys.push(key.clone());
-            let img_hit = AgentHit::ImagePreview(idx);
-            if let Some(cached) = app.agent.image_cache.get(&key) {
-                let target = Rect::new(rect.x + 10.0, y + 2.0, cached.width as f32, cached.height as f32);
-                let visible = target.intersect(clip);
-                if visible.w > 0.0 && visible.h > 0.0 {
-                    frame.pixels(
-                        (target.x, target.y),
-                        cached.pixels.width,
-                        cached.pixels.height,
-                        &cached.pixels.rgba,
-                        clip,
-                    );
-                    app.hits.agent.push(visible, img_hit);
-                }
-                y += cached.height as f32 + 10.0;
-            } else {
-                let row = Rect::new(rect.x + 10.0, y, (rect.w - 20.0).max(20.0), 20.0);
-                ui_text_small(frame, app, row.x, row, "[图片载荷]", p.text_muted, clip);
-                app.hits.agent.push(row.intersect(clip), img_hit);
-                y += 22.0;
-            }
-        }
+        y += 17.0;
     }
 }
 
@@ -570,13 +454,35 @@ fn draw_inline_plan(
     clip: Rect,
 ) {
     let p = &*app.palette;
-    frame.rect_clipped(rect, RADIUS_ROW, p.group_bg, clip);
-    ui_text_small(frame, app, rect.x + 10.0, Rect::new(rect.x, rect.y + 4.0, rect.w, 20.0), "计划更新", p.accent, clip);
-    let mut y = rect.y + 24.0;
+    ui::draw_bordered_card(
+        frame,
+        rect,
+        RADIUS_ROW + 2.0,
+        p.separator,
+        ui::elevated_surface(p),
+        clip,
+    );
+    ui_text_small(
+        frame,
+        app,
+        rect.x + 12.0,
+        Rect::new(rect.x, rect.y + 4.0, rect.w, 22.0),
+        "任务步骤更新",
+        p.accent,
+        clip,
+    );
+    let mut y = rect.y + 26.0;
     for item in items.iter().take(5) {
-        let txt = truncate_end(frame, &item.content, app.fonts.ui_small, (rect.w - 24.0).max(20.0));
-        ui_text_small(frame, app, rect.x + 12.0, Rect::new(rect.x, y, rect.w, 18.0), &txt, p.text_muted, clip);
-        y += 18.0;
+        let row = Rect::new(rect.x + 12.0, y, (rect.w - 24.0).max(20.0), 19.0);
+        let cy = row.y + row.h / 2.0;
+        if item.status.eq_ignore_ascii_case("completed") {
+            icons::done(frame, (row.x + 6.0, cy), p.git_added, clip);
+        } else {
+            icons::checkbox(frame, (row.x + 6.0, cy), None, p.accent, p.text_dim, p.text_on_accent, clip);
+        }
+        let txt = truncate_end(frame, &item.content, app.fonts.ui_small, (row.w - 20.0).max(20.0));
+        ui_text_small(frame, app, row.x + 18.0, row, &txt, p.text_muted, clip);
+        y += 20.0;
     }
 }
 
@@ -589,19 +495,32 @@ fn draw_notice_entry(
     clip: Rect,
 ) {
     let p = &*app.palette;
-    let bg = if is_error {
-        p.error.alpha(0.14)
+    let (border, bg, ink) = if is_error {
+        (
+            p.error.alpha(0.45),
+            ui::tinted_surface(ui::elevated_surface(p), p.error, 0.12),
+            p.error,
+        )
     } else {
-        p.selected_unfocused.alpha(p.selected_unfocused.a * 0.55)
+        (
+            p.separator,
+            ui::elevated_surface(p),
+            p.text_muted,
+        )
     };
-    let ink = if is_error { p.error } else { p.text_muted };
-    frame.rect_clipped(rect, RADIUS_ROW, bg, clip);
-    let inner_w = (rect.w - 22.0).max(40.0);
+    ui::draw_bordered_card(frame, rect, RADIUS_ROW + 2.0, border, bg, clip);
+    let cy = rect.y + 15.0;
+    if is_error {
+        icons::error(frame, (rect.x + 14.0, cy), p.error, clip);
+    } else {
+        icons::info(frame, (rect.x + 14.0, cy), p.accent, clip);
+    }
+    let inner_w = (rect.w - 38.0).max(40.0);
     let lines = wrap_text_lines(frame, text, app.fonts.ui_small, inner_w);
-    let mut y = rect.y + 6.0;
+    let mut y = rect.y + 7.0;
     for line in &lines {
-        let row = Rect::new(rect.x + 11.0, y, inner_w, 17.0);
+        let row = Rect::new(rect.x + 26.0, y, inner_w, 18.0);
         ui_text_small(frame, app, row.x, row, line, ink, clip);
-        y += 17.0;
+        y += 18.0;
     }
 }

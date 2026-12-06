@@ -1,14 +1,16 @@
 //! Agent 粘性交互抽屉渲染（位于时间线与底部输入器之间）：
-//! 1. 权限审批抽屉（支持 Jev 审计降级原因标识与快捷审批按钮）
-//! 2. `ask_user` 多题 Elicitation 交互表单（单选 / 多选 / 自定义输入框与步进导航）
+//! 1. 权限审批抽屉：柔和投影 + 警示描边 + 真实警示图标与分色审批按钮
+//! 2. `ask_user` 多题 Elicitation 交互表单：真实复选框、题号步进器与辅助补充输入
 
 use cpui_render::{Frame, Rect};
 use winc_agent::acp::ElicitationFieldKind;
 
 use super::markdown::wrap_text_lines;
+use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Focus, Hover};
-use crate::theme::RADIUS_ROW;
+use crate::icons;
+use crate::theme::{RADIUS_BAR, RADIUS_ROW};
 use crate::view::{
     ButtonRole, draw_action_button, draw_bar_field, draw_button, field_box, truncate_end,
     ui_text, ui_text_small,
@@ -16,13 +18,13 @@ use crate::view::{
 
 /// 估算当前激活抽屉需要占据的高度（无抽屉时返回 `0.0`）。
 pub(super) fn measure_drawer_height(app: &App, frame: &mut Frame<'_>, panel_w: f32) -> f32 {
-    let inner_w = (panel_w - 40.0).max(60.0);
+    let inner_w = (panel_w - 48.0).max(60.0);
     if let Some(perm) = &app.agent.permission {
         let title_lines = wrap_text_lines(frame, &perm.req.title, app.fonts.ui_small, inner_w)
             .len()
             .min(3);
         let btn_rows = perm.req.options.len().clamp(1, 4);
-        return (56.0 + title_lines as f32 * 16.0 + btn_rows as f32 * 28.0).min(240.0);
+        return (64.0 + title_lines as f32 * 17.0 + btn_rows as f32 * 30.0).min(256.0);
     }
     if let Some(el) = &app.agent.elicitation {
         let opt_count = el
@@ -33,7 +35,7 @@ pub(super) fn measure_drawer_height(app: &App, frame: &mut Frame<'_>, panel_w: f
                 ElicitationFieldKind::Boolean { .. } => 2,
                 _ => 0,
             });
-        return (104.0 + opt_count as f32 * 26.0).min(290.0);
+        return (112.0 + opt_count as f32 * 28.0).min(300.0);
     }
     0.0
 }
@@ -51,54 +53,79 @@ pub(super) fn draw_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
 }
 
 fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
-    let p = &*app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
     let hover = match app.pointer.hover {
         Hover::Agent(h) => Some(h),
         _ => None,
     };
-    let card = Rect::new(rect.x + 10.0, rect.y + 4.0, (rect.w - 20.0).max(40.0), rect.h - 8.0);
-    frame.rect_clipped(card, RADIUS_ROW + 3.0, p.warning.alpha(0.18), rect);
-    frame.rect_clipped(card.inset(1.0, 1.0), RADIUS_ROW + 2.0, p.group_bg, rect);
+    let card = Rect::new(
+        rect.x + 12.0,
+        rect.y + 4.0,
+        (rect.w - 24.0).max(40.0),
+        rect.h - 8.0,
+    );
+    let bg = ui::tinted_surface(ui::elevated_surface(p), p.warning, 0.06);
+    ui::draw_elevated_card(
+        frame,
+        card,
+        RADIUS_BAR,
+        p.warning.alpha(0.5),
+        bg,
+        p.shadow,
+        rect,
+    );
 
     let Some(perm) = app.agent.permission.as_ref() else {
         return;
     };
-    let mut y = card.y + 8.0;
-    let head = Rect::new(card.x + 10.0, y, (card.w - 20.0).max(20.0), 20.0);
+    let mut y = card.y + 10.0;
+    let head = Rect::new(card.x + 12.0, y, (card.w - 24.0).max(20.0), 20.0);
+    let hcy = head.y + head.h / 2.0;
+    icons::warning(frame, (head.x + 6.0, hcy), p.warning, card);
     let badge = perm
         .req
         .audit_escalation
         .as_ref()
         .map(|e| e.kind.drawer_badge())
-        .unwrap_or("需要授权执行");
-    let hx = ui_text(frame, app, head.x, head, badge, p.warning, card);
+        .unwrap_or("需要授权确认");
+    let hx = ui_text(frame, app, head.x + 18.0, head, badge, p.warning, card);
     if !perm.req.kind.is_empty() {
-        let kind_lbl = format!("[{}]", perm.req.kind);
-        ui_text_small(frame, app, hx + 8.0, head, &kind_lbl, p.text_dim, card);
+        ui::draw_pill_badge(
+            app,
+            frame,
+            hx + 8.0,
+            hcy,
+            &perm.req.kind,
+            p.selected_inactive,
+            Some(p.separator),
+            p.text_muted,
+            card,
+        );
     }
-    y += 22.0;
+    y += 24.0;
 
-    let inner_w = (card.w - 20.0).max(40.0);
+    let inner_w = (card.w - 24.0).max(40.0);
     let title_lines = wrap_text_lines(frame, &perm.req.title, app.fonts.ui_small, inner_w);
     for line in title_lines.iter().take(3) {
         ui_text_small(
             frame,
             app,
-            card.x + 10.0,
-            Rect::new(card.x + 10.0, y, inner_w, 16.0),
+            card.x + 12.0,
+            Rect::new(card.x + 12.0, y, inner_w, 17.0),
             line,
             p.text,
             card,
         );
-        y += 16.0;
+        y += 17.0;
     }
-    y += 6.0;
+    y += 8.0;
 
     for (idx, opt) in perm.req.options.iter().take(4).enumerate() {
-        if y + 24.0 > card.bottom() - 4.0 {
+        if y + 26.0 > card.bottom() - 4.0 {
             break;
         }
-        let btn = Rect::new(card.x + 10.0, y, inner_w, 24.0);
+        let btn = Rect::new(card.x + 12.0, y, inner_w, 26.0);
         let hit = AgentHit::PermissionOption(idx);
         let selected = perm.selected_idx == idx;
         let kind_low = opt.kind.to_ascii_lowercase();
@@ -120,19 +147,32 @@ fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             hover == Some(hit) || selected,
         );
         app.hits.agent.push(btn.intersect(rect), hit);
-        y += 28.0;
+        y += 30.0;
     }
 }
 
 fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
-    let p = &*app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
     let hover = match app.pointer.hover {
         Hover::Agent(h) => Some(h),
         _ => None,
     };
-    let card = Rect::new(rect.x + 10.0, rect.y + 4.0, (rect.w - 20.0).max(40.0), rect.h - 8.0);
-    frame.rect_clipped(card, RADIUS_ROW + 3.0, p.accent.alpha(0.25), rect);
-    frame.rect_clipped(card.inset(1.0, 1.0), RADIUS_ROW + 2.0, p.group_bg, rect);
+    let card = Rect::new(
+        rect.x + 12.0,
+        rect.y + 4.0,
+        (rect.w - 24.0).max(40.0),
+        rect.h - 8.0,
+    );
+    ui::draw_elevated_card(
+        frame,
+        card,
+        RADIUS_BAR,
+        p.accent.alpha(0.45),
+        ui::elevated_surface(p),
+        p.shadow,
+        rect,
+    );
 
     let (field_idx, total_fields, title_txt, options_list, selections, editing_custom) = {
         let Some(el) = app.agent.elicitation.as_ref() else {
@@ -165,55 +205,93 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         )
     };
 
-    let mut y = card.y + 8.0;
-    let top_row = Rect::new(card.x + 10.0, y, (card.w - 20.0).max(30.0), 20.0);
-    let hdr = format!("需要你协助补充 ({}/{})", field_idx + 1, total_fields);
-    ui_text_small(frame, app, top_row.x, top_row, &hdr, p.accent, card);
+    let mut y = card.y + 10.0;
+    let top_row = Rect::new(card.x + 12.0, y, (card.w - 24.0).max(30.0), 20.0);
+    let step_badge = format!("第 {} / {} 题", field_idx + 1, total_fields);
+    ui::draw_pill_badge(
+        app,
+        frame,
+        top_row.x,
+        top_row.y + 10.0,
+        &step_badge,
+        ui::tinted_surface(p.group_bg, p.accent, 0.14),
+        None,
+        p.accent,
+        card,
+    );
     if total_fields > 1 {
-        let prev = Rect::new(top_row.right() - 78.0, top_row.y, 36.0, 18.0);
-        let next = Rect::new(top_row.right() - 38.0, top_row.y, 38.0, 18.0);
-        draw_button(frame, p, prev, card, hover == Some(AgentHit::ElicitationPrev), false);
-        ui_text_small(frame, app, prev.x + 4.0, prev, "上题", p.text_muted, card);
-        app.hits.agent.push(prev.intersect(rect), AgentHit::ElicitationPrev);
+        let prev = Rect::new(top_row.right() - 82.0, top_row.y, 38.0, 20.0);
+        let next = Rect::new(top_row.right() - 40.0, top_row.y, 40.0, 20.0);
+        draw_button(
+            frame,
+            p,
+            prev,
+            card,
+            hover == Some(AgentHit::ElicitationPrev),
+            false,
+        );
+        ui_text_small(frame, app, prev.x + 6.0, prev, "上题", p.text_muted, card);
+        app.hits
+            .agent
+            .push(prev.intersect(rect), AgentHit::ElicitationPrev);
 
-        draw_button(frame, p, next, card, hover == Some(AgentHit::ElicitationNext), false);
-        ui_text_small(frame, app, next.x + 4.0, next, "下题", p.text_muted, card);
-        app.hits.agent.push(next.intersect(rect), AgentHit::ElicitationNext);
+        draw_button(
+            frame,
+            p,
+            next,
+            card,
+            hover == Some(AgentHit::ElicitationNext),
+            false,
+        );
+        ui_text_small(frame, app, next.x + 6.0, next, "下题", p.text_muted, card);
+        app.hits
+            .agent
+            .push(next.intersect(rect), AgentHit::ElicitationNext);
     }
-    y += 22.0;
+    y += 24.0;
 
-    let q_row = Rect::new(card.x + 10.0, y, (card.w - 20.0).max(30.0), 18.0);
+    let q_row = Rect::new(card.x + 12.0, y, (card.w - 24.0).max(30.0), 20.0);
     let q_str = truncate_end(frame, &title_txt, app.fonts.ui, q_row.w);
     ui_text(frame, app, q_row.x, q_row, &q_str, p.text, card);
-    y += 22.0;
+    y += 24.0;
 
     for (idx, opt_label) in options_list.iter().enumerate() {
-        let row = Rect::new(card.x + 10.0, y, (card.w - 20.0).max(30.0), 22.0);
+        let row = Rect::new(card.x + 12.0, y, (card.w - 24.0).max(30.0), 24.0);
         let hit = AgentHit::ElicitationOption(idx);
         let chosen = selections.contains(&idx);
-        draw_button(frame, p, row, card, hover == Some(hit), chosen);
-        let prefix = if chosen { "[x] " } else { "[ ] " };
-        let raw_opt = format!("{prefix}{opt_label}");
-        let line = truncate_end(frame, &raw_opt, app.fonts.ui_small, row.w - 12.0);
-        ui_text_small(frame, app, row.x + 6.0, row, &line, p.text, card);
+        if chosen {
+            ui::draw_bordered_card(frame, row, RADIUS_ROW, p.accent.alpha(0.45), p.selected, card);
+        } else {
+            draw_button(frame, p, row, card, hover == Some(hit), false);
+        }
+        icons::checkbox(
+            frame,
+            (row.x + 12.0, row.y + row.h / 2.0),
+            chosen.then_some(true),
+            p.accent,
+            p.text_dim.alpha(0.65),
+            p.text_on_accent,
+            card,
+        );
+        let line = truncate_end(frame, opt_label, app.fonts.ui_small, row.w - 30.0);
+        ui_text_small(frame, app, row.x + 24.0, row, &line, p.text, card);
         app.hits.agent.push(row.intersect(rect), hit);
-        y += 25.0;
+        y += 27.0;
     }
 
-    // 自定义输入槽与提交/取消行
-    let footer_y = (card.bottom() - 30.0).max(y + 4.0);
+    let footer_y = (card.bottom() - 34.0).max(y + 4.0);
     let submit_w = 56.0;
     let cancel_w = 52.0;
-    let input_w = (card.w - 24.0 - submit_w - cancel_w - 12.0).max(60.0);
-    let input_box = Rect::new(card.x + 10.0, footer_y, input_w, 24.0);
+    let input_w = (card.w - 24.0 - submit_w - cancel_w - 14.0).max(60.0);
+    let input_box = Rect::new(card.x + 12.0, footer_y, input_w, 26.0);
     let focused_input = app.focus == Focus::AgentModal && editing_custom;
-    field_box(app, frame, input_box, p.group_bg, focused_input, false);
+    field_box(app, frame, input_box, ui::elevated_surface(p), focused_input, false);
     if let Some(mut el) = app.agent.elicitation.take() {
         if let Some(tf) = el.custom_inputs.get_mut(el.field_index) {
             let caret = draw_bar_field(
                 app,
                 frame,
-                input_box.inset(6.0, 0.0),
+                input_box.inset(8.0, 0.0),
                 tf,
                 "其他补充说明…",
                 focused_input,
@@ -228,8 +306,8 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         .agent
         .push(input_box.intersect(rect), AgentHit::ElicitationCustomInput);
 
-    let submit_r = Rect::new(input_box.right() + 6.0, footer_y, submit_w, 24.0);
-    let cancel_r = Rect::new(submit_r.right() + 6.0, footer_y, cancel_w, 24.0);
+    let submit_r = Rect::new(input_box.right() + 7.0, footer_y, submit_w, 26.0);
+    let cancel_r = Rect::new(submit_r.right() + 7.0, footer_y, cancel_w, 26.0);
     draw_action_button(
         app,
         frame,
