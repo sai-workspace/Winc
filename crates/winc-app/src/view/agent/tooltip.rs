@@ -88,10 +88,27 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         }
         AgentHit::HeaderClose => with_key("收起 Agent 面板", Some(Action::ToggleAgent)),
         AgentHit::HeaderAutoFollow => "滚动到底部并恢复自动跟随".to_owned(),
+        AgentHit::StickyUserPrompt => {
+            if let Some(full) = app.hits.agent.sticky_prompt_text.as_deref() {
+                format!("{full}（点击跳回原消息）")
+            } else {
+                "点击跳回该条用户消息".to_owned()
+            }
+        }
         AgentHit::SidebarAddWorkspace => "向项目列表加入新的工作区目录".to_owned(),
         AgentHit::SidebarBackendFilter(_) => "按内核或外部 ACP 后端筛选历史对话".to_owned(),
         AgentHit::SidebarWorkspaceNewThread(_) => "在此工作区中新建对话".to_owned(),
         AgentHit::ComposerPickWorkspace => "切换或更改当前 Agent 工作区目录".to_owned(),
+        AgentHit::ComposerGitBranch => {
+            let br = app.agent_active_git_branch()?;
+            if br.detached {
+                format!("Git 分离头指针：{}", br.label)
+            } else if br.is_worktree {
+                format!("当前 Git 分支：{}（Worktree）", br.label)
+            } else {
+                format!("当前 Git 分支：{}", br.label)
+            }
+        }
         AgentHit::ToolOutputExpand(_) => "全部展开或收起工具预览内容".to_owned(),
         AgentHit::ToolOutputStep(_) => "继续增量展开更多行".to_owned(),
         AgentHit::ToolOutputPreview(_) => "退回少量预览（仅展示前 16 行）".to_owned(),

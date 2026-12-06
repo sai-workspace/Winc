@@ -39,6 +39,10 @@ pub enum AgentHit {
     HeaderClose,
     /// 切换新消息自动滚到底部。
     HeaderAutoFollow,
+    /// 左侧用户消息跳转刻度轨道第 `idx` 轮标记（悬停弹出摘要卡，点击平滑滚动跳转）。
+    OverviewTick(usize),
+    /// 时间线顶部悬浮的最近一条已滚出用户消息条（点击平滑跳回该消息）。
+    StickyUserPrompt,
     /// 在左侧线程栏 / 侧栏中选择第 `idx` 个并行线程槽位。
     ThreadSelect(usize),
     /// 在左侧线程栏 / 侧栏中关闭第 `idx` 个线程槽位。
@@ -142,6 +146,8 @@ pub enum AgentHit {
     UserImageOpen(u64, usize),
     /// 打开输入台顶部工作区切换器。
     ComposerPickWorkspace,
+    /// 输入台顶条 Git 当前分支信息展示项（悬停查看完整分支名）。
+    ComposerGitBranch,
     /// 打开执行模式选择器（`/mode`）。
     ComposerPickMode,
     /// 打开模型选择器（`/model`）。
@@ -308,6 +314,12 @@ pub(crate) struct AgentHits {
     pub(crate) file_targets: Vec<(String, Option<usize>)>,
     /// 本帧上下文窗口 Treemap 区块提示文本列表（供 `ContextTile(idx)` 悬停明细使用）。
     pub(crate) context_tile_tips: Vec<(u8, String)>,
+    /// 本帧左侧用户消息跳转轨道各轮次对应的内容纵向锚点（`content_top`，逻辑像素）。
+    pub(crate) overview_targets: Vec<f32>,
+    /// 本帧顶部悬浮用户消息条对应的目标内容纵向锚点（`content_top`，逻辑像素）。
+    pub(crate) sticky_prompt_target: Option<f32>,
+    /// 本帧顶部悬浮用户消息条的完整纯文本内容（供悬停查看完整提问）。
+    pub(crate) sticky_prompt_text: Option<String>,
 }
 
 impl AgentHits {
@@ -338,6 +350,9 @@ impl AgentHits {
         self.tool_diffs.clear();
         self.file_targets.clear();
         self.context_tile_tips.clear();
+        self.overview_targets.clear();
+        self.sticky_prompt_target = None;
+        self.sticky_prompt_text = None;
     }
 
     /// 记录一块可点击/悬停区域。

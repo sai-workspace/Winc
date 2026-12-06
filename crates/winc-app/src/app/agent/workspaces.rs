@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::git_branch::{AgentGitBranch, cached_git_branch_for_dir, invalidate_git_branch_cache};
 use super::modals::{AgentModal, AgentPickerItem, AgentPickerKind, AgentPickerState};
 use super::App;
 use crate::app::Focus;
@@ -24,6 +25,43 @@ pub(crate) struct AgentWorkspaceItem {
 }
 
 impl App {
+    /// 解析当前 Agent 绑定的工作区目录路径字符串（优先使用用户显式切换的工作区）。
+    ///
+    /// 返回:
+    /// - 当前工作区目录路径字符串
+    pub(crate) fn agent_cwd(&self) -> String {
+        if let Some(ov) = &self.agent.workspace_override {
+            return ov.to_string_lossy().into_owned();
+        }
+        if let Some(root) = self.editor.root() {
+            return root.to_string_lossy().into_owned();
+        }
+        if let Some(doc_dir) = self
+            .editor
+            .active()
+            .and_then(|d| d.path.as_deref())
+            .and_then(|p| p.parent())
+        {
+            return doc_dir.to_string_lossy().into_owned();
+        }
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// 返回当前 Agent 工作区所在的 Git 分支信息（非 Git 目录返回 `None`）。
+    ///
+    /// 返回:
+    /// - 处于 Git 仓库或 Worktree 中时返回 `Some(AgentGitBranch)`，否则返回 `None`
+    pub(crate) fn agent_active_git_branch(&self) -> Option<AgentGitBranch> {
+        let cwd = self.agent_cwd();
+        if cwd.trim().is_empty() {
+            return None;
+        }
+        cached_git_branch_for_dir(Path::new(&cwd))
+    }
+
     /// 返回去重有序的 Agent 工作区列表（含当前激活工作区、编辑器根目录与用户手动添加的工作区）。
     ///
     /// 返回:
@@ -106,6 +144,7 @@ impl App {
         push_unique_path(&mut self.agent.workspaces, canonical.clone());
         push_unique_path(&mut self.state.agent_workspaces, canonical.clone());
         self.agent.workspace_override = Some(canonical.clone());
+        invalidate_git_branch_cache();
 
         let cwd_str = canonical.to_string_lossy().into_owned();
         let is_same_as_last = self
@@ -141,6 +180,7 @@ impl App {
         push_unique_path(&mut self.agent.workspaces, canonical.clone());
         push_unique_path(&mut self.state.agent_workspaces, canonical.clone());
         self.agent.workspace_override = Some(canonical);
+        invalidate_git_branch_cache();
         self.new_agent_thread();
     }
 

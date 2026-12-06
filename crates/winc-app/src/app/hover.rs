@@ -326,9 +326,11 @@ impl Hover {
                         | crate::app::agent::AgentHit::HeaderMaximize
                         | crate::app::agent::AgentHit::HeaderClose
                         | crate::app::agent::AgentHit::HeaderAutoFollow
+                        | crate::app::agent::AgentHit::StickyUserPrompt
                         | crate::app::agent::AgentHit::SidebarAddWorkspace
                         | crate::app::agent::AgentHit::SidebarWorkspaceNewThread(_)
                         | crate::app::agent::AgentHit::ComposerPickWorkspace
+                        | crate::app::agent::AgentHit::ComposerGitBranch
                         | crate::app::agent::AgentHit::ToolOutputExpand(_)
                         | crate::app::agent::AgentHit::PlanEntryToggle(_)
                         | crate::app::agent::AgentHit::TurnWorkToggle(_)

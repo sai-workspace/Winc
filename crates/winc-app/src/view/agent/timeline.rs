@@ -6,7 +6,11 @@ use cpui_render::{Font, Frame, Rect};
 
 use super::activity::{ACTIVITY_ROW_H, draw_activity_row, resolve_live_activity};
 use super::icons as agent_icons;
-use super::rows::{draw_unit, group_entries, measure_unit_height, prepare_unit_assets};
+use super::overview_rail::{
+    RAIL_CLEARANCE_PAD, draw_overview_rail, should_reserve_rail_clearance,
+};
+use super::rows::{RenderUnit, draw_unit, group_entries, measure_unit_height, prepare_unit_assets};
+use super::sticky_prompt::{UserBubbleSpan, draw_sticky_prompt};
 use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
@@ -50,12 +54,17 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         return;
     }
 
-    // 1. 预留极细滚动条宽度后计算与输入台完全对齐的居中阅读列
-    let usable = Rect::new(rect.x, rect.y, (rect.w - 6.0).max(80.0), rect.h);
-    let (col_x, content_w) = ui::column_span(usable, 14.0);
-
-    // 2. 预热 Markdown 排版与 PNG 解码纹理，再逐项测量高度并渲染
+    // 1. 预留极细滚动条宽度后计算与输入台完全对齐的居中阅读列（多轮宽屏时兼顾左侧跳转轨道避让）
     let entry_snapshot = app.agent.transcript.entries.clone();
+    let usable = Rect::new(rect.x, rect.y, (rect.w - 6.0).max(80.0), rect.h);
+    let min_pad = if should_reserve_rail_clearance(&entry_snapshot, rect) {
+        RAIL_CLEARANCE_PAD
+    } else {
+        14.0
+    };
+    let (col_x, content_w) = ui::column_span(usable, min_pad);
+
+    // 2. 预热 Markdown 排版与 PNG 解码纹理，再逐项测量高度并记录每轮用户气泡的精确纵向锚点
     let units = group_entries(&entry_snapshot, &app.agent.transcript, &app.agent.fold_state);
     for unit in &units {
         prepare_unit_assets(app, frame, unit, content_w);
@@ -67,14 +76,27 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         16.0_f32
     };
     let mut heights = Vec::with_capacity(units.len());
-    let mut total_h = top_pad + 4.0;
+    let mut user_anchors = Vec::new();
+    let mut user_spans = Vec::new();
+    let mut content_y = top_pad;
     for u in &units {
         let h = measure_unit_height(app, frame, u, content_w);
         heights.push(h);
         if h > 0.5 {
-            total_h += h + 14.0;
+            if let RenderUnit::Single(entry) = u
+                && matches!(entry.kind, winc_agent::transcript::EntryKind::User { .. })
+            {
+                user_anchors.push((entry.id, content_y));
+                user_spans.push(UserBubbleSpan {
+                    entry_id: entry.id,
+                    content_top: content_y,
+                    content_bottom: content_y + h,
+                });
+            }
+            content_y += h + 14.0;
         }
     }
+    let mut total_h = content_y + 4.0;
     let live_activity = resolve_live_activity(app, &entry_snapshot);
     if live_activity.is_some() {
         total_h += ACTIVITY_ROW_H + 8.0;
@@ -168,6 +190,30 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         app.hits.agent.scrollbar_track = Rect::default();
         app.hits.agent.scrollbar_thumb = Rect::default();
     }
+
+    // 5. 顶部悬浮最近一条已滚出视口的用户消息条（点击平滑跳回原提问）
+    draw_sticky_prompt(
+        app,
+        frame,
+        rect,
+        col_x,
+        content_w,
+        &entry_snapshot,
+        &user_spans,
+        scroll,
+        max_scroll,
+    );
+
+    // 6. 左侧用户消息快速跳转刻度轨道与悬停摘要卡片
+    draw_overview_rail(
+        app,
+        frame,
+        rect,
+        &entry_snapshot,
+        &user_anchors,
+        scroll,
+        max_scroll,
+    );
 }
 
 /// 绘制居中静谧空态欢迎页（无冗余卡片套框，左对齐排版贴合居中阅读列）。

@@ -515,22 +515,32 @@ fn draw_env_tray_bar(
                 ws_r,
             );
             app.hits.agent.push(ws_r, AgentHit::ComposerPickWorkspace);
-            cx = ws_r.right() + 10.0;
+            cx = ws_r.right() + 6.0;
         }
     }
 
-    let branch = app
-        .git
-        .branches
-        .iter()
-        .find(|b| b.current)
-        .map(|b| b.name.as_str());
-    if let Some(br) = branch {
+    if let Some(br) = app.agent_active_git_branch() {
         let avail = right_edge - cx;
-        if avail >= 52.0 {
-            icons::git(frame, (cx + 6.0, cy), 0.80, p.text_dim, bar);
-            let shown = truncate_end(frame, br, app.fonts.ui_small, (avail - 18.0).min(128.0));
-            ui_text_small(frame, app, cx + 15.0, bar, &shown, p.text_muted, bar);
+        if avail >= 44.0 {
+            let br_hov = hover == Some(AgentHit::ComposerGitBranch);
+            let shown =
+                truncate_end(frame, &br.label, app.fonts.ui_small, (avail - 22.0).min(180.0));
+            let br_w = (frame.measure(font, &shown) + 22.0).min(avail);
+            let br_r = Rect::new(cx, bar.y + 2.0, br_w, bar.h - 4.0);
+            if br_hov {
+                frame.rect_clipped(br_r, 6.0, p.hover, bar);
+            }
+            let icon_col = if br.detached {
+                p.warning
+            } else if br_hov {
+                p.text
+            } else {
+                p.text_dim
+            };
+            let text_col = if br_hov { p.text } else { p.text_muted };
+            icons::branch_small(frame, (br_r.x + 8.0, cy), icon_col, br_r);
+            ui_text_small(frame, app, br_r.x + 17.0, br_r, &shown, text_col, br_r);
+            app.hits.agent.push(br_r, AgentHit::ComposerGitBranch);
         }
     }
 }

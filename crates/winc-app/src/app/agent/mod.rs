@@ -13,6 +13,7 @@ pub mod context_window;
 pub mod event_updates;
 pub mod events;
 pub mod fold_state;
+pub mod git_branch;
 pub mod hits;
 pub mod ide_bridge;
 pub mod jev_panel;
@@ -469,28 +470,6 @@ impl App {
     /// 返回当前是否允许用户点击状态栏按钮切换 Agent 停靠栏。
     pub(crate) fn agent_button(&self) -> bool {
         self.agent_enabled()
-    }
-
-    /// 解析当前 Agent 绑定的工作区目录路径字符串（优先使用用户显式切换的工作区）。
-    pub(crate) fn agent_cwd(&self) -> String {
-        if let Some(ov) = &self.agent.workspace_override {
-            return ov.to_string_lossy().into_owned();
-        }
-        if let Some(root) = self.editor.root() {
-            return root.to_string_lossy().into_owned();
-        }
-        if let Some(doc_dir) = self
-            .editor
-            .active()
-            .and_then(|d| d.path.as_deref())
-            .and_then(|p| p.parent())
-        {
-            return doc_dir.to_string_lossy().into_owned();
-        }
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .to_string_lossy()
-            .into_owned()
     }
 
     /// 由 Winc 的 `ai.*` 设置与 Agent 偏好组装内置内核启动配置。

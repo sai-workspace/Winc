@@ -29,6 +29,7 @@ mod agent_v5_turn_work;
 mod agent_v6_fixes;
 mod agent_v7_media_atoms;
 mod agent_v8_panels;
+mod agent_v9_overview_rail;
 mod editor;
 #[cfg(unix)]
 mod git;

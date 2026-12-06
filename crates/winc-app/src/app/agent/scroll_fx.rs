@@ -181,6 +181,47 @@ impl App {
         false
     }
 
+    /// 点击左侧消息概览轨道第 `idx` 个标记，平滑滚动跳转到对应用户消息位置。
+    ///
+    /// 参数:
+    /// - `idx`: 概览轨道中的轮次序号（从 0 开始）
+    pub(in crate::app) fn jump_to_agent_overview_tick(&mut self, idx: usize) {
+        let Some(&content_top) = self.hits.agent.overview_targets.get(idx) else {
+            return;
+        };
+        self.glide_agent_timeline_to(content_top);
+    }
+
+    /// 点击顶部悬浮的最近用户消息条，平滑滚动跳回该条用户消息原位置。
+    pub(in crate::app) fn jump_to_agent_sticky_prompt(&mut self) {
+        let Some(content_top) = self.hits.agent.sticky_prompt_target else {
+            return;
+        };
+        self.glide_agent_timeline_to(content_top);
+    }
+
+    /// 退出自动跟随并启动时间线指数缓动平滑滚动到指定 `content_top` 锚点上方 `12px`。
+    ///
+    /// 参数:
+    /// - `content_top`: 目标条目在时间线内容坐标系中的顶部纵坐标（逻辑像素）
+    fn glide_agent_timeline_to(&mut self, content_top: f32) {
+        // 1. 将目标偏移夹紧到合法可滚区间
+        let max_scroll = self.agent.timeline_max_scroll.max(0.0);
+        let target = (content_top - 12.0).clamp(0.0, max_scroll);
+
+        // 2. 退出自动跟随并启动与滚轮一致的指数缓动平滑滚动
+        self.agent.auto_follow = false;
+        self.agent.pinned_hud_tab = None;
+        self.agent.timeline_scroll_target = Some(target);
+        self.agent.scroll_glide_at = Some(Instant::now());
+        self.agent.timeline_scroll = lerp_snap(self.agent.timeline_scroll, target, 0.28);
+        if (self.agent.timeline_scroll - target).abs() < 0.35 {
+            self.agent.timeline_scroll = target;
+            self.agent.timeline_scroll_target = None;
+        }
+        self.request_redraw();
+    }
+
     /// 按帧步进 Agent 时间线与侧栏线程树的指数平滑滚动过渡。
     pub(in crate::app) fn step_agent_scroll_glides(&mut self) {
         if self.agent.timeline_scroll_target.is_none()

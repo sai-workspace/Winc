@@ -175,6 +175,8 @@ impl App {
                 }
                 self.request_redraw();
             }
+            AgentHit::OverviewTick(idx) => self.jump_to_agent_overview_tick(idx),
+            AgentHit::StickyUserPrompt => self.jump_to_agent_sticky_prompt(),
             AgentHit::ThreadSelect(idx) | AgentHit::RecentResume(idx) => {
                 let rows = self.agent_thread_rows();
                 if let Some(row) = rows.get(idx) {
@@ -462,6 +464,7 @@ impl App {
             AgentHit::ComposerRemoveImage(idx) => self.remove_composer_image_at(idx),
             AgentHit::UserImageOpen(entry_id, idx) => self.open_user_bubble_image(entry_id, idx),
             AgentHit::ComposerPickWorkspace => self.open_agent_workspace_picker(),
+            AgentHit::ComposerGitBranch => {}
             AgentHit::ComposerPickMode => self.open_agent_picker(super::AgentPickerKind::Mode),
             AgentHit::ComposerPickModel => self.open_agent_picker(super::AgentPickerKind::Model),
             AgentHit::ComposerPickEffort => self.open_agent_picker(super::AgentPickerKind::Effort),
@@ -688,6 +691,7 @@ impl App {
                 | AgentHit::GoalField(_)
                 | AgentHit::SkillsSearchField
                 | AgentHit::JevField(_)
+                | AgentHit::ComposerGitBranch
                 | AgentHit::ModalBackdrop
         )
     }
