@@ -422,3 +422,206 @@ fn assistant_reply_removes_copy_icon_and_supports_drag_select_copy() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn multi_kernel_tabs_close_via_real_header_sidebar_picker_and_middle_click() {
+    let (mut app, dir) = build_v4_app("agent-v4-multi-kernel-close", false);
+
+    // 1. 构造 4 枚不同内核标签（builtin / codex / claude 已就绪，agy 仍处于建连中无 session_id）
+    app.handle_agent_acp_event(
+        "builtin",
+        AcpEvent::SessionReady {
+            session_id: "b-close-1".into(),
+            config_options: vec![model_option("deepseek-v4", "DeepSeek")],
+            modes: vec![mode_info("default", "默认")],
+            current_mode: Some("default".into()),
+            current_model_name: Some("DeepSeek".into()),
+            tier: None,
+            is_load: false,
+        },
+    );
+    app.agent.transcript.title = Some("内置会话".into());
+
+    app.switch_agent_backend_tab_offline("codex", None, None);
+    app.handle_agent_acp_event(
+        "codex",
+        AcpEvent::SessionReady {
+            session_id: "cx-close-1".into(),
+            config_options: vec![model_option("gpt-5", "GPT-5")],
+            modes: vec![mode_info("default", "默认")],
+            current_mode: Some("default".into()),
+            current_model_name: Some("GPT-5".into()),
+            tier: None,
+            is_load: false,
+        },
+    );
+    app.agent.transcript.title = Some("Codex 会话".into());
+
+    app.switch_agent_backend_tab_offline("claude", None, None);
+    app.handle_agent_acp_event(
+        "claude",
+        AcpEvent::SessionReady {
+            session_id: "cl-close-1".into(),
+            config_options: vec![model_option("claude-sonnet-4", "Claude")],
+            modes: vec![mode_info("default", "默认")],
+            current_mode: Some("default".into()),
+            current_model_name: Some("Claude".into()),
+            tier: None,
+            is_load: false,
+        },
+    );
+    app.agent.transcript.title = Some("Claude 会话".into());
+
+    // 第 4 枚标签保持建连中（无 session_id）
+    app.switch_agent_backend_tab_offline("agy", None, None);
+    assert_eq!(app.agent_open_tabs().len(), 4);
+    assert_eq!(app.active_agent_backend_id(), "agy");
+
+    // 2. 默认 440px 停靠宽度下渲染，校验激活的 agy 标签始终可见且 `×` 不被标签主体遮挡
+    app.agent.maximized = false;
+    app.agent.width = 440.0;
+    app.relayout();
+    paint(&mut app);
+    let agy_close = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::AgentTabClose(3))
+        .expect("active agy tab must expose close button even in 440px docked panel");
+    let agy_pt = (
+        agy_close.x + agy_close.w / 2.0,
+        agy_close.y + agy_close.h / 2.0,
+    );
+    assert_eq!(
+        app.hits.agent.hit_at(agy_pt.0, agy_pt.1),
+        Some(AgentHit::AgentTabClose(3)),
+        "hit_at on header close icon must resolve AgentTabClose rather than parent AgentTab"
+    );
+    click(&mut app, agy_pt);
+    assert_eq!(app.agent_open_tabs().len(), 3);
+    assert_eq!(app.active_agent_backend_id(), "claude");
+
+    // 关闭建连中标签后迟到的 SessionReady 不得复活幽灵标签（包括同内核场景）
+    app.handle_agent_acp_event(
+        "agy",
+        AcpEvent::SessionReady {
+            session_id: "ag-late-ghost".into(),
+            config_options: Vec::new(),
+            modes: Vec::new(),
+            current_mode: None,
+            current_model_name: None,
+            tier: None,
+            is_load: false,
+        },
+    );
+    assert_eq!(app.agent_open_tabs().len(), 3);
+
+    // 3. 悬停非激活标签（codex #1）后点击其 `×` 关闭，再中键点击 builtin #0 关闭
+    paint(&mut app);
+    let codex_tab = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::AgentTab(1))
+        .expect("codex tab visible in header");
+    app.on_mouse_move(codex_tab.x + 8.0, codex_tab.y + codex_tab.h / 2.0);
+    paint(&mut app);
+    let codex_close = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::AgentTabClose(1))
+        .expect("hovered inactive codex tab must show close button");
+    let codex_pt = (
+        codex_close.x + codex_close.w / 2.0,
+        codex_close.y + codex_close.h / 2.0,
+    );
+    assert_eq!(
+        app.hits.agent.hit_at(codex_pt.0, codex_pt.1),
+        Some(AgentHit::AgentTabClose(1))
+    );
+    click(&mut app, codex_pt);
+    assert_eq!(app.agent_open_tabs().len(), 2);
+
+    paint(&mut app);
+    let builtin_tab = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::AgentTab(0))
+        .expect("builtin tab visible in header");
+    app.on_mouse_move(builtin_tab.x + 10.0, builtin_tab.y + builtin_tab.h / 2.0);
+    app.on_mouse_down(winit::event::MouseButton::Middle);
+    assert_eq!(app.agent_open_tabs().len(), 1);
+    assert_eq!(app.active_agent_backend_id(), "claude");
+
+    // 4. 切回宽屏双栏验证侧栏 `ThreadClose` 与 `/sessions` 下拉 `PickerItemClose` 均不被整行遮挡
+    app.switch_agent_backend_tab_offline("builtin", None, None);
+    app.switch_agent_backend_tab_offline("codex", None, None);
+    assert_eq!(app.agent_open_tabs().len(), 3);
+
+    app.agent.maximized = true;
+    app.relayout();
+    paint(&mut app);
+    let side_close = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::ThreadClose(0))
+        .expect("active connecting codex tab must be visible and closeable in sidebar");
+    let side_pt = (
+        side_close.x + side_close.w / 2.0,
+        side_close.y + side_close.h / 2.0,
+    );
+    assert_eq!(
+        app.hits.agent.hit_at(side_pt.0, side_pt.1),
+        Some(AgentHit::ThreadClose(0)),
+        "hit_at on sidebar close icon must resolve ThreadClose rather than ThreadSelect"
+    );
+    click(&mut app, side_pt);
+    assert_eq!(app.agent_open_tabs().len(), 2);
+
+    app.open_agent_picker(crate::app::agent::AgentPickerKind::Session);
+    paint(&mut app);
+    let pick_close = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::PickerItemClose(0))
+        .expect("open tab in /sessions picker must expose close button");
+    let pick_pt = (
+        pick_close.x + pick_close.w / 2.0,
+        pick_close.y + pick_close.h / 2.0,
+    );
+    assert_eq!(
+        app.hits.agent.hit_at(pick_pt.0, pick_pt.1),
+        Some(AgentHit::PickerItemClose(0)),
+        "hit_at on session picker close icon must resolve PickerItemClose rather than PickerItem"
+    );
+    click(&mut app, pick_pt);
+    assert_eq!(app.agent_open_tabs().len(), 1);
+
+    // 5. 同内核新建第二个建连中标签并立即关闭后，迟到的 SessionReady 不得复活已关闭标签
+    let _ = app.close_agent_modal();
+    assert_eq!(app.active_agent_backend_id(), "claude");
+    assert_eq!(app.agent.transcript.session_id.as_deref(), Some("cl-close-1"));
+    let claude_spec = winc_agent::acp::resolve_acp_spec(Some("claude"), "claude");
+    let cwd = app.agent_cwd();
+    app.open_new_backend_tab_state(&claude_spec, None, None, &cwd);
+    assert_eq!(app.agent_open_tabs().len(), 2);
+    app.close_agent_tab_at(1);
+    assert_eq!(app.agent_open_tabs().len(), 1);
+    app.handle_agent_acp_event(
+        "claude",
+        AcpEvent::SessionReady {
+            session_id: "cl-aborted-new".into(),
+            config_options: Vec::new(),
+            modes: Vec::new(),
+            current_mode: None,
+            current_model_name: None,
+            tier: None,
+            is_load: false,
+        },
+    );
+    assert_eq!(
+        app.agent_open_tabs().len(),
+        1,
+        "stale SessionReady from a closed connecting tab on the same backend must not resurrect a tab"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

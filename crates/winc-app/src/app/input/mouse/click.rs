@@ -189,6 +189,9 @@ impl App {
             }
         }
 
+        if button == MouseButton::Middle && self.agent_middle_click(x, y) {
+            return;
+        }
         if button == MouseButton::Middle {
             // 标签栏的位置取自上一帧的绘制：其间可能用快捷键关闭了标签，序号可能已不存在，
             // 因此用 `get` 取文档。

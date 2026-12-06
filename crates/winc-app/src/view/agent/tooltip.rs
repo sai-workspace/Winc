@@ -47,7 +47,9 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 "切换到此并行 Agent 标签".to_owned()
             }
         }
-        AgentHit::AgentTabClose(_) => "关闭此 Agent 会话标签".to_owned(),
+        AgentHit::AgentTabClose(_) | AgentHit::PickerItemClose(_) => {
+            "关闭此 Agent 会话标签".to_owned()
+        }
         AgentHit::PinnedHudTab(2) => "查看运行中的内置 Worker、子代理与后台任务".to_owned(),
         AgentHit::PinnedHudTab(3) => {
             if let Some(goal) = &app.agent.current_goal {

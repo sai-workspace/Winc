@@ -237,9 +237,17 @@ impl App {
         let mut seen: HashSet<(String, String)> = HashSet::new();
         let active_backend = self.active_agent_backend_id();
 
-        // 1. 当前激活的前台线程永远置顶
-        if let Some(sid) = &self.agent.transcript.session_id {
-            seen.insert((active_backend.clone(), sid.clone()));
+        // 1. 当前激活的前台线程永远置顶（包含尚在建连/尚未分配 session_id 的跨内核活跃标签）
+        if self.foreground_tab_has_state() || !self.agent.parallel_sessions.is_empty() {
+            let sid = self
+                .agent
+                .transcript
+                .session_id
+                .clone()
+                .unwrap_or_default();
+            if !sid.is_empty() {
+                seen.insert((active_backend.clone(), sid.clone()));
+            }
             let status = if self.agent.permission.is_some() || self.agent.elicitation.is_some() {
                 ThreadStatusKind::WaitingInput
             } else if self.agent.busy {
@@ -254,12 +262,21 @@ impl App {
                 .as_deref()
                 .filter(|t| !t.trim().is_empty())
                 .map(ToOwned::to_owned)
-                .unwrap_or_else(|| "新对话".to_owned());
+                .unwrap_or_else(|| {
+                    if self.agent.connecting && sid.is_empty() {
+                        format!(
+                            "{} · 连接中",
+                            winc_agent::backend_display_badge(&active_backend)
+                        )
+                    } else {
+                        "新对话".to_owned()
+                    }
+                });
             let subtitle = self.current_agent_model_label();
             let cur_cwd = self.agent_cwd();
             rows.push(ThreadListRow {
                 tab_key: Some(self.agent.active_tab_key.clone()),
-                session_id: sid.clone(),
+                session_id: sid,
                 cwd: cur_cwd,
                 title,
                 subtitle,
@@ -273,7 +290,11 @@ impl App {
 
         // 2. 全部后台并行槽位（含不同 ACP/内核会话、等待审批或正在运行的线程）
         let mut slots: Vec<(&String, &ThreadSlot)> = self.agent.parallel_sessions.iter().collect();
-        slots.sort_by_key(|a| std::cmp::Reverse(a.1.last_activity));
+        slots.sort_by(|a, b| {
+            b.1.last_activity
+                .cmp(&a.1.last_activity)
+                .then_with(|| a.0.cmp(b.0))
+        });
         let cur_cwd = self.agent_cwd();
         for (tab_key, slot) in slots {
             let slot_backend = winc_agent::canonical_backend_id(&slot.backend);

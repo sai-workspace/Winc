@@ -185,12 +185,24 @@ impl App {
                     return;
                 }
 
-                // 2. 非当前激活后端且无待建连后台槽位时直接忽略，不劫持前台其他内核标签
+                // 2. 若本次事件对应已关闭建连中标签的迟到回包，直接消费丢弃避免复活幽灵标签
+                if !fg_claims
+                    && let Some(count) = self.agent.discarded_session_ready.get_mut(&backend)
+                    && *count > 0
+                {
+                    *count -= 1;
+                    if *count == 0 {
+                        self.agent.discarded_session_ready.remove(&backend);
+                    }
+                    return;
+                }
+
+                // 3. 非当前激活后端且无待建连后台槽位时直接忽略，不劫持前台其他内核标签
                 if !is_active_backend {
                     return;
                 }
 
-                // 3. 若当前活跃后端因分叉（/fork）推送了全新会话，先驻留原标签再承接新会话
+                // 4. 若当前活跃后端因分叉（/fork）推送了全新会话，先驻留原标签再承接新会话
                 if !fg_claims && self.park_foreground_thread() {
                     self.agent.active_tab_key = self.alloc_agent_tab_key();
                     self.agent.transcript = winc_agent::Transcript::new();
@@ -549,6 +561,7 @@ impl App {
             AcpEvent::Disconnected(reason) => {
                 // 仅清理该断连后端进程与归属该后端的标签运行态，不影响其他并发内核标签
                 self.agent.initialized_backends.remove(&backend);
+                self.agent.discarded_session_ready.remove(&backend);
                 if let Some(host) = &mut self.agent.host {
                     host.remove_backend(&backend);
                 }

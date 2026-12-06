@@ -94,6 +94,31 @@ impl App {
         None
     }
 
+    /// 处理鼠标中键点击 Agent 标签或侧栏打开线程（直接关闭对应会话标签，与编辑区/终端标签一致）。
+    ///
+    /// 参数:
+    /// - `x`: 窗口逻辑横坐标
+    /// - `y`: 窗口逻辑纵坐标
+    ///
+    /// 返回:
+    /// - 命中并执行了 Agent 标签关闭时返回 `true`
+    pub(in crate::app) fn agent_middle_click(&mut self, x: f32, y: f32) -> bool {
+        let Some(hit) = self.hits.agent.hit_at(x, y) else {
+            return false;
+        };
+        match hit {
+            AgentHit::AgentTab(idx) | AgentHit::AgentTabClose(idx) => {
+                self.close_agent_tab_at(idx);
+                true
+            }
+            AgentHit::ThreadSelect(idx) | AgentHit::ThreadClose(idx) => {
+                self.close_agent_thread_at_row(idx);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// 响应一次来自 [`AgentPointerTarget`] 的鼠标左键按下事件。
     pub(in crate::app) fn press_agent_target(
         &mut self,
@@ -180,15 +205,20 @@ impl App {
             AgentHit::ThreadSelect(idx) | AgentHit::RecentResume(idx) => {
                 let rows = self.agent_thread_rows();
                 if let Some(row) = rows.get(idx) {
+                    let tab_key = row.tab_key.clone();
                     let sid = row.session_id.clone();
                     let backend = row.backend.clone();
                     let cwd = row.cwd.clone();
                     self.open_agent();
-                    self.switch_or_resume_agent_thread_for_backend(
-                        &sid,
-                        Some(&backend),
-                        (!cwd.trim().is_empty()).then_some(cwd.as_str()),
-                    );
+                    if let Some(key) = tab_key {
+                        self.activate_agent_tab_by_key(&key);
+                    } else {
+                        self.switch_or_resume_agent_thread_for_backend(
+                            &sid,
+                            Some(&backend),
+                            (!cwd.trim().is_empty()).then_some(cwd.as_str()),
+                        );
+                    }
                 }
             }
             AgentHit::ThreadClose(idx) => {
@@ -513,6 +543,7 @@ impl App {
             AgentHit::ConnectSave => self.commit_connect_selection(),
             AgentHit::ConnectModel(idx) => self.connect_toggle_model(idx),
             AgentHit::PickerItem(idx) => self.commit_agent_picker_selection(Some(idx)),
+            AgentHit::PickerItemClose(idx) => self.close_agent_picker_session_tab(idx),
             AgentHit::PickerBackendTab(idx) => {
                 let tabs = self.agent_backend_tabs();
                 if let Some(&(spec, _, active)) = tabs.get(idx) {

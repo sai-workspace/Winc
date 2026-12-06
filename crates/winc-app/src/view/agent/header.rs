@@ -218,19 +218,30 @@ fn draw_multi_tabs(
     // 预留标签末尾的历史会话切换下拉键（v）与新建对话按钮（+），支持最多 6 枚跨内核并行标签
     let drop_w = 22.0;
     let new_gap = 2.0;
-    let min_tab_w = 64.0_f32;
-    let visible_n = tabs.len().clamp(1, 6);
+    let min_tab_w = if tabs.len() >= 3 { 54.0_f32 } else { 64.0_f32 };
     let show_backend_badges = tabs.iter().any(|t| t.backend != "builtin")
         || tabs
             .first()
             .is_some_and(|first| tabs.iter().any(|t| t.backend != first.backend));
     let tabs_right =
         (right_limit - drop_w - new_gap - BUTTON_SMALL - 4.0).max(left_x + min_tab_w);
-    let max_tab_w = ((tabs_right - left_x) / visible_n as f32 - 4.0)
+    let avail_strip = (tabs_right - left_x).max(min_tab_w);
+    let fit_cap = (((avail_strip + 4.0) / (min_tab_w + 4.0)).floor() as usize).clamp(1, 6);
+    let visible_n = tabs.len().min(fit_cap);
+    // 若当前激活标签超出首批可视槽位，滑动可视窗口确保激活标签始终呈现在顶栏中
+    let active_idx = tabs.iter().position(|t| t.is_active).unwrap_or(0);
+    let start_idx = if active_idx >= visible_n {
+        active_idx + 1 - visible_n
+    } else {
+        0
+    };
+    let end_idx = (start_idx + visible_n).min(tabs.len());
+    let max_tab_w = (avail_strip / visible_n as f32 - 4.0)
         .clamp(min_tab_w, if show_backend_badges { 196.0 } else { 156.0 });
     let mut cx = left_x;
 
-    for (idx, tab) in tabs.iter().take(6).enumerate() {
+    for (slot_pos, idx) in (start_idx..end_idx).enumerate() {
+        let tab = &tabs[idx];
         let badge_label = if show_backend_badges {
             winc_agent::backend_display_badge(&tab.backend)
         } else {
@@ -243,7 +254,7 @@ fn draw_multi_tabs(
         };
         let desired = frame.measure(font, &tab.title) + 42.0 + badge_extra;
         let tw = desired.clamp(min_tab_w, max_tab_w);
-        if cx + min_tab_w > tabs_right && idx > 0 {
+        if cx + min_tab_w > tabs_right && slot_pos > 0 {
             break;
         }
         let rem = (tabs_right - cx).max(0.0);
@@ -276,7 +287,10 @@ fn draw_multi_tabs(
             frame.rect_clipped(r, RADIUS_ROW + 1.0, tab_surface, bar);
         }
 
-        let show_close = (tab.is_active || hovered) && r.w >= 72.0;
+        // 先压入整枚标签命中区，再压入内嵌关闭按钮命中区，确保 `AgentHits::hit_at` 逆序优先命中关闭键
+        app.hits.agent.push(r, tab_hit);
+
+        let show_close = (tab.is_active || hovered) && r.w >= 42.0;
         let text_right = if show_close {
             let cr = Rect::new(r.right() - 19.0, r.y + (r.h - 16.0) / 2.0, 16.0, 16.0);
             let close_hov = hover == Some(close_hit);
@@ -306,9 +320,9 @@ fn draw_multi_tabs(
             ThreadStatusKind::WaitingInput | ThreadStatusKind::Running
         );
         let badge_x = if has_live_dot { r.x + 15.0 } else { r.x + 6.0 };
-        let will_draw_badge = badge_w > 0.0 && badge_x + badge_w + 24.0 <= text_right;
+        let will_draw_badge = badge_w > 0.0 && badge_x + badge_w + 8.0 <= text_right;
 
-        let mut tx = if will_draw_badge {
+        let tx = if will_draw_badge {
             if has_live_dot {
                 let dot_col = if tab.status == ThreadStatusKind::WaitingInput {
                     p.warning
@@ -343,23 +357,23 @@ fn draw_multi_tabs(
             }
             r.x + 19.0
         };
-        tx = tx.min(text_right - 8.0);
-        let max_tw = (text_right - tx).max(12.0);
-        let lbl = truncate_end(frame, &tab.title, app.fonts.ui_small, max_tw);
-        if tab.status == ThreadStatusKind::Running {
-            ui::draw_shimmer_text(app, frame, tx, r, &lbl, p.text_dim, p.text, r);
-        } else {
-            ui_text_small(
-                frame,
-                app,
-                tx,
-                r,
-                &lbl,
-                if tab.is_active { p.text } else { p.text_muted },
-                r,
-            );
+        if text_right > tx + 6.0 {
+            let max_tw = (text_right - tx).max(6.0);
+            let lbl = truncate_end(frame, &tab.title, app.fonts.ui_small, max_tw);
+            if tab.status == ThreadStatusKind::Running {
+                ui::draw_shimmer_text(app, frame, tx, r, &lbl, p.text_dim, p.text, r);
+            } else {
+                ui_text_small(
+                    frame,
+                    app,
+                    tx,
+                    r,
+                    &lbl,
+                    if tab.is_active { p.text } else { p.text_muted },
+                    r,
+                );
+            }
         }
-        app.hits.agent.push(r, tab_hit);
         cx += r.w + 4.0;
     }
 

@@ -187,7 +187,9 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                 let item = &picker.items[orig_idx];
                 let row = Rect::new(list.x, y, row_w, row_h - 2.0);
                 let hit = AgentHit::PickerItem(pos);
+                let close_hit = AgentHit::PickerItemClose(pos);
                 let is_sel = pos == picker.selected;
+                let row_hov = hover == Some(hit) || hover == Some(close_hit);
                 if is_sel {
                     frame.rect_clipped(
                         row,
@@ -195,11 +197,38 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                         ui::neutral_selected(p, p.popup_bg),
                         list,
                     );
-                } else if hover == Some(hit) {
+                } else if row_hov {
                     frame.rect_clipped(row, RADIUS_ROW + 4.0, p.hover, list);
                 }
 
+                // 先压入整行命中区，再按需压入右侧关闭按钮，确保逆序命中测试优先命中关闭键
+                app.hits.agent.push(row, hit);
+
                 let mut right_edge = row.right() - 10.0;
+                let can_close = picker.kind == AgentPickerKind::Session
+                    && item.id.starts_with("tab|")
+                    && (row_hov || is_sel || item.active);
+                if can_close {
+                    let close_r = Rect::new(
+                        right_edge - 16.0,
+                        row.y + (row.h - 16.0) / 2.0,
+                        16.0,
+                        16.0,
+                    );
+                    let close_hov = hover == Some(close_hit);
+                    if close_hov {
+                        frame.rect_clipped(close_r, 4.0, p.hover, row);
+                    }
+                    icons::close(
+                        frame,
+                        center(close_r),
+                        5.2,
+                        if close_hov { p.text } else { p.text_dim },
+                        row,
+                    );
+                    app.hits.agent.push(close_r, close_hit);
+                    right_edge = close_r.x - 6.0;
+                }
                 if item.active {
                     icons::done(frame, (right_edge - 6.0, row.y + row.h / 2.0), p.accent, row);
                     right_edge -= 20.0;
@@ -247,7 +276,6 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                     );
                 }
 
-                app.hits.agent.push(row, hit);
                 y += row_h;
             }
             if has_bar && list.h > 26.0 {

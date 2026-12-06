@@ -150,6 +150,8 @@ pub struct AgentState {
     pub(crate) initialized_backends: HashSet<String>,
     /// 各后端最近上报的名称与版本横幅缓存。
     pub(crate) backend_banners: HashMap<String, String>,
+    /// 已关闭但仍在等待建连的标签对应的待丢弃 `SessionReady` 计数（按后端规范标识索引）。
+    pub(crate) discarded_session_ready: HashMap<String, usize>,
     /// 活跃会话的完整对话流。
     pub(crate) transcript: Transcript,
     /// 后台并行会话槽位（按稳定 `tab_key` 索引，允许混合驻留不同 ACP/内核会话）。
@@ -352,6 +354,7 @@ impl Default for AgentState {
             active_backend_spec: "builtin".into(),
             initialized_backends: HashSet::new(),
             backend_banners: HashMap::new(),
+            discarded_session_ready: HashMap::new(),
             transcript,
             parallel_sessions: HashMap::new(),
             recent_sessions: Vec::new(),

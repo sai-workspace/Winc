@@ -430,25 +430,7 @@ impl App {
                 ("切换 Agent 后端 (/acp)".into(), list)
             }
             AgentPickerKind::Session => {
-                let cur = self.agent.transcript.session_id.as_deref();
-                let cur_backend = self.active_agent_backend_id();
-                let list = self
-                    .agent_all_thread_rows()
-                    .into_iter()
-                    .map(|r| {
-                        let is_cur =
-                            Some(r.session_id.as_str()) == cur && r.backend == cur_backend;
-                        let b = winc_agent::backend_display_badge(&r.backend);
-                        let badge = if is_cur { format!("当前 · {b}") } else { b };
-                        AgentPickerItem {
-                            id: format!("{}|{}", r.backend, r.session_id),
-                            label: r.title,
-                            detail: r.subtitle,
-                            badge,
-                            active: is_cur,
-                        }
-                    })
-                    .collect();
+                let list = self.build_session_picker_items();
                 ("全部后端历史会话与并行线程 (/sessions)".into(), list)
             }
             AgentPickerKind::Workspace => {
@@ -493,7 +475,9 @@ impl App {
                 AgentPickerKind::Mode => self.apply_agent_mode(&item.id),
                 AgentPickerKind::Backend => self.switch_agent_backend(&item.id),
                 AgentPickerKind::Session => {
-                    if let Some((backend, sid)) = item.id.split_once('|') {
+                    if let Some(tab_key) = item.id.strip_prefix("tab|") {
+                        self.activate_agent_tab_by_key(tab_key);
+                    } else if let Some((backend, sid)) = item.id.split_once('|') {
                         self.switch_or_resume_agent_thread_for_backend(sid, Some(backend), None);
                     } else {
                         self.switch_or_resume_agent_thread(&item.id);
@@ -509,6 +493,66 @@ impl App {
             }
         }
         self.focus = Focus::Agent(super::AgentFocus::Composer);
+        self.request_redraw();
+    }
+
+    /// 构造 `/sessions` 选择器候选项（已打开多内核标签使用 `tab|<tab_key>` 标识以支持直达切换与关闭）。
+    fn build_session_picker_items(&self) -> Vec<AgentPickerItem> {
+        self.agent_all_thread_rows()
+            .into_iter()
+            .map(|r| {
+                let b = winc_agent::backend_display_badge(&r.backend);
+                let badge = if r.is_active { format!("当前 · {b}") } else { b };
+                let id = match r.tab_key {
+                    Some(key) => format!("tab|{key}"),
+                    None => format!("{}|{}", r.backend, r.session_id),
+                };
+                AgentPickerItem {
+                    id,
+                    label: r.title,
+                    detail: r.subtitle,
+                    badge,
+                    active: r.is_active,
+                }
+            })
+            .collect()
+    }
+
+    /// 在 `/sessions` 会话选择器中关闭指定筛选下标对应的已打开标签，并原地刷新列表保持浮层展开。
+    ///
+    /// 参数:
+    /// - `filtered_idx`: 当前筛选结果中的行下标
+    pub(crate) fn close_agent_picker_session_tab(&mut self, filtered_idx: usize) {
+        let tab_key = {
+            let Some(AgentModal::Picker(picker)) = &self.agent.modal else {
+                return;
+            };
+            if picker.kind != AgentPickerKind::Session {
+                return;
+            }
+            let filtered = picker.filtered_indices();
+            filtered
+                .get(filtered_idx)
+                .and_then(|&orig| picker.items.get(orig))
+                .and_then(|item| item.id.strip_prefix("tab|"))
+                .map(ToOwned::to_owned)
+        };
+        let Some(key) = tab_key else {
+            return;
+        };
+        self.close_agent_tab_by_key(&key);
+        let refreshed = self.build_session_picker_items();
+        if let Some(AgentModal::Picker(picker)) = &mut self.agent.modal
+            && picker.kind == AgentPickerKind::Session
+        {
+            picker.items = refreshed;
+            let len = picker.filtered_indices().len();
+            if len == 0 {
+                picker.selected = 0;
+            } else {
+                picker.selected = picker.selected.min(len - 1);
+            }
+        }
         self.request_redraw();
     }
 

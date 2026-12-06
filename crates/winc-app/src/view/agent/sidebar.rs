@@ -587,6 +587,9 @@ fn draw_compact_thread_row(
         ThreadStatusKind::Inactive => icons::sparkle(frame, lead, p.text_dim.alpha(0.75), item),
     }
 
+    // 先压入整行点击区域，再压入内嵌关闭按钮命中区，避免逆序命中测试遮蔽关闭键
+    app.hits.agent.push(item.intersect(clip), select_hit);
+
     let mut right_edge = item.right() - 6.0;
     if row.status != ThreadStatusKind::Inactive && (hovered || row.is_active) {
         let close_r = Rect::new(right_edge - 17.0, cy - 8.5, 17.0, 17.0);
@@ -647,7 +650,6 @@ fn draw_compact_thread_row(
         };
         ui_text_small(frame, app, tx, item, &title, col, item);
     }
-    app.hits.agent.push(item.intersect(clip), select_hit);
 }
 
 /// 绘制侧栏搜索框下方的紧凑多后端筛选条（全部 / 内置 / AGY / Codex / Claude），返回下方起始纵坐标。

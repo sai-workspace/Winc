@@ -543,15 +543,44 @@ impl App {
     /// 参数:
     /// - `key`: 待关闭标签的唯一键
     pub(crate) fn close_agent_tab_by_key(&mut self, key: &str) {
-        // 1. 关闭后台驻留标签：直接销毁并移出标签顺序，不影响当前前台标签
+        // 1. 关闭后台驻留标签：取消在途任务、标记迟到建连丢弃计数并直接销毁，不影响当前前台标签
         if key != self.agent.active_tab_key {
-            self.agent.parallel_sessions.remove(key);
+            if let Some(slot) = self.agent.parallel_sessions.remove(key) {
+                let backend = winc_agent::canonical_backend_id(&slot.backend);
+                if slot.busy
+                    && let Some(sid) = slot.transcript.session_id.as_deref()
+                    && let Some(host) = &self.agent.host
+                {
+                    let _ = host.send_to(
+                        &backend,
+                        AcpCommand::Cancel {
+                            session_id: sid.to_owned(),
+                        },
+                    );
+                }
+                if slot.connecting && slot.transcript.session_id.is_none() {
+                    *self
+                        .agent
+                        .discarded_session_ready
+                        .entry(backend)
+                        .or_insert(0) += 1;
+                }
+            }
             self.agent.tab_order.retain(|k| k != key);
             self.request_redraw();
             return;
         }
 
-        // 2. 关闭当前前台标签：优先切到相邻的另一已打开标签（无论归属哪个 ACP 内核）
+        // 2. 关闭当前前台标签：先取消自身在途任务，再优先切到相邻的另一已打开标签（支持跨内核）
+        let closing_backend = self.active_agent_backend_id();
+        let closing_connecting = self.agent.connecting && self.agent.transcript.session_id.is_none();
+        if self.agent.busy
+            && let Some(sid) = self.agent.transcript.session_id.clone()
+            && let Some(host) = &self.agent.host
+        {
+            let _ = host.send_to(&closing_backend, AcpCommand::Cancel { session_id: sid });
+        }
+
         let ordered = self.ordered_open_tab_keys();
         let pos = ordered.iter().position(|k| k == key);
         let neighbor = pos.and_then(|i| {
@@ -560,6 +589,7 @@ impl App {
                 .or_else(|| i.checked_sub(1).and_then(|p| ordered.get(p)))
                 .cloned()
         });
+        self.agent.parallel_sessions.remove(key);
         self.agent.tab_order.retain(|k| k != key);
 
         let next_key = neighbor
@@ -569,6 +599,13 @@ impl App {
         if let Some(target_key) = next_key
             && let Some(slot) = self.agent.parallel_sessions.remove(&target_key)
         {
+            if closing_connecting {
+                *self
+                    .agent
+                    .discarded_session_ready
+                    .entry(closing_backend)
+                    .or_insert(0) += 1;
+            }
             self.restore_tab_slot(target_key, slot);
             return;
         }
@@ -578,7 +615,8 @@ impl App {
         self.agent.active_tab_key = fresh_key;
         self.reset_foreground_transcript_for_new_session(None, None);
         let backend = self.active_agent_backend_id();
-        if self.agent.initialized_backends.contains(&backend)
+        if !closing_connecting
+            && self.agent.initialized_backends.contains(&backend)
             && let Some(host) = &self.agent.host
         {
             let _ = host.send_to(
