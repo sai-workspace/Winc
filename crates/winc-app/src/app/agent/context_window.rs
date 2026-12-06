@@ -250,7 +250,7 @@ impl App {
     pub(crate) fn open_agent_context_window(&mut self) {
         let snapshot = self.build_agent_context_window_snapshot();
         self.agent.modal = Some(AgentModal::Context(ContextWindowModalState::new(snapshot)));
-        self.focus = Focus::AgentModal;
+        self.focus = Focus::Agent(super::AgentFocus::Modal);
         if self.active_agent_is_builtin()
             && let Some(sid) = self.agent.transcript.session_id.clone()
             && let Some(host) = &self.agent.host
@@ -268,7 +268,7 @@ impl App {
         snapshot: ContextWindowSnapshot,
     ) {
         self.agent.modal = Some(AgentModal::Context(ContextWindowModalState::new(snapshot)));
-        self.focus = Focus::AgentModal;
+        self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.request_redraw();
     }
 

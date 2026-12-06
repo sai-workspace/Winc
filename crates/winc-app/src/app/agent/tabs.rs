@@ -239,7 +239,7 @@ impl App {
         self.agent.text_selection = None;
         self.agent.history_edit = None;
         self.agent.pending_branch_prompt = None;
-        self.focus = Focus::AgentComposer;
+        self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();
     }
 
@@ -293,7 +293,7 @@ impl App {
         {
             let _ = host.send_to(&backend, AcpCommand::NewSession { cwd });
         }
-        self.focus = Focus::AgentComposer;
+        self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();
     }
 
@@ -319,7 +319,7 @@ impl App {
                 && (self.agent.transcript.session_id.as_deref() == Some(sid)
                     || self.agent.pending_resume.as_deref() == Some(sid))
             {
-                self.focus = Focus::AgentComposer;
+                self.focus = Focus::Agent(super::AgentFocus::Composer);
                 self.request_redraw();
                 return;
             }
@@ -330,7 +330,7 @@ impl App {
         } else {
             // 2. 纯内核切换（未指定历史会话）：若已在该内核则直接聚焦，若后台已有该内核标签则直接激活
             if self.active_agent_backend_id() == target_backend {
-                self.focus = Focus::AgentComposer;
+                self.focus = Focus::Agent(super::AgentFocus::Composer);
                 self.request_redraw();
                 return;
             }
@@ -410,7 +410,7 @@ impl App {
         };
         self.agent.push_toast(msg, false);
         self.sync_multi_backend_sessions();
-        self.focus = Focus::AgentComposer;
+        self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();
     }
 
@@ -489,7 +489,7 @@ impl App {
             return;
         };
         if tab.is_active {
-            self.focus = Focus::AgentComposer;
+            self.focus = Focus::Agent(super::AgentFocus::Composer);
             self.request_redraw();
             return;
         }
@@ -510,7 +510,7 @@ impl App {
     /// - `key`: 目标标签唯一键
     pub(crate) fn activate_agent_tab_by_key(&mut self, key: &str) {
         if key == self.agent.active_tab_key {
-            self.focus = Focus::AgentComposer;
+            self.focus = Focus::Agent(super::AgentFocus::Composer);
             self.request_redraw();
             return;
         }
@@ -588,7 +588,7 @@ impl App {
                 },
             );
         }
-        self.focus = Focus::AgentComposer;
+        self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();
     }
 

@@ -156,7 +156,7 @@ impl App {
             },
             request_id: 0,
         }));
-        self.focus = Focus::AgentModal;
+        self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.request_redraw();
     }
 
@@ -217,7 +217,7 @@ impl App {
         match &wiz.step {
             ConnectStep::ChoosePreset { .. } => {
                 self.agent.modal = None;
-                self.focus = Focus::AgentComposer;
+                self.focus = Focus::Agent(super::AgentFocus::Composer);
             }
             ConnectStep::EditForm { .. } => {
                 self.open_agent_connect_wizard();
@@ -482,19 +482,19 @@ impl App {
             ..
         } = wiz.step
         else {
-            self.focus = Focus::AgentComposer;
+            self.focus = Focus::Agent(super::AgentFocus::Composer);
             return;
         };
         let chosen: Vec<_> = models.iter().filter(|m| m.selected).cloned().collect();
         if chosen.is_empty() {
             self.agent.push_toast("未选择任何模型，已取消保存", true);
-            self.focus = Focus::AgentComposer;
+            self.focus = Focus::Agent(super::AgentFocus::Composer);
             return;
         }
         let first_id = chosen[0].id.clone();
         let Some(models_path) = kernel_models_path() else {
             self.agent.push_toast("无法定位 models.json 配置目录", true);
-            self.focus = Focus::AgentComposer;
+            self.focus = Focus::Agent(super::AgentFocus::Composer);
             self.request_redraw();
             return;
         };
@@ -528,7 +528,7 @@ impl App {
                 self.agent.push_toast(format!("保存 models.json 失败：{err}"), true);
             }
         }
-        self.focus = Focus::AgentComposer;
+        self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();
     }
 }

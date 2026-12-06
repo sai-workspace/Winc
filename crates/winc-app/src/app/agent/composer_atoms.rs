@@ -354,7 +354,7 @@ impl App {
         };
         self.register_committed_composer_atom(&token);
         self.insert_composer_atom_text(&token, true);
-        self.focus = Focus::AgentComposer;
+        self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.agent
             .push_toast(format!("已附加文件引用：{display}"), false);
         self.on_agent_composer_changed();
@@ -407,7 +407,7 @@ impl App {
             }
             _ => format!("已附加 {source_desc} → {label}"),
         };
-        self.focus = Focus::AgentComposer;
+        self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.agent.push_toast(toast, false);
         self.on_agent_composer_changed();
         true

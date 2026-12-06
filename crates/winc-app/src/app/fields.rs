@@ -40,11 +40,7 @@ impl App {
             }),
             Focus::TerminalFind => self.terminal.find.as_mut().map(|f| &mut f.field),
             Focus::TerminalRename => self.terminal.rename.as_mut().map(|(_, field)| field),
-            Focus::AgentComposer => Some(&mut self.agent.composer),
-            Focus::AgentSidebarFilter => Some(&mut self.agent.sidebar_filter),
-            Focus::AgentInlineEdit => self.agent.inline_edit.as_mut().map(|s| &mut s.input),
-            Focus::AgentHistoryEdit => self.agent.history_edit.as_mut().map(|s| &mut s.field),
-            Focus::AgentModal => self.agent_modal_focused_field_mut(),
+            Focus::Agent(af) => self.agent_focused_field_mut(af),
             Focus::Editor
             | Focus::GitPanel
             | Focus::Tree
@@ -53,8 +49,7 @@ impl App {
             | Focus::Settings
             | Focus::CommitList
             | Focus::Outline
-            | Focus::Terminal
-            | Focus::Agent => None,
+            | Focus::Terminal => None,
         }
     }
 
@@ -101,32 +96,7 @@ impl App {
                     self.settings.scroll = 0.0;
                     self.settings.keys_recorded = false;
                 }
-                Focus::AgentComposer => self.on_agent_composer_changed(),
-                Focus::AgentSidebarFilter => {
-                    self.agent.thread_list_scroll = 0.0;
-                }
-                Focus::AgentModal => match self.agent.modal.as_mut() {
-                    Some(crate::app::agent::AgentModal::Picker(p)) => {
-                        if p.context_custom_open && p.context_focus {
-                            p.context_error = None;
-                        } else {
-                            p.selected = 0;
-                        }
-                    }
-                    Some(crate::app::agent::AgentModal::Skills(st)) => st.scroll = 0.0,
-                    Some(crate::app::agent::AgentModal::Jev(st)) => st.status_note = None,
-                    Some(crate::app::agent::AgentModal::Connect(wiz)) => {
-                        if let crate::app::agent::ConnectStep::SelectModels {
-                            selected_idx, ..
-                        } = &mut wiz.step
-                        {
-                            *selected_idx = 0;
-                        }
-                    }
-                    _ => {}
-                },
-                Focus::AgentInlineEdit => {}
-                Focus::AgentHistoryEdit => self.sync_history_edit_atoms_and_images(),
+                Focus::Agent(af) => self.on_agent_field_edited(af),
                 _ => {}
             }
         }

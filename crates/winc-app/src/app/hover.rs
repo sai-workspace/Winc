@@ -153,6 +153,9 @@ pub enum Hover {
 impl Hover {
     /// 是否为悬停足够久后会显示提示文字的按钮。
     pub fn has_tooltip(self) -> bool {
+        if let Hover::Agent(hit) = self {
+            return hit.has_tooltip();
+        }
         matches!(
             self,
             Hover::TreeTool(_)
@@ -308,59 +311,6 @@ impl Hover {
                 | Hover::LatexStatus
                 | Hover::LatexProblem(_)
                 | Hover::LspDiagnostic(_)
-                | Hover::Agent(
-                    crate::app::agent::AgentHit::HeaderThreadSwitcher
-                        | crate::app::agent::AgentHit::AgentTab(_)
-                        | crate::app::agent::AgentHit::AgentTabClose(_)
-                        | crate::app::agent::AgentHit::PinnedHudTab(_)
-                        | crate::app::agent::AgentHit::PickerAddProvider
-                        | crate::app::agent::AgentHit::PickerContextOption(_)
-                        | crate::app::agent::AgentHit::PickerContextCustomToggle
-                        | crate::app::agent::AgentHit::InspectorCopy
-                        | crate::app::agent::AgentHit::HeaderNewThread
-                        | crate::app::agent::AgentHit::HeaderTree
-                        | crate::app::agent::AgentHit::HeaderConnect
-                        | crate::app::agent::AgentHit::HeaderGoal
-                        | crate::app::agent::AgentHit::HeaderInspector
-                        | crate::app::agent::AgentHit::HeaderDockSide
-                        | crate::app::agent::AgentHit::HideWelcomeEditor
-                        | crate::app::agent::AgentHit::HeaderShowWelcome
-                        | crate::app::agent::AgentHit::HeaderMaximize
-                        | crate::app::agent::AgentHit::HeaderClose
-                        | crate::app::agent::AgentHit::HeaderAutoFollow
-                        | crate::app::agent::AgentHit::StickyUserPrompt
-                        | crate::app::agent::AgentHit::SidebarAddWorkspace
-                        | crate::app::agent::AgentHit::SidebarWorkspaceNewThread(_)
-                        | crate::app::agent::AgentHit::ComposerPickWorkspace
-                        | crate::app::agent::AgentHit::ComposerGitBranch
-                        | crate::app::agent::AgentHit::ToolOutputExpand(_)
-                        | crate::app::agent::AgentHit::PlanEntryToggle(_)
-                        | crate::app::agent::AgentHit::TurnWorkToggle(_)
-                        | crate::app::agent::AgentHit::TreeToggleAllTools
-                        | crate::app::agent::AgentHit::ThreadClose(_)
-                        | crate::app::agent::AgentHit::NoticeCopy(_)
-                        | crate::app::agent::AgentHit::CodeCopy(_)
-                        | crate::app::agent::AgentHit::CodeInsert(_)
-                        | crate::app::agent::AgentHit::ComposerAttachContext
-                        | crate::app::agent::AgentHit::ComposerPreviewImage(_)
-                        | crate::app::agent::AgentHit::ComposerRemoveImage(_)
-                        | crate::app::agent::AgentHit::UserImageOpen(_, _)
-                        | crate::app::agent::AgentHit::UserEdit(_)
-                        | crate::app::agent::AgentHit::HistoryEditAttach
-                        | crate::app::agent::AgentHit::HistoryEditPreviewImage(_)
-                        | crate::app::agent::AgentHit::HistoryEditRemoveImage(_)
-                        | crate::app::agent::AgentHit::HistoryEditCancel
-                        | crate::app::agent::AgentHit::HistoryEditSubmit
-                        | crate::app::agent::AgentHit::ComposerToggleAutoAttach
-                        | crate::app::agent::AgentHit::ComposerPickMode
-                        | crate::app::agent::AgentHit::ComposerPickModel
-                        | crate::app::agent::AgentHit::ComposerPickEffort
-                        | crate::app::agent::AgentHit::ComposerContextMeter
-                        | crate::app::agent::AgentHit::ContextTile(_)
-                        | crate::app::agent::AgentHit::ContextViewMode(_)
-                        | crate::app::agent::AgentHit::ComposerSubmit
-                        | crate::app::agent::AgentHit::ComposerStop
-                )
         )
     }
 }

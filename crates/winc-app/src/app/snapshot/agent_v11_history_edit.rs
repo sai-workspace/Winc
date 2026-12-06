@@ -137,7 +137,7 @@ fn history_user_message_inline_edit_reuses_composer_and_forks_branch_in_light_an
         (edit_u1.x + edit_u1.w / 2.0, edit_u1.y + edit_u1.h / 2.0),
     );
     paint(&mut app);
-    assert_eq!(app.focus, Focus::AgentHistoryEdit);
+    assert_eq!(app.focus, Focus::Agent(crate::app::AgentFocus::HistoryEdit));
     {
         let st = app
             .agent
@@ -217,7 +217,7 @@ fn history_user_message_inline_edit_reuses_composer_and_forks_branch_in_light_an
     );
     paint(&mut app);
     assert!(app.agent.history_edit.is_none());
-    assert_eq!(app.focus, Focus::AgentComposer);
+    assert_eq!(app.focus, Focus::Agent(crate::app::AgentFocus::Composer));
 
     // 5. 重新打开第 2 轮编辑，改写文案并点击发送，再喂入内核 `SessionTreeNavigated` 回放验证自动分支重发
     let edit_u1_again = app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).unwrap();

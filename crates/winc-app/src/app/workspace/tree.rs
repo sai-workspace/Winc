@@ -403,7 +403,7 @@ impl App {
             (true, SidebarView::Files) => Focus::Tree,
             (true, SidebarView::Search) => Focus::GlobalQuery,
             (true, SidebarView::Commit) => self.commit_view_focus(),
-            (true, SidebarView::Agent) => Focus::Agent,
+            (true, SidebarView::Agent) => Focus::Agent(crate::app::AgentFocus::Panel),
             (false, _) => Focus::Editor,
         };
     }

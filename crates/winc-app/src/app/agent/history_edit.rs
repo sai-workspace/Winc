@@ -159,7 +159,7 @@ impl App {
         });
         self.agent.pinned_hud_tab = None;
         self.agent.completion_menu = None;
-        self.focus = Focus::AgentHistoryEdit;
+        self.focus = Focus::Agent(super::AgentFocus::HistoryEdit);
         self.reset_blink();
         self.request_redraw();
     }
@@ -167,8 +167,8 @@ impl App {
     /// 退出历史用户消息就地编辑模式并将焦点归还底部输入台。
     pub(crate) fn cancel_agent_history_edit(&mut self) {
         if self.agent.history_edit.take().is_some() {
-            if self.focus == Focus::AgentHistoryEdit {
-                self.focus = Focus::AgentComposer;
+            if self.focus == Focus::Agent(super::AgentFocus::HistoryEdit) {
+                self.focus = Focus::Agent(super::AgentFocus::Composer);
             }
             self.reset_blink();
             self.request_redraw();
@@ -217,8 +217,8 @@ impl App {
             images,
             image_chips,
         });
-        if self.focus == Focus::AgentHistoryEdit {
-            self.focus = Focus::AgentComposer;
+        if self.focus == Focus::Agent(super::AgentFocus::HistoryEdit) {
+            self.focus = Focus::Agent(super::AgentFocus::Composer);
         }
         let target_id = format!("__before_user_turn__:{}", edit.user_turn_idx);
         let backend = self.active_agent_backend_id();
@@ -245,7 +245,7 @@ impl App {
             AgentHit::UserBubble(_) => {}
             AgentHit::UserEdit(entry_id) => self.begin_agent_history_edit(entry_id),
             AgentHit::HistoryEditInput => {
-                self.focus = Focus::AgentHistoryEdit;
+                self.focus = Focus::Agent(super::AgentFocus::HistoryEdit);
                 self.click_field(x, y);
                 self.request_redraw();
             }
@@ -406,7 +406,7 @@ impl App {
             }
             insert_atom_into_field(&mut st.field, &token, true);
         }
-        self.focus = Focus::AgentHistoryEdit;
+        self.focus = Focus::Agent(super::AgentFocus::HistoryEdit);
         self.agent
             .push_toast(format!("已附加文件引用：{display}"), false);
         self.request_redraw();
@@ -447,7 +447,7 @@ impl App {
             thumb,
         });
         insert_atom_into_field(&mut st.field, &label, false);
-        self.focus = Focus::AgentHistoryEdit;
+        self.focus = Focus::Agent(super::AgentFocus::HistoryEdit);
         self.agent
             .push_toast(format!("已附加 {source_desc} → {label}"), false);
         self.request_redraw();

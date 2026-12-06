@@ -253,7 +253,7 @@ fn draw_connect_labeled_field(
         body,
     );
     let r = Rect::new(body.x, y + 18.0, body.w, 28.0);
-    let is_focus = app.focus == Focus::AgentModal && focused_field == kind;
+    let is_focus = app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && focused_field == kind;
     field_box(app, frame, r, p.popup_bg, is_focus, false);
     let caret = draw_bar_field(app, frame, r.inset(8.0, 0.0), tf, ph, is_focus);
     if is_focus {
@@ -477,7 +477,7 @@ fn draw_select_models_step(
     );
 
     let filter_r = Rect::new(body.x, body.y + 22.0, body.w, 28.0);
-    let focused = app.focus == Focus::AgentModal;
+    let focused = app.focus == Focus::Agent(crate::app::AgentFocus::Modal);
     field_box(app, frame, filter_r, p.popup_bg, focused, false);
     icons::search(
         frame,

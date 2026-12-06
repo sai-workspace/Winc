@@ -107,7 +107,7 @@ pub(super) fn draw_thread_rail(
         (area.w - 20.0).max(20.0),
         27.0,
     );
-    let focused = app.focus == Focus::AgentSidebarFilter;
+    let focused = app.focus == Focus::Agent(crate::app::AgentFocus::SidebarFilter);
     field_box(app, frame, filter_box, surface, focused, false);
     icons::search(
         frame,

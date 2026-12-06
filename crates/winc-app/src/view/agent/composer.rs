@@ -33,7 +33,7 @@ pub(super) fn measure_composer_height(app: &mut App, frame: &mut Frame<'_>, pane
     let (_, col_w) = ui::column_span(Rect::new(0.0, 0.0, panel_w, 100.0), 14.0);
     let text_w = (col_w - 36.0).max(60.0);
     let mut composer = std::mem::take(&mut app.agent.composer);
-    let focused = app.focus == Focus::AgentComposer;
+    let focused = app.focus == Focus::Agent(crate::app::AgentFocus::Composer);
     let wrap = wrap_area_field(app, frame, text_w, &mut composer, focused);
     let lines = wrap.lines().clamp(1, 5);
     app.agent.composer = composer;
@@ -70,7 +70,7 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     let (col_x, col_w) = ui::column_span(rect, 14.0);
     let show_tray = col_w >= 260.0;
     let tray = Rect::new(col_x, rect.y + 4.0, col_w, (rect.h - 14.0).max(60.0));
-    let focused = app.focus == Focus::AgentComposer;
+    let focused = app.focus == Focus::Agent(crate::app::AgentFocus::Composer);
     let fill = ui::composer_surface(p);
 
     let card = if show_tray {

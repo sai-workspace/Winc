@@ -35,7 +35,7 @@ fn draw_jev_field(
     ui_text_small(frame, app, lbl_r.x, lbl_r, &shown_lbl, p.text_muted, clip);
 
     let box_r = Rect::new(rect.x, rect.y + 18.0, rect.w, 28.0);
-    let is_focus = app.focus == Focus::AgentModal && focused == field;
+    let is_focus = app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && focused == field;
     if box_r.bottom() >= clip.y && box_r.y <= clip.bottom() {
         let input_bg = ui::composer_surface(&p);
         let border = if is_focus { p.accent } else { ui::hairline(&p) };

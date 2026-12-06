@@ -488,8 +488,8 @@ impl App {
                     self.agent.history_edit = None;
                     if matches!(self.agent.modal, Some(AgentModal::Tree(_))) {
                         self.agent.modal = None;
-                        if self.focus == Focus::AgentModal {
-                            self.focus = Focus::AgentComposer;
+                        if self.focus == Focus::Agent(super::AgentFocus::Modal) {
+                            self.focus = Focus::Agent(super::AgentFocus::Composer);
                         }
                     }
 

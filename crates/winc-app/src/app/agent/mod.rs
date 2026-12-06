@@ -12,6 +12,7 @@ pub mod context_treemap;
 pub mod context_window;
 pub mod event_updates;
 pub mod events;
+pub mod focus;
 pub mod fold_state;
 pub mod git_branch;
 pub mod history_edit;
@@ -50,6 +51,7 @@ use super::{App, Focus, UserEvent};
 use crate::field::TextField;
 
 pub(crate) use connect::{ConnectFormField, ConnectStep};
+pub use focus::AgentFocus;
 pub(crate) use hits::{AgentHit, AgentHits};
 pub(crate) use ide_bridge::{AttachedContext, AttachedImage, InlineEditState};
 pub(crate) use modals::{AgentModal, AgentPickerKind, ElicitationModalState, PermissionModalState};
@@ -534,7 +536,7 @@ impl App {
                 .clock(SIDEBAR_ANIMATION)
                 .map(|clock| AgentPanelMotion { from, clock });
         }
-        self.focus = Focus::AgentComposer;
+        self.focus = Focus::Agent(AgentFocus::Composer);
         self.reset_blink();
         self.relayout();
         self.request_redraw();
@@ -729,7 +731,7 @@ impl App {
         if !self.agent.open {
             self.open_agent();
         } else {
-            self.focus = Focus::AgentComposer;
+            self.focus = Focus::Agent(AgentFocus::Composer);
             self.reset_blink();
             self.request_redraw();
         }

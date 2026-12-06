@@ -363,7 +363,7 @@ impl App {
             original_text: snippet,
             status_hint: format!("第 {l1}-{l2} 行 · 输入修改指令，Enter 交给 Agent 直接重构"),
         });
-        self.focus = Focus::AgentInlineEdit;
+        self.focus = Focus::Agent(super::AgentFocus::InlineEdit);
         self.reset_blink();
         self.request_redraw();
     }

@@ -119,7 +119,7 @@ impl App {
             }
         };
         self.agent.text_selection = Some(next);
-        self.focus = Focus::Agent;
+        self.focus = Focus::Agent(super::AgentFocus::Panel);
         self.pointer.drag = Drag::AgentText;
         self.request_redraw();
         true

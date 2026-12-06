@@ -242,7 +242,7 @@ impl App {
             items,
             selected,
         )));
-        self.focus = Focus::AgentModal;
+        self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.reset_blink();
         self.request_redraw();
     }

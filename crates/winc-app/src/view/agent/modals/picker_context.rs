@@ -187,7 +187,7 @@ pub(super) fn draw_context_limit_section(
         let input_w = (track.w - apply_w - 6.0).max(60.0);
         let input_r = Rect::new(track.x, row_y, input_w, 26.0);
         let apply_r = Rect::new(input_r.right() + 6.0, row_y, apply_w, 26.0);
-        let focused = app.focus == Focus::AgentModal && picker.context_focus;
+        let focused = app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && picker.context_focus;
 
         let border = if picker.context_error.is_some() {
             p.error.alpha(0.75)

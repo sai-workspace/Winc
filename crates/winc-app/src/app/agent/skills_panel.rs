@@ -148,7 +148,7 @@ impl App {
             status_note: None,
             models_path,
         }));
-        self.focus = Focus::AgentModal;
+        self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.reset_blink();
         self.request_redraw();
     }
@@ -317,7 +317,7 @@ impl App {
     pub(crate) fn handle_agent_skills_hit(&mut self, hit: super::AgentHit, x: f32, y: f32) {
         match hit {
             super::AgentHit::SkillsSearchField => {
-                self.focus = Focus::AgentModal;
+                self.focus = Focus::Agent(super::AgentFocus::Modal);
                 self.click_field(x, y);
                 self.request_redraw();
             }

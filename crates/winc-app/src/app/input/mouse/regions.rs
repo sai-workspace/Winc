@@ -398,11 +398,13 @@ impl App {
             }
             if let Some(hit) = self.hits.agent.hit_at(x, y) {
                 self.handle_agent_hit_click(hit, x, y);
-            } else if self.agent_field_at(x, y) == Some(Focus::AgentSidebarFilter) {
-                self.focus = Focus::AgentSidebarFilter;
+            } else if self.agent_field_at(x, y)
+                == Some(Focus::Agent(crate::app::AgentFocus::SidebarFilter))
+            {
+                self.focus = Focus::Agent(crate::app::AgentFocus::SidebarFilter);
                 self.click_field(x, y);
             } else {
-                self.focus = Focus::Agent;
+                self.focus = Focus::Agent(crate::app::AgentFocus::Panel);
             }
             self.request_redraw();
             return true;

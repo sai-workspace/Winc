@@ -67,7 +67,7 @@ fn open_agent_for_test(app: &mut App) {
     app.agent.width = DEFAULT_AGENT_WIDTH;
     app.agent.motion = None;
     app.agent.grow = None;
-    app.focus = Focus::AgentComposer;
+    app.focus = Focus::Agent(crate::app::AgentFocus::Composer);
     app.relayout();
 }
 
@@ -487,7 +487,7 @@ fn connect_wizard_drawers_modals_and_inline_quick_edit() {
     app.agent.maximized = false;
     app.relayout();
     app.open_agent_inline_edit();
-    assert_eq!(app.focus, Focus::AgentInlineEdit);
+    assert_eq!(app.focus, Focus::Agent(crate::app::AgentFocus::InlineEdit));
     shoot_if_asked(&mut app, "agent-inline-edit");
     assert!(app.hits.agent.inline_edit_card.is_some());
     app.close_agent_inline_edit();

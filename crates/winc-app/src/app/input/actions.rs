@@ -48,40 +48,19 @@ impl App {
             }
         };
         let panel = self.key_context() == Context::Panel;
+        if let Focus::Agent(af) = self.focus
+            && self.try_run_agent_focus_action(af, action)
+        {
+            return true;
+        }
         // 焦点在终端的输入框里：编辑用的快捷键作用于输入框。输入框沿用终端的键位，复制、粘贴键
         // 对应终端的复制、粘贴命令，同样作用于输入框。
-        if matches!(
-            self.focus,
-            Focus::TerminalFind
-                | Focus::TerminalRename
-                | Focus::AgentComposer
-                | Focus::AgentModal
-                | Focus::AgentInlineEdit
-                | Focus::AgentHistoryEdit
-                | Focus::AgentSidebarFilter
-        ) && matches!(
-            action,
-            Copy | Cut | Paste | TerminalCopy | TerminalPaste | SelectAll | Undo | Redo
-        ) {
-            if action == Paste
-                && self.focus == Focus::AgentComposer
-                && self.paste_image_into_agent()
-            {
-                return true;
-            }
-            if action == Paste
-                && self.focus == Focus::AgentHistoryEdit
-                && self.paste_image_into_history_edit()
-            {
-                return true;
-            }
-            if action == Copy
-                && self.focus == Focus::AgentComposer
-                && self.agent.composer.selected_text().is_empty()
-                && self.copy_agent_text_selection()
-            {
-                return true;
-            }
+        if matches!(self.focus, Focus::TerminalFind | Focus::TerminalRename)
+            && matches!(
+                action,
+                Copy | Cut | Paste | TerminalCopy | TerminalPaste | SelectAll | Undo | Redo
+            )
+        {
             match action {
                 Copy | TerminalCopy => self.copy_field(false),
                 Cut => self.copy_field(true),
@@ -94,20 +73,6 @@ impl App {
                 _ => self.edit_field(TextField::redo),
             }
             return true;
-        }
-        // 焦点在 Agent 对话时间线中：复制与全选作用于 AI 回复拖选文本。
-        if self.focus == Focus::Agent {
-            match action {
-                Copy | TerminalCopy => {
-                    let _ = self.copy_agent_text_selection();
-                    return true;
-                }
-                SelectAll => {
-                    let _ = self.select_all_agent_assistant_entry();
-                    return true;
-                }
-                _ => {}
-            }
         }
         // 焦点在终端里：复制、全选作用于终端的选区（粘贴见 `paste`）。
         if self.focus == Focus::Terminal {
@@ -1053,7 +1018,7 @@ impl App {
             SidebarView::Files => Focus::Tree,
             SidebarView::Search => Focus::GlobalQuery,
             SidebarView::Commit => self.commit_view_focus(),
-            SidebarView::Agent => Focus::AgentSidebarFilter,
+            SidebarView::Agent => Focus::Agent(AgentFocus::SidebarFilter),
         };
     }
 }

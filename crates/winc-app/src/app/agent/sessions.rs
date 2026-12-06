@@ -218,7 +218,7 @@ impl App {
         if resolved_backend == cur_backend
             && self.agent.transcript.session_id.as_deref() == Some(session_id)
         {
-            self.focus = Focus::AgentComposer;
+            self.focus = Focus::Agent(super::AgentFocus::Composer);
             self.request_redraw();
             return;
         }

@@ -19,7 +19,7 @@ pub(in crate::app) enum AgentPointerTarget {
     CompletionBody,
     /// 命中 Ctrl/Cmd+K 内联编辑浮条空白处。
     InlineEditBody,
-    /// 命中 Agent 面板其余内容空白区域（聚集 `Focus::Agent` 或阻止下层编辑器响应）。
+    /// 命中 Agent 面板其余内容空白区域（聚集 `Focus::Agent(AgentFocus::Panel)` 或阻止下层编辑器响应）。
     PanelBody,
 }
 
@@ -120,18 +120,18 @@ impl App {
                 }
             }
             AgentPointerTarget::ModalBody => {
-                self.focus = Focus::AgentModal;
-                if self.field_at(x, y) == Some(Focus::AgentModal) {
+                self.focus = Focus::Agent(super::AgentFocus::Modal);
+                if self.field_at(x, y) == Some(Focus::Agent(super::AgentFocus::Modal)) {
                     self.click_field(x, y);
                 }
                 self.request_redraw();
             }
             AgentPointerTarget::CompletionBody => {
-                self.focus = Focus::AgentComposer;
+                self.focus = Focus::Agent(super::AgentFocus::Composer);
                 self.request_redraw();
             }
             AgentPointerTarget::InlineEditBody => {
-                self.focus = Focus::AgentInlineEdit;
+                self.focus = Focus::Agent(super::AgentFocus::InlineEdit);
                 self.click_field(x, y);
                 self.request_redraw();
             }
@@ -139,7 +139,7 @@ impl App {
                 self.agent.pinned_hud_tab = None;
                 if !self.press_agent_assistant_text(x, y) {
                     self.clear_agent_text_selection();
-                    self.focus = Focus::Agent;
+                    self.focus = Focus::Agent(super::AgentFocus::Panel);
                     self.request_redraw();
                 }
             }
@@ -195,7 +195,7 @@ impl App {
                 self.close_agent_thread_at_row(idx);
             }
             AgentHit::SidebarFilterInput => {
-                self.focus = Focus::AgentSidebarFilter;
+                self.focus = Focus::Agent(super::AgentFocus::SidebarFilter);
                 self.click_field(x, y);
                 self.request_redraw();
             }
@@ -427,7 +427,7 @@ impl App {
                 self.agent
                     .composer
                     .set_caret(self.agent.composer.text().len(), false);
-                self.focus = Focus::AgentComposer;
+                self.focus = Focus::Agent(super::AgentFocus::Composer);
                 self.on_agent_composer_changed();
             }
             AgentHit::PermissionOption(idx) => self.answer_agent_permission(Some(idx)),
@@ -436,7 +436,7 @@ impl App {
                 if let Some(el) = &mut self.agent.elicitation {
                     el.editing_custom = true;
                 }
-                self.focus = Focus::AgentModal;
+                self.focus = Focus::Agent(super::AgentFocus::Modal);
                 self.click_field(x, y);
                 self.request_redraw();
             }
@@ -445,7 +445,7 @@ impl App {
             AgentHit::ElicitationSubmit => self.submit_agent_elicitation(true),
             AgentHit::ElicitationCancel => self.submit_agent_elicitation(false),
             AgentHit::ComposerInput => {
-                self.focus = Focus::AgentComposer;
+                self.focus = Focus::Agent(super::AgentFocus::Composer);
                 self.click_field(x, y);
                 self.request_redraw();
             }
@@ -491,7 +491,7 @@ impl App {
                 {
                     *focused = field;
                 }
-                self.focus = Focus::AgentModal;
+                self.focus = Focus::Agent(super::AgentFocus::Modal);
                 self.click_field(x, y);
                 self.request_redraw();
             }
@@ -589,7 +589,7 @@ impl App {
                 if let Some(AgentModal::Goal(g)) = &mut self.agent.modal {
                     g.focused_field = idx as usize;
                 }
-                self.focus = Focus::AgentModal;
+                self.focus = Focus::Agent(super::AgentFocus::Modal);
                 self.click_field(x, y);
                 self.request_redraw();
             }
@@ -678,7 +678,7 @@ impl App {
             AgentHit::InlineEditApply => self.submit_agent_inline_edit(),
             AgentHit::InlineEditCancel => self.close_agent_inline_edit(),
             AgentHit::InlineEditInput => {
-                self.focus = Focus::AgentInlineEdit;
+                self.focus = Focus::Agent(super::AgentFocus::InlineEdit);
                 self.click_field(x, y);
                 self.request_redraw();
             }

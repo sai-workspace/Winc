@@ -159,7 +159,7 @@ impl App {
                 if let Some(AgentModal::Picker(p)) = &mut self.agent.modal {
                     p.context_focus = false;
                 }
-                self.focus = Focus::AgentModal;
+                self.focus = Focus::Agent(super::AgentFocus::Modal);
                 self.click_field(x, y);
                 self.request_redraw();
             }
@@ -205,7 +205,7 @@ impl App {
                         p.context_focus = false;
                     }
                 }
-                self.focus = Focus::AgentModal;
+                self.focus = Focus::Agent(super::AgentFocus::Modal);
                 self.reset_blink();
                 self.request_redraw();
             }
@@ -215,7 +215,7 @@ impl App {
                     p.context_focus = true;
                     p.context_error = None;
                 }
-                self.focus = Focus::AgentModal;
+                self.focus = Focus::Agent(super::AgentFocus::Modal);
                 self.click_field(x, y);
                 self.request_redraw();
             }

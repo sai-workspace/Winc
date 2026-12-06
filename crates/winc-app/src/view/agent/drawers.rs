@@ -323,7 +323,7 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     let cancel_w = 52.0;
     let input_w = (card.w - 28.0 - submit_w - cancel_w - 14.0).max(60.0);
     let input_box = Rect::new(card.x + 14.0, footer_y, input_w, 26.0);
-    let focused_input = app.focus == Focus::AgentModal && editing_custom;
+    let focused_input = app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && editing_custom;
     field_box(app, frame, input_box, fill, focused_input, false);
     if let Some(mut el) = app.agent.elicitation.take() {
         if let Some(tf) = el.custom_inputs.get_mut(el.field_index) {

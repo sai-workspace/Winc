@@ -216,26 +216,29 @@ impl App {
     ) {
         let shift = self.pointer.modifiers.shift_key();
         let alt = self.pointer.modifiers.alt_key();
-        match self.focus {
-            Focus::AgentInlineEdit => match &event.logical_key {
+        let Focus::Agent(af) = self.focus else {
+            return;
+        };
+        match af {
+            super::AgentFocus::InlineEdit => match &event.logical_key {
                 Key::Named(NamedKey::Escape) => self.close_agent_inline_edit(),
                 Key::Named(NamedKey::Enter) => self.submit_agent_inline_edit(),
                 _ => self.on_key_field(event, base, cmd),
             },
-            Focus::AgentHistoryEdit => self.on_key_agent_history_edit(event, base, cmd),
-            Focus::AgentSidebarFilter => match &event.logical_key {
+            super::AgentFocus::HistoryEdit => self.on_key_agent_history_edit(event, base, cmd),
+            super::AgentFocus::SidebarFilter => match &event.logical_key {
                 Key::Named(NamedKey::Escape) => {
                     if !self.agent.sidebar_filter.text().is_empty() {
                         self.agent.sidebar_filter.set_text("");
                         self.agent.thread_list_scroll = 0.0;
                         self.request_redraw();
                     } else {
-                        self.focus = Focus::Agent;
+                        self.focus = Focus::Agent(super::AgentFocus::Panel);
                     }
                 }
                 _ => self.on_key_field(event, base, cmd),
             },
-            Focus::AgentComposer => match &event.logical_key {
+            super::AgentFocus::Composer => match &event.logical_key {
                 Key::Named(NamedKey::Escape) => {
                     if !self.dismiss_agent_completion() {
                         if self.agent.busy {
@@ -296,7 +299,7 @@ impl App {
                 }
                 _ => self.on_key_field(event, base, cmd),
             },
-            Focus::AgentModal => {
+            super::AgentFocus::Modal => {
                 match &event.logical_key {
                     Key::Named(NamedKey::Escape) => {
                         if let Some(AgentModal::Picker(p)) = &mut self.agent.modal
@@ -401,7 +404,7 @@ impl App {
                     self.on_key_field(event, base, cmd);
                 }
             }
-            Focus::Agent => match &event.logical_key {
+            super::AgentFocus::Panel => match &event.logical_key {
                 Key::Named(NamedKey::Escape) => {
                     if self.has_agent_text_selection() {
                         self.clear_agent_text_selection();
@@ -429,7 +432,6 @@ impl App {
                 }
                 _ => {}
             },
-            _ => {}
         }
     }
 
@@ -511,36 +513,36 @@ impl App {
                 AgentModal::Jev(st) => st.contains_field_point(x, y),
                 _ => false,
             };
-            return hit.then_some(Focus::AgentModal);
+            return hit.then_some(Focus::Agent(super::AgentFocus::Modal));
         }
         if let Some(el) = &self.agent.elicitation
             && let Some(tf) = el.custom_inputs.get(el.field_index)
             && tf.view.area.contains(x, y)
         {
-            return Some(Focus::AgentModal);
+            return Some(Focus::Agent(super::AgentFocus::Modal));
         }
         if let Some(inline) = &self.agent.inline_edit
             && inline.input.view.area.contains(x, y)
         {
-            return Some(Focus::AgentInlineEdit);
+            return Some(Focus::Agent(super::AgentFocus::InlineEdit));
         }
         if let Some(edit) = &self.agent.history_edit
             && edit.field.view.area.contains(x, y)
         {
-            return Some(Focus::AgentHistoryEdit);
+            return Some(Focus::Agent(super::AgentFocus::HistoryEdit));
         }
         if self.agent.open
             && self.layout.agent.w > 0.0
             && self.agent.composer.view.area.contains(x, y)
         {
-            return Some(Focus::AgentComposer);
+            return Some(Focus::Agent(super::AgentFocus::Composer));
         }
         if ((self.panels.sidebar.visible
             && self.panels.sidebar.view == crate::layout::SidebarView::Agent)
             || (self.agent.open && self.agent.maximized))
             && self.agent.sidebar_filter.view.area.contains(x, y)
         {
-            return Some(Focus::AgentSidebarFilter);
+            return Some(Focus::Agent(super::AgentFocus::SidebarFilter));
         }
         None
     }

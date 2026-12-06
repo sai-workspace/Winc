@@ -31,6 +31,7 @@ pub(crate) mod tickets;
 pub(crate) mod vim;
 pub(crate) mod workspace;
 
+pub use agent::AgentFocus;
 pub use animation::Clock;
 use animation::{
     EXIT_FADE, FOLD_ANIMATION, PICKER_ANIMATION, POPUP_IN, POPUP_OUT, SIDEBAR_ANIMATION, TAB_SLIDE,
@@ -512,23 +513,16 @@ pub enum Focus {
     GitPanel,
     /// 功能对话框（新建工作树）里的输入框。
     Dialog,
-    /// Agent 面板的时间线或头部交互区域。
-    Agent,
-    /// Agent 多行对话输入器。
-    AgentComposer,
-    /// Agent 对话模态弹窗或粘性审批表单内的输入框。
-    AgentModal,
-    /// 编辑器 `Ctrl/Cmd+K` 内联快速编辑浮条输入框。
-    AgentInlineEdit,
-    /// Agent 历史用户消息就地编辑卡片输入框。
-    AgentHistoryEdit,
-    /// 左侧边栏/最大化双栏中的 Agent 会话筛选输入框。
-    AgentSidebarFilter,
+    /// Agent 工作区子焦点（细分子态维护于 `app/agent/focus.rs`）。
+    Agent(AgentFocus),
 }
 
 impl Focus {
     /// 是否由某个输入框持有焦点（光标闪烁、输入法、剪贴板都按输入框处理）。
     pub fn is_field(self) -> bool {
+        if let Focus::Agent(af) = self {
+            return af.is_field();
+        }
         !matches!(
             self,
             Focus::Editor
@@ -538,19 +532,12 @@ impl Focus {
                 | Focus::CommitList
                 | Focus::Outline
                 | Focus::Terminal
-                | Focus::Agent
         )
     }
 
-    /// 是否由 Agent 工作区持有焦点（面板、输入框、浮层或侧栏筛选框）。
+    /// 是否由 Agent 面板内部持有焦点（不含编辑器内联快速编辑浮条）。
     pub fn in_agent(self) -> bool {
-        matches!(
-            self,
-            Focus::Agent
-                | Focus::AgentComposer
-                | Focus::AgentModal
-                | Focus::AgentSidebarFilter
-        )
+        matches!(self, Focus::Agent(af) if af.in_panel())
     }
 
     /// 是否由侧栏搜索面板持有焦点（四个输入框或结果列表）。

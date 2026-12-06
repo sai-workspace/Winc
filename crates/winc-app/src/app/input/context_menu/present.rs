@@ -131,7 +131,7 @@ impl App {
             && self.hits.agent.timeline_rect.contains(x, y)
             && (self.has_agent_text_selection() || self.assistant_text_pos_at(x, y, true).is_some())
         {
-            self.focus = Focus::Agent;
+            self.focus = Focus::Agent(crate::app::AgentFocus::Panel);
             self.open_context_menu(MenuTarget::AgentText, (x, y));
             return;
         }

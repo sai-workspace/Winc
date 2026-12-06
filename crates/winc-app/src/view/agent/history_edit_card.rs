@@ -76,7 +76,7 @@ pub(super) fn draw_history_edit_card(
         Hover::Agent(h) => Some(h),
         _ => None,
     };
-    let focused = app.focus == Focus::AgentHistoryEdit;
+    let focused = app.focus == Focus::Agent(crate::app::AgentFocus::HistoryEdit);
     let fill = ui::composer_surface(p);
     let border = if focused {
         p.accent.alpha(0.55)

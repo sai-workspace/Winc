@@ -334,6 +334,67 @@ impl AgentHit {
                 | Self::JevResetDefaults
         )
     }
+
+    /// 判断该 Agent 交互控件悬停片刻后是否需要显示提示文字。
+    ///
+    /// 返回:
+    /// - `true` 表示支持悬停提示；`false` 表示无需提示
+    pub(crate) fn has_tooltip(self) -> bool {
+        matches!(
+            self,
+            Self::HeaderThreadSwitcher
+                | Self::AgentTab(_)
+                | Self::AgentTabClose(_)
+                | Self::PinnedHudTab(_)
+                | Self::PickerAddProvider
+                | Self::PickerContextOption(_)
+                | Self::PickerContextCustomToggle
+                | Self::InspectorCopy
+                | Self::HeaderNewThread
+                | Self::HeaderTree
+                | Self::HeaderConnect
+                | Self::HeaderGoal
+                | Self::HeaderInspector
+                | Self::HeaderDockSide
+                | Self::HideWelcomeEditor
+                | Self::HeaderShowWelcome
+                | Self::HeaderMaximize
+                | Self::HeaderClose
+                | Self::HeaderAutoFollow
+                | Self::StickyUserPrompt
+                | Self::SidebarAddWorkspace
+                | Self::SidebarWorkspaceNewThread(_)
+                | Self::ComposerPickWorkspace
+                | Self::ComposerGitBranch
+                | Self::ToolOutputExpand(_)
+                | Self::PlanEntryToggle(_)
+                | Self::TurnWorkToggle(_)
+                | Self::TreeToggleAllTools
+                | Self::ThreadClose(_)
+                | Self::NoticeCopy(_)
+                | Self::CodeCopy(_)
+                | Self::CodeInsert(_)
+                | Self::ComposerAttachContext
+                | Self::ComposerPreviewImage(_)
+                | Self::ComposerRemoveImage(_)
+                | Self::UserImageOpen(_, _)
+                | Self::UserEdit(_)
+                | Self::HistoryEditAttach
+                | Self::HistoryEditPreviewImage(_)
+                | Self::HistoryEditRemoveImage(_)
+                | Self::HistoryEditCancel
+                | Self::HistoryEditSubmit
+                | Self::ComposerToggleAutoAttach
+                | Self::ComposerPickMode
+                | Self::ComposerPickModel
+                | Self::ComposerPickEffort
+                | Self::ComposerContextMeter
+                | Self::ContextTile(_)
+                | Self::ContextViewMode(_)
+                | Self::ComposerSubmit
+                | Self::ComposerStop
+        )
+    }
 }
 
 /// 本帧渲染的助手回复正文几何外框（用于精确像素级文字拖选命中）。

@@ -332,7 +332,7 @@ impl App {
             &cfg,
             models_path,
         )));
-        self.focus = Focus::AgentModal;
+        self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.reset_blink();
         self.request_redraw();
     }
@@ -414,7 +414,7 @@ impl App {
                 if let Some(AgentModal::Jev(st)) = &mut self.agent.modal {
                     st.focused = JevFormField::from_slot(slot);
                 }
-                self.focus = Focus::AgentModal;
+                self.focus = Focus::Agent(super::AgentFocus::Modal);
                 self.click_field(x, y);
                 self.request_redraw();
             }

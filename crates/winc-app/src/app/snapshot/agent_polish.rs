@@ -210,7 +210,7 @@ fn synara_polish_tooltips_reply_copy_read_branches_multi_diff_and_rail_scroll() 
         .agent_pointer_target_at(filter_rect.x + 12.0, filter_rect.y + 12.0)
         .expect("pointer target for sidebar filter");
     app.press_agent_target(target, filter_rect.x + 12.0, filter_rect.y + 12.0);
-    assert_eq!(app.focus, Focus::AgentSidebarFilter);
+    assert_eq!(app.focus, Focus::Agent(crate::app::AgentFocus::SidebarFilter));
 
     app.handle_agent_hit_click(AgentHit::SidebarShowMore, 0.0, 0.0);
     paint(&mut app);
@@ -354,7 +354,7 @@ fn synara_narrow_dock_busy_error_copy_and_dark_picker_bounds() {
         items,
         2,
     )));
-    app.focus = Focus::AgentModal;
+    app.focus = Focus::Agent(crate::app::AgentFocus::Modal);
     shoot_polish(&mut app, "agent-synara-dark-picker");
 
     if let Some(AgentModal::Picker(p)) = app.agent.modal.as_mut() {

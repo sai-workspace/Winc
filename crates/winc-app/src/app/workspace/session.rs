@@ -254,7 +254,7 @@ impl App {
             SidebarView::Files => Focus::Tree,
             SidebarView::Search => Focus::GlobalQuery,
             SidebarView::Commit => self.commit_view_focus(),
-            SidebarView::Agent => Focus::Agent,
+            SidebarView::Agent => Focus::Agent(crate::app::AgentFocus::Panel),
         };
 
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {

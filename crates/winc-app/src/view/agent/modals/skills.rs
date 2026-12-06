@@ -239,7 +239,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         let tabs_w = 148.0_f32.min(body.w * 0.42);
         let search_w = (body.w - tabs_w - 8.0).max(80.0);
         let search_r = Rect::new(body.x, filter_y, search_w, filter_h);
-        let is_focus = app.focus == Focus::AgentModal;
+        let is_focus = app.focus == Focus::Agent(crate::app::AgentFocus::Modal);
         field_box(app, frame, search_r, p.popup_bg, is_focus, false);
         let caret = draw_bar_field(
             app,

@@ -35,7 +35,7 @@ fn draw_goal_field_row(
         body,
     );
     let r = Rect::new(body.x, y + 18.0, body.w, 28.0);
-    let is_focus = app.focus == Focus::AgentModal && focused_field == idx;
+    let is_focus = app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && focused_field == idx;
     field_box(app, frame, r, p.popup_bg, is_focus, false);
     let caret = draw_bar_field(app, frame, r.inset(8.0, 0.0), tf, ph, is_focus);
     if is_focus {

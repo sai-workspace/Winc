@@ -126,7 +126,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         // 4. 内联搜索栏（模型 / 会话 / 超 6 项列表显示）
         if has_search {
             let filter_r = Rect::new(card.x + 10.0, cursor_y, (card.w - 20.0).max(60.0), 27.0);
-            let focused = app.focus == Focus::AgentModal && !picker.context_focus;
+            let focused = app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && !picker.context_focus;
             field_box(app, frame, filter_r, p.popup_bg, focused, false);
             icons::search(
                 frame,

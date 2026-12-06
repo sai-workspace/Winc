@@ -178,7 +178,7 @@ impl App {
             if let Some(c) = el.cursors.get_mut(fidx) {
                 *c = option_idx;
             }
-            self.focus = Focus::AgentModal;
+            self.focus = Focus::Agent(super::AgentFocus::Modal);
             self.request_redraw();
             return;
         }
@@ -221,7 +221,7 @@ impl App {
                 items: Vec::new(),
                 raw_output: None,
             });
-            self.focus = Focus::AgentComposer;
+            self.focus = Focus::Agent(super::AgentFocus::Composer);
             self.request_redraw();
             return;
         }
@@ -325,7 +325,7 @@ impl App {
             items: records,
             raw_output: None,
         });
-        self.focus = Focus::AgentComposer;
+        self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();
     }
 
@@ -460,7 +460,7 @@ impl App {
         self.agent.modal = Some(AgentModal::Picker(AgentPickerState::new(
             kind, title, items, selected,
         )));
-        self.focus = Focus::AgentModal;
+        self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.reset_blink();
         self.request_redraw();
     }
@@ -507,14 +507,14 @@ impl App {
                 }
             }
         }
-        self.focus = Focus::AgentComposer;
+        self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();
     }
 
     /// 打开 `/tree` 会话分支树弹窗（默认折叠隐藏工具节点，按需点击展开）。
     pub(crate) fn open_agent_tree_modal(&mut self, snapshot: SessionTreeSnapshot) {
         self.agent.modal = Some(AgentModal::Tree(TreeViewerState::new(snapshot)));
-        self.focus = Focus::AgentModal;
+        self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.request_redraw();
     }
 
@@ -537,7 +537,7 @@ impl App {
             }
         }
         self.agent.modal = None;
-        self.focus = Focus::AgentComposer;
+        self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();
     }
 
@@ -565,7 +565,7 @@ impl App {
             auto_continue: auto,
             focused_field: 0,
         }));
-        self.focus = Focus::AgentModal;
+        self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.reset_blink();
         self.request_redraw();
     }
@@ -610,7 +610,7 @@ impl App {
             });
         }
         self.agent.modal = None;
-        self.focus = Focus::AgentComposer;
+        self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();
     }
 
@@ -621,14 +621,14 @@ impl App {
             scroll: 0.0,
             show_tools: false,
         }));
-        self.focus = Focus::AgentModal;
+        self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.request_redraw();
     }
 
     /// 关闭当前激活的 Agent 模态弹窗并将焦点还给输入框。
     pub(crate) fn close_agent_modal(&mut self) -> bool {
         if self.agent.modal.take().is_some() {
-            self.focus = Focus::AgentComposer;
+            self.focus = Focus::Agent(super::AgentFocus::Composer);
             self.request_redraw();
             return true;
         }
