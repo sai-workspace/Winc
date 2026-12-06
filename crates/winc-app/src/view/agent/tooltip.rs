@@ -90,6 +90,13 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         AgentHit::ToolOutputPreview(_) => "退回少量预览（仅展示前 16 行）".to_owned(),
         AgentHit::ToolReadFullFile(_) => "加载并查看本地完整文件内容".to_owned(),
         AgentHit::TurnChangesToggle(_) => "展开或收起本轮改动文件清单".to_owned(),
+        AgentHit::TurnWorkToggle(turn_id) => {
+            if app.agent.fold_state.is_turn_work_expanded(turn_id) {
+                "收起本轮最终答复前的工作过程".to_owned()
+            } else {
+                "展开查看本轮最终答复前的思考、工具与中间内容".to_owned()
+            }
+        }
         AgentHit::ToolOpenFile(_) => "在编辑器中打开该文件".to_owned(),
         AgentHit::PlanEntryToggle(_) => "展开或收起该步骤快照的完整任务列表".to_owned(),
         AgentHit::TreeToggleAllTools => "切换是否显示全部工具调用节点".to_owned(),

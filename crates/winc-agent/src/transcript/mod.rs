@@ -109,6 +109,10 @@ pub struct Transcript {
     fold_reveals: HashMap<(u64, FoldSection), FoldReveal>,
     full_file_reads: HashSet<u64>,
     expanded_read_groups: HashSet<u64>,
+    /// 各已完成回合的耗时记录（键为该轮最终助手正文条目 ID，供 `worked 22s` 折叠条展示）
+    pub turn_elapsed: HashMap<u64, Duration>,
+    /// 已完成最终答复的回合最终助手正文条目 ID 集合（含实时结束与历史恢复回合）
+    pub completed_turns: HashSet<u64>,
     pub(crate) question_records: HashMap<u64, QuestionRecord>,
     next_id: u64,
 }
@@ -140,6 +144,8 @@ impl Transcript {
             fold_reveals: HashMap::new(),
             full_file_reads: HashSet::new(),
             expanded_read_groups: HashSet::new(),
+            turn_elapsed: HashMap::new(),
+            completed_turns: HashSet::new(),
             question_records: HashMap::new(),
             next_id: 1,
         }
@@ -161,6 +167,8 @@ impl Transcript {
         self.fold_reveals.clear();
         self.full_file_reads.clear();
         self.expanded_read_groups.clear();
+        self.turn_elapsed.clear();
+        self.completed_turns.clear();
         self.question_records.clear();
     }
 
@@ -429,14 +437,19 @@ impl Transcript {
         }
         let meta = format!("▣ {}", parts.join(" · "));
 
-        // 1. 末条为未关闭的助手回答时直接附着轮次结束行
+        // 1. 末条为未关闭的助手回答时直接附着轮次结束行并登记本轮耗时与完成标记
         if let Some(last) = self.entries.last_mut()
             && let EntryKind::Assistant { done_line } = &mut last.kind
-                && done_line.is_none()
-            {
-                *done_line = Some(meta);
-                return;
+            && done_line.is_none()
+        {
+            let last_id = last.id;
+            let has_prose = !last.text.trim().is_empty();
+            *done_line = Some(meta);
+            if stop_reason != "cancelled" && has_prose {
+                self.record_completed_turn(last_id, elapsed);
             }
+            return;
+        }
         // 2. 本轮以工具/计划/思考结尾或被中断时，追加独立的轮次结束行，避免 ▣ 汇总丢失
         let has_turn_output = self
             .entries
@@ -450,6 +463,9 @@ impl Transcript {
                 )
             });
         if has_turn_output || stop_reason == "cancelled" {
+            if stop_reason != "cancelled" {
+                self.record_latest_turn_completed(elapsed);
+            }
             let id = self.alloc_id();
             self.entries.push(Entry {
                 id,

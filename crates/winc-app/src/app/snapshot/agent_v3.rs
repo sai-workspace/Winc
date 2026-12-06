@@ -525,9 +525,17 @@ fn v4_tui_edit_single_line_final_changes_progressive_read_welcome_autohide_and_t
     assert!(done_text.contains("tok/s"), "done={done_text}");
     assert!(done_text.contains("381.3k(C99%)"), "done={done_text}");
 
-    // 4. 校验最终回答末尾出现改动文件汇总卡片（2 个文件）、渐进读取操作条与单行编辑展开
+    // 4. 校验最终回答后前置工作收起进 `worked` 折叠条、末尾出现改动文件汇总卡片（2 个文件），
+    //    展开 `worked` 后可继续操作渐进读取与单行编辑卡片
     app.agent.auto_follow = true;
     shoot_v3(&mut app, "agent-v4-final-turn-light");
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::TurnWorkToggle(final_asst_id))
+            .is_some(),
+        "finished turn should fold pre-answer work into worked toggle bar"
+    );
     assert!(
         app.hits
             .agent
@@ -535,6 +543,10 @@ fn v4_tui_edit_single_line_final_changes_progressive_read_welcome_autohide_and_t
             .is_some(),
         "final assistant reply should display TurnChangedFiles summary card"
     );
+    app.handle_agent_hit_click(AgentHit::TurnWorkToggle(final_asst_id), 0.0, 0.0);
+    app.agent.auto_follow = false;
+    app.agent.timeline_scroll = 0.0;
+    paint(&mut app);
     assert!(
         app.hits
             .agent
@@ -570,6 +582,7 @@ fn v4_tui_edit_single_line_final_changes_progressive_read_welcome_autohide_and_t
     let (mut dark_app, _dark_dir) = build_v3_app("agent-v4-tui-parity-dark", true);
     dark_app.agent.transcript = std::mem::take(&mut app.agent.transcript);
     dark_app.agent.expanded_tools = app.agent.expanded_tools.clone();
+    dark_app.agent.fold_state.toggle_turn_work(final_asst_id);
     dark_app.agent.auto_follow = false;
     dark_app.agent.timeline_scroll = 0.0;
     shoot_v3(&mut dark_app, "agent-v4-edit-expanded-dark");

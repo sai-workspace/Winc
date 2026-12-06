@@ -4,6 +4,7 @@ pub(crate) mod activity;
 pub(crate) mod composer;
 pub(crate) mod composer_popup;
 pub(crate) mod drawers;
+pub(crate) mod entry_rows;
 pub(crate) mod header;
 pub(crate) mod icons;
 pub(crate) mod markdown;
@@ -15,6 +16,7 @@ pub(crate) mod timeline;
 pub(crate) mod tool_card;
 pub(crate) mod tool_cards;
 pub(crate) mod tooltip;
+pub(crate) mod turn_work;
 pub(crate) mod ui;
 
 use cpui_render::{Font, Frame, Rect};

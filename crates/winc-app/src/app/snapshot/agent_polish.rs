@@ -221,7 +221,9 @@ fn synara_polish_tooltips_reply_copy_read_branches_multi_diff_and_rail_scroll() 
     assert!(app.agent.thread_list_scroll > 0.0);
     app.step_agent_scroll_glides();
 
-    // 6. 上翻至顶部验证展开 ReadGroup 树形连线、顶部滚动分隔线以及 Toast 自动避让圆形「↓」回底按钮
+    // 6. 展开本轮 `worked` 折叠条并上翻至顶部，验证展开 ReadGroup 树形连线、顶部滚动分隔线与圆形「↓」回底按钮
+    let final_asst_id = app.agent.transcript.entries.last().unwrap().id;
+    app.handle_agent_hit_click(AgentHit::TurnWorkToggle(final_asst_id), 0.0, 0.0);
     app.agent.auto_follow = false;
     app.agent.timeline_scroll = 0.0;
     shoot_polish(&mut app, "agent-synara-top-branches");

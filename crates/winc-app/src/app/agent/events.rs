@@ -167,6 +167,7 @@ impl App {
                             slot.tier = tier;
                         }
                         if is_load {
+                            slot.transcript.mark_loaded_turns_finished();
                             slot.subagents.on_session_loaded(Some(&session_id));
                         } else {
                             slot.current_goal = None;
@@ -222,6 +223,7 @@ impl App {
                     self.agent.tier = tier;
                 }
                 if is_load {
+                    self.agent.transcript.mark_loaded_turns_finished();
                     self.agent.subagents.on_session_loaded(Some(&session_id));
                     self.agent
                         .push_toast(format!("已恢复会话 #{}", short_id(&session_id)), false);

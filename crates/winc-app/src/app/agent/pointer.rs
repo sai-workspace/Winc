@@ -348,6 +348,10 @@ impl App {
                 self.agent.fold_state.toggle_turn_changes(turn_id);
                 self.request_redraw();
             }
+            AgentHit::TurnWorkToggle(turn_id) => {
+                self.agent.fold_state.toggle_turn_work(turn_id);
+                self.request_redraw();
+            }
             AgentHit::PlanEntryToggle(entry_id) => {
                 if !self.agent.expanded_plans.remove(&entry_id) {
                     self.agent.expanded_plans.insert(entry_id);

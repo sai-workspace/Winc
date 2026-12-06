@@ -21,6 +21,8 @@ pub(crate) struct TimelineFoldState {
     full_files: HashSet<u64>,
     /// 用户主动收起的回合末尾改动汇总卡 ID 集合（默认展开）
     collapsed_turn_changes: HashSet<u64>,
+    /// 用户主动展开的已完成回合工作过程 ID 集合（默认收起到 `worked 22s` 中）
+    expanded_turn_works: HashSet<u64>,
 }
 
 impl TimelineFoldState {
@@ -87,6 +89,27 @@ impl TimelineFoldState {
     pub(crate) fn toggle_turn_changes(&mut self, turn_id: u64) {
         if !self.collapsed_turn_changes.remove(&turn_id) {
             self.collapsed_turn_changes.insert(turn_id);
+        }
+    }
+
+    /// 判断指定已完成回合最终答复前的工作过程是否已展开（默认收起至 `worked Xs`）。
+    ///
+    /// 参数:
+    /// - `turn_id`: 该回合最终助手正文的条目 ID
+    ///
+    /// 返回:
+    /// - 已由用户点击展开时返回 `true`，默认收起时返回 `false`
+    pub(crate) fn is_turn_work_expanded(&self, turn_id: u64) -> bool {
+        self.expanded_turn_works.contains(&turn_id)
+    }
+
+    /// 切换指定已完成回合最终答复前工作过程的展开/收起状态。
+    ///
+    /// 参数:
+    /// - `turn_id`: 该回合最终助手正文的条目 ID
+    pub(crate) fn toggle_turn_work(&mut self, turn_id: u64) {
+        if !self.expanded_turn_works.remove(&turn_id) {
+            self.expanded_turn_works.insert(turn_id);
         }
     }
 }

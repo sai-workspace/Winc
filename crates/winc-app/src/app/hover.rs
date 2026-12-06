@@ -331,6 +331,7 @@ impl Hover {
                         | crate::app::agent::AgentHit::ComposerPickWorkspace
                         | crate::app::agent::AgentHit::ToolOutputExpand(_)
                         | crate::app::agent::AgentHit::PlanEntryToggle(_)
+                        | crate::app::agent::AgentHit::TurnWorkToggle(_)
                         | crate::app::agent::AgentHit::TreeToggleAllTools
                         | crate::app::agent::AgentHit::ThreadClose(_)
                         | crate::app::agent::AgentHit::NoticeCopy(_)

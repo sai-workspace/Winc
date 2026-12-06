@@ -88,6 +88,8 @@ pub enum AgentHit {
     ToolReadFullFile(u64),
     /// 展开或收起回合末尾「已改动 N 个文件」改动汇总列表卡片。
     TurnChangesToggle(u64),
+    /// 展开或收起已完成回合最终答复前的全部工作过程（`worked 22s` 折叠条）。
+    TurnWorkToggle(u64),
     /// 展开或收起时间线中第 `entry_id` 条内联计划更新行的完整步骤清单。
     PlanEntryToggle(u64),
     /// 折叠或展开时间线中第 `group_id` 组批量只读探索摘要。

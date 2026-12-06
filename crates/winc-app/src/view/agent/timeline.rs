@@ -56,7 +56,7 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
 
     // 2. 预热 Markdown 排版与 PNG 解码纹理，再逐项测量高度并渲染
     let entry_snapshot = app.agent.transcript.entries.clone();
-    let units = group_entries(&entry_snapshot);
+    let units = group_entries(&entry_snapshot, &app.agent.transcript, &app.agent.fold_state);
     for unit in &units {
         prepare_unit_assets(app, frame, unit, content_w);
     }

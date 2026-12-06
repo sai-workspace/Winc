@@ -114,4 +114,53 @@ impl Transcript {
         self.fold_reveals.retain(|(id, _), _| *id != entry_id);
         self.full_file_reads.remove(&entry_id);
     }
+
+    /// 登记指定最终助手正文条目为已完成回合并写入本轮耗时（供 `worked Xs` 折叠条展示）。
+    pub(super) fn record_completed_turn(&mut self, entry_id: u64, elapsed: std::time::Duration) {
+        self.completed_turns.insert(entry_id);
+        if elapsed > std::time::Duration::ZERO {
+            self.turn_elapsed.insert(entry_id, elapsed);
+        }
+    }
+
+    /// 回溯当前回合最后一条非空助手正文并登记完成态与耗时。
+    pub(super) fn record_latest_turn_completed(&mut self, elapsed: std::time::Duration) {
+        if let Some(prose_id) = self
+            .entries
+            .iter()
+            .rev()
+            .take_while(|e| !matches!(e.kind, super::EntryKind::User { .. }))
+            .find(|e| {
+                matches!(e.kind, super::EntryKind::Assistant { .. }) && !e.text.trim().is_empty()
+            })
+            .map(|e| e.id)
+        {
+            self.record_completed_turn(prose_id, elapsed);
+        }
+    }
+
+    /// 将历史会话恢复（`LoadSession`）载入的全部已完成回合标记为可折叠最终答复。
+    pub fn mark_loaded_turns_finished(&mut self) {
+        let mut turn_start = 0usize;
+        while turn_start < self.entries.len() {
+            let mut turn_end = turn_start + 1;
+            while turn_end < self.entries.len()
+                && !matches!(self.entries[turn_end].kind, super::EntryKind::User { .. })
+            {
+                turn_end += 1;
+            }
+            if let Some(final_id) = self.entries[turn_start..turn_end]
+                .iter()
+                .rev()
+                .find(|e| {
+                    matches!(e.kind, super::EntryKind::Assistant { .. })
+                        && !e.text.trim().is_empty()
+                })
+                .map(|e| e.id)
+            {
+                self.completed_turns.insert(final_id);
+            }
+            turn_start = turn_end;
+        }
+    }
 }
