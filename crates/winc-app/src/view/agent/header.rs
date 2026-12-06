@@ -148,44 +148,49 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         cursor_right = new_rect.x - 6.0;
     }
 
-    // 4. 左侧会话切换胶囊按钮（柔色圆角描边 + 状态光点 + 矢量下拉箭头）
-    let title_raw = app
-        .agent
-        .transcript
-        .title
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("新对话线程");
-    let max_pill_w = (cursor_right - left_x).max(48.0);
-    let text_measured = cpui_render::Font::ui(app.fonts.ui);
-    let ideal_w = (frame.measure(text_measured, title_raw) + 42.0).clamp(86.0, max_pill_w);
-    let pill = Rect::new(left_x, btn_y, ideal_w.min(max_pill_w), BUTTON_SMALL);
-    let pill_hovered = hover == Some(AgentHit::HeaderThreadSwitcher);
-    let pill_fill = if pill_hovered { p.hover } else { p.group_bg };
-    ui::draw_bordered_card(frame, pill, RADIUS_ROW, p.separator, pill_fill, bar);
+    // 4. 左侧会话切换胶囊按钮（柔色圆角描边 + 状态光点 + 矢量下拉箭头；滑入动画窄帧安全避让）
+    let avail_pill_w = cursor_right - left_x;
+    if avail_pill_w >= 36.0 {
+        let title_raw = app
+            .agent
+            .transcript
+            .title
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("新对话线程");
+        let text_measured = cpui_render::Font::ui(app.fonts.ui);
+        let min_pill_w = 86.0_f32.min(avail_pill_w);
+        let pill_w = (frame.measure(text_measured, title_raw) + 42.0).clamp(min_pill_w, avail_pill_w);
+        let pill = Rect::new(left_x, btn_y, pill_w, BUTTON_SMALL);
+        let pill_hovered = hover == Some(AgentHit::HeaderThreadSwitcher);
+        let pill_fill = if pill_hovered { p.hover } else { p.group_bg };
+        ui::draw_bordered_card(frame, pill, RADIUS_ROW, p.separator, pill_fill, bar);
 
-    let dot_color = if app.agent.permission.is_some() || app.agent.elicitation.is_some() {
-        p.warning
-    } else if app.agent.busy {
-        p.accent
-    } else {
-        p.git_added
-    };
-    agent_icons::status_dot(frame, (pill.x + 12.0, cy), 3.0, dot_color, pill);
+        let dot_color = if app.agent.permission.is_some() || app.agent.elicitation.is_some() {
+            p.warning
+        } else if app.agent.busy {
+            p.accent
+        } else {
+            p.git_added
+        };
+        agent_icons::status_dot(frame, (pill.x + 12.0, cy), 3.0, dot_color, pill);
 
-    let text_x = pill.x + 21.0;
-    let max_title_w = (pill.right() - 20.0 - text_x).max(16.0);
-    let title = ellipsize(frame, title_raw, app.fonts.ui, max_title_w);
-    ui_text(frame, app, text_x, pill, &title, p.text, pill);
-    icons::chevron(
-        frame,
-        (pill.right() - 10.0, cy + 0.5),
-        6.5,
-        Direction::Down,
-        p.text_dim,
-        pill,
-    );
-    app.hits.agent.push(pill, AgentHit::HeaderThreadSwitcher);
+        let text_x = pill.x + 21.0;
+        let max_title_w = (pill.right() - 20.0 - text_x).max(0.0);
+        if max_title_w >= 8.0 {
+            let title = ellipsize(frame, title_raw, app.fonts.ui, max_title_w);
+            ui_text(frame, app, text_x, pill, &title, p.text, pill);
+        }
+        icons::chevron(
+            frame,
+            (pill.right() - 10.0, cy + 0.5),
+            6.5,
+            Direction::Down,
+            p.text_dim,
+            pill,
+        );
+        app.hits.agent.push(pill, AgentHit::HeaderThreadSwitcher);
+    }
 
     let line = Rect::new(panel.x, bar.bottom() - 1.0, panel.w, 1.0);
     frame.rect(line, p.separator);

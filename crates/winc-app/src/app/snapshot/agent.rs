@@ -612,3 +612,32 @@ fn dark_theme_rich_transcript_and_codex_rail_render_cleanly() {
 
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn opening_agent_slide_in_with_window_controls_never_panics() {
+    let dir = sample_folder("agent-slide-in-controls");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.agent_enabled = Some(true);
+    app.agent.activated = true;
+    app.agent.open = true;
+    app.agent.width = DEFAULT_AGENT_WIDTH;
+    app.relayout();
+
+    // 模拟 Windows/Linux 右上角窗口控制按钮，并在滑入动画各中间宽度帧下直接触发视图绘制
+    let win = app.layout.window;
+    let controls = cpui_render::Rect::new(win.right() - 128.0, 0.0, 128.0, 36.0);
+    for dx in [390.0_f32, 340.0, 260.0, 160.0, 60.0, 0.0] {
+        app.relayout();
+        app.layout.controls = controls;
+        app.layout.agent.x += dx;
+        draw(&mut app);
+    }
+
+    // 同时验证窄停靠宽度（含右上角窗口按钮）下不发生 clamp 越界
+    app.agent.width = 300.0;
+    app.relayout();
+    app.layout.controls = controls;
+    draw(&mut app);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

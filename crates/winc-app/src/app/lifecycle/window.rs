@@ -673,6 +673,26 @@ impl App {
         let l = &mut self.layout;
         let room = l.editor.w - agent::AGENT_EDITOR_MIN_WIDTH - ISLAND_GAP;
         if room < agent::MIN_AGENT_WIDTH {
+            // 窗口较窄无法与编辑区并排停靠时，自动以单栏覆盖编辑列，确保半屏平铺窗口点击打开立即可见
+            if column.w >= agent::MIN_AGENT_WIDTH {
+                self.layout.column = column;
+                let slide = 1.0 - shown;
+                let dx = ((column.w + ISLAND_GAP) * slide).round();
+                self.layout.agent = Rect::new(column.x + dx, column.y, column.w, column.h);
+                if shown >= 1.0 {
+                    let l = &mut self.layout;
+                    for rect in [
+                        &mut l.top_bar,
+                        &mut l.tabs,
+                        &mut l.editor,
+                        &mut l.gutter,
+                        &mut l.text,
+                    ] {
+                        rect.w = 0.0;
+                    }
+                    l.search = Rect::default();
+                }
+            }
             return;
         }
         let w = match self.agent.width {
