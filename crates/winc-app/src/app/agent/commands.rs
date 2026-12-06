@@ -72,6 +72,20 @@ impl App {
                     self.send_raw_command_to_backend(trimmed);
                 }
             }
+            "/skills" => {
+                if rest.is_empty() {
+                    self.open_agent_skills_modal();
+                } else {
+                    self.send_raw_command_to_backend(trimmed);
+                }
+            }
+            "/jev" => {
+                if rest.is_empty() {
+                    self.open_agent_jev_modal();
+                } else {
+                    self.send_raw_command_to_backend(trimmed);
+                }
+            }
             "/tools" if matches!(rest.to_ascii_lowercase().as_str(), "zh" | "en" | "cn" | "semantic") => {
                 if let Some(style) = ToolLabelStyle::parse(rest) {
                     self.agent.prefs.tool_labels = style;

@@ -182,6 +182,8 @@ pub(crate) enum AgentModal {
     Goal(GoalModalState),
     Inspector(InspectorModalState),
     Context(super::context_window::ContextWindowModalState),
+    Skills(super::skills_panel::SkillsModalState),
+    Jev(super::jev_panel::JevModalState),
 }
 
 impl App {
@@ -706,6 +708,8 @@ impl App {
                 2 => Some(&mut g.max_turns),
                 _ => Some(&mut g.objective),
             },
+            Some(AgentModal::Skills(st)) => Some(&mut st.filter),
+            Some(AgentModal::Jev(st)) => Some(st.focused_field_mut()),
             _ => {
                 if let Some(el) = &mut self.agent.elicitation
                     && el.editing_custom

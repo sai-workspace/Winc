@@ -106,6 +106,8 @@ impl App {
                 }
                 Focus::AgentModal => match self.agent.modal.as_mut() {
                     Some(crate::app::agent::AgentModal::Picker(p)) => p.selected = 0,
+                    Some(crate::app::agent::AgentModal::Skills(st)) => st.scroll = 0.0,
+                    Some(crate::app::agent::AgentModal::Jev(st)) => st.status_note = None,
                     Some(crate::app::agent::AgentModal::Connect(wiz)) => {
                         if let crate::app::agent::ConnectStep::SelectModels {
                             selected_idx, ..

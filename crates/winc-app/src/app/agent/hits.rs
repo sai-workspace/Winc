@@ -214,6 +214,30 @@ pub enum AgentHit {
     ContextTile(usize),
     /// `/context` 上下文窗口：切换「显示全部 N 项 / 收起」。
     ContextExpandAll,
+    /// `/skills` 配置面板：搜索筛选输入框。
+    SkillsSearchField,
+    /// `/skills` 配置面板：按来源筛选标签（`0=全部`、`1=内置`、`2=外部`）。
+    SkillsSourceFilter(u8),
+    /// `/skills` 配置面板：设置来源默认暴露档（`builtin, exposure_slot`）。
+    SkillsDefaultExposure(bool, u8),
+    /// `/skills` 配置面板：设置第 `skill_idx` 项单技能暴露档（`skill_idx, exposure_slot`）。
+    SkillsItemExposure(usize, u8),
+    /// `/skills` 配置面板：清除第 `skill_idx` 项单技能覆盖。
+    SkillsItemReset(usize),
+    /// `/skills` 配置面板：恢复全部技能为默认策略。
+    SkillsResetAll,
+    /// `/skills` 配置面板：重新扫描技能目录并重载配置。
+    SkillsReload,
+    /// `/jev` 配置面板：点击聚焦第 `slot` 个表单输入字段。
+    JevField(u8),
+    /// `/jev` 配置面板：切换语义路由总开关。
+    JevToggleRouting,
+    /// `/jev` 配置面板：切换权限自动审核总开关。
+    JevToggleAudit,
+    /// `/jev` 配置面板：校验并保存配置至 `models.json` 后热重载内核。
+    JevSave,
+    /// `/jev` 配置面板：将表单恢复为默认参数。
+    JevResetDefaults,
     /// `Ctrl/Cmd+K` 内联快速编辑：采纳或执行。
     InlineEditApply,
     /// `Ctrl/Cmd+K` 内联快速编辑：拒绝或关闭。

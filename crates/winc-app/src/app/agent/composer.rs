@@ -360,7 +360,19 @@ impl App {
                                 });
                                 return;
                             }
+                            Some(AgentModal::Jev(_)) => {
+                                self.save_agent_jev_modal();
+                                return;
+                            }
                             _ => {}
+                        }
+                    }
+                    Key::Named(NamedKey::Tab) => {
+                        if let Some(AgentModal::Jev(st)) = &mut self.agent.modal {
+                            st.focused = st.focused.step(shift);
+                            self.reset_blink();
+                            self.request_redraw();
+                            return;
                         }
                     }
                     Key::Named(NamedKey::ArrowUp) if self.step_agent_modal_cursor(-1) => {
@@ -478,6 +490,8 @@ impl App {
                         || g.token_budget.view.area.contains(x, y)
                         || g.max_turns.view.area.contains(x, y)
                 }
+                AgentModal::Skills(st) => st.filter.view.area.contains(x, y),
+                AgentModal::Jev(st) => st.contains_field_point(x, y),
                 _ => false,
             };
             return hit.then_some(Focus::AgentModal);

@@ -650,6 +650,22 @@ impl App {
             | AgentHit::ContextExpandAll => {
                 let _ = self.handle_agent_context_hit(hit);
             }
+            AgentHit::SkillsSearchField
+            | AgentHit::SkillsSourceFilter(_)
+            | AgentHit::SkillsDefaultExposure(..)
+            | AgentHit::SkillsItemExposure(..)
+            | AgentHit::SkillsItemReset(_)
+            | AgentHit::SkillsResetAll
+            | AgentHit::SkillsReload => {
+                self.handle_agent_skills_hit(hit, x, y);
+            }
+            AgentHit::JevField(_)
+            | AgentHit::JevToggleRouting
+            | AgentHit::JevToggleAudit
+            | AgentHit::JevSave
+            | AgentHit::JevResetDefaults => {
+                self.handle_agent_jev_hit(hit, x, y);
+            }
             AgentHit::InlineEditApply => self.submit_agent_inline_edit(),
             AgentHit::InlineEditCancel => self.close_agent_inline_edit(),
             AgentHit::InlineEditInput => {
@@ -670,6 +686,8 @@ impl App {
                 | AgentHit::ElicitationCustomInput
                 | AgentHit::ConnectField(_)
                 | AgentHit::GoalField(_)
+                | AgentHit::SkillsSearchField
+                | AgentHit::JevField(_)
                 | AgentHit::ModalBackdrop
         )
     }
@@ -708,5 +726,17 @@ fn is_modal_hit(hit: AgentHit) -> bool {
             | AgentHit::ContextFilter(_)
             | AgentHit::ContextTile(_)
             | AgentHit::ContextExpandAll
+            | AgentHit::SkillsSearchField
+            | AgentHit::SkillsSourceFilter(_)
+            | AgentHit::SkillsDefaultExposure(..)
+            | AgentHit::SkillsItemExposure(..)
+            | AgentHit::SkillsItemReset(_)
+            | AgentHit::SkillsResetAll
+            | AgentHit::SkillsReload
+            | AgentHit::JevField(_)
+            | AgentHit::JevToggleRouting
+            | AgentHit::JevToggleAudit
+            | AgentHit::JevSave
+            | AgentHit::JevResetDefaults
     )
 }

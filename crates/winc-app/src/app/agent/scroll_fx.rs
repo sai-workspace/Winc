@@ -47,6 +47,14 @@ impl App {
                     ctx.scroll = (ctx.scroll - dy).max(0.0);
                     self.request_redraw();
                 }
+                AgentModal::Skills(st) => {
+                    st.scroll = (st.scroll - dy).max(0.0);
+                    self.request_redraw();
+                }
+                AgentModal::Jev(st) => {
+                    st.scroll = (st.scroll - dy).max(0.0);
+                    self.request_redraw();
+                }
                 AgentModal::Tree(tree) => {
                     let total = tree.display_rows().len();
                     let steps = take_discrete_steps(
@@ -331,6 +339,12 @@ impl App {
             }
             AgentModal::Context(ctx) => {
                 ctx.scroll = target_px;
+            }
+            AgentModal::Skills(st) => {
+                st.scroll = target_px;
+            }
+            AgentModal::Jev(st) => {
+                st.scroll = target_px;
             }
             AgentModal::Tree(tree) => {
                 let total = tree.display_rows().len();
