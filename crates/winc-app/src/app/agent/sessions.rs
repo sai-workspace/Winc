@@ -255,12 +255,7 @@ impl App {
                 .filter(|t| !t.trim().is_empty())
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| "新对话".to_owned());
-            let subtitle = self
-                .agent
-                .current_goal
-                .as_ref()
-                .map(|g| format!("Goal · {}", g.objective))
-                .unwrap_or_else(|| self.current_agent_model_label());
+            let subtitle = self.current_agent_model_label();
             let cur_cwd = self.agent_cwd();
             rows.push(ThreadListRow {
                 tab_key: Some(self.agent.active_tab_key.clone()),
@@ -309,18 +304,14 @@ impl App {
                         )
                     }
                 });
-            let subtitle = slot
-                .current_goal
-                .as_ref()
-                .map(|g| format!("Goal · {}", g.objective))
-                .unwrap_or_else(|| {
-                    let lbl = slot.turn_done_model_label();
-                    if lbl == "未选择模型" {
-                        "并行标签 · 点击切换".into()
-                    } else {
-                        lbl
-                    }
-                });
+            let subtitle = {
+                let lbl = slot.turn_done_model_label();
+                if lbl == "未选择模型" {
+                    "并行标签 · 点击切换".into()
+                } else {
+                    lbl
+                }
+            };
             let cwd = if slot.cwd.trim().is_empty() {
                 cur_cwd.clone()
             } else {

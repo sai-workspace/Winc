@@ -74,7 +74,7 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
     let (target_w, target_h, anchor_hit): (f32, f32, Option<AgentHit>) = match kind {
         ModalKind::Connect => (520.0, 456.0, Some(AgentHit::HeaderConnect)),
         ModalKind::Tree => (540.0, 484.0, Some(AgentHit::HeaderTree)),
-        ModalKind::Goal => (480.0, 384.0, Some(AgentHit::HeaderGoal)),
+        ModalKind::Goal => (480.0, 384.0, Some(AgentHit::PinnedHudTab(3))),
         ModalKind::Inspector => (660.0, 500.0, Some(AgentHit::HeaderInspector)),
         ModalKind::Context | ModalKind::Picker => unreachable!(),
     };

@@ -155,7 +155,7 @@ pub(super) fn draw_thread_rail(
     }
 
     // 2.5 多后端快捷筛选条（全部 / 内置 / AGY / Codex / Claude）
-    let mut list_top = draw_backend_filter_strip(
+    let list_top = draw_backend_filter_strip(
         app,
         frame,
         Rect::new(
@@ -168,24 +168,7 @@ pub(super) fn draw_thread_rail(
         hover,
     );
 
-    // 3. 长程目标提示胶囊（若有）
-    if let Some(goal) = &app.agent.current_goal {
-        let banner = Rect::new(area.x + 10.0, list_top, (area.w - 20.0).max(20.0), 30.0);
-        let bg = ui::tinted_surface(surface, p.accent, 0.08);
-        ui::draw_bordered_card(frame, banner, RADIUS_ROW + 2.0, p.accent.alpha(0.28), bg, area);
-        agent_icons::goal_target(frame, (banner.x + 13.0, banner.y + 15.0), p.accent, banner);
-        let title = truncate_end(
-            frame,
-            &goal.objective,
-            app.fonts.ui_small,
-            (banner.w - 32.0).max(16.0),
-        );
-        ui_text_small(frame, app, banner.x + 25.0, banner, &title, p.text, banner);
-        app.hits.agent.push(banner, AgentHit::HeaderGoal);
-        list_top = banner.bottom() + 10.0;
-    }
-
-    // 4. 划分「当前项目 (Projects)」与「其他对话 (Chats)」两组，构建可折叠目录树
+    // 3. 划分「当前项目 (Projects)」与「其他对话 (Chats)」两组，构建可折叠目录树
     let list_rect = Rect::new(
         area.x,
         list_top,

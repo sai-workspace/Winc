@@ -218,6 +218,25 @@ fn multi_acp_tabs_survive_backend_switch_and_isolate_background_events() {
             "header should render clickable tab #{idx}"
         );
     }
+    let switcher_r = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::HeaderThreadSwitcher)
+        .expect("header should render thread switcher chevron");
+    let new_btn_r = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::HeaderNewThread)
+        .expect("header should render '+' new thread button on the left");
+    let connect_r = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::HeaderConnect)
+        .expect("header should render right-side tool buttons");
+    assert!(
+        new_btn_r.x >= switcher_r.right() && new_btn_r.right() < connect_r.x,
+        "header '+' button must sit beside the left tabs/switcher and left of right-side tools"
+    );
 
     app.palette = Arc::new(crate::theme::DARK.clone());
     app.relayout();

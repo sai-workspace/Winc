@@ -278,19 +278,23 @@ fn fix3_top_right_hud_adapts_builtin_goal_and_workers_and_docked_header_buttons(
         "Worker 浮窗应包含运行中的内置后台任务条目"
     );
 
-    // 4. 窄栏停靠模式（440px）下，顶栏右上角应始终露出内置 Goal 与 Tree 入口
+    // 4. 窄栏停靠模式（440px）下，Goal 仅保留在右上角悬浮 HUD，不再在顶栏与侧栏重复出现；顶栏继续保留 Tree
     app.agent.maximized = false;
     app.agent.width = 440.0;
     app.agent.pinned_hud_tab = None;
     app.relayout();
     paint(&mut app);
     assert!(
-        app.hits.agent.hit_rect(AgentHit::HeaderGoal).is_some(),
-        "440px 停靠窄栏顶栏也必须露出 Goal 按钮"
+        app.hits.agent.hit_rect(AgentHit::HeaderGoal).is_none(),
+        "Goal 仅保留在悬浮 HUD，顶栏与侧栏不应再渲染独立 Goal 入口"
+    );
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::PinnedHudTab(3)).is_some(),
+        "440px 停靠窄栏右上角悬浮 HUD 仍应保留 Goal 胶囊"
     );
     assert!(
         app.hits.agent.hit_rect(AgentHit::HeaderTree).is_some(),
-        "440px 停靠窄栏顶栏也必须露出 Tree 按钮"
+        "440px 停靠窄栏顶栏应保留 Tree 按钮"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

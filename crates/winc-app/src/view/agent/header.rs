@@ -59,7 +59,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     let step = BUTTON_SMALL + 4.0;
     let mut cursor_right = right_edge;
 
-    // 2. 右侧 3 枚静谧核心按钮：关闭 / 宽屏双栏切换 / 新建标签页
+    // 2. 右侧核心窗口控制按钮：关闭 / 宽屏双栏切换 / 停靠方向切换 / 恢复欢迎页
     let close_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
     if close_rect.x > left_x + 48.0 {
         draw_button(
@@ -144,71 +144,29 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         }
     }
 
-    let new_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
-    if new_rect.x > left_x + 104.0 {
-        let hovered = hover == Some(AgentHit::HeaderNewThread);
-        draw_button(frame, p, new_rect, bar, hovered, false);
-        icons::plus(
-            frame,
-            center(new_rect),
-            9.5,
-            if hovered { p.text } else { p.text_muted },
-            bar,
-        );
-        app.hits.agent.push(new_rect, AgentHit::HeaderNewThread);
-        cursor_right = new_rect.x - 8.0;
-    }
-
-    // 3. 剩余空间允许时展示高阶工作流入口（优先保留长程目标 Goal 与分支树 Tree，其次提示词审查与供应商接入）
+    // 3. 剩余空间允许时展示高阶工作流入口（分支树 Tree、提示词审查与供应商接入；Goal 仅保留在右上角悬浮 HUD）
     if cursor_right - left_x >= 240.0 {
+        cursor_right -= 4.0;
         let sep = Rect::new(cursor_right, bar.y + 11.0, 1.0, h - 22.0);
         frame.rect(sep, ui::soft_divider(p));
         cursor_right -= 8.0;
 
         let wide_tools = [
-            (AgentHit::HeaderGoal, app.agent.current_goal.is_some()),
-            (AgentHit::HeaderTree, false),
-            (AgentHit::HeaderInspector, false),
-            (AgentHit::HeaderConnect, false),
+            AgentHit::HeaderTree,
+            AgentHit::HeaderInspector,
+            AgentHit::HeaderConnect,
         ];
-        for (hit, active) in wide_tools {
+        for hit in wide_tools {
             if cursor_right - step < left_x + 110.0 {
                 break;
             }
             let r = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
             let hovered = hover == Some(hit);
-            if active {
-                frame.rect_clipped(r, RADIUS_ROW, ui::neutral_selected(p, p.editor_bg), bar);
-            } else {
-                draw_button(frame, p, r, bar, hovered, false);
-            }
-            let goal_col = app
-                .agent
-                .current_goal
-                .as_ref()
-                .map(|g| super::pinned_popovers::goal_status_meta(p, g.status).1)
-                .unwrap_or(p.accent);
-            let color = if active {
-                goal_col
-            } else if hovered {
-                p.text
-            } else {
-                p.text_dim
-            };
+            draw_button(frame, p, r, bar, hovered, false);
+            let color = if hovered { p.text } else { p.text_dim };
             match hit {
                 AgentHit::HeaderInspector => {
                     agent_icons::inspector_eye(frame, center(r), color, bar);
-                }
-                AgentHit::HeaderGoal => {
-                    agent_icons::goal_target(frame, center(r), color, bar);
-                    if active {
-                        frame.rect_clipped(
-                            Rect::new(r.right() - 6.0, r.y + 3.0, 4.5, 4.5),
-                            2.25,
-                            goal_col,
-                            bar,
-                        );
-                    }
                 }
                 AgentHit::HeaderTree => agent_icons::branch_tree(frame, center(r), color, bar),
                 AgentHit::HeaderConnect => agent_icons::plug_connect(frame, center(r), color, bar),
@@ -257,15 +215,17 @@ fn draw_multi_tabs(
     let p = &*palette;
     let font = Font::ui(app.fonts.ui_small);
 
-    // 预留右侧小型历史会话切换下拉键，支持最多 6 枚跨内核并行标签
+    // 预留标签末尾的历史会话切换下拉键（v）与新建对话按钮（+），支持最多 6 枚跨内核并行标签
     let drop_w = 22.0;
+    let new_gap = 2.0;
     let min_tab_w = 64.0_f32;
     let visible_n = tabs.len().clamp(1, 6);
     let show_backend_badges = tabs.iter().any(|t| t.backend != "builtin")
         || tabs
             .first()
             .is_some_and(|first| tabs.iter().any(|t| t.backend != first.backend));
-    let tabs_right = (right_limit - drop_w - 4.0).max(left_x + min_tab_w);
+    let tabs_right =
+        (right_limit - drop_w - new_gap - BUTTON_SMALL - 4.0).max(left_x + min_tab_w);
     let max_tab_w = ((tabs_right - left_x) / visible_n as f32 - 4.0)
         .clamp(min_tab_w, if show_backend_badges { 196.0 } else { 156.0 });
     let mut cx = left_x;
@@ -403,7 +363,7 @@ fn draw_multi_tabs(
         cx += r.w + 4.0;
     }
 
-    // 紧随标签条末尾的会话切换下拉按钮
+    // 紧随标签条末尾的会话切换下拉按钮与新建对话 `+` 按钮
     let drop_r = Rect::new(cx, btn_y, drop_w, BUTTON_SMALL);
     if drop_r.right() <= right_limit {
         if session_open {
@@ -420,7 +380,44 @@ fn draw_multi_tabs(
         }
         icons::chevron(frame, center(drop_r), 5.2, Direction::Down, p.text_dim, bar);
         app.hits.agent.push(drop_r, AgentHit::HeaderThreadSwitcher);
+        cx = drop_r.right() + new_gap;
     }
+
+    if cx + BUTTON_SMALL <= right_limit {
+        draw_header_new_thread_btn(app, frame, bar, cx, btn_y, hover);
+    }
+}
+
+/// 在顶栏左侧标签条 / 标题切换器末尾绘制新建对话 `+` 按钮。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `bar`: 顶栏裁剪矩形
+/// - `x`: 按钮左边缘横坐标
+/// - `btn_y`: 按钮顶边缘纵坐标
+/// - `hover`: 当前悬停的 Agent 控件
+fn draw_header_new_thread_btn(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    x: f32,
+    btn_y: f32,
+    hover: Option<AgentHit>,
+) {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let new_rect = Rect::new(x, btn_y, BUTTON_SMALL, BUTTON_SMALL);
+    let hovered = hover == Some(AgentHit::HeaderNewThread);
+    draw_button(frame, p, new_rect, bar, hovered, false);
+    icons::plus(
+        frame,
+        center(new_rect),
+        9.5,
+        if hovered { p.text } else { p.text_muted },
+        bar,
+    );
+    app.hits.agent.push(new_rect, AgentHit::HeaderNewThread);
 }
 
 /// 绘制单会话模式下的静谧标题切换器。
@@ -461,7 +458,12 @@ fn draw_single_title_switcher(
     let badge_extra = if show_single_badge { badge_w + 6.0 } else { 0.0 };
     let lead = 22.0;
     let measured = frame.measure(Font::ui(app.fonts.ui), title_raw) + lead + badge_extra + 22.0;
-    let safe_avail = avail_w.max(0.0);
+    let show_new_btn = avail_w >= 88.0;
+    let safe_avail = if show_new_btn {
+        (avail_w - BUTTON_SMALL - 4.0).max(44.0)
+    } else {
+        avail_w.max(0.0)
+    };
     let min_w = 56.0_f32.min(safe_avail);
     let pill_w = measured.clamp(min_w, safe_avail);
     let pill = Rect::new(left_x - 4.0, btn_y, pill_w, BUTTON_SMALL);
@@ -513,4 +515,11 @@ fn draw_single_title_switcher(
         pill,
     );
     app.hits.agent.push(pill, AgentHit::HeaderThreadSwitcher);
+
+    if show_new_btn {
+        let new_x = pill.right() + 4.0;
+        if new_x + BUTTON_SMALL <= left_x + avail_w {
+            draw_header_new_thread_btn(app, frame, bar, new_x, btn_y, hover);
+        }
+    }
 }
