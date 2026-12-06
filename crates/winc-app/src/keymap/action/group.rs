@@ -303,7 +303,15 @@ impl Action {
             | Unsplit
             | NextPane
             | PreviousPane
-            | ToggleExpandedPane => Group::View,
+            | ToggleExpandedPane
+            | ToggleAgent
+            | FocusAgent
+            | NewAgentThread
+            | ToggleAgentMaximize
+            | ShowAgentSidebar
+            | SendSelectionToAgent
+            | AgentInlineEdit
+            | FixDiagnosticsWithAgent => Group::View,
         }
     }
 

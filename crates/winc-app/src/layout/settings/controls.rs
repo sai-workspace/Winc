@@ -111,6 +111,9 @@ impl Setting {
             | Setting::MarkdownSelectionToolbar
             | Setting::CheckUpdates
             | Setting::AiVerifyCertificate
+            | Setting::AgentEnabled
+            | Setting::AgentSubmitWithEnter
+            | Setting::AgentBridgeWincAi
             | Setting::FormatOnSave
             | Setting::FixOnSave
             | Setting::LspAutoStart

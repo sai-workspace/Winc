@@ -4,6 +4,7 @@
 //! `view/` 读取这些状态绘制一帧。事件从 `winit` 的事件循环进入，经 `keyboard`、`mouse` 转成
 //! [`Action`](crate::keymap::Action)，或直接修改状态。
 
+pub(crate) mod agent;
 pub(crate) mod animation;
 pub(crate) mod diff;
 pub(crate) mod editor;
@@ -242,6 +243,8 @@ pub enum UserEvent {
     Formatted,
     /// 后台发送的 `.http` 请求已有结果。
     HttpDone,
+    /// Agent 后台运行时或供应商探测回传事件。
+    Agent,
     /// 提示框中回答了是否允许运行项目自带的格式化工具。
     ToolChoice(Box<ToolAnswer>),
     /// 确认框中同意运行参数所指的运行配置。
@@ -509,6 +512,16 @@ pub enum Focus {
     GitPanel,
     /// 功能对话框（新建工作树）里的输入框。
     Dialog,
+    /// Agent 面板的时间线或头部交互区域。
+    Agent,
+    /// Agent 多行对话输入器。
+    AgentComposer,
+    /// Agent 对话模态弹窗或粘性审批表单内的输入框。
+    AgentModal,
+    /// 编辑器 `Ctrl/Cmd+K` 内联快速编辑浮条输入框。
+    AgentInlineEdit,
+    /// 左侧边栏/最大化双栏中的 Agent 会话筛选输入框。
+    AgentSidebarFilter,
 }
 
 impl Focus {
@@ -523,6 +536,18 @@ impl Focus {
                 | Focus::CommitList
                 | Focus::Outline
                 | Focus::Terminal
+                | Focus::Agent
+        )
+    }
+
+    /// 是否由 Agent 工作区持有焦点（面板、输入框、浮层或侧栏筛选框）。
+    pub fn in_agent(self) -> bool {
+        matches!(
+            self,
+            Focus::Agent
+                | Focus::AgentComposer
+                | Focus::AgentModal
+                | Focus::AgentSidebarFilter
         )
     }
 
@@ -720,6 +745,8 @@ enum Drag {
         unit: diff::SelectUnit,
         origin: (usize, usize),
     },
+    /// 拖动右侧 Agent 停靠栏与编辑区之间的分隔条，记录按下时的横坐标与起始宽度。
+    AgentDivider { anchor: f32, start_width: f32 },
 }
 
 impl Drag {
@@ -925,6 +952,8 @@ pub struct App {
     pub git: git::GitState,
     /// 远程模块：正在进行的连接。
     pub remote: remote::RemoteState,
+    /// 桌面 Agent 模块：对话流、并行线程、后端宿主持有器与面板状态。
+    pub agent: agent::AgentState,
 
     // 右键菜单、关闭和退出
     /// 删除文件使用的函数：正常运行时移到废纸篓，测试中替换为直接删除，避免写入用户的废纸篓。

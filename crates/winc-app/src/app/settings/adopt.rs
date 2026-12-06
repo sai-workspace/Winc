@@ -73,6 +73,8 @@ impl App {
         let lsp_servers = old.lsp_servers != new.lsp_servers;
         let extension_languages = old.extension_languages != new.extension_languages;
         let terminal_position = old.terminal_right != new.terminal_right;
+        let agent_changed = old.agent_enabled != new.agent_enabled;
+        let agent_disabled = new.agent_enabled == Some(false);
 
         if fonts || glyph_language {
             // 别的窗口已经用上了这些字体，这里也用得上；万一用不上，留着原来的字体。
@@ -105,7 +107,15 @@ impl App {
         if let Some(align) = align {
             self.editor.set_align_columns(align != Some(false));
         }
-        if minimap {
+        if minimap || agent_changed {
+            if agent_disabled {
+                if self.panels.sidebar.view == crate::layout::SidebarView::Agent {
+                    self.set_sidebar_view(crate::layout::SidebarView::Files);
+                }
+                if self.agent.open {
+                    self.close_agent();
+                }
+            }
             self.relayout();
         }
         if compact {

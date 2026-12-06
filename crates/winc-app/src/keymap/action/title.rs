@@ -359,6 +359,14 @@ impl Action {
             ShowPreviewOnly => t!("cmd-show-preview-only"),
             ToggleReadOnly => t!("cmd-toggle-read-only"),
             ToggleReadOnlyAll => t!("cmd-toggle-read-only-all"),
+            ToggleAgent => t!("cmd-toggle-agent"),
+            FocusAgent => t!("cmd-focus-agent"),
+            NewAgentThread => t!("cmd-new-agent-thread"),
+            ToggleAgentMaximize => t!("cmd-toggle-agent-maximize"),
+            ShowAgentSidebar => t!("cmd-show-agent-sidebar"),
+            SendSelectionToAgent => t!("cmd-send-selection-to-agent"),
+            AgentInlineEdit => t!("cmd-agent-inline-edit"),
+            FixDiagnosticsWithAgent => t!("cmd-fix-diagnostics-with-agent"),
         }
     }
 }

@@ -9,6 +9,7 @@
 
 mod actions;
 mod compose;
+mod context_row;
 mod generate;
 mod ignore;
 mod reformat;
@@ -32,6 +33,7 @@ pub(crate) use strip::ActionStrip;
 mod drawer;
 pub(crate) use drawer::{DRAWER_CLOSED, DRAWER_TOP, Drawer};
 mod worktrees;
+pub(crate) use context_row::ContextRow;
 pub(crate) use worktrees::WorktreeLine;
 mod into;
 mod last;
@@ -1097,9 +1099,12 @@ impl Default for CommitState {
 }
 
 impl App {
-    /// 当前能用的侧栏视图：文件、搜索，Git 模块开着且目录在仓库里时再加提交。
+    /// 当前能用的侧栏视图：文件、搜索，Agent 激活时加 Agent，Git 模块开着且目录在仓库里时再加提交。
     pub(crate) fn sidebar_views(&self) -> Vec<crate::layout::SidebarView> {
         let mut views = crate::layout::BASE_VIEWS.to_vec();
+        if self.agent_enabled() {
+            views.push(crate::layout::SidebarView::Agent);
+        }
         if self.git.root.is_some() {
             views.push(crate::layout::SidebarView::Commit);
         }
@@ -1108,10 +1113,13 @@ impl App {
 
     /// 顶栏里各视图切换图标的位置。
     ///
-    /// 「提交」一段出现、消失途中按比例变窄，消失途中也还在。
+    /// 模块视图出现、消失途中按比例变窄，消失途中也还在。
     pub(crate) fn sidebar_tabs(&self) -> Vec<(Rect, crate::layout::SidebarView)> {
         use crate::layout::SidebarView;
         let mut views = self.sidebar_views();
+        if !views.contains(&SidebarView::Agent) && self.view_tab_share(SidebarView::Agent) > 0.0 {
+            views.push(SidebarView::Agent);
+        }
         if !views.contains(&SidebarView::Commit) && self.view_tab_share(SidebarView::Commit) > 0.0 {
             views.push(SidebarView::Commit);
         }
@@ -1122,9 +1130,12 @@ impl App {
         crate::layout::view_tabs(self.layout.sidebar_button, self.layout.sidebar, &views)
     }
 
-    /// 视图 `view` 那一段的显示比例：「提交」一段出现、消失途中小于 1。
+    /// 视图 `view` 那一段的显示比例：「提交」「Agent」一段出现、消失途中小于 1。
     pub(crate) fn view_tab_share(&self, view: crate::layout::SidebarView) -> f32 {
         match view {
+            crate::layout::SidebarView::Agent => {
+                self.motion.module_fx.agent.share(self.agent_enabled())
+            }
             crate::layout::SidebarView::Commit => self
                 .motion
                 .module_fx
@@ -1134,9 +1145,12 @@ impl App {
         }
     }
 
-    /// 侧栏视图切换中 `view` 一段图标的不透明度，0 到 1；只有「提交」一段会出现、消失。
+    /// 侧栏视图切换中 `view` 一段图标的不透明度，0 到 1。
     pub(crate) fn view_tab_opacity(&self, view: crate::layout::SidebarView) -> f32 {
         match view {
+            crate::layout::SidebarView::Agent => {
+                self.motion.module_fx.agent.opacity(self.agent_enabled())
+            }
             crate::layout::SidebarView::Commit => self
                 .motion
                 .module_fx
@@ -1442,48 +1456,5 @@ impl App {
         self.git_refresh();
         self.focus = self.commit_view_focus();
         self.request_redraw();
-    }
-}
-
-/// 上下文一行中仓库按钮和同步控件的宽度：切换仓库、分支或同步状态变化后从原来的宽度过渡到
-/// 新的宽度，两者之间的分支按钮随之移动。
-#[derive(Debug, Default)]
-pub(crate) struct ContextRow {
-    /// 上一次要求的宽度（仓库按钮，同步控件；逻辑像素）；还没有绘制过时为 `None`。
-    target: Option<(f32, f32)>,
-    /// 过渡的起始宽度和时钟；不在过渡中时为 `None`。
-    pub(crate) motion: Option<((f32, f32), crate::app::animation::Clock)>,
-}
-
-impl ContextRow {
-    /// 返回此刻显示的宽度：过渡中在起始宽度与 `target` 之间。
-    fn shown(&self, target: (f32, f32)) -> (f32, f32) {
-        match self.motion {
-            Some((from, clock)) => (
-                clock.between(from.0, target.0),
-                clock.between(from.1, target.1),
-            ),
-            None => target,
-        }
-    }
-}
-
-impl App {
-    /// 记下上下文一行这一帧要求的宽度 `target`（仓库按钮，同步控件），返回此刻显示的宽度。
-    ///
-    /// 与上一帧要求的不同时开始过渡；第一次绘制、提交视图不显示时不过渡。
-    pub(crate) fn track_context_row(&mut self, target: (f32, f32)) -> (f32, f32) {
-        let row = &self.git.context_row;
-        let Some(before) = row.target.filter(|before| *before != target) else {
-            self.git.context_row.target = Some(target);
-            return self.git.context_row.shown(target);
-        };
-        let from = row.shown(before);
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
-        self.git.context_row = ContextRow {
-            target: Some(target),
-            motion: clock.map(|clock| (from, clock)),
-        };
-        self.git.context_row.shown(target)
     }
 }

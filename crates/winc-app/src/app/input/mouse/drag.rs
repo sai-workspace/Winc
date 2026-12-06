@@ -546,6 +546,30 @@ impl App {
             }
             // 设置卡片在上面设置浮层打开时的分支中拖动；浮层已关闭时不再处理。
             Drag::None | Drag::SettingsCard { .. } => {}
+            Drag::AgentDivider {
+                anchor,
+                start_width,
+            } => self.drag_agent_divider(x, anchor, start_width),
+            Drag::Scrollbar {
+                bar: Scrollbar::AgentTimeline,
+                grab,
+            } => {
+                let track = self.hits.agent.scrollbar_track;
+                let thumb = self.hits.agent.scrollbar_thumb;
+                if track.h > 0.0 && thumb.h > 0.0 && self.agent.timeline_max_scroll > 0.0 {
+                    self.agent.timeline_scroll = scroll_for_thumb(
+                        track.y,
+                        track.h,
+                        thumb.h,
+                        y,
+                        grab,
+                        self.agent.timeline_max_scroll,
+                    );
+                    self.agent.auto_follow =
+                        self.agent.timeline_scroll >= self.agent.timeline_max_scroll - 2.0;
+                    self.request_redraw();
+                }
+            }
         }
     }
 

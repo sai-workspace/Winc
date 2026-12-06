@@ -99,6 +99,7 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
             SidebarView::Files => icons::files(frame, center(rect), scale, color, clip),
             SidebarView::Search => icons::search(frame, center(rect), scale, color, clip),
             SidebarView::Commit => icons::git(frame, center(rect), scale, color, clip),
+            SidebarView::Agent => icons::sparkle(frame, center(rect), color, clip),
         }
         if view == SidebarView::Commit && share >= 1.0 && app.commit_count_text().is_some() {
             draw_change_dot(frame, p, rect, base, clip);
@@ -922,6 +923,13 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, with_key(label, Some(Action::GitShowLog))))
         }
+        Hover::Status(item @ crate::app::StatusItem::Agent) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((
+                rect,
+                with_key(t!("status-agent-toggle"), Some(Action::ToggleAgent)),
+            ))
+        }
         Hover::Status(item @ crate::app::StatusItem::Remote) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             // 已打开远端目录时说明连着哪台主机。
@@ -1368,6 +1376,47 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     Some((dismiss, t!("workspace-search-row-dismiss").to_owned()))
                 }
             }
+        }
+        Hover::AgentDivider => {
+            (app.layout.agent_divider.w > 0.0)
+                .then(|| (app.layout.agent_divider, t!("agent-tip-divider").to_owned()))
+        }
+        Hover::Agent(hit) => {
+            use crate::app::agent::AgentHit;
+            let rect = app
+                .hits
+                .agent
+                .regions
+                .iter()
+                .rev()
+                .find(|(_, h)| *h == hit)?
+                .0;
+            let label = match hit {
+                AgentHit::HeaderThreadSwitcher => t!("agent-tip-thread-switcher").to_owned(),
+                AgentHit::HeaderNewThread => {
+                    with_key(t!("agent-tip-new-thread"), Some(Action::NewAgentThread))
+                }
+                AgentHit::HeaderTree => t!("agent-tip-tree").to_owned(),
+                AgentHit::HeaderConnect => t!("agent-tip-connect").to_owned(),
+                AgentHit::HeaderGoal => t!("agent-tip-goal").to_owned(),
+                AgentHit::HeaderInspector => t!("agent-tip-inspector").to_owned(),
+                AgentHit::HeaderAutoFollow => t!("agent-tip-auto-follow").to_owned(),
+                AgentHit::HeaderMaximize => {
+                    with_key(t!("agent-tip-maximize"), Some(Action::ToggleAgentMaximize))
+                }
+                AgentHit::HeaderClose => {
+                    with_key(t!("agent-tip-close"), Some(Action::ToggleAgent))
+                }
+                AgentHit::ComposerAttachContext => t!("agent-tip-attach-context").to_owned(),
+                AgentHit::ComposerToggleAutoAttach => t!("agent-tip-auto-attach").to_owned(),
+                AgentHit::ComposerPickMode => t!("agent-tip-pick-mode").to_owned(),
+                AgentHit::ComposerPickModel => t!("agent-tip-pick-model").to_owned(),
+                AgentHit::ComposerPickEffort => t!("agent-tip-pick-effort").to_owned(),
+                AgentHit::ComposerSubmit => t!("agent-tip-submit").to_owned(),
+                AgentHit::ComposerStop => t!("agent-tip-stop").to_owned(),
+                _ => return None,
+            };
+            Some((rect, label))
         }
         _ => None,
     }

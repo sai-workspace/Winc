@@ -434,6 +434,7 @@ impl App {
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
 
         self.place_git_panel();
+        self.place_agent();
         self.place_terminal();
         self.place_docked_outline();
         self.place_window_controls();
@@ -463,8 +464,11 @@ impl App {
 
         self.place_outline();
         self.place_tree_filter();
-        // 搜索有自己的列表，不能命中工作区文件树原来的区域。
-        if self.panels.sidebar.view == SidebarView::Search {
+        // 搜索与 Agent 视图有自己的列表，不能命中工作区文件树原来的区域。
+        if matches!(
+            self.panels.sidebar.view,
+            SidebarView::Search | SidebarView::Agent
+        ) {
             let tree = self.layout.tree;
             self.layout.tree = Rect::new(tree.x, tree.y, 0.0, 0.0);
         }
@@ -630,6 +634,82 @@ impl App {
         }
     }
 
+    /// 计算右侧 Agent 停靠栏或 Codex 宽屏工作区的布局矩形与可拖分隔条。
+    fn place_agent(&mut self) {
+        let l = &self.layout;
+        let column = Rect::new(
+            l.top_bar.x,
+            l.top_bar.y,
+            l.top_bar.w,
+            l.editor.bottom() - l.top_bar.y,
+        );
+        self.layout.agent = Rect::default();
+        self.layout.agent_divider = Rect::default();
+        let shown = self.agent_shown();
+        if shown <= 0.0 || column.w <= 0.0 || column.h <= 0.0 {
+            return;
+        }
+        let full = self.agent_fill();
+        if full >= 1.0 {
+            self.layout.column = column;
+            let slide = 1.0 - shown;
+            let dx = ((column.w + ISLAND_GAP) * slide).round();
+            self.layout.agent = Rect::new(column.x + dx, column.y, column.w, column.h);
+            if shown >= 1.0 {
+                let l = &mut self.layout;
+                for rect in [
+                    &mut l.top_bar,
+                    &mut l.tabs,
+                    &mut l.editor,
+                    &mut l.gutter,
+                    &mut l.text,
+                ] {
+                    rect.w = 0.0;
+                }
+                l.search = Rect::default();
+            }
+            return;
+        }
+        let l = &mut self.layout;
+        let room = l.editor.w - agent::AGENT_EDITOR_MIN_WIDTH - ISLAND_GAP;
+        if room < agent::MIN_AGENT_WIDTH {
+            return;
+        }
+        let w = match self.agent.width {
+            w if w > 0.0 => w,
+            _ => agent::DEFAULT_AGENT_WIDTH,
+        };
+        let w = w.clamp(agent::MIN_AGENT_WIDTH, room);
+        let shrink = ((w + ISLAND_GAP) * shown).round();
+        for rect in [&mut l.top_bar, &mut l.tabs, &mut l.editor, &mut l.text] {
+            rect.w = (rect.w - shrink).max(0.0);
+        }
+        l.search.x -= shrink;
+        let top = l.top_bar.y;
+        let h = l.editor.bottom() - top;
+        let mut card = Rect::new(l.editor.right() + ISLAND_GAP, top, w, h);
+        let divider = if shown < 1.0 {
+            Rect::default()
+        } else {
+            Rect::new(l.editor.right(), top, ISLAND_GAP, h)
+        };
+        if full > 0.0 {
+            self.layout.column = column;
+            let mix = |a: f32, b: f32| (a + (b - a) * full).round();
+            card = Rect::new(
+                mix(card.x, column.x),
+                mix(card.y, column.y),
+                mix(card.w, column.w),
+                mix(card.h, column.h),
+            );
+            self.layout.agent = card;
+            self.layout.agent_divider = Rect::default();
+        } else {
+            self.layout.agent = card;
+            self.layout.agent_divider = divider;
+        }
+    }
+
     /// 终端面板开着时从编辑区划出空间：先从右边切出整个一栏，再从剩下的编辑区卡片下面切出
     /// 一张卡片。两张卡片之间留间距，右侧间距可左右拖动改宽度，下方间距可上下拖动改高度。
     ///
@@ -637,6 +717,13 @@ impl App {
     /// 位置相同：面板铺满编辑区一栏（连同顶栏那一行），编辑区和另一侧面板不占地方，见
     /// [`Self::place_full_terminal`]。
     fn place_terminal(&mut self) {
+        if self.agent_fullscreen() {
+            self.layout.terminal = Rect::default();
+            self.layout.terminal_divider = Rect::default();
+            self.layout.other_terminal = Rect::default();
+            self.layout.other_terminal_divider = Rect::default();
+            return;
+        }
         use terminal::Dock;
         let l = &self.layout;
         let column = Rect::new(

@@ -482,6 +482,22 @@ pub enum Action {
     NextError,
     PreviousError,
     SendToTerminal,
+    /// 打开或收起右侧 AI Agent 停靠栏。
+    ToggleAgent,
+    /// 聚焦 AI Agent 对话输入器。
+    FocusAgent,
+    /// 新建独立 Agent 对话线程。
+    NewAgentThread,
+    /// 切换 Agent 右侧分栏与 Codex 双栏宽屏最大化模式。
+    ToggleAgentMaximize,
+    /// 在左侧边栏中切换到 Agent 线程管理视图。
+    ShowAgentSidebar,
+    /// 将当前编辑器选区或文件上下文发送给 Agent。
+    SendSelectionToAgent,
+    /// 打开编辑器 `Ctrl/Cmd+K` 风格内联快速编辑指令条。
+    AgentInlineEdit,
+    /// 提取当前文件 LSP 诊断错误并在 Agent 中触发修复。
+    FixDiagnosticsWithAgent,
 }
 
 /// 可选模块。

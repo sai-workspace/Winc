@@ -61,6 +61,9 @@ impl App {
             }
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
             Setting::AiVerifyCertificate => self.config.ai_verify_certificate != Some(false),
+            Setting::AgentEnabled => self.config.agent_enabled == Some(true),
+            Setting::AgentSubmitWithEnter => self.config.agent_submit_with_enter != Some(false),
+            Setting::AgentBridgeWincAi => self.config.agent_bridge_winc_ai != Some(false),
             Setting::SystemTitleBar => self.config.ui_native_title_bar == Some(true),
             Setting::GitModule => self.git_enabled(),
             Setting::GitConfirmPush => self.config.git_confirm_push != Some(false),
@@ -215,6 +218,9 @@ impl App {
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
             Setting::LspModule => self.config.lsp_enabled = Some(on),
+            Setting::AgentEnabled => self.config.agent_enabled = Some(on),
+            Setting::AgentSubmitWithEnter => self.config.agent_submit_with_enter = Some(on),
+            Setting::AgentBridgeWincAi => self.config.agent_bridge_winc_ai = Some(on),
             Setting::RemoteRememberPasswords => {
                 self.config.remote_remember_passwords = Some(on);
                 if !on {
@@ -322,6 +328,9 @@ impl App {
                 self.stop_terminal();
             }
             self.reload_run_configs();
+        }
+        if setting == Setting::AgentEnabled && !on && self.panels.sidebar.view == crate::layout::SidebarView::Agent {
+            self.set_sidebar_view(crate::layout::SidebarView::Files);
         }
         if setting == Setting::TerminalRestoreOutput && !on {
             self.stop_terminal_outputs();

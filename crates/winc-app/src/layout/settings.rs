@@ -358,6 +358,12 @@ pub enum Setting {
     AiTimeout,
     /// 验证模型服务的证书（`ai.verifyCertificate`）。
     AiVerifyCertificate,
+    /// 常驻显示 Agent 侧栏与状态栏入口（`agent.enabled`）。
+    AgentEnabled,
+    /// 在 Agent 对话框按 Enter 直接发送消息（`agent.submitWithEnter`）。
+    AgentSubmitWithEnter,
+    /// 将 Winc AI 接口、密钥与模型共享给内置 Agent 内核（`agent.bridgeWincAi`）。
+    AgentBridgeWincAi,
     /// 「请求头」一组中名为该值的请求头（`ai.headers` 中的一项），右侧填写值。
     AiHeader(&'static str),
     /// 「请求头」一组末尾的「添加请求头…」：按「名称: 值」填写一项。
@@ -561,6 +567,9 @@ impl Setting {
             S::AiModel => "ai.model",
             S::AiTimeout => "ai.timeout",
             S::AiVerifyCertificate => "ai.verifyCertificate",
+            S::AgentEnabled => "agent.enabled",
+            S::AgentSubmitWithEnter => "agent.submitWithEnter",
+            S::AgentBridgeWincAi => "agent.bridgeWincAi",
             S::TerminalModule => "terminal.enabled",
             S::RemoteModule => "remote.enabled",
             S::LspModule => "lsp.enabled",
@@ -745,6 +754,9 @@ impl Setting {
             Setting::AiModel => t!("settings-ai-model"),
             Setting::AiTimeout => t!("settings-ai-timeout"),
             Setting::AiVerifyCertificate => t!("settings-ai-verify-certificate"),
+            Setting::AgentEnabled => t!("settings-agent-enabled"),
+            Setting::AgentSubmitWithEnter => t!("settings-agent-submit-enter"),
+            Setting::AgentBridgeWincAi => t!("settings-agent-bridge-winc-ai"),
             Setting::LatexPath => t!("settings-latex-path"),
             Setting::TerminalModule => t!("settings-terminal-module"),
             Setting::RemoteModule => t!("settings-remote-module"),
@@ -899,6 +911,9 @@ impl Setting {
             Setting::AiModel => Some(t!("settings-ai-model-desc")),
             Setting::AiTimeout => Some(t!("settings-ai-timeout-desc")),
             Setting::AiVerifyCertificate => Some(t!("settings-ai-verify-certificate-desc")),
+            Setting::AgentEnabled => Some(t!("settings-agent-enabled-desc")),
+            Setting::AgentSubmitWithEnter => Some(t!("settings-agent-submit-enter-desc")),
+            Setting::AgentBridgeWincAi => Some(t!("settings-agent-bridge-winc-ai-desc")),
             Setting::LatexPath => Some(t!("settings-latex-path-desc")),
             Setting::LatexFocus => Some(t!("settings-latex-focus-desc")),
             Setting::TerminalShell => Some(t!("settings-terminal-shell-desc")),

@@ -51,6 +51,10 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
         draw_commit_view(app, frame);
         return;
     }
+    if app.panels.sidebar.view == SidebarView::Agent {
+        crate::view::agent::sidebar::draw(app, frame);
+        return;
+    }
 
     draw_project_header(app, frame);
     draw_tree(app, frame);

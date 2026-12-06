@@ -19,6 +19,7 @@ use crate::layout::{
     StepperParts, THEME_CHOICES, row_actions, scrollbar_thumb, theme_tile,
 };
 
+mod agent;
 mod editor;
 #[cfg(unix)]
 mod git;

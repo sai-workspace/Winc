@@ -397,6 +397,14 @@ impl SettingsPage {
                         vec![S::GitGenerateCommitMessage],
                     ),
                     group(
+                        t!("settings-group-agent"),
+                        vec![
+                            S::AgentEnabled,
+                            S::AgentSubmitWithEnter,
+                            S::AgentBridgeWincAi,
+                        ],
+                    ),
+                    group(
                         t!("settings-group-api"),
                         vec![
                             S::AiBaseUrl,
@@ -605,6 +613,9 @@ impl Setting {
             | S::AiModel
             | S::AiTimeout
             | S::AiVerifyCertificate
+            | S::AgentEnabled
+            | S::AgentSubmitWithEnter
+            | S::AgentBridgeWincAi
             | S::AiHeader(_)
             | S::AddAiHeader => SettingsPage::Ai,
             S::ExplorerMenu | S::FileAssociations => SettingsPage::General,

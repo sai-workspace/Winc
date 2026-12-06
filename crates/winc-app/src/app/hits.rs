@@ -217,6 +217,8 @@ pub struct Hits {
     pub(crate) tab_switch: Vec<(Rect, usize)>,
     /// `.http` 文件行号栏中发送请求的按钮的位置和请求行的行号（从 0 起）。
     pub(crate) http_runs: Vec<(Rect, usize)>,
+    /// 本帧绘制的 Agent 面板控件与时间线几何命中表。
+    pub(crate) agent: crate::app::agent::AgentHits,
 }
 
 impl Hits {
@@ -290,6 +292,7 @@ impl Hits {
             keys_parts,
             tab_switch,
             http_runs,
+            agent,
         } = self;
         lsp_diagnostics.clear();
         inlays.clear();
@@ -358,5 +361,6 @@ impl Hits {
         keys_parts.clear();
         tab_switch.clear();
         http_runs.clear();
+        agent.clear();
     }
 }

@@ -360,6 +360,7 @@ impl App {
                 SidebarView::Files => self.show_files(),
                 SidebarView::Search => self.show_global_search(false, None),
                 SidebarView::Commit => self.show_commit(),
+                SidebarView::Agent => self.show_agent_sidebar(),
             }
 
             return true;
@@ -386,6 +387,22 @@ impl App {
                 self.click_field(x, y);
             } else if let Some(target) = hit(&self.hits.commit, x, y) {
                 self.press_commit(target);
+            }
+            self.request_redraw();
+            return true;
+        }
+
+        if self.panels.sidebar.view == SidebarView::Agent && y >= self.panel_rect().y {
+            if self.on_sidebar_splitter(x, y) {
+                return false;
+            }
+            if let Some(hit) = self.hits.agent.hit_at(x, y) {
+                self.handle_agent_hit_click(hit, x, y);
+            } else if self.agent_field_at(x, y) == Some(Focus::AgentSidebarFilter) {
+                self.focus = Focus::AgentSidebarFilter;
+                self.click_field(x, y);
+            } else {
+                self.focus = Focus::Agent;
             }
             self.request_redraw();
             return true;
@@ -421,6 +438,9 @@ impl App {
 
     /// 返回鼠标所在输入框对应的焦点；只考虑正在显示的输入框。
     pub(in crate::app) fn field_at(&self, x: f32, y: f32) -> Option<Focus> {
+        if let Some(focus) = self.agent_field_at(x, y) {
+            return Some(focus);
+        }
         let visible = [
             (Focus::Search, self.bars.find.open, &self.bars.find.input),
             (

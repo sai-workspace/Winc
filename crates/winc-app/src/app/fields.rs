@@ -40,6 +40,10 @@ impl App {
             }),
             Focus::TerminalFind => self.terminal.find.as_mut().map(|f| &mut f.field),
             Focus::TerminalRename => self.terminal.rename.as_mut().map(|(_, field)| field),
+            Focus::AgentComposer => Some(&mut self.agent.composer),
+            Focus::AgentSidebarFilter => Some(&mut self.agent.sidebar_filter),
+            Focus::AgentInlineEdit => self.agent.inline_edit.as_mut().map(|s| &mut s.input),
+            Focus::AgentModal => self.agent_modal_focused_field_mut(),
             Focus::Editor
             | Focus::GitPanel
             | Focus::Tree
@@ -48,7 +52,8 @@ impl App {
             | Focus::Settings
             | Focus::CommitList
             | Focus::Outline
-            | Focus::Terminal => None,
+            | Focus::Terminal
+            | Focus::Agent => None,
         }
     }
 
@@ -95,6 +100,8 @@ impl App {
                     self.settings.scroll = 0.0;
                     self.settings.keys_recorded = false;
                 }
+                Focus::AgentComposer => self.on_agent_composer_changed(),
+                Focus::AgentSidebarFilter | Focus::AgentInlineEdit | Focus::AgentModal => {}
                 _ => {}
             }
         }

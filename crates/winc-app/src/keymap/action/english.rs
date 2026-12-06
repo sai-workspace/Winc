@@ -351,6 +351,14 @@ impl Action {
             ShowPreviewOnly => "Show Preview Only",
             ToggleReadOnly => "Toggle Read-Only",
             ToggleReadOnlyAll => "Toggle Read-Only for All Files",
+            ToggleAgent => "Agent: Toggle Agent Panel",
+            FocusAgent => "Agent: Focus Input",
+            NewAgentThread => "Agent: New Thread",
+            ToggleAgentMaximize => "Agent: Toggle Maximized Workspace",
+            ShowAgentSidebar => "View: Show AI Agent Threads",
+            SendSelectionToAgent => "Agent: Send Selection or File",
+            AgentInlineEdit => "Agent: Inline Edit",
+            FixDiagnosticsWithAgent => "Agent: Fix Diagnostics",
         }
     }
 }

@@ -25,6 +25,7 @@ use crate::keymap::{self, Action};
 use crate::layout::{SearchParts, drawn_scroll, drawn_scroll_line, scrollbar_thumb};
 use crate::theme::*;
 
+mod agent;
 mod alert;
 mod controls;
 mod dialog;
@@ -179,11 +180,15 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.draw_pane_motion(frame);
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。
-    let covered = app.terminal.primary.grow.is_some() || app.terminal.other.grow.is_some();
+    let covered = app.terminal.primary.grow.is_some()
+        || app.terminal.other.grow.is_some()
+        || app.agent.grow.is_some()
+        || app.agent_fullscreen();
     if covered {
         round_editor_corners(app, frame);
     }
     terminal::draw_terminal(app, frame);
+    agent::draw_dock(app, frame);
     // 最大化的 Git 面板盖在侧栏和编辑区上面：两者的圆角先修整好，面板再画在上面。
     let git_full = app.git.panel.full && app.git_panel_shown();
     if git_full {
@@ -241,6 +246,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     draw_notices(app, frame);
 
     suggest::draw_suggest(app, frame);
+    agent::modals::draw_inline_edit(app, frame);
     draw_tree_drag(app, frame);
     draw_tab_drag(app, frame);
 
@@ -271,9 +277,10 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     // 窗口内的菜单、提示框绘制在所有内容之上；打开期间不显示悬停提示。提示框关闭后仍需要
     // 若干帧完成淡出，因此每帧都调用绘制。
+    agent::modals::draw_modal(app, frame);
     let modal = app.popup().is_some() || app.overlays.alert.is_some();
     draw_modal(app, frame);
-    if modal {
+    if modal || app.agent.modal.is_some() {
         return;
     }
     // 鼠标在其他窗格上时，提示按那个窗格的标签和按钮写。
@@ -334,7 +341,7 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool, sidebar: 
     if editor {
         round_editor_corners(app, frame);
     }
-    for card in [l.terminal, l.other_terminal] {
+    for card in [l.terminal, l.other_terminal, l.agent] {
         if card.h > 0.0 && card.w > 0.0 {
             round_island(app, frame, card);
         }

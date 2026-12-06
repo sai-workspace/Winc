@@ -484,6 +484,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
     draw_other_terminal_toggle(app, frame, bar, &mut right, &mut status_hits);
     draw_git_panel_toggle(app, frame, bar, &mut right, &mut status_hits);
+    draw_agent_toggle(app, frame, bar, &mut right, &mut status_hits);
 
     // 远程模块开着时终端开关左边是连接远端主机的按钮：点击打开主机面板。打开的目录在远端
     // 主机上时图标亮，否则灰。出现、消失的方式与终端开关相同。
@@ -1049,6 +1050,47 @@ fn draw_git_panel_toggle(
     let lit = app.git_panel_shown() || hovered;
     let color = if lit { p.text } else { p.text_muted };
     icons::history(frame, center, color.alpha(opacity), bar);
+    if enabled {
+        hits.push((pill, item));
+    }
+}
+
+/// 绘制状态栏上 Agent 停靠栏开关：开启或激活时显示在 Git 面板按钮左侧，运行或待审批时右上角带提示圆点。
+fn draw_agent_toggle(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    right: &mut f32,
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
+    let p = &*app.palette;
+    let enabled = app.agent_button();
+    let share = app.motion.module_fx.agent.share(enabled);
+    if share <= 0.0 {
+        return;
+    }
+    let opacity = app.motion.module_fx.agent.opacity(enabled);
+    let item = StatusItem::Agent;
+    let (pill, center) = icon_slot(bar, right, BOX_INK, share);
+    let hovered = enabled && app.pointer.hover == Hover::Status(item);
+    frame.with_opacity(opacity, |frame| {
+        draw_button(frame, p, pill, bar, hovered, false);
+    });
+    let lit = app.agent.open || hovered;
+    let color = if lit { p.text } else { p.text_muted };
+    icons::sparkle(frame, center, color.alpha(opacity), bar);
+    let waiting = app.agent.permission.is_some()
+        || app.agent.elicitation.is_some()
+        || app
+            .agent
+            .parallel_sessions
+            .values()
+            .any(|s| s.permission.is_some() || s.elicitation.is_some());
+    if waiting || app.agent.busy {
+        let dot = if waiting { p.warning } else { p.accent };
+        let at = Rect::new(pill.right() - 7.0, pill.y + 2.0, 5.0, 5.0);
+        frame.rect_clipped(at, 2.5, dot.alpha(opacity), bar);
+    }
     if enabled {
         hits.push((pill, item));
     }

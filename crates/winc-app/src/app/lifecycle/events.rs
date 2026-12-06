@@ -233,6 +233,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.restore_terminal_for_window();
         self.restore_aux_for_window();
         self.restore_sidebar_for_window();
+        self.restore_agent_for_window();
 
         // 开启「保存时格式化」时，启动后在后台预先读取用户 shell 的环境，避免第一次 `⌘S` 时等待；
         // 读取耗时取决于用户 shell 初始化脚本的速度。测量时不读取，避免干扰启动测量。
@@ -547,6 +548,7 @@ impl App {
             }
             UserEvent::Lsp(wake) => self.poll_lsp(Some(wake)),
             UserEvent::LspTask(task) => self.lsp_task(*task),
+            UserEvent::Agent => self.poll_agent(),
             UserEvent::FilesChanged => self.files_changed(),
             UserEvent::GitQuestion => self.poll_git_questions(),
             UserEvent::RemoteQuestion => self.poll_remote_questions(),
@@ -822,6 +824,12 @@ impl App {
         earliest(&mut wake, self.auto_save_tick(now));
         let copying = self.copy_tick(now);
         earliest(&mut wake, copying);
+        if self.step_agent_animation() {
+            earliest(&mut wake, Some(now + self.frame.frame_interval));
+        }
+        if let Some((_, _, at)) = self.agent.toast {
+            earliest(&mut wake, Some(at + std::time::Duration::from_secs(4)));
+        }
         if self.git_trust_due() {
             self.check_git_trust();
         }

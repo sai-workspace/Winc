@@ -144,6 +144,10 @@ pub enum Hover {
     Blame(usize),
     /// 行尾当前行追溯标注，参数为行序号（从 0 起）。
     InlineBlame(usize),
+    /// Agent 面板与编辑区之间的可拖动分隔条。
+    AgentDivider,
+    /// Agent 工作区面板或浮层中的交互控件。
+    Agent(crate::app::agent::AgentHit),
 }
 
 impl Hover {
@@ -173,6 +177,7 @@ impl Hover {
                         | StatusItem::Notices
                         | StatusItem::Lsp
                         | StatusItem::Settings
+                        | StatusItem::Agent
                 )
                 | Hover::StatusMessage
                 | Hover::Start(StartAction::Recent(_) | StartAction::RecentFile(_))
@@ -303,6 +308,18 @@ impl Hover {
                 | Hover::LatexStatus
                 | Hover::LatexProblem(_)
                 | Hover::LspDiagnostic(_)
+                | Hover::Agent(
+                    crate::app::agent::AgentHit::HeaderNewThread
+                        | crate::app::agent::AgentHit::HeaderTree
+                        | crate::app::agent::AgentHit::HeaderConnect
+                        | crate::app::agent::AgentHit::HeaderGoal
+                        | crate::app::agent::AgentHit::HeaderInspector
+                        | crate::app::agent::AgentHit::HeaderMaximize
+                        | crate::app::agent::AgentHit::HeaderClose
+                        | crate::app::agent::AgentHit::HeaderAutoFollow
+                        | crate::app::agent::AgentHit::ComposerAttachContext
+                        | crate::app::agent::AgentHit::ComposerToggleAutoAttach
+                )
         )
     }
 }

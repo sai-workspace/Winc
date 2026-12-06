@@ -698,6 +698,12 @@ pub enum MenuCommand {
     CopyLinkText,
     /// 复制预览链接的地址。
     CopyLinkUrl,
+    /// 发送选中代码或当前文件至 AI Agent。
+    AgentSendSelection,
+    /// 在光标选区弹出 Ctrl/Cmd+K AI 内联重构输入条。
+    AgentInlineEdit,
+    /// 提取当前文件 LSP 诊断错误并在 Agent 中触发修复。
+    AgentFixDiagnostics,
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件原本就是 CR 时才列出。
@@ -1031,6 +1037,9 @@ impl MenuCommand {
             MenuCommand::CopyImage => t!("menu-copy-image"),
             MenuCommand::CopyLinkText => t!("menu-copy-link-text"),
             MenuCommand::CopyLinkUrl => t!("menu-copy-link-url"),
+            MenuCommand::AgentSendSelection => t!("cmd-send-selection-to-agent"),
+            MenuCommand::AgentInlineEdit => t!("cmd-agent-inline-edit"),
+            MenuCommand::AgentFixDiagnostics => t!("cmd-fix-diagnostics-with-agent"),
             MenuCommand::ImageWidth(percent) => match percent {
                 25 => "25%",
                 50 => "50%",
@@ -1188,6 +1197,9 @@ impl MenuCommand {
             MenuCommand::ConvertToSpaces => Action::ConvertIndentationToSpaces,
             MenuCommand::ConvertToTabs => Action::ConvertIndentationToTabs,
             MenuCommand::DetectIndentation => Action::DetectIndentation,
+            MenuCommand::AgentSendSelection => Action::SendSelectionToAgent,
+            MenuCommand::AgentInlineEdit => Action::AgentInlineEdit,
+            MenuCommand::AgentFixDiagnostics => Action::FixDiagnosticsWithAgent,
             _ => return None,
         })
     }

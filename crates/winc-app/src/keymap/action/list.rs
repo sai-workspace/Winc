@@ -351,5 +351,13 @@ pub const ACTIONS: &[Action] = {
         NextDiffFile,
         PreviousDiffFile,
         ToggleDiffLayout,
+        ToggleAgent,
+        FocusAgent,
+        NewAgentThread,
+        ToggleAgentMaximize,
+        ShowAgentSidebar,
+        SendSelectionToAgent,
+        AgentInlineEdit,
+        FixDiagnosticsWithAgent,
     ]
 };

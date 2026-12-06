@@ -50,12 +50,24 @@ impl App {
         let panel = self.key_context() == Context::Panel;
         // 焦点在终端的输入框里：编辑用的快捷键作用于输入框。输入框沿用终端的键位，复制、粘贴键
         // 对应终端的复制、粘贴命令，同样作用于输入框。
-        if matches!(self.focus, Focus::TerminalFind | Focus::TerminalRename)
-            && matches!(
-                action,
-                Copy | Cut | Paste | TerminalCopy | TerminalPaste | SelectAll | Undo | Redo
-            )
-        {
+        if matches!(
+            self.focus,
+            Focus::TerminalFind
+                | Focus::TerminalRename
+                | Focus::AgentComposer
+                | Focus::AgentModal
+                | Focus::AgentInlineEdit
+                | Focus::AgentSidebarFilter
+        ) && matches!(
+            action,
+            Copy | Cut | Paste | TerminalCopy | TerminalPaste | SelectAll | Undo | Redo
+        ) {
+            if action == Paste
+                && self.focus == Focus::AgentComposer
+                && self.paste_image_into_agent()
+            {
+                return true;
+            }
             match action {
                 Copy | TerminalCopy => self.copy_field(false),
                 Cut => self.copy_field(true),
@@ -716,6 +728,17 @@ impl App {
             NextError => self.step_terminal_error(true),
             PreviousError => self.step_terminal_error(false),
             SendToTerminal => self.send_to_terminal(),
+            ToggleAgent => self.toggle_agent(),
+            FocusAgent => self.focus_agent(),
+            NewAgentThread => {
+                self.open_agent();
+                self.new_agent_thread();
+            }
+            ToggleAgentMaximize => self.toggle_agent_maximize(),
+            ShowAgentSidebar => self.show_agent_sidebar(),
+            SendSelectionToAgent => self.send_selection_to_agent(),
+            AgentInlineEdit => self.open_agent_inline_edit(),
+            FixDiagnosticsWithAgent => self.send_active_diagnostics_to_agent(),
         }
         self.request_redraw();
         true
@@ -1002,6 +1025,7 @@ impl App {
             SidebarView::Files => Focus::Tree,
             SidebarView::Search => Focus::GlobalQuery,
             SidebarView::Commit => self.commit_view_focus(),
+            SidebarView::Agent => Focus::AgentSidebarFilter,
         };
     }
 }

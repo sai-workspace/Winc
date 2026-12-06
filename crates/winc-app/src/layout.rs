@@ -107,6 +107,10 @@ pub struct Layout {
     pub git_panel: Rect,
     /// 编辑区和 Git 面板之间的间距：上下拖动调整面板的高度。
     pub git_divider: Rect,
+    /// 右侧或最大化后的 Agent 工作区卡片；收起时尺寸为 0。由 `App::relayout` 计算。
+    pub agent: Rect,
+    /// 编辑区与右侧 Agent 停靠栏之间的分隔条；可左右拖动调整停靠栏宽度。
+    pub agent_divider: Rect,
 }
 
 impl Layout {
@@ -250,6 +254,8 @@ impl Layout {
             column: Rect::default(),
             git_panel: Rect::default(),
             git_divider: Rect::default(),
+            agent: Rect::default(),
+            agent_divider: Rect::default(),
         }
     }
 
@@ -546,6 +552,8 @@ pub enum Scrollbar {
     Settings,
     /// 设置浮层的分类列表滚动条。
     SettingsNav,
+    /// Agent 对话时间线竖直滚动条。
+    AgentTimeline,
 }
 
 /// 返回缩略图最上方显示的行：`total` 行超出 `shown` 行时，随滚动位置 `scroll`（最大为 `max`）

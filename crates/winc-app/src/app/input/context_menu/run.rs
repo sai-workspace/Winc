@@ -849,6 +849,9 @@ impl App {
             MenuCommand::RemoveBookmark => self.set_bookmark(false),
             MenuCommand::ListBookmarks => self.list_bookmarks(),
             MenuCommand::CopyReference => self.copy_reference(false),
+            MenuCommand::AgentSendSelection => self.send_selection_to_agent(),
+            MenuCommand::AgentInlineEdit => self.open_agent_inline_edit(),
+            MenuCommand::AgentFixDiagnostics => self.send_active_diagnostics_to_agent(),
             _ => {}
         }
     }

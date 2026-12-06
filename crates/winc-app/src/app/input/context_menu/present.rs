@@ -703,6 +703,15 @@ impl App {
                         MenuEntry::Item(MenuCommand::ToggleBlame, true),
                     ]);
                 }
+                if self.agent_enabled() {
+                    let editable = doc.readonly_reason().is_none();
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::AgentSendSelection, true),
+                        MenuEntry::Item(MenuCommand::AgentInlineEdit, editable),
+                        MenuEntry::Item(MenuCommand::AgentFixDiagnostics, true),
+                    ]);
+                }
                 menu
             }
             // 可编辑的预览：选区即文档的选区，剪切、复制、粘贴按编辑区的方式处理。

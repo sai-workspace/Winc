@@ -1,0 +1,116 @@
+//! 三触发符（`/` 命令、`#` 技能、`@` 工作区文件）补全弹出菜单查询、导航与采纳。
+
+use super::App;
+
+/// Winc 桌面 Agent 支持的全部内置本地斜杠指令描述（供 `/` 补全菜单展示）。
+const LOCAL_SLASH_COMMANDS: &[(&str, &str)] = &[
+    ("new", "开启全新对话线程（保留旧线程后台并行）"),
+    ("clear", "清空当前会话记录与上下文"),
+    ("connect", "接入 OpenAI / Anthropic / Gemini 或自定义模型供应商"),
+    ("model", "切换当前对话使用的模型"),
+    ("effort", "调节模型思考深度（off / low / medium / high / max）"),
+    ("mode", "切换执行权限模式（default / accept-edits / plan / yolo）"),
+    ("tree", "查看树状对话历史并交互式跳转或分支分叉"),
+    ("fork", "从当前位置分叉创建独立子会话"),
+    ("compact", "智能压缩早期对话上下文并生成检查点"),
+    ("goal", "设置或管理长程自治目标（Budget / Auto-Continue）"),
+    ("system-prompt", "审查当前组装的系统提示词与工具暴露列表"),
+    ("tools", "查看与切换工具标签风格（zh / en）或工具暴露策略"),
+    ("jev", "管理 Jev System One 智能路由与权限审计策略"),
+    ("codemode", "切换 CodeMode JS 沙盒聚合执行模式"),
+    ("skills", "浏览并筛选可用 Skills 知识库"),
+    ("memory", "查看与管理跨会话持久化记忆目录"),
+    ("acp", "在内置内核（builtin）与外置 ACP CLI 后端间热切换"),
+    ("reload", "校验并无重启热重载磁盘配置（models / prefs）"),
+    ("help", "显示桌面 Agent 快捷键与命令速查"),
+];
+
+impl App {
+    /// 根据当前 `composer` 文字与光标偏移重算补全菜单。
+    pub(crate) fn refresh_agent_completion(&mut self) {
+        let text = self.agent.composer.text();
+        let caret = self.agent.composer.caret();
+        if let Some(suppress_at) = self.agent.completion_suppress_offset {
+            if caret == suppress_at {
+                self.agent.completion_menu = None;
+                return;
+            }
+            self.agent.completion_suppress_offset = None;
+        }
+        let is_builtin = self
+            .agent
+            .host
+            .as_ref()
+            .is_some_and(winc_agent::AgentHost::is_builtin);
+        let cwd = self.agent_cwd();
+        self.agent
+            .completion
+            .set_include_agy_builtin_skills(!is_builtin);
+        let before = &text[..caret.min(text.len())];
+        let menu = self.agent.completion.build_menu(
+            &cwd,
+            text,
+            before,
+            LOCAL_SLASH_COMMANDS,
+            &self.agent.available_commands,
+        );
+        self.agent.completion_menu = menu;
+        if let Some(m) = &self.agent.completion_menu {
+            if self.agent.completion_selected >= m.items.len() {
+                self.agent.completion_selected = 0;
+            }
+        } else {
+            self.agent.completion_selected = 0;
+        }
+    }
+
+    /// 上下移动补全菜单激活行。
+    pub(crate) fn move_agent_completion(&mut self, delta: isize) {
+        let Some(menu) = &self.agent.completion_menu else {
+            return;
+        };
+        if menu.items.is_empty() {
+            return;
+        }
+        let len = menu.items.len() as isize;
+        let next = (self.agent.completion_selected as isize + delta).rem_euclid(len) as usize;
+        self.agent.completion_selected = next;
+        self.request_redraw();
+    }
+
+    /// 采纳当前选中的补全项写回输入框（`Tab` / 点击候选行）。
+    pub(crate) fn accept_agent_completion(&mut self) {
+        let Some(menu) = &self.agent.completion_menu else {
+            return;
+        };
+        let Some(item) = menu.items.get(self.agent.completion_selected).cloned() else {
+            return;
+        };
+        let text = self.agent.composer.text();
+        let caret = self.agent.composer.caret().min(text.len());
+        let replace_start = menu.replace_start.min(caret);
+        let new_text = format!(
+            "{}{}{}",
+            &text[..replace_start],
+            item.insert_text,
+            &text[caret..]
+        );
+        let new_caret = replace_start + item.insert_text.len();
+        self.agent.composer.set_text(&new_text);
+        self.agent.composer.set_caret(new_caret, false);
+        self.agent.completion_menu = None;
+        self.agent.completion_selected = 0;
+        self.request_redraw();
+    }
+
+    /// 暂时关闭当前触发位置上的补全菜单（`Esc`）。
+    pub(crate) fn dismiss_agent_completion(&mut self) -> bool {
+        if self.agent.completion_menu.is_some() {
+            self.agent.completion_suppress_offset = Some(self.agent.composer.caret());
+            self.agent.completion_menu = None;
+            self.request_redraw();
+            return true;
+        }
+        false
+    }
+}

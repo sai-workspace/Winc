@@ -48,6 +48,8 @@ pub enum StatusItem {
     ReadOnly,
     /// 有未经查看即收起的警告或出错时的提醒：点击列出最近的提示。
     Notices,
+    /// 右侧 Agent 停靠栏的开关（Agent 模块激活时显示在状态栏右侧）。
+    Agent,
 }
 
 /// 返回状态栏上显示的缩进文案，例如「空格: 4」「制表符长度: 4」。
@@ -74,6 +76,9 @@ impl App {
         }
         if item == StatusItem::GitPanel {
             return self.click_git_panel_button();
+        }
+        if item == StatusItem::Agent {
+            return self.toggle_agent();
         }
         if item == StatusItem::Remote {
             return self.open_remote_picker();
@@ -127,7 +132,8 @@ impl App {
                 | StatusItem::Remote
                 | StatusItem::Notices
                 | StatusItem::Settings
-                | StatusItem::Update,
+                | StatusItem::Update
+                | StatusItem::Agent,
                 _,
             ) => return,
         };

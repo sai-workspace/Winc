@@ -86,6 +86,8 @@ pub struct ModuleFx {
     pub terminal: Presence,
     /// 状态栏右端连接远端主机的按钮，随远程模块出现、消失。
     pub remote: Presence,
+    /// 状态栏右端与侧栏的 Agent 入口，随 Agent 模块激活状态出现、消失。
+    pub agent: Presence,
     /// 状态栏右端另一侧终端面板的开关：该面板中有终端时出现。
     pub other_terminal: Presence,
     /// 状态栏右端的 Git 面板开关：Git 模块开着、有仓库且日志在 Git 面板中时出现。
@@ -116,6 +118,7 @@ impl ModuleFx {
         self.commit_tab.moving()
             || self.terminal.moving()
             || self.remote.moving()
+            || self.agent.moving()
             || self.other_terminal.moving()
             || self.git_panel.moving()
             || self.notices.moving()
@@ -135,6 +138,7 @@ impl App {
         let commit = self.git.root.is_some();
         let terminal = self.terminal_enabled();
         let remote = self.remote_enabled();
+        let agent = self.agent_enabled();
         let git = self.git_enabled();
         let lsp = self.lsp_enabled();
         let other_terminal = self.other_terminal_button();
@@ -148,6 +152,7 @@ impl App {
         let changed = fx.commit_tab.shown != commit
             || fx.terminal.shown != terminal
             || fx.remote.shown != remote
+            || fx.agent.shown != agent
             || fx.other_terminal.shown != other_terminal
             || fx.git_panel.shown != git_panel
             || fx.notices.shown != notices
@@ -168,6 +173,7 @@ impl App {
         fx.commit_tab.track(commit, clock);
         fx.terminal.track(terminal, clock);
         fx.remote.track(remote, clock);
+        fx.agent.track(agent, clock);
         fx.other_terminal.track(other_terminal, clock);
         fx.git_panel.track(git_panel, clock);
         fx.notices.track(notices, clock);

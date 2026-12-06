@@ -1,0 +1,588 @@
+//! 桌面 Agent 工作区核心状态、后端懒加载宿主、停靠面板控制与多模块入口。
+//!
+//! 本模块不直接引用任何 `crate::view` 类型，与 Winc 的逻辑/绘制分层严格一致。
+
+pub mod commands;
+pub mod completion;
+pub mod composer;
+pub mod connect;
+pub mod events;
+pub mod hits;
+pub mod ide_bridge;
+pub mod modals;
+pub mod pointer;
+pub mod sessions;
+pub mod typeset_cache;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use winc_agent::acp::{
+    ConfigOption, ImagePayload, ModeInfo, SessionSummary, SlashCommandInfo, ThreadGoal, ToolDiff,
+};
+use winc_agent::background::BackgroundTracker;
+use winc_agent::completion::{CompletionCache, CompletionMenu};
+use winc_agent::subagent::Tracker as SubagentTracker;
+use winc_agent::{AgentHost, AgentPrefs, BuiltinLaunchConfig, QueuedMode, Transcript, WincAiBridge};
+use winc_preview::image::Pixels;
+
+use super::animation::{Clock, SIDEBAR_ANIMATION};
+use super::{App, Focus, UserEvent};
+use crate::field::TextField;
+
+pub(crate) use connect::{ConnectFormField, ConnectStep};
+pub(crate) use hits::{AgentHit, AgentHits};
+pub(crate) use ide_bridge::{AttachedContext, AttachedImage, InlineEditState};
+pub(crate) use modals::{AgentModal, AgentPickerKind, ElicitationModalState, PermissionModalState};
+pub(crate) use sessions::ThreadSlot;
+pub(crate) use typeset_cache::AgentMarkdownCache;
+
+/// 右侧 Agent 停靠栏默认宽度（逻辑像素）。
+pub(crate) const DEFAULT_AGENT_WIDTH: f32 = 440.0;
+/// 右侧 Agent 停靠栏最窄宽度（逻辑像素）。
+pub(crate) const MIN_AGENT_WIDTH: f32 = 300.0;
+/// Agent 停靠栏打开时给编辑区至少保留的宽度（逻辑像素）。
+pub(crate) const AGENT_EDITOR_MIN_WIDTH: f32 = 320.0;
+/// Agent 停靠栏最大化为 Codex 双栏布局时左侧线程导航宽度（逻辑像素）。
+pub(crate) const AGENT_MAXIMIZED_RAIL_W: f32 = 248.0;
+/// 停靠栏最大化动画时长（与终端一致的流畅过渡）。
+const GROW_DURATION: Duration = Duration::from_millis(240);
+
+/// Agent 停靠栏开闭滑入滑出动画状态。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AgentPanelMotion {
+    from: f32,
+    pub(crate) clock: Clock,
+}
+
+impl AgentPanelMotion {
+    /// 返回当前展开比例（`0.0..=1.0`）。
+    pub(crate) fn share(self, open: bool) -> f32 {
+        self.clock.between(self.from, if open { 1.0 } else { 0.0 })
+    }
+
+    /// 动画是否已播放完毕。
+    pub(crate) fn done(self) -> bool {
+        self.clock.done()
+    }
+}
+
+/// 发送队列中的单条待发消息。
+#[derive(Debug, Clone)]
+pub(crate) struct QueuedPrompt {
+    pub text: String,
+    pub display_text: String,
+    pub images: Vec<ImagePayload>,
+}
+
+/// Agent 消息与工具内联解码图片缓存条目。
+pub(crate) struct AgentDecodedImage {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Pixels,
+}
+
+/// 挂在 [`App`] 上的桌面 Agent 总状态。
+pub struct AgentState {
+    /// 右侧 Agent 停靠栏是否打开。
+    pub(crate) open: bool,
+    /// Agent 是否占满编辑区一栏（Codex Desktop 双栏宽屏工作区模式）。
+    pub(crate) maximized: bool,
+    /// 右侧停靠栏目标宽度（逻辑像素）。
+    pub(crate) width: f32,
+    /// 打开/关闭侧滑过渡动画。
+    pub(crate) motion: Option<AgentPanelMotion>,
+    /// 最大化/还原过渡时钟。
+    pub(crate) grow: Option<Clock>,
+    /// 用户曾主动打开或触发过 Agent，用于显示状态栏与侧栏入口。
+    pub(crate) activated: bool,
+    /// 惰性初始化的后端宿主控制器（未打开 Agent 时为 `None`，零启动开销）。
+    pub(crate) host: Option<AgentHost>,
+    /// 最近一次绑定后端的工作目录。
+    pub(crate) last_cwd: Option<String>,
+    /// 持久化用户偏好。
+    pub(crate) prefs: AgentPrefs,
+    /// 当前是否正在生成或执行工具。
+    pub(crate) busy: bool,
+    /// 是否正等待会话就绪。
+    pub(crate) connecting: bool,
+    /// 后端名称与版本横幅。
+    pub(crate) agent_banner: String,
+    /// 活跃会话的完整对话流。
+    pub(crate) transcript: Transcript,
+    /// 后台并行会话槽位（按 `session_id` 索引）。
+    pub(crate) parallel_sessions: HashMap<String, ThreadSlot>,
+    /// 从后端枚举到的最近历史会话清单。
+    pub(crate) recent_sessions: Vec<SessionSummary>,
+    /// 建连后需要恢复的历史会话 ID。
+    pub(crate) pending_resume: Option<String>,
+    /// 自增 Prompt 请求编号。
+    pub(crate) next_prompt_id: u64,
+    /// 当前已派发但尚未收尾的 Prompt ID 队列。
+    pub(crate) in_flight_prompts: VecDeque<u64>,
+    /// 待发送队列。
+    pub(crate) prompt_queue: VecDeque<QueuedPrompt>,
+    /// 排队策略（排队等待 vs 即时插话引导）。
+    pub(crate) queued_mode: QueuedMode,
+    /// 多行对话输入器（原生支持 IME、换行、选区与撤销）。
+    pub(crate) composer: TextField,
+    /// 输入器附加的编辑器上下文胶囊（文件、选区、LSP 诊断）。
+    pub(crate) attached_contexts: Vec<AttachedContext>,
+    /// 是否自动附加当前焦点编辑器选区或文件摘要。
+    pub(crate) auto_attach_active: bool,
+    /// 输入器附加的待发截图列表。
+    pub(crate) attached_images: Vec<AttachedImage>,
+    /// `/`, `#`, `@` 三触发符补全引擎缓存。
+    pub(crate) completion: CompletionCache,
+    /// 当前激活的补全弹窗列表。
+    pub(crate) completion_menu: Option<CompletionMenu>,
+    /// 补全列表选中行索引。
+    pub(crate) completion_selected: usize,
+    /// 上一次渲染同步补全列表的位置快照。
+    pub(crate) completion_suppress_offset: Option<usize>,
+    /// 后端上报的可用斜杠命令。
+    pub(crate) available_commands: Vec<SlashCommandInfo>,
+    /// 后端上报的可配置选项（model / effort / mode / jev / tools 等）。
+    pub(crate) config_options: Vec<ConfigOption>,
+    /// 后端上报的执行模式列表。
+    pub(crate) modes: Vec<ModeInfo>,
+    /// 当前激活的执行模式 ID。
+    pub(crate) current_mode: String,
+    /// 当 `configOptions` 缺省时由后端报告的兜底模型名。
+    pub(crate) fallback_model_name: String,
+    /// 后端报告的订阅层级（如 Pro / Max）。
+    pub(crate) tier: Option<String>,
+    /// 上次是否已完成过模型思考等级同步（`model_key`）。
+    pub(crate) last_auto_applied_thought: Option<String>,
+    /// 当前阻塞等待审批的权限弹窗状态。
+    pub(crate) permission: Option<PermissionModalState>,
+    /// 当前阻塞等待填写的 `ask_user` 表单状态。
+    pub(crate) elicitation: Option<ElicitationModalState>,
+    /// 当前打开的高级交互浮层（Connect / Picker / Tree / Goal / Inspector）。
+    pub(crate) modal: Option<AgentModal>,
+    /// 编辑器 `Cmd/Ctrl+K` 内联快速编辑浮条状态。
+    pub(crate) inline_edit: Option<InlineEditState>,
+    /// 后台长任务追踪器。
+    pub(crate) background: BackgroundTracker,
+    /// 子代理生命周期与日志观察器。
+    pub(crate) subagents: SubagentTracker,
+    /// 已拦截转成置顶 Plan 条的 Todo 调用 ID 集合。
+    pub(crate) todo_call_ids: HashSet<String>,
+    /// 当前会话绑定的长程自治目标（`/goal`）。
+    pub(crate) current_goal: Option<ThreadGoal>,
+    /// 异步续跑（后台完成后唤醒空转会话）的最近活动时间戳。
+    pub(crate) async_turn_last_event: Option<Instant>,
+    pub(crate) async_turn_saw_usage: bool,
+    /// 默认是否折叠思考块与任务清单。
+    pub(crate) thought_compact: bool,
+    pub(crate) todos_compact: bool,
+    /// 用户偏好的思考等级与执行模式（新建/恢复会话自动套用）。
+    pub(crate) preferred_thought_level: Option<String>,
+    pub(crate) preferred_execution_mode: Option<String>,
+    /// 用户显式展开/折叠的条目集合。
+    pub(crate) expanded_thoughts: HashSet<u64>,
+    pub(crate) expanded_tools: HashSet<u64>,
+    pub(crate) expanded_read_groups: HashSet<u64>,
+    /// 置顶 Plan 条是否展开全文。
+    pub(crate) plan_expanded: bool,
+    /// 置顶 Changed Files 条是否展开文件列表。
+    pub(crate) files_strip_expanded: bool,
+    /// 对话时间线纵向滚动偏移（逻辑像素）。
+    pub(crate) timeline_scroll: f32,
+    /// 对话时间线最大可滚动距离（绘制帧更新）。
+    pub(crate) timeline_max_scroll: f32,
+    /// 新消息到达时自动吸附滚动到底部。
+    pub(crate) auto_follow: bool,
+    /// 本会话内累计通过工具修改过的文件差异快照（按路径去重更新）。
+    pub(crate) changed_files: Vec<ToolDiff>,
+    /// 异步 markdown + `winc_typeset` 排版缓存。
+    pub(crate) markdown_cache: AgentMarkdownCache,
+    /// 本帧内解码的工具图片像素缓存。
+    pub(crate) image_cache: HashMap<String, AgentDecodedImage>,
+    /// 面板内轻提示消息 `(文本, 是否错误, 触发时间)`。
+    pub(crate) toast: Option<(String, bool, Instant)>,
+    /// 自增 Connect 探测请求号。
+    pub(crate) next_connect_request_id: u64,
+    /// 左侧线程栏当前选中的筛选关键字（空表示显示全部）。
+    pub(crate) sidebar_filter: TextField,
+}
+
+impl Default for AgentState {
+    fn default() -> Self {
+        let prefs = AgentPrefs::load();
+        let composer = TextField::multiline();
+        let mut transcript = Transcript::new();
+        transcript.default_thought_display = if prefs.thought_compact {
+            winc_agent::transcript::ThoughtDisplay::Collapsed
+        } else {
+            winc_agent::transcript::ThoughtDisplay::Preview
+        };
+        transcript.default_plan_expanded = !prefs.todos_compact;
+
+        Self {
+            open: false,
+            maximized: false,
+            width: DEFAULT_AGENT_WIDTH,
+            motion: None,
+            grow: None,
+            activated: false,
+            host: None,
+            last_cwd: None,
+            queued_mode: prefs.queued_mode,
+            thought_compact: prefs.thought_compact,
+            todos_compact: prefs.todos_compact,
+            preferred_thought_level: prefs.thought_level.clone(),
+            preferred_execution_mode: prefs.execution_mode.clone(),
+            prefs,
+            busy: false,
+            connecting: false,
+            agent_banner: "sai-kernel".into(),
+            transcript,
+            parallel_sessions: HashMap::new(),
+            recent_sessions: Vec::new(),
+            pending_resume: None,
+            next_prompt_id: 1,
+            in_flight_prompts: VecDeque::new(),
+            prompt_queue: VecDeque::new(),
+            composer,
+            attached_contexts: Vec::new(),
+            auto_attach_active: true,
+            attached_images: Vec::new(),
+            completion: CompletionCache::default(),
+            completion_menu: None,
+            completion_selected: 0,
+            completion_suppress_offset: None,
+            available_commands: Vec::new(),
+            config_options: Vec::new(),
+            modes: Vec::new(),
+            current_mode: String::from("default"),
+            fallback_model_name: String::new(),
+            tier: None,
+            last_auto_applied_thought: None,
+            permission: None,
+            elicitation: None,
+            modal: None,
+            inline_edit: None,
+            background: BackgroundTracker::default(),
+            subagents: SubagentTracker::default(),
+            todo_call_ids: HashSet::new(),
+            current_goal: None,
+            async_turn_last_event: None,
+            async_turn_saw_usage: false,
+            expanded_thoughts: HashSet::new(),
+            expanded_tools: HashSet::new(),
+            expanded_read_groups: HashSet::new(),
+            plan_expanded: false,
+            files_strip_expanded: false,
+            timeline_scroll: 0.0,
+            timeline_max_scroll: 0.0,
+            auto_follow: true,
+            changed_files: Vec::new(),
+            markdown_cache: AgentMarkdownCache::default(),
+            image_cache: HashMap::new(),
+            toast: None,
+            next_connect_request_id: 1,
+            sidebar_filter: TextField::default(),
+        }
+    }
+}
+
+impl AgentState {
+    /// 判断对话输入框与面板在当前是否应接收 Enter 直接发送消息。
+    pub(crate) fn submit_with_enter(&self, config: &winc_config::Config) -> bool {
+        config.agent_submit_with_enter.unwrap_or(true)
+    }
+
+    /// 记录并去重更新最近工具改写过的文件差异（用于顶栏 Changed Files 快速预览与回看）。
+    pub(crate) fn record_tool_diffs(&mut self, diffs: &[ToolDiff]) {
+        for diff in diffs {
+            if let Some(existing) = self.changed_files.iter_mut().find(|d| d.path == diff.path) {
+                existing.new_text = diff.new_text.clone();
+            } else {
+                self.changed_files.push(diff.clone());
+            }
+        }
+    }
+
+    /// 推送一条短暂显示在 Agent 顶栏/底部的状态提示。
+    pub(crate) fn push_toast(&mut self, message: impl Into<String>, is_error: bool) {
+        self.toast = Some((message.into(), is_error, Instant::now()));
+    }
+}
+
+impl App {
+    /// 判断 Agent 功能模块是否对用户可见（配置开启，或用户已打开/激活过）。
+    pub(crate) fn agent_enabled(&self) -> bool {
+        self.config.agent_enabled == Some(true) || self.agent.activated || self.agent.open
+    }
+
+    /// 返回 Agent 停靠栏最大化动画进度（`0.0..=1.0`）。
+    pub(crate) fn agent_fill(&self) -> f32 {
+        match self.agent.grow {
+            Some(clock) if self.agent.maximized => clock.progress(),
+            Some(clock) => 1.0 - clock.progress(),
+            None if self.agent.maximized => 1.0,
+            None => 0.0,
+        }
+    }
+
+    /// 返回 Agent 停靠栏的展开比例（`0.0..=1.0`）以及是否独占编辑器主栏。
+    pub(crate) fn agent_shown(&self) -> f32 {
+        match &self.agent.motion {
+            Some(motion) => motion.share(self.agent.open),
+            None => f32::from(u8::from(self.agent.open)),
+        }
+    }
+
+    /// 返回当前是否允许用户点击状态栏按钮切换 Agent 停靠栏。
+    pub(crate) fn agent_button(&self) -> bool {
+        self.agent_enabled()
+    }
+
+    /// 解析当前 Agent 绑定的工作区目录路径字符串。
+    pub(crate) fn agent_cwd(&self) -> String {
+        if let Some(root) = self.editor.root() {
+            return root.to_string_lossy().into_owned();
+        }
+        if let Some(doc_dir) = self
+            .editor
+            .active()
+            .and_then(|d| d.path.as_deref())
+            .and_then(|p| p.parent())
+        {
+            return doc_dir.to_string_lossy().into_owned();
+        }
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// 由 Winc 的 `ai.*` 设置与 Agent 偏好组装内置内核启动配置。
+    pub(crate) fn agent_launch_config(&self) -> BuiltinLaunchConfig {
+        let winc_bridge = if self.config.agent_bridge_winc_ai != Some(false) {
+            Some(WincAiBridge {
+                protocol: self.config.ai_protocol.map(|p| p.key().to_string()),
+                base_url: self.config.ai_base_url.clone(),
+                api_key: self.config.ai_api_key.clone(),
+                model: self.config.ai_model.clone(),
+                headers: self
+                    .config
+                    .ai_headers
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            })
+        } else {
+            None
+        };
+        BuiltinLaunchConfig {
+            fallback_instruction_file: self.agent.prefs.instruction_file.as_ref().map(PathBuf::from),
+            winc_bridge,
+            ..BuiltinLaunchConfig::default()
+        }
+    }
+
+    /// 惰性创建并确保 `AgentHost` 与后端会话已连接就绪。
+    pub(crate) fn ensure_agent_started(&mut self) {
+        self.agent.activated = true;
+        let cwd = self.agent_cwd();
+        if self.agent.host.is_none() {
+            let wake_proxy = self.link.proxy.clone();
+            let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                if let Some(proxy) = &wake_proxy {
+                    let _ = proxy.send_event(UserEvent::Agent);
+                }
+            });
+            self.agent.host = Some(AgentHost::new(wake));
+        }
+
+        let need_start = self
+            .agent
+            .host
+            .as_ref()
+            .is_some_and(|h| !h.is_started());
+        if need_start {
+            let spec = self.config.agent_backend.clone();
+            let launch = self.agent_launch_config();
+            self.agent.connecting = true;
+            self.agent.last_cwd = Some(cwd.clone());
+            if let Some(host) = self.agent.host.as_mut() {
+                match host.start_backend(cwd, spec.as_deref(), launch) {
+                    Ok((_, resolved)) => {
+                        self.agent.agent_banner = resolved.label;
+                    }
+                    Err(err) => {
+                        self.agent.connecting = false;
+                        self.agent
+                            .transcript
+                            .push_notice(format!("启动 Agent 后端失败：{err}"), true);
+                    }
+                }
+            }
+        }
+    }
+
+    /// 切换右侧 Agent 停靠栏打开/关闭状态；打开时自动将焦点移入多行输入框。
+    pub(crate) fn toggle_agent(&mut self) {
+        if self.agent.open && self.focus.in_agent() {
+            self.close_agent();
+        } else {
+            self.open_agent();
+        }
+    }
+
+    /// 打开右侧 Agent 停靠栏并惰性初始化内核。
+    pub(crate) fn open_agent(&mut self) {
+        let was_open = self.agent.open;
+        let from = self.agent_shown();
+        self.agent.open = true;
+        self.agent.activated = true;
+        self.state.agent_open = true;
+        self.ensure_agent_started();
+        if !was_open {
+            self.agent.motion = self
+                .clock(SIDEBAR_ANIMATION)
+                .map(|clock| AgentPanelMotion { from, clock });
+        }
+        self.focus = Focus::AgentComposer;
+        self.reset_blink();
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 收起右侧 Agent 停靠栏（保留后台运行中的会话与任务状态）。
+    pub(crate) fn close_agent(&mut self) {
+        if !self.agent.open {
+            return;
+        }
+        let from = self.agent_shown();
+        self.agent.open = false;
+        self.agent.modal = None;
+        self.agent.completion_menu = None;
+        self.state.agent_open = false;
+        self.agent.motion = self
+            .clock(SIDEBAR_ANIMATION)
+            .map(|clock| AgentPanelMotion { from, clock });
+        if self.focus.in_agent() {
+            self.focus = Focus::Editor;
+        }
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 在「右侧停靠分栏」与「Codex 宽屏两栏工作区最大化」模式之间切换。
+    pub(crate) fn toggle_agent_maximize(&mut self) {
+        if !self.agent.open {
+            self.open_agent();
+        }
+        self.agent.maximized = !self.agent.maximized;
+        self.state.agent_maximized = self.agent.maximized;
+        self.agent.grow = self.clock(GROW_DURATION);
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 窗口建立后按上次状态恢复 Agent 停靠栏（直接到位，无开场动画）。
+    pub(in crate::app) fn restore_agent_for_window(&mut self) {
+        if self.frame.bench.silent() {
+            return;
+        }
+        if let Some(w) = self.state.agent_width
+            && w >= MIN_AGENT_WIDTH
+        {
+            self.agent.width = w;
+        }
+        if self.config.agent_enabled == Some(true) || self.state.agent_open {
+            self.agent.activated = true;
+        }
+        if self.state.agent_open {
+            self.agent.open = true;
+            self.agent.maximized = self.state.agent_maximized;
+            self.agent.motion = None;
+            self.agent.grow = None;
+            self.ensure_agent_started();
+        }
+        self.relayout();
+    }
+
+    /// Agent 面板是否正在铺满编辑区一栏。
+    pub(crate) fn agent_fullscreen(&self) -> bool {
+        (self.agent.open || self.agent.motion.is_some())
+            && (self.agent.maximized || self.agent.grow.is_some())
+    }
+
+    /// Agent 分隔条是否处于悬停或拖动状态。
+    pub(crate) fn agent_divider_active(&self) -> bool {
+        self.pointer.hover == crate::app::Hover::AgentDivider
+            || matches!(self.pointer.drag, crate::app::Drag::AgentDivider { .. })
+    }
+
+    /// Agent 时间线滚动条是否正在拖动中。
+    pub(crate) fn agent_timeline_dragging(&self) -> bool {
+        matches!(
+            self.pointer.drag,
+            crate::app::Drag::Scrollbar {
+                bar: crate::layout::Scrollbar::AgentTimeline,
+                ..
+            }
+        )
+    }
+
+    /// 切换左侧边栏至 `Agent` 多线程与任务概览视图。
+    pub(crate) fn show_agent_sidebar(&mut self) {
+        self.agent.activated = true;
+        self.ensure_agent_started();
+        self.set_sidebar_view(crate::layout::SidebarView::Agent);
+        self.request_redraw();
+    }
+
+    /// 从空闲或动画步进 `Agent` 停靠栏和最大化动画，返回是否需要下一帧。
+    pub(in crate::app) fn step_agent_animation(&mut self) -> bool {
+        let mut active = false;
+        if let Some(m) = &self.agent.motion {
+            if m.done() {
+                self.agent.motion = None;
+            } else {
+                active = true;
+            }
+        }
+        if let Some(c) = &self.agent.grow {
+            if c.done() {
+                self.agent.grow = None;
+            } else {
+                active = true;
+            }
+        }
+        if let Some((_, _, at)) = self.agent.toast
+            && at.elapsed() >= Duration::from_secs(4)
+        {
+            self.agent.toast = None;
+        }
+        active
+    }
+
+    /// 拖动 Agent 右侧停靠栏与编辑区之间的分隔条调整宽度。
+    pub(in crate::app) fn drag_agent_divider(&mut self, x: f32, anchor: f32, start_width: f32) {
+        let avail_w = self.layout.editor.w + self.layout.agent.w;
+        let max_w = (avail_w - AGENT_EDITOR_MIN_WIDTH).max(MIN_AGENT_WIDTH);
+        let new_w = (start_width + (anchor - x)).clamp(MIN_AGENT_WIDTH, max_w);
+        self.agent.width = new_w;
+        self.state.agent_width = Some(new_w);
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 切换是否选中并聚焦 Agent 面板。
+    pub(crate) fn focus_agent(&mut self) {
+        if !self.agent.open {
+            self.open_agent();
+        } else {
+            self.focus = Focus::AgentComposer;
+            self.reset_blink();
+            self.request_redraw();
+        }
+    }
+}

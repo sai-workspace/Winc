@@ -1,6 +1,7 @@
 //! 鼠标位置的目标判断：点击与悬停共用的目标判断、悬停高亮和指针样式。
 
 use super::*;
+use crate::app::agent::pointer::AgentPointerTarget;
 use crate::app::diff::DIFF_HSCROLL;
 use crate::app::lsp::tip::TipCard;
 use crate::app::workspace::search_dialog::DialogPart;
@@ -103,6 +104,7 @@ impl App {
             l.sidebar_button,
             l.terminal_divider,
             l.other_terminal_divider,
+            l.agent_divider,
             l.split_divider,
             l.search,
             self.hits.project,
@@ -119,6 +121,10 @@ impl App {
         client.extend(self.hits.tree_tools.iter().map(|(r, _)| *r));
         client.extend(self.hits.terminal.iter().map(|(r, _)| *r));
         client.extend(self.hits.terminal_groups.iter().flatten().map(|(r, _)| *r));
+        client.extend(self.hits.agent.regions.iter().map(|(r, _)| *r));
+        if let Some(modal) = self.hits.agent.modal_card {
+            client.push(modal);
+        }
         client.extend(self.hits.merge.iter().map(|(r, _)| *r));
         client.extend(self.hits.crumbs.iter().map(|(r, _)| *r));
         client.extend(self.hits.status.iter().map(|(r, _)| *r));
@@ -228,6 +234,7 @@ impl App {
                 | Target::Minimap
                 | Target::Splitter
                 | Target::TerminalDivider(_)
+                | Target::Agent(AgentPointerTarget::Divider)
                 | Target::GitPanel(crate::app::git::panel::PanelHit::Divider)
                 | Target::OutlineDivider
                 | Target::SplitDivider
@@ -362,6 +369,9 @@ impl App {
             Target::TerminalGroupSplit(index) => Hover::TerminalGroupSplit(index),
             Target::TerminalHeader(hit) => Hover::TerminalHeader(hit),
             Target::TerminalBlock(hit) => Hover::TerminalBlock(hit),
+            Target::Agent(AgentPointerTarget::Hit(hit)) => Hover::Agent(hit),
+            Target::Agent(AgentPointerTarget::Divider) => Hover::AgentDivider,
+            Target::Agent(_) => Hover::None,
             // 遮挡下方但没有按钮的区域，以及没有悬停效果的部件：输入条、顶栏空白、编辑区文字。
             Target::Blocked
             | Target::Prompt
@@ -418,6 +428,22 @@ impl App {
         }
         if let Some(control) = self.window_control_at(x, y) {
             return Target::WindowControl(control);
+        }
+        // Agent 交互模态浮层、Ctrl/Cmd+K 内联编辑条置于工作区底层之前。
+        if self.agent.modal.is_some()
+            && let Some(target) = self.agent_pointer_target_at(x, y)
+        {
+            return Target::Agent(target);
+        }
+        if self.agent.inline_edit.is_some()
+            && self
+                .hits
+                .agent
+                .inline_edit_card
+                .is_some_and(|r| r.contains(x, y))
+            && let Some(target) = self.agent_pointer_target_at(x, y)
+        {
+            return Target::Agent(target);
         }
         // 最大化的 Git 面板盖住了编辑区：编辑区里的补全、选区工具、改动卡片和冲突按钮在面板下面，
         // 不响应；提示条、快速打开面板和查找对话框仍在面板上面。
@@ -656,6 +682,9 @@ impl App {
         if let Some(hit) = hit(self.terminal_hits_at(x, y), x, y) {
             return Target::TerminalHeader(hit);
         }
+        if let Some(target) = self.agent_pointer_target_at(x, y) {
+            return Target::Agent(target);
+        }
         if y < TOP_BAR_END {
             // 前台以外窗格的标签栏控件：按下时先切换到该窗格（见 `on_mouse_down`）。
             if self.background_tab_controls().any(|r| r.contains(x, y)) {
@@ -714,77 +743,8 @@ impl App {
         if let Some(line) = hit(&self.hits.long_lines, x, y) {
             return Target::LongLine(line);
         }
-        if let Some((rect, line)) = self.hits.inline_blame
-            && rect.contains(x, y)
-        {
-            return Target::InlineBlame(line);
-        }
-        if let Some(line) = self.latex_problem_at(x, y) {
-            return Target::LatexProblem(line);
-        }
-        if let Some(line) = self.blame_at(x, y) {
-            return Target::Blame(line);
-        }
-        if let Some(hunk) = self.change_mark_at(x, y) {
-            return Target::ChangeMark(hunk);
-        }
-        if self.line_numbers_shown()
-            && let Some(line) = hit(&self.hits.http_runs, x, y)
-        {
-            return Target::HttpRun(line);
-        }
-        if self.editor.active.is_some()
-            && self.active_shows_text()
-            && l.gutter.contains(x, y)
-            && y >= l.text.y
-        {
-            return Target::Gutter;
-        }
-        if self.log_active() && self.log_parts().details.contains(x, y) {
-            return Target::LogText;
-        }
-        // 块的拖动把手和上下插入按钮位于正文左侧的留白中，先于标题指示条判断：窄窗口中两者的
-        // 点击范围可能重叠。展开的标题列表已在 `MarkdownPreview::element_at` 中排除。
-        if let Some((element, side)) = self.markdown_insert_at(x, y) {
-            return Target::MarkdownInsert(element, side);
-        }
-        if let Some(block) = self.markdown_handle_at(x, y) {
-            return Target::MarkdownHandle(block);
-        }
-        // 标题指示条和展开的标题列表覆盖在预览文字之上，先于文字判断。
-        if let Some(target) = toc {
-            return Target::MarkdownToc(target);
-        }
-        // 图片的把手优先于图片上的链接。
-        if self.image_handle_at(x, y).is_some() {
-            return Target::ImageHandle;
-        }
-        // 可编辑的预览中单击文字用于放置光标，便于编辑链接文本；按住 `⌘`（其他平台为 `Ctrl`）
-        // 点击才打开链接。复制按钮、折叠块的标题仍然单击生效。
-        if let Some(link) = self.markdown_link_at(x, y)
-            && (!self.markdown_live()
-                || self.markdown_link_is_control(link)
-                || if cfg!(target_os = "macos") {
-                    self.pointer.modifiers.super_key()
-                } else {
-                    self.pointer.modifiers.control_key()
-                })
-        {
-            return Target::MarkdownLink(link);
-        }
-        if let Some(tool) = hit(&self.hits.pdf_tools, x, y) {
-            return Target::PdfTool(tool);
-        }
-        if self.hits.latex_status.contains(x, y) {
-            return Target::LatexStatus;
-        }
-        let command = if cfg!(target_os = "macos") {
-            self.pointer.modifiers.super_key()
-        } else {
-            self.pointer.modifiers.control_key()
-        };
-        if command && self.preview.pdf.area.contains(x, y) && self.latex_pdf().is_some() {
-            return Target::LatexSource;
+        if let Some(mark) = self.editor_preview_mark_at(x, y, toc) {
+            return mark;
         }
         if self.preview.pdf.strip.contains(x, y) {
             let thumb = self
@@ -912,6 +872,10 @@ impl App {
         {
             let thumb = scrollbar_thumb(track, scroll, content)?;
             return Some((Scrollbar::Terminal, grab(y, thumb.y, thumb.h)));
+        }
+
+        if let Some(sb) = self.agent_scrollbar_at(x, y, SCROLLBAR_HIT) {
+            return Some(sb);
         }
 
         // 预览先于编辑区判断，因为仅预览时两者重叠。
@@ -1082,6 +1046,7 @@ impl App {
                 | Target::MarkdownToc(_)
                 | Target::SearchDialog(_)
                 | Target::SearchDock(_)
+                | Target::Agent(_)
                 | Target::Prompt
                 | Target::Search
         )
@@ -1280,6 +1245,7 @@ impl App {
         } else if matches!(
             self.pointer.drag,
             Drag::Splitter { .. }
+                | Drag::AgentDivider { .. }
                 | Drag::LogDivider { .. }
                 | Drag::LogBranches { .. }
                 | Drag::DiffFiles { .. }
@@ -1287,6 +1253,7 @@ impl App {
         ) || matches!(
             self.pointer.hover,
             Hover::Splitter
+                | Hover::AgentDivider
                 | Hover::Log(crate::app::git::log::LogTarget::Divider)
                 | Hover::Log(crate::app::git::log::LogTarget::BranchesEdge)
                 | Hover::Log(crate::app::git::log::LogTarget::AuthorEdge)
@@ -1305,7 +1272,8 @@ impl App {
                     crate::app::preview::markdown::TocTarget::Heading(_)
                         | crate::app::preview::markdown::TocTarget::Pin
                 )
-        ) || self.terminal.link.is_some()
+        ) || matches!(self.pointer.hover, Hover::Agent(hit) if Self::agent_hit_is_pointer(hit))
+            || self.terminal.link.is_some()
             || self.pointer.link.is_some()
             || matches!(target, Target::Panel(Hover::Panel(PanelButton::OpenFolder)))
         {
@@ -1486,5 +1454,7 @@ pub(super) enum Target {
     CombinedBody,
     /// 终端中命令块的色带与吸顶的命令行。
     TerminalBlock(crate::app::terminal::BlockHit),
+    /// Agent 工作区面板、分隔条、补全浮窗与模态浮层。
+    Agent(AgentPointerTarget),
     None,
 }

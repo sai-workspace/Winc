@@ -229,6 +229,11 @@ impl App {
             Focus::TerminalFind | Focus::TerminalRename if cmd && base == "v" => self.paste(),
             Focus::TerminalFind => self.on_key_terminal_find(event, &base, cmd),
             Focus::TerminalRename => self.on_key_terminal_rename(event, &base, cmd),
+            Focus::Agent
+            | Focus::AgentComposer
+            | Focus::AgentModal
+            | Focus::AgentInlineEdit
+            | Focus::AgentSidebarFilter => self.on_key_agent_focus(event, &base, cmd),
         }
     }
 

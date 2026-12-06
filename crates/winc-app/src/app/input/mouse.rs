@@ -5,6 +5,7 @@
 
 mod click;
 mod drag;
+mod preview_target;
 mod regions;
 mod shortcut;
 mod target;

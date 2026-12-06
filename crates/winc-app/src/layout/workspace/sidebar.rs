@@ -135,6 +135,8 @@ pub enum SidebarView {
     ///
     /// 只在 Git 模块开着、目录在仓库里时有。
     Commit,
+    /// AI Agent 多线程与实时任务概览视图。
+    Agent,
 }
 
 impl SidebarView {
@@ -148,6 +150,10 @@ impl SidebarView {
             SidebarView::Commit => {
                 with_key(t!("workspace-sidebar-commit"), Some(Action::ShowCommit))
             }
+            SidebarView::Agent => with_key(
+                t!("workspace-sidebar-agent"),
+                Some(Action::ShowAgentSidebar),
+            ),
         }
     }
 }
