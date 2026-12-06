@@ -43,6 +43,10 @@ impl App {
                     ins.scroll = (ins.scroll - dy).max(0.0);
                     self.request_redraw();
                 }
+                AgentModal::Context(ctx) => {
+                    ctx.scroll = (ctx.scroll - dy).max(0.0);
+                    self.request_redraw();
+                }
                 AgentModal::Tree(tree) => {
                     let total = tree.display_rows().len();
                     let steps = take_discrete_steps(
@@ -324,6 +328,9 @@ impl App {
         match modal {
             AgentModal::Inspector(ins) => {
                 ins.scroll = target_px;
+            }
+            AgentModal::Context(ctx) => {
+                ctx.scroll = target_px;
             }
             AgentModal::Tree(tree) => {
                 let total = tree.display_rows().len();

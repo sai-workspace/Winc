@@ -7,6 +7,8 @@
 //! - `Ctrl/Cmd+K` 编辑器内联快速编辑悬浮条
 
 pub(super) mod connect;
+pub(super) mod context_charts;
+pub(super) mod context_window;
 pub(super) mod goal;
 pub(super) mod inline_edit;
 pub(super) mod inspector;
@@ -51,6 +53,7 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         ModalKind::Tree => tree::draw(app, frame, card),
         ModalKind::Goal => goal::draw(app, frame, card),
         ModalKind::Inspector => inspector::draw(app, frame, card),
+        ModalKind::Context => context_window::draw(app, frame, card),
         ModalKind::Picker => unreachable!(),
     }
 }
@@ -69,6 +72,7 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
         ModalKind::Tree => (520.0, 448.0, Some(AgentHit::HeaderTree)),
         ModalKind::Goal => (480.0, 384.0, Some(AgentHit::HeaderGoal)),
         ModalKind::Inspector => (660.0, 500.0, Some(AgentHit::HeaderInspector)),
+        ModalKind::Context => (820.0, 672.0, None),
         ModalKind::Picker => unreachable!(),
     };
     let card_w = target_w.min((scope.w - 24.0).max(260.0)).min((win.w - 24.0).max(260.0));
@@ -150,6 +154,7 @@ enum ModalKind {
     Tree,
     Goal,
     Inspector,
+    Context,
 }
 
 fn modal_tag(app: &App) -> Option<ModalKind> {
@@ -159,6 +164,7 @@ fn modal_tag(app: &App) -> Option<ModalKind> {
         AgentModal::Tree(_) => Some(ModalKind::Tree),
         AgentModal::Goal(_) => Some(ModalKind::Goal),
         AgentModal::Inspector(_) => Some(ModalKind::Inspector),
+        AgentModal::Context(_) => Some(ModalKind::Context),
     }
 }
 

@@ -164,6 +164,15 @@ impl App {
                 if size > 0 {
                     self.agent.transcript.context_window = size;
                 }
+                if used > 0 {
+                    self.agent.context_requests = self.agent.context_requests.saturating_add(1);
+                    if self.agent.context_history.last().copied() != Some(used) {
+                        if self.agent.context_history.len() >= 64 {
+                            self.agent.context_history.remove(0);
+                        }
+                        self.agent.context_history.push(used);
+                    }
+                }
             }
             SessionUpdate::GoalUpdated(goal) => {
                 self.agent.current_goal = goal;
@@ -289,6 +298,15 @@ impl App {
                 if size > 0 {
                     slot.transcript.context_window = size;
                 }
+                if used > 0 {
+                    slot.context_requests = slot.context_requests.saturating_add(1);
+                    if slot.context_history.last().copied() != Some(used) {
+                        if slot.context_history.len() >= 64 {
+                            slot.context_history.remove(0);
+                        }
+                        slot.context_history.push(used);
+                    }
+                }
             }
             SessionUpdate::GoalUpdated(g) => slot.current_goal = g,
             SessionUpdate::ConfigOptions(opts) if !opts.is_empty() => slot.config_options = opts,
@@ -327,6 +345,17 @@ impl App {
         slot.busy = !slot.pending_prompts.is_empty();
         slot.transcript
             .finish_turn(&model_label, stop_reason, usage);
+        if let Some(u) = usage {
+            slot.last_turn_usage = Some(u.clone());
+        }
+        slot.context_requests = slot.context_requests.saturating_add(1);
+        let cur_used = slot.transcript.context_used;
+        if cur_used > 0 && slot.context_history.last().copied() != Some(cur_used) {
+            if slot.context_history.len() >= 64 {
+                slot.context_history.remove(0);
+            }
+            slot.context_history.push(cur_used);
+        }
         slot.last_activity = Instant::now();
         let display_id = slot
             .transcript

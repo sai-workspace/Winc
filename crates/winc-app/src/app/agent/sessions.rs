@@ -8,7 +8,7 @@ use std::time::Instant;
 use winc_agent::Transcript;
 use winc_agent::acp::{
     AcpCommand, ConfigOption, ImagePayload, ModeInfo, SessionSummary, SlashCommandInfo,
-    ThreadGoal, ToolDiff,
+    SystemPromptSnapshot, ThreadGoal, ToolDiff, TurnUsage,
 };
 use winc_agent::background::BackgroundTracker;
 use winc_agent::subagent::Tracker as SubagentTracker;
@@ -63,6 +63,10 @@ pub(crate) struct ThreadSlot {
     pub(crate) pending_prompts: VecDeque<u64>,
     pub(crate) current_goal: Option<ThreadGoal>,
     pub(crate) changed_files: Vec<ToolDiff>,
+    pub(crate) context_history: Vec<u64>,
+    pub(crate) context_requests: u32,
+    pub(crate) last_turn_usage: Option<TurnUsage>,
+    pub(crate) last_system_prompt: Option<SystemPromptSnapshot>,
     pub(crate) last_activity: Instant,
 }
 
@@ -109,6 +113,10 @@ impl ThreadSlot {
             pending_prompts: VecDeque::new(),
             current_goal: None,
             changed_files: Vec::new(),
+            context_history: Vec::new(),
+            context_requests: 0,
+            last_turn_usage: None,
+            last_system_prompt: None,
             last_activity: Instant::now(),
         }
     }

@@ -319,6 +319,17 @@ impl App {
                 self.agent
                     .transcript
                     .finish_turn(&model_label, reason_text, usage.as_ref());
+                if let Some(u) = usage {
+                    self.agent.last_turn_usage = Some(u);
+                }
+                self.agent.context_requests = self.agent.context_requests.saturating_add(1);
+                let cur_used = self.agent.transcript.context_used;
+                if cur_used > 0 && self.agent.context_history.last().copied() != Some(cur_used) {
+                    if self.agent.context_history.len() >= 64 {
+                        self.agent.context_history.remove(0);
+                    }
+                    self.agent.context_history.push(cur_used);
+                }
                 self.agent.background.on_prompt_finished(&stop_reason);
                 if !self.agent.busy {
                     self.agent.turn_started_at = None;
@@ -390,7 +401,23 @@ impl App {
                     && self.agent.transcript.session_id.as_deref()
                         == Some(snapshot.session_id.as_str())
                 {
-                    self.open_agent_system_prompt_modal(snapshot);
+                    self.agent.last_system_prompt = Some(snapshot.clone());
+                    if self.agent.pending_context_refresh {
+                        self.agent.pending_context_refresh = false;
+                        if matches!(
+                            self.agent.modal,
+                            Some(super::modals::AgentModal::Context(_))
+                        ) {
+                            let refreshed = self.build_agent_context_window_snapshot();
+                            if let Some(super::modals::AgentModal::Context(ctx)) =
+                                &mut self.agent.modal
+                            {
+                                ctx.snapshot = refreshed;
+                            }
+                        }
+                    } else {
+                        self.open_agent_system_prompt_modal(snapshot);
+                    }
                 }
             }
             AcpEvent::SessionTreeSnapshot(snapshot) => {

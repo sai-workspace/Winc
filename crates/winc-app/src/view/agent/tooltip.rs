@@ -130,10 +130,24 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 .clamp(0.0, 100.0)
                 .round() as u32;
             format!(
-                "上下文容量：{} / {} tokens ({pct}%)",
+                "上下文容量：{} / {} tokens ({pct}%) · 点击查看分布详情",
                 format_compact_tokens(used),
                 format_compact_tokens(win)
             )
+        }
+        AgentHit::ContextTile(idx) => {
+            app.hits
+                .agent
+                .context_tile_tips
+                .get(idx)
+                .map(|(_, tip)| tip.clone())?
+        }
+        AgentHit::ContextViewMode(is_grid) => {
+            if is_grid {
+                "切换为 20×6 单元网格占比视图".to_owned()
+            } else {
+                "切换为 Treemap 分类区块视图".to_owned()
+            }
         }
         AgentHit::ComposerSubmit => {
             if app.agent.busy {

@@ -14,6 +14,7 @@ const LOCAL_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("fork", "从当前位置分叉创建独立子会话"),
     ("compact", "智能压缩早期对话上下文并生成检查点"),
     ("goal", "设置或管理长程自治目标（Budget / Auto-Continue）"),
+    ("context", "查看上下文窗口占用、提示词缓存与分布详情"),
     ("system-prompt", "审查当前组装的系统提示词与工具暴露列表"),
     ("tools", "查看与切换工具标签风格（zh / en）或工具暴露策略"),
     ("jev", "管理 Jev System One 智能路由与权限审计策略"),

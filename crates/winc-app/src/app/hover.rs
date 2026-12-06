@@ -342,6 +342,8 @@ impl Hover {
                         | crate::app::agent::AgentHit::ComposerPickModel
                         | crate::app::agent::AgentHit::ComposerPickEffort
                         | crate::app::agent::AgentHit::ComposerContextMeter
+                        | crate::app::agent::AgentHit::ContextTile(_)
+                        | crate::app::agent::AgentHit::ContextViewMode(_)
                         | crate::app::agent::AgentHit::ComposerSubmit
                         | crate::app::agent::AgentHit::ComposerStop
                 )

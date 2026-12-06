@@ -181,6 +181,7 @@ pub(crate) enum AgentModal {
     Tree(TreeViewerState),
     Goal(GoalModalState),
     Inspector(InspectorModalState),
+    Context(super::context_window::ContextWindowModalState),
 }
 
 impl App {

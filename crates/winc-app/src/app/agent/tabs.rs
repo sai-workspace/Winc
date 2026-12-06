@@ -152,9 +152,15 @@ impl App {
             pending_prompts: std::mem::take(&mut self.agent.in_flight_prompts),
             current_goal: self.agent.current_goal.take(),
             changed_files: std::mem::take(&mut self.agent.changed_files),
+            context_history: std::mem::take(&mut self.agent.context_history),
+            context_requests: self.agent.context_requests,
+            last_turn_usage: self.agent.last_turn_usage.take(),
+            last_system_prompt: self.agent.last_system_prompt.take(),
             last_activity: Instant::now(),
         };
         self.agent.parallel_sessions.insert(tab_key, slot);
+        self.agent.context_requests = 0;
+        self.agent.pending_context_refresh = false;
         self.agent.busy = false;
         self.agent.connecting = false;
         self.agent.pinned_hud_tab = None;
@@ -220,6 +226,11 @@ impl App {
         self.agent.in_flight_prompts = slot.pending_prompts;
         self.agent.current_goal = slot.current_goal;
         self.agent.changed_files = slot.changed_files;
+        self.agent.context_history = slot.context_history;
+        self.agent.context_requests = slot.context_requests;
+        self.agent.last_turn_usage = slot.last_turn_usage;
+        self.agent.last_system_prompt = slot.last_system_prompt;
+        self.agent.pending_context_refresh = false;
         self.agent.pinned_hud_tab = None;
         self.agent.auto_follow = true;
         self.agent.markdown_cache.clear();
@@ -596,6 +607,11 @@ impl App {
         self.agent.subagents = winc_agent::subagent::Tracker::default();
         self.agent.todo_call_ids.clear();
         self.agent.changed_files.clear();
+        self.agent.context_history.clear();
+        self.agent.context_requests = 0;
+        self.agent.last_turn_usage = None;
+        self.agent.last_system_prompt = None;
+        self.agent.pending_context_refresh = false;
         self.agent.current_goal = None;
         self.agent.pinned_hud_tab = None;
         self.agent.transcript = Transcript::new();

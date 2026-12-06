@@ -193,12 +193,13 @@ fn synara_polish_tooltips_reply_copy_read_branches_multi_diff_and_rail_scroll() 
     app.overlays.tooltip.since = None;
 
     app.handle_agent_hit_click(AgentHit::ComposerContextMeter, 0.0, 0.0);
-    assert!(
-        app.agent
-            .toast
-            .as_ref()
-            .is_some_and(|(m, err, _)| !err && m.contains("47%"))
-    );
+    match app.agent.modal.as_ref() {
+        Some(AgentModal::Context(ctx)) => {
+            assert_eq!((ctx.snapshot.used_ratio() * 100.0).round() as u32, 47);
+        }
+        _ => panic!("点击上下文容量指示器应打开上下文窗口可视化浮层"),
+    }
+    assert!(app.close_agent_modal());
 
     // 5. 验证双栏模式下点击搜索框可聚焦，且滚轮滚动与清空筛选复位滚动位置
     let filter_rect = app

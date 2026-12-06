@@ -6,6 +6,8 @@ pub mod commands;
 pub mod completion;
 pub mod composer;
 pub mod connect;
+pub mod context_treemap;
+pub mod context_window;
 pub mod event_updates;
 pub mod events;
 pub mod fold_state;
@@ -27,7 +29,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use winc_agent::acp::{
-    ConfigOption, ImagePayload, ModeInfo, SessionSummary, SlashCommandInfo, ThreadGoal, ToolDiff,
+    ConfigOption, ImagePayload, ModeInfo, SessionSummary, SlashCommandInfo, SystemPromptSnapshot,
+    ThreadGoal, ToolDiff, TurnUsage,
 };
 use winc_agent::background::BackgroundTracker;
 use winc_agent::completion::{CompletionCache, CompletionMenu};
@@ -260,6 +263,16 @@ pub struct AgentState {
     pub(crate) sidebar_chats_expanded: bool,
     /// 新消息到达时自动吸附滚动到底部。
     pub(crate) auto_follow: bool,
+    /// 当前激活会话的每请求上下文占用历史点（供上下文窗口底部趋势折线图使用）。
+    pub(crate) context_history: Vec<u64>,
+    /// 当前激活会话累计请求计数。
+    pub(crate) context_requests: u32,
+    /// 最近一轮上报的精确 Token 用量（含 `cached_read_tokens` 缓存命中数）。
+    pub(crate) last_turn_usage: Option<TurnUsage>,
+    /// 最近一次获取的内置内核系统提示词与工具暴露快照（供上下文窗口精确拆分使用）。
+    pub(crate) last_system_prompt: Option<SystemPromptSnapshot>,
+    /// 标记当前下发的 `InspectSystemPrompt` 是否仅用于静默刷新上下文窗口而非打开纯文本审查页。
+    pub(crate) pending_context_refresh: bool,
     /// 本会话内累计通过工具修改过的文件差异快照（按路径去重更新）。
     pub(crate) changed_files: Vec<ToolDiff>,
     /// 异步 markdown + `winc_typeset` 排版缓存。
@@ -377,6 +390,11 @@ impl Default for AgentState {
             sidebar_show_all_project: false,
             sidebar_chats_expanded: false,
             auto_follow: true,
+            context_history: Vec::new(),
+            context_requests: 0,
+            last_turn_usage: None,
+            last_system_prompt: None,
+            pending_context_refresh: false,
             changed_files: Vec::new(),
             markdown_cache: AgentMarkdownCache::default(),
             text_selection: None,

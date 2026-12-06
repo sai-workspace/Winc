@@ -491,3 +491,46 @@ pub(super) fn turn_done_box(frame: &mut Frame<'_>, center: (f32, f32), color: Co
     frame.stroke(&outer, 1.0, color, clip);
     frame.rect_clipped(Rect::new(cx - 1.75, cy - 1.75, 3.5, 3.5), 0.5, color, clip);
 }
+
+/// 绘制 Treemap 占比区块视图切换图标（左竖大块 + 右上/右下双小块）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 填充颜色
+/// - `clip`: 裁剪区域
+pub(super) fn treemap_view(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let left = Rect::new(cx - 5.0, cy - 4.5, 4.4, 9.0);
+    let top_right = Rect::new(cx + 0.8, cy - 4.5, 4.2, 4.2);
+    let bot_right = Rect::new(cx + 0.8, cy + 0.8, 4.2, 3.7);
+    frame.rect_clipped(left, 1.2, color, clip);
+    frame.rect_clipped(top_right, 1.2, color, clip);
+    frame.rect_clipped(bot_right, 1.2, color, clip);
+}
+
+/// 绘制 3×3 单元网格视图切换图标（对应上下文窗口点阵模式按钮）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 填充颜色
+/// - `clip`: 裁剪区域
+pub(super) fn waffle_grid(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let size = 2.4_f32;
+    let step = 3.5_f32;
+    let start_x = cx - step - size * 0.5;
+    let start_y = cy - step - size * 0.5;
+    for row in 0..3 {
+        for col in 0..3 {
+            let r = Rect::new(
+                start_x + col as f32 * step,
+                start_y + row as f32 * step,
+                size,
+                size,
+            );
+            frame.rect_clipped(r, 0.7, color, clip);
+        }
+    }
+}

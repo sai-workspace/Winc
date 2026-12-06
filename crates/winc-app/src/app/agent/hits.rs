@@ -202,6 +202,14 @@ pub enum AgentHit {
     InspectorTab(bool),
     /// `/system-prompt` 一键复制当前标签页全文。
     InspectorCopy,
+    /// `/context` 上下文窗口：切换可视化视图（`false`=Treemap、`true`=网格）。
+    ContextViewMode(bool),
+    /// `/context` 上下文窗口：按分类筛选（`0`=全部、`1..=6`=对应分类）。
+    ContextFilter(u8),
+    /// `/context` 上下文窗口：点击 Treemap 区块或图例切换对应分类筛选。
+    ContextTile(usize),
+    /// `/context` 上下文窗口：切换「显示全部 N 项 / 收起」。
+    ContextExpandAll,
     /// `Ctrl/Cmd+K` 内联快速编辑：采纳或执行。
     InlineEditApply,
     /// `Ctrl/Cmd+K` 内联快速编辑：拒绝或关闭。
@@ -270,6 +278,8 @@ pub(crate) struct AgentHits {
     pub(crate) tool_diffs: Vec<winc_agent::acp::ToolDiff>,
     /// 读取/探索卡片文件跳转目标 `(路径, 可选起始行号)`。
     pub(crate) file_targets: Vec<(String, Option<usize>)>,
+    /// 本帧上下文窗口 Treemap 区块提示文本列表（供 `ContextTile(idx)` 悬停明细使用）。
+    pub(crate) context_tile_tips: Vec<(u8, String)>,
 }
 
 impl AgentHits {
@@ -299,6 +309,7 @@ impl AgentHits {
         self.thread_list_rect = Rect::default();
         self.tool_diffs.clear();
         self.file_targets.clear();
+        self.context_tile_tips.clear();
     }
 
     /// 记录一块可点击/悬停区域。

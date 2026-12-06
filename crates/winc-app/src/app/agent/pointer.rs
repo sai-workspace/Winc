@@ -462,22 +462,7 @@ impl App {
             AgentHit::ComposerPickMode => self.open_agent_picker(super::AgentPickerKind::Mode),
             AgentHit::ComposerPickModel => self.open_agent_picker(super::AgentPickerKind::Model),
             AgentHit::ComposerPickEffort => self.open_agent_picker(super::AgentPickerKind::Effort),
-            AgentHit::ComposerContextMeter => {
-                let used = self.agent.transcript.context_used;
-                let win = self.agent.transcript.context_window;
-                if win > 0 {
-                    let pct = ((used as f64 / win as f64) * 100.0).clamp(0.0, 100.0).round() as u32;
-                    self.agent.push_toast(
-                        format!(
-                            "上下文占用：{} / {} tokens（{pct}%）",
-                            format_compact_tokens(used),
-                            format_compact_tokens(win)
-                        ),
-                        false,
-                    );
-                    self.request_redraw();
-                }
-            }
+            AgentHit::ComposerContextMeter => self.open_agent_context_window(),
             AgentHit::ComposerSubmit => {
                 if self.agent.busy {
                     self.agent_steer_now();
@@ -656,6 +641,12 @@ impl App {
                     self.copy_agent_text(&text);
                 }
             }
+            AgentHit::ContextViewMode(_)
+            | AgentHit::ContextFilter(_)
+            | AgentHit::ContextTile(_)
+            | AgentHit::ContextExpandAll => {
+                let _ = self.handle_agent_context_hit(hit);
+            }
             AgentHit::InlineEditApply => self.submit_agent_inline_edit(),
             AgentHit::InlineEditCancel => self.close_agent_inline_edit(),
             AgentHit::InlineEditInput => {
@@ -678,17 +669,6 @@ impl App {
                 | AgentHit::GoalField(_)
                 | AgentHit::ModalBackdrop
         )
-    }
-}
-
-/// 将 Token 数格式化为紧凑人类可读字符串（如 `42.0k`、`1.0M`）。
-fn format_compact_tokens(tokens: u64) -> String {
-    if tokens >= 1_000_000 {
-        format!("{:.1}M", tokens as f64 / 1_000_000.0)
-    } else if tokens >= 1_000 {
-        format!("{:.1}k", tokens as f64 / 1_000.0)
-    } else {
-        tokens.to_string()
     }
 }
 
@@ -721,5 +701,9 @@ fn is_modal_hit(hit: AgentHit) -> bool {
             | AgentHit::GoalStop
             | AgentHit::InspectorTab(_)
             | AgentHit::InspectorCopy
+            | AgentHit::ContextViewMode(_)
+            | AgentHit::ContextFilter(_)
+            | AgentHit::ContextTile(_)
+            | AgentHit::ContextExpandAll
     )
 }

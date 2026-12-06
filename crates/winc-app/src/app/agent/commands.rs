@@ -62,6 +62,7 @@ impl App {
                 self.open_agent_picker(AgentPickerKind::Session);
             }
             "/tree" => self.request_agent_tree_snapshot(),
+            "/context" => self.open_agent_context_window(),
             "/system-prompt" | "/prompt" => self.request_agent_system_prompt(),
             "/goal" => {
                 if rest.is_empty() {
