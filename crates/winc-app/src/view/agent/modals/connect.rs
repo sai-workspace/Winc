@@ -7,11 +7,12 @@ use crate::app::agent::connect::ConnectPreset;
 use crate::app::agent::{AgentHit, AgentModal, ConnectFormField, ConnectStep};
 use crate::app::{App, Focus, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::RADIUS_ROW;
+use crate::layout::scrollbar_thumb;
+use crate::theme::{RADIUS_ROW, SCROLLBAR_THUMB};
 use crate::view::agent::ui;
 use crate::view::{
-    ButtonRole, draw_action_button, draw_bar_field, draw_button, field_box, truncate_end,
-    ui_text, ui_text_small,
+    ButtonRole, draw_action_button, draw_bar_field, field_box, truncate_end, ui_text,
+    ui_text_small,
 };
 
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
@@ -112,14 +113,14 @@ fn draw_step_bar(app: &App, frame: &mut Frame<'_>, body: Rect, active_step: usiz
         let done = i < active_step;
         let (bg, border, ink) = if active {
             (
-                ui::tinted_surface(p.group_bg, p.accent, 0.14),
-                Some(p.accent.alpha(0.45)),
-                p.accent,
+                ui::neutral_selected(p, p.popup_bg),
+                Some(ui::hairline(p)),
+                p.text,
             )
         } else if done {
-            (p.group_bg, Some(p.separator), p.git_added)
+            (ui::soft_surface(p), Some(ui::soft_divider(p)), p.git_added)
         } else {
-            (p.group_bg, None, p.text_dim)
+            (ui::soft_surface(p), None, p.text_dim)
         };
         let right = ui::draw_pill_badge(app, frame, x, cy, title, bg, border, ink, body);
         x = right + 8.0;
@@ -154,16 +155,20 @@ fn draw_preset_step(
         let hit = AgentHit::ConnectPreset(idx);
         let active = idx == selected;
         let fill = if active {
-            p.selected
+            ui::neutral_selected(p, p.popup_bg)
         } else if hover == Some(hit) {
             p.hover
         } else {
-            p.group_bg
+            ui::soft_surface(p)
         };
-        let border = if active { p.accent.alpha(0.6) } else { p.separator };
-        ui::draw_bordered_card(frame, row, RADIUS_ROW + 2.0, border, fill, body);
+        let border = if active {
+            ui::hairline(p)
+        } else {
+            ui::soft_divider(p)
+        };
+        ui::draw_bordered_card(frame, row, RADIUS_ROW + 4.0, border, fill, body);
 
-        let badge_col = if preset.is_existing { p.git_added } else { p.accent };
+        let badge_col = if preset.is_existing { p.git_added } else { p.text_muted };
         let bw = ui::measure_pill_w(app, frame, &preset.badge);
         let badge_x = row.right() - bw - 26.0;
         ui::draw_pill_badge(
@@ -172,8 +177,8 @@ fn draw_preset_step(
             badge_x,
             row.y + row.h / 2.0,
             &preset.badge,
-            p.selected_inactive,
-            Some(p.separator),
+            ui::elevated_surface(p),
+            Some(ui::soft_divider(p)),
             badge_col,
             row,
         );
@@ -391,7 +396,14 @@ fn draw_fetching_step(
         _ => None,
     };
     let box_r = Rect::new(body.x, body.y + 36.0, body.w, 84.0);
-    ui::draw_bordered_card(frame, box_r, RADIUS_ROW + 2.0, p.separator, p.group_bg, body);
+    ui::draw_bordered_card(
+        frame,
+        box_r,
+        ui::RADIUS_SURFACE,
+        ui::hairline(p),
+        ui::soft_surface(p),
+        body,
+    );
     icons::spinner(
         frame,
         (box_r.x + 22.0, box_r.y + 30.0),
@@ -490,38 +502,81 @@ fn draw_select_models_step(
     let q = filter.text().trim().to_ascii_lowercase();
     let list_top = filter_r.bottom() + 8.0;
     let list_bottom = body.bottom() - 38.0;
-    let mut y = list_top;
-    for (idx, m) in models.iter().enumerate() {
-        if !q.is_empty()
-            && !m.id.to_ascii_lowercase().contains(&q)
-            && !m.name.to_ascii_lowercase().contains(&q)
-        {
-            continue;
-        }
-        if y + 28.0 > list_bottom {
-            break;
-        }
-        let row = Rect::new(body.x, y, body.w, 26.0);
-        let hit = AgentHit::ConnectModel(idx);
-        let is_cursor = idx == selected_idx;
-        if is_cursor {
-            ui::draw_bordered_card(frame, row, RADIUS_ROW, p.accent.alpha(0.5), p.selected, body);
-        } else {
-            draw_button(frame, p, row, body, hover == Some(hit), m.selected);
-        }
-        icons::checkbox(
+    let filtered: Vec<usize> = models
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            q.is_empty()
+                || m.id.to_ascii_lowercase().contains(&q)
+                || m.name.to_ascii_lowercase().contains(&q)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let list_h = (list_bottom - list_top).max(28.0);
+    let list_rect = Rect::new(body.x, list_top, body.w, list_h);
+    if filtered.is_empty() {
+        ui_text_small(
             frame,
-            (row.x + 12.0, row.y + row.h / 2.0),
-            m.selected.then_some(true),
-            p.accent,
-            p.text_dim.alpha(0.65),
-            p.text_on_accent,
-            row,
+            app,
+            list_rect.x + 10.0,
+            Rect::new(list_rect.x, list_rect.y + 8.0, list_rect.w, 20.0),
+            "未找到匹配模型",
+            p.text_dim,
+            list_rect,
         );
-        let line = truncate_end(frame, &m.id, app.fonts.ui_small, row.w - 34.0);
-        ui_text_small(frame, app, row.x + 24.0, row, &line, p.text, row);
-        app.hits.agent.push(row, hit);
-        y += 28.0;
+    } else {
+        let row_step = 28.0;
+        let visible_cap = (list_h / row_step).floor().max(1.0) as usize;
+        let cursor_pos = filtered
+            .iter()
+            .position(|&i| i == selected_idx)
+            .unwrap_or(0);
+        let start = cursor_pos.saturating_sub(visible_cap.saturating_sub(1));
+        let has_bar = filtered.len() > visible_cap;
+        let row_w = (body.w - if has_bar { 8.0 } else { 0.0 }).max(40.0);
+        let mut y = list_top;
+        for &idx in filtered.iter().skip(start).take(visible_cap) {
+            let m = &models[idx];
+            let row = Rect::new(body.x, y, row_w, 26.0);
+            let hit = AgentHit::ConnectModel(idx);
+            let is_cursor = idx == selected_idx;
+            if is_cursor {
+                frame.rect_clipped(
+                    row,
+                    RADIUS_ROW + 4.0,
+                    ui::neutral_selected(p, p.popup_bg),
+                    body,
+                );
+            } else if hover == Some(hit) {
+                frame.rect_clipped(row, RADIUS_ROW + 4.0, p.hover, body);
+            }
+            icons::checkbox(
+                frame,
+                (row.x + 12.0, row.y + row.h / 2.0),
+                m.selected.then_some(true),
+                p.accent,
+                p.text_dim.alpha(0.65),
+                p.text_on_accent,
+                row,
+            );
+            let line = truncate_end(frame, &m.id, app.fonts.ui_small, row.w - 34.0);
+            ui_text_small(frame, app, row.x + 24.0, row, &line, p.text, row);
+            app.hits.agent.push(row, hit);
+            y += row_step;
+        }
+        if has_bar && list_rect.h > 28.0 {
+            let track = Rect::new(
+                list_rect.right() - SCROLLBAR_THUMB,
+                list_rect.y + 2.0,
+                SCROLLBAR_THUMB,
+                (list_rect.h - 4.0).max(0.0),
+            );
+            if let Some(thumb) =
+                scrollbar_thumb(track, start as f32 * row_step, filtered.len() as f32 * row_step)
+            {
+                frame.rect_clipped(thumb, SCROLLBAR_THUMB / 2.0, p.scrollbar, list_rect);
+            }
+        }
     }
 
     let back_r = Rect::new(body.x, body.bottom() - 30.0, 92.0, 30.0);

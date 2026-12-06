@@ -1,4 +1,4 @@
-//! Agent 工作区专用轻量矢量图标与状态几何绘制。
+//! 【Winc Agent】【轻量矢量图标】工作区专用矢量路径与状态几何绘制。
 //!
 //! 全模块禁止使用 Emoji，全部采用与 Winc 一致的 `cpui_render` 细线矢量路径与圆角色块。
 
@@ -7,7 +7,13 @@ use cpui_render::{Color, Frame, Rect, Stroke};
 /// 通用线性图标笔宽（逻辑像素）。
 const STROKE: f32 = 1.3;
 
-/// 绘制发送箭头的上指线框图标（Enter / Send 按钮）。
+/// 绘制发送箭头的上指线框图标（圆形发送键）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
 pub(super) fn send_arrow(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     let (cx, cy) = center;
     let strokes = [
@@ -15,13 +21,129 @@ pub(super) fn send_arrow(frame: &mut Frame<'_>, center: (f32, f32), color: Color
         Stroke::Line(cx - 3.5, cy - 1.0, cx, cy - 4.5),
         Stroke::Line(cx + 3.5, cy - 1.0, cx, cy - 4.5),
     ];
-    frame.stroke(&strokes, STROKE + 0.2, color, clip);
+    frame.stroke(&strokes, STROKE + 0.25, color, clip);
 }
 
-/// 绘制实心圆角停止方块（Stop 回合按钮）。
+/// 绘制向下回底箭头图标（悬浮圆形回到底部按钮）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn arrow_down(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        Stroke::Line(cx, cy - 4.2, cx, cy + 4.2),
+        Stroke::Line(cx - 3.2, cy + 1.0, cx, cy + 4.2),
+        Stroke::Line(cx + 3.2, cy + 1.0, cx, cy + 4.2),
+    ];
+    frame.stroke(&strokes, STROKE + 0.1, color, clip);
+}
+
+/// 绘制实心圆角停止方块（停止运行回合按钮）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 填充颜色
+/// - `clip`: 裁剪区域
 pub(super) fn stop_square(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     let rect = Rect::new(center.0 - 4.0, center.1 - 4.0, 8.0, 8.0);
     frame.rect_clipped(rect, 2.0, color, clip);
+}
+
+/// 绘制新建对话编辑框图标（参考 Synara 侧栏顶部 New thread 图标）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn compose_square(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        Stroke::Line(cx - 4.5, cy - 4.5, cx + 0.5, cy - 4.5),
+        Stroke::Line(cx - 4.5, cy - 4.5, cx - 4.5, cy + 4.5),
+        Stroke::Line(cx - 4.5, cy + 4.5, cx + 4.5, cy + 4.5),
+        Stroke::Line(cx + 4.5, cy + 4.5, cx + 4.5, cy - 0.5),
+        Stroke::Line(cx - 0.5, cy + 0.5, cx + 4.8, cy - 4.8),
+    ];
+    frame.stroke(&strokes, STROKE - 0.1, color, clip);
+}
+
+/// 绘制权限模式盾牌图标（输入台左下角权限/模式触发器）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `elevated`: 是否为高权限放行模式（如 yolo，内部绘制闪电折线）
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn shield_mode(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    elevated: bool,
+    color: Color,
+    clip: Rect,
+) {
+    let (cx, cy) = center;
+    if elevated {
+        // 1. 高权限自动放行态绘制圆环感叹号（参考 Synara Full access 警示圆标）
+        let ring = Stroke::Arc(cx, cy, 4.8, -std::f32::consts::PI, std::f32::consts::PI);
+        let mark = [
+            ring,
+            Stroke::Line(cx, cy - 2.2, cx, cy + 0.6),
+            Stroke::Line(cx, cy + 2.1, cx, cy + 2.5),
+        ];
+        frame.stroke(&mark, STROKE - 0.05, color, clip);
+    } else {
+        // 2. 常规审批态绘制极简盾牌轮廓
+        let shield = [
+            Stroke::Line(cx, cy - 4.8, cx + 4.2, cy - 3.2),
+            Stroke::Line(cx + 4.2, cy - 3.2, cx + 3.6, cy + 1.2),
+            Stroke::Line(cx + 3.6, cy + 1.2, cx, cy + 4.8),
+            Stroke::Line(cx, cy + 4.8, cx - 3.6, cy + 1.2),
+            Stroke::Line(cx - 3.6, cy + 1.2, cx - 4.2, cy - 3.2),
+            Stroke::Line(cx - 4.2, cy - 3.2, cx, cy - 4.8),
+        ];
+        frame.stroke(&shield, STROKE - 0.1, color, clip);
+    }
+}
+
+/// 绘制文件增删 diff 汇总图标（参考 Synara Edited files 卡片左标）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn file_diff_mark(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        Stroke::Line(cx - 4.0, cy - 5.0, cx + 1.5, cy - 5.0),
+        Stroke::Line(cx + 1.5, cy - 5.0, cx + 4.0, cy - 2.5),
+        Stroke::Line(cx + 4.0, cy - 2.5, cx + 4.0, cy + 5.0),
+        Stroke::Line(cx + 4.0, cy + 5.0, cx - 4.0, cy + 5.0),
+        Stroke::Line(cx - 4.0, cy + 5.0, cx - 4.0, cy - 5.0),
+        Stroke::Line(cx - 1.6, cy - 0.5, cx + 1.6, cy - 0.5),
+        Stroke::Line(cx, cy - 2.1, cx, cy + 1.1),
+        Stroke::Line(cx - 1.6, cy + 2.8, cx + 1.6, cy + 2.8),
+    ];
+    frame.stroke(&strokes, STROKE - 0.15, color, clip);
+}
+
+/// 绘制斜杠命令图标（补全浮窗命令项前缀）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn slash_mark(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [Stroke::Line(cx - 2.5, cy + 4.5, cx + 2.5, cy - 4.5)];
+    frame.stroke(&strokes, STROKE, color, clip);
 }
 
 /// 绘制极简会话分支树图标（`/tree` 入口）。
@@ -73,24 +195,179 @@ pub(super) fn plug_connect(frame: &mut Frame<'_>, center: (f32, f32), color: Col
     frame.stroke(&strokes, STROKE, color, clip);
 }
 
-/// 绘制自动滚到底部指示图标（Auto-follow 开关）。
-pub(super) fn follow_bottom(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let (cx, cy) = center;
-    let strokes = [
-        Stroke::Line(cx, cy - 4.5, cx, cy + 2.0),
-        Stroke::Line(cx - 3.0, cy - 1.0, cx, cy + 2.0),
-        Stroke::Line(cx + 3.0, cy - 1.0, cx, cy + 2.0),
-        Stroke::Line(cx - 4.0, cy + 4.5, cx + 4.0, cy + 4.5),
-    ];
-    frame.stroke(&strokes, STROKE, color, clip);
-}
-
 /// 绘制小圆点状态指示器（带柔和光晕外环）。
-pub(super) fn status_dot(frame: &mut Frame<'_>, center: (f32, f32), radius: f32, color: Color, clip: Rect) {
+pub(super) fn status_dot(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    radius: f32,
+    color: Color,
+    clip: Rect,
+) {
     let halo_r = radius + 2.0;
-    let halo = Rect::new(center.0 - halo_r, center.1 - halo_r, halo_r * 2.0, halo_r * 2.0);
+    let halo = Rect::new(
+        center.0 - halo_r,
+        center.1 - halo_r,
+        halo_r * 2.0,
+        halo_r * 2.0,
+    );
     frame.rect_clipped(halo, halo_r, color.alpha(color.a * 0.22), clip);
     let d = radius * 2.0;
     let rect = Rect::new(center.0 - radius, center.1 - radius, d, d);
     frame.rect_clipped(rect, radius, color, clip);
+}
+
+/// 绘制网络/网页地球图标（`web_fetch` / `web_search` 工具卡）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn globe(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let r = 4.6;
+    let strokes = [
+        Stroke::Arc(cx, cy, r, -std::f32::consts::PI, std::f32::consts::PI),
+        Stroke::Line(cx - r, cy, cx + r, cy),
+        Stroke::Line(cx, cy - r, cx, cy + r),
+        Stroke::Line(cx - 2.3, cy - 3.9, cx - 2.3, cy + 3.9),
+        Stroke::Line(cx + 2.3, cy - 3.9, cx + 2.3, cy + 3.9),
+    ];
+    frame.stroke(&strokes, STROKE - 0.15, color, clip);
+}
+
+/// 绘制精简垃圾桶图标（`delete_file` 删除工具卡）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn trash(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        Stroke::Line(cx - 4.4, cy - 3.2, cx + 4.4, cy - 3.2),
+        Stroke::Line(cx - 1.8, cy - 4.8, cx + 1.8, cy - 4.8),
+        Stroke::Line(cx - 3.2, cy - 3.2, cx - 2.8, cy + 4.5),
+        Stroke::Line(cx + 3.2, cy - 3.2, cx + 2.8, cy + 4.5),
+        Stroke::Line(cx - 2.8, cy + 4.5, cx + 2.8, cy + 4.5),
+        Stroke::Line(cx - 1.0, cy - 1.2, cx - 1.0, cy + 2.6),
+        Stroke::Line(cx + 1.0, cy - 1.2, cx + 1.0, cy + 2.6),
+    ];
+    frame.stroke(&strokes, STROKE - 0.15, color, clip);
+}
+
+/// 绘制移动/重命名右向箭头图标（`move_file` 工具卡）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn move_arrow(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        Stroke::Line(cx - 4.5, cy - 3.0, cx - 4.5, cy + 3.0),
+        Stroke::Line(cx - 2.0, cy, cx + 4.5, cy),
+        Stroke::Line(cx + 1.5, cy - 3.0, cx + 4.5, cy),
+        Stroke::Line(cx + 1.5, cy + 3.0, cx + 4.5, cy),
+    ];
+    frame.stroke(&strokes, STROKE - 0.1, color, clip);
+}
+
+/// 绘制子代理/工作流协同节点图标（`subagent` / `swarm` / `run_workflow` 工具卡）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn subagent_nodes(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        Stroke::Arc(cx, cy - 3.4, 1.8, -std::f32::consts::PI, std::f32::consts::PI),
+        Stroke::Arc(
+            cx - 3.4,
+            cy + 3.2,
+            1.6,
+            -std::f32::consts::PI,
+            std::f32::consts::PI,
+        ),
+        Stroke::Arc(
+            cx + 3.4,
+            cy + 3.2,
+            1.6,
+            -std::f32::consts::PI,
+            std::f32::consts::PI,
+        ),
+        Stroke::Line(cx, cy - 1.6, cx, cy + 0.4),
+        Stroke::Line(cx - 3.4, cy + 0.4, cx + 3.4, cy + 0.4),
+        Stroke::Line(cx - 3.4, cy + 0.4, cx - 3.4, cy + 1.6),
+        Stroke::Line(cx + 3.4, cy + 0.4, cx + 3.4, cy + 1.6),
+    ];
+    frame.stroke(&strokes, STROKE - 0.15, color, clip);
+}
+
+/// 绘制代理提问圆环问号图标（`ask_question` 问答卡）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn question_mark(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        Stroke::Arc(cx, cy, 4.8, -std::f32::consts::PI, std::f32::consts::PI),
+        Stroke::Line(cx - 1.2, cy - 1.6, cx - 0.2, cy - 2.4),
+        Stroke::Line(cx - 0.2, cy - 2.4, cx + 1.2, cy - 1.8),
+        Stroke::Line(cx + 1.2, cy - 1.8, cx + 1.2, cy - 0.6),
+        Stroke::Line(cx + 1.2, cy - 0.6, cx, cy + 0.4),
+        Stroke::Line(cx, cy + 0.4, cx, cy + 1.2),
+        Stroke::Line(cx, cy + 2.3, cx, cy + 2.7),
+    ];
+    frame.stroke(&strokes, STROKE - 0.15, color, clip);
+}
+
+/// 绘制技能书页图标（`skill` 工具卡）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn book_skill(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        Stroke::Line(cx, cy - 3.8, cx, cy + 4.2),
+        Stroke::Line(cx - 4.6, cy - 3.2, cx, cy - 3.8),
+        Stroke::Line(cx + 4.6, cy - 3.2, cx, cy - 3.8),
+        Stroke::Line(cx - 4.6, cy - 3.2, cx - 4.6, cy + 3.6),
+        Stroke::Line(cx + 4.6, cy - 3.2, cx + 4.6, cy + 3.6),
+        Stroke::Line(cx - 4.6, cy + 3.6, cx, cy + 4.2),
+        Stroke::Line(cx + 4.6, cy + 3.6, cx, cy + 4.2),
+    ];
+    frame.stroke(&strokes, STROKE - 0.15, color, clip);
+}
+
+/// 绘制 Jev 审计/能力护栏盾标（`jev_audit` / `jev_route` / `request_capability`）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn shield_audit(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        Stroke::Line(cx, cy - 4.8, cx + 4.2, cy - 3.1),
+        Stroke::Line(cx + 4.2, cy - 3.1, cx + 3.6, cy + 1.2),
+        Stroke::Line(cx + 3.6, cy + 1.2, cx, cy + 4.8),
+        Stroke::Line(cx, cy + 4.8, cx - 3.6, cy + 1.2),
+        Stroke::Line(cx - 3.6, cy + 1.2, cx - 4.2, cy - 3.1),
+        Stroke::Line(cx - 4.2, cy - 3.1, cx, cy - 4.8),
+        Stroke::Line(cx - 1.6, cy + 0.1, cx - 0.3, cy + 1.4),
+        Stroke::Line(cx - 0.3, cy + 1.4, cx + 2.0, cy - 1.2),
+    ];
+    frame.stroke(&strokes, STROKE - 0.15, color, clip);
 }

@@ -171,7 +171,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 尝试从系统剪贴板粘贴图片进 Agent 输入框附件胶囊，返回是否消费了粘贴动作。
+    /// 尝试从系统剪贴板粘贴图片进 Agent 输入框附件胶囊（自动执行安全分辨率与体积收敛），返回是否消费了粘贴动作。
     pub(crate) fn paste_image_into_agent(&mut self) -> bool {
         let Some(png) = self.clipboard.png() else {
             return false;
@@ -180,16 +180,23 @@ impl App {
             self.agent.push_toast("单条消息最多附加 8 张图片", true);
             return true;
         }
-        let b64 = winc_agent::encode_base64(&png);
+        let norm = winc_agent::normalize_image_for_llm(&png, "image/png");
+        let b64 = winc_agent::encode_base64(&norm.bytes);
         let idx = self.agent.attached_images.len() + 1;
-        let preview = winc_preview::image::decode_bytes(&png).ok();
+        let preview = winc_preview::image::decode_bytes(&norm.bytes).ok();
+        let toast = match (norm.resized, norm.orig_dims, norm.final_dims) {
+            (true, Some((ow, oh)), Some((fw, fh))) => {
+                format!("已附加剪贴板图片（{ow}×{oh} 自动缩放至 {fw}×{fh}）")
+            }
+            _ => "已从剪贴板附加图片".to_owned(),
+        };
         self.agent.attached_images.push(AttachedImage {
             label: format!("image-{idx}.png"),
-            mime_type: "image/png".into(),
+            mime_type: norm.mime_type,
             base64_data: b64,
             thumb: preview,
         });
-        self.agent.push_toast("已从剪贴板附加图片", false);
+        self.agent.push_toast(toast, false);
         self.request_redraw();
         true
     }
@@ -221,6 +228,7 @@ impl App {
                 Key::Named(NamedKey::Escape) => {
                     if !self.agent.sidebar_filter.text().is_empty() {
                         self.agent.sidebar_filter.set_text("");
+                        self.agent.thread_list_scroll = 0.0;
                         self.request_redraw();
                     } else {
                         self.focus = Focus::Agent;

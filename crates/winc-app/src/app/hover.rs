@@ -309,7 +309,8 @@ impl Hover {
                 | Hover::LatexProblem(_)
                 | Hover::LspDiagnostic(_)
                 | Hover::Agent(
-                    crate::app::agent::AgentHit::HeaderNewThread
+                    crate::app::agent::AgentHit::HeaderThreadSwitcher
+                        | crate::app::agent::AgentHit::HeaderNewThread
                         | crate::app::agent::AgentHit::HeaderTree
                         | crate::app::agent::AgentHit::HeaderConnect
                         | crate::app::agent::AgentHit::HeaderGoal
@@ -317,8 +318,19 @@ impl Hover {
                         | crate::app::agent::AgentHit::HeaderMaximize
                         | crate::app::agent::AgentHit::HeaderClose
                         | crate::app::agent::AgentHit::HeaderAutoFollow
+                        | crate::app::agent::AgentHit::ThreadClose(_)
+                        | crate::app::agent::AgentHit::AssistantCopy(_)
+                        | crate::app::agent::AgentHit::NoticeCopy(_)
+                        | crate::app::agent::AgentHit::CodeCopy(_)
+                        | crate::app::agent::AgentHit::CodeInsert(_)
                         | crate::app::agent::AgentHit::ComposerAttachContext
                         | crate::app::agent::AgentHit::ComposerToggleAutoAttach
+                        | crate::app::agent::AgentHit::ComposerPickMode
+                        | crate::app::agent::AgentHit::ComposerPickModel
+                        | crate::app::agent::AgentHit::ComposerPickEffort
+                        | crate::app::agent::AgentHit::ComposerContextMeter
+                        | crate::app::agent::AgentHit::ComposerSubmit
+                        | crate::app::agent::AgentHit::ComposerStop
                 )
         )
     }

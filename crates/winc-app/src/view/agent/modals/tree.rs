@@ -6,7 +6,8 @@ use super::draw_modal_header;
 use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Hover};
 use crate::icons;
-use crate::theme::RADIUS_ROW;
+use crate::layout::scrollbar_thumb;
+use crate::theme::{RADIUS_ROW, SCROLLBAR_THUMB};
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::ui;
 use crate::view::{ButtonRole, draw_action_button, draw_button, truncate_end, ui_text_small};
@@ -39,23 +40,37 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let list = Rect::new(body.x, body.y, body.w, list_h);
     let row_h = 30.0;
     let cap = (list.h / row_h).floor().max(1.0) as usize;
-    let start = tree.scroll.min(tree.snapshot.nodes.len().saturating_sub(1));
+    let total_nodes = tree.snapshot.nodes.len();
+    let max_start = total_nodes.saturating_sub(cap);
+    let start = tree.scroll.min(max_start);
+    let has_bar = total_nodes > cap;
+    let row_w = (list.w - if has_bar { 8.0 } else { 0.0 }).max(40.0);
 
     let mut y = list.y;
     for (idx, node) in tree.snapshot.nodes.iter().enumerate().skip(start).take(cap) {
-        let row = Rect::new(list.x, y, list.w, row_h - 3.0);
+        let row = Rect::new(list.x, y, row_w, row_h - 3.0);
         let hit = AgentHit::TreeItem(idx);
         let selected = idx == tree.selected;
         if selected {
-            ui::draw_bordered_card(frame, row, RADIUS_ROW, p.accent.alpha(0.45), p.selected, list);
-        } else {
-            draw_button(frame, p, row, list, hover == Some(hit), node.on_active_path);
+            frame.rect_clipped(
+                row,
+                RADIUS_ROW + 4.0,
+                ui::neutral_selected(p, p.popup_bg),
+                list,
+            );
+        } else if hover == Some(hit) {
+            frame.rect_clipped(row, RADIUS_ROW + 4.0, p.hover, list);
         }
 
         let depth = node.depth.min(8);
         for d in 0..depth {
             let guide_x = row.x + 12.0 + d as f32 * 14.0;
-            frame.rect_clipped(Rect::new(guide_x, row.y + 2.0, 1.0, row.h - 4.0), 0.0, p.separator, row);
+            frame.rect_clipped(
+                Rect::new(guide_x, row.y + 2.0, 1.0, row.h - 4.0),
+                0.0,
+                ui::soft_divider(p),
+                row,
+            );
         }
         let dot_x = row.x + 12.0 + depth as f32 * 14.0;
         let dot_col = if node.is_active_leaf {
@@ -65,7 +80,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         } else {
             p.text_dim
         };
-        agent_icons::status_dot(frame, (dot_x, row.y + row.h / 2.0), 3.0, dot_col, row);
+        agent_icons::status_dot(frame, (dot_x, row.y + row.h / 2.0), 2.8, dot_col, row);
 
         let badge = node.kind.badge();
         let bx = ui::draw_pill_badge(
@@ -74,8 +89,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             dot_x + 10.0,
             row.y + row.h / 2.0,
             badge,
-            p.selected_inactive,
-            Some(p.separator),
+            ui::soft_surface(p),
+            Some(ui::soft_divider(p)),
             dot_col,
             row,
         );
@@ -91,6 +106,19 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         ui_text_small(frame, app, sum_x, row, &label, p.text, row);
         app.hits.agent.push(row, hit);
         y += row_h;
+    }
+    if has_bar && list.h > 28.0 {
+        let track = Rect::new(
+            list.right() - SCROLLBAR_THUMB,
+            list.y + 2.0,
+            SCROLLBAR_THUMB,
+            (list.h - 4.0).max(0.0),
+        );
+        if let Some(thumb) =
+            scrollbar_thumb(track, start as f32 * row_h, total_nodes as f32 * row_h)
+        {
+            frame.rect_clipped(thumb, SCROLLBAR_THUMB / 2.0, p.scrollbar, list);
+        }
     }
 
     let foot_y = body.bottom() - 30.0;

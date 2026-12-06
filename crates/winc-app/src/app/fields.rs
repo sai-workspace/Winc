@@ -101,7 +101,22 @@ impl App {
                     self.settings.keys_recorded = false;
                 }
                 Focus::AgentComposer => self.on_agent_composer_changed(),
-                Focus::AgentSidebarFilter | Focus::AgentInlineEdit | Focus::AgentModal => {}
+                Focus::AgentSidebarFilter => {
+                    self.agent.thread_list_scroll = 0.0;
+                }
+                Focus::AgentModal => match self.agent.modal.as_mut() {
+                    Some(crate::app::agent::AgentModal::Picker(p)) => p.selected = 0,
+                    Some(crate::app::agent::AgentModal::Connect(wiz)) => {
+                        if let crate::app::agent::ConnectStep::SelectModels {
+                            selected_idx, ..
+                        } = &mut wiz.step
+                        {
+                            *selected_idx = 0;
+                        }
+                    }
+                    _ => {}
+                },
+                Focus::AgentInlineEdit => {}
                 _ => {}
             }
         }

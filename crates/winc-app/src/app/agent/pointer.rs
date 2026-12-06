@@ -170,8 +170,14 @@ impl App {
             AgentHit::ThreadClose(idx) => {
                 self.close_agent_thread_at_row(idx);
             }
+            AgentHit::SidebarFilterInput => {
+                self.focus = Focus::AgentSidebarFilter;
+                self.click_field(x, y);
+                self.request_redraw();
+            }
             AgentHit::SidebarFilterClear => {
                 self.agent.sidebar_filter.set_text("");
+                self.agent.thread_list_scroll = 0.0;
                 self.request_redraw();
             }
             AgentHit::TogglePlan => {
@@ -218,6 +224,11 @@ impl App {
             AgentHit::CodeInsert(cid) => {
                 if let Some(code) = self.hits.agent.code_text(cid) {
                     self.insert_code_into_active_editor(&code);
+                }
+            }
+            AgentHit::AssistantCopy(eid) | AgentHit::NoticeCopy(eid) => {
+                if let Some(text) = self.hits.agent.assistant_text(eid) {
+                    self.copy_agent_text(&text);
                 }
             }
             AgentHit::ImagePreview(idx) => {
@@ -296,6 +307,22 @@ impl App {
             AgentHit::ComposerPickMode => self.open_agent_picker(super::AgentPickerKind::Mode),
             AgentHit::ComposerPickModel => self.open_agent_picker(super::AgentPickerKind::Model),
             AgentHit::ComposerPickEffort => self.open_agent_picker(super::AgentPickerKind::Effort),
+            AgentHit::ComposerContextMeter => {
+                let used = self.agent.transcript.context_used;
+                let win = self.agent.transcript.context_window;
+                if win > 0 {
+                    let pct = ((used as f64 / win as f64) * 100.0).clamp(0.0, 100.0).round() as u32;
+                    self.agent.push_toast(
+                        format!(
+                            "上下文占用：{} / {} tokens（{pct}%）",
+                            format_compact_tokens(used),
+                            format_compact_tokens(win)
+                        ),
+                        false,
+                    );
+                    self.request_redraw();
+                }
+            }
             AgentHit::ComposerSubmit => {
                 if self.agent.busy {
                     self.agent_steer_now();
@@ -417,21 +444,67 @@ impl App {
         }
     }
 
-    /// 处理鼠标滚轮在 Agent 时间线或模态窗内的滚动，返回是否已消费。
+    /// 处理鼠标滚轮在 Agent 时间线、侧栏线程列表或模态窗内的滚动，返回是否已消费。
     pub(in crate::app) fn agent_wheel(&mut self, origin: (f32, f32), _dx: f32, dy: f32) -> bool {
         let (x, y) = origin;
-        if let Some(AgentModal::Inspector(ins)) = &mut self.agent.modal
+        // 1. 模态浮层内滚轮滚动（Inspector / Tree / Picker / Connect 模型列表）
+        if let Some(modal) = &mut self.agent.modal
             && self.hits.agent.modal_card.is_some_and(|r| r.contains(x, y))
         {
-            ins.scroll = (ins.scroll - dy * 28.0).max(0.0);
-            self.request_redraw();
+            match modal {
+                AgentModal::Inspector(ins) => {
+                    ins.scroll = (ins.scroll - dy * 28.0).max(0.0);
+                    self.request_redraw();
+                }
+                AgentModal::Tree(tree) => {
+                    let total = tree.snapshot.nodes.len();
+                    if total > 1 {
+                        let step = if dy < 0.0 { 2isize } else { -2isize };
+                        let next = (tree.scroll as isize + step).clamp(0, (total - 1) as isize) as usize;
+                        tree.scroll = next;
+                        self.request_redraw();
+                    }
+                }
+                AgentModal::Picker(picker) => {
+                    let count = picker.filtered_indices().len();
+                    if count > 0 {
+                        let step = if dy < 0.0 { 1isize } else { -1isize };
+                        let max_idx = count.saturating_sub(1) as isize;
+                        picker.selected = (picker.selected as isize + step).clamp(0, max_idx) as usize;
+                        self.request_redraw();
+                    }
+                }
+                AgentModal::Connect(wiz) => {
+                    if let super::ConnectStep::SelectModels {
+                        models,
+                        selected_idx,
+                        ..
+                    } = &mut wiz.step
+                        && !models.is_empty()
+                    {
+                        let step = if dy < 0.0 { 1isize } else { -1isize };
+                        let max_idx = models.len().saturating_sub(1) as isize;
+                        *selected_idx = (*selected_idx as isize + step).clamp(0, max_idx) as usize;
+                        self.request_redraw();
+                    }
+                }
+                _ => {}
+            }
             return true;
         }
-        if self.agent.modal.is_some()
-            && self.hits.agent.modal_card.is_some_and(|r| r.contains(x, y))
+        // 2. 左侧并行线程栏与主侧栏 Agent 视图滚轮滚动
+        if self.hits.agent.thread_list_rect.w > 0.0
+            && self.hits.agent.thread_list_rect.contains(x, y)
         {
+            let max = self.agent.thread_list_max_scroll;
+            if max > 0.0 {
+                let next = (self.agent.thread_list_scroll - dy * 32.0).clamp(0.0, max);
+                self.agent.thread_list_scroll = next;
+                self.request_redraw();
+            }
             return true;
         }
+        // 3. 主对话时间线滚轮滚动
         if self.agent.open
             && self.layout.agent.w > 0.0
             && self.layout.agent.contains(x, y)
@@ -498,7 +571,7 @@ impl App {
                     super::ConnectStep::SelectModels { filter, .. } => filter.view.area.contains(x, y),
                     _ => false,
                 },
-                AgentModal::Picker(p) => p.filter.view.area.contains(x, y),
+                AgentModal::Picker(p) => p.shows_search() && p.filter.view.area.contains(x, y),
                 AgentModal::Goal(g) => {
                     g.objective.view.area.contains(x, y)
                         || g.token_budget.view.area.contains(x, y)
@@ -540,12 +613,24 @@ impl App {
         !matches!(
             hit,
             AgentHit::ComposerInput
+                | AgentHit::SidebarFilterInput
                 | AgentHit::InlineEditInput
                 | AgentHit::ElicitationCustomInput
                 | AgentHit::ConnectField(_)
                 | AgentHit::GoalField(_)
                 | AgentHit::ModalBackdrop
         )
+    }
+}
+
+/// 将 Token 数格式化为紧凑人类可读字符串（如 `42.0k`、`1.0M`）。
+fn format_compact_tokens(tokens: u64) -> String {
+    if tokens >= 1_000_000 {
+        format!("{:.1}M", tokens as f64 / 1_000_000.0)
+    } else if tokens >= 1_000 {
+        format!("{:.1}k", tokens as f64 / 1_000.0)
+    } else {
+        tokens.to_string()
     }
 }
 

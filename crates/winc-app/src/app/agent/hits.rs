@@ -35,6 +35,8 @@ pub enum AgentHit {
     ThreadClose(usize),
     /// 恢复第 `idx` 个历史会话。
     RecentResume(usize),
+    /// 聚焦侧栏/线程栏筛选输入框。
+    SidebarFilterInput,
     /// 清空侧栏/线程栏筛选输入框。
     SidebarFilterClear,
     /// 折叠或展开置顶 Plan / Todo 任务清单条。
@@ -55,6 +57,10 @@ pub enum AgentHit {
     CodeCopy(u64),
     /// 将第 `code_id` 个代码块插入当前焦点编辑器。
     CodeInsert(u64),
+    /// 复制时间线内第 `entry_id` 条助手回复全文。
+    AssistantCopy(u64),
+    /// 复制时间线内第 `entry_id` 条错误提示正文。
+    NoticeCopy(u64),
     /// 点击时间线内第 `image_idx` 张内联图片。
     ImagePreview(usize),
     /// 删除第 `idx` 条待发排队消息。
@@ -95,6 +101,8 @@ pub enum AgentHit {
     ComposerPickModel,
     /// 打开思考深度选择器（`/effort`）。
     ComposerPickEffort,
+    /// 输入台环形上下文容量指示器（悬停显示精确 Token 明细，点击弹出提示）。
+    ComposerContextMeter,
     /// 提交输入消息或发送即时插话（Steer）。
     ComposerSubmit,
     /// 停止当前正在执行的回合。
@@ -154,6 +162,10 @@ pub enum AgentHit {
 pub(crate) struct AgentHits {
     /// 全部交互控件矩形（靠前的命中优先级最高）。
     pub(crate) regions: Vec<(Rect, AgentHit)>,
+    /// 本帧 Agent 面板主对话工作区外框（不含左侧并行线程栏）。
+    pub(crate) main_area: Rect,
+    /// 本帧底部悬浮输入台卡片矩形（供下拉浮层缺省锚定）。
+    pub(crate) composer_card: Option<Rect>,
     /// 本帧 Agent 面板对话时间线主体内容区矩形。
     pub(crate) timeline_rect: Rect,
     /// 本帧 Agent 面板时间线滚动条轨道矩形。
@@ -168,6 +180,8 @@ pub(crate) struct AgentHits {
     pub(crate) inline_edit_card: Option<Rect>,
     /// 代码块编号与源码内容映射，供 `CodeCopy` / `CodeInsert` 即时取用。
     pub(crate) code_blocks: Vec<(u64, Arc<str>)>,
+    /// 助手回复编号与 Markdown 原文映射，供 `AssistantCopy` 即时复制。
+    pub(crate) assistant_texts: Vec<(u64, Arc<str>)>,
     /// 工具 diffs 与图片 Key 列表，供时间线索引访问。
     pub(crate) image_keys: Vec<String>,
     /// 左侧线程栏/侧栏可滚动列表外框。
@@ -180,6 +194,8 @@ impl AgentHits {
     /// 清空全部本帧缓存并保留堆容量。
     pub(crate) fn clear(&mut self) {
         self.regions.clear();
+        self.main_area = Rect::default();
+        self.composer_card = None;
         self.timeline_rect = Rect::default();
         self.scrollbar_track = Rect::default();
         self.scrollbar_thumb = Rect::default();
@@ -187,6 +203,7 @@ impl AgentHits {
         self.modal_card = None;
         self.inline_edit_card = None;
         self.code_blocks.clear();
+        self.assistant_texts.clear();
         self.image_keys.clear();
         self.thread_list_rect = Rect::default();
         self.tool_diffs.clear();
@@ -206,12 +223,30 @@ impl AgentHits {
             .map(|&(_, target)| target)
     }
 
+    /// 返回指定交互控件本帧的命中矩形（用于原生悬停提示精确定位）。
+    pub(crate) fn hit_rect(&self, target: AgentHit) -> Option<Rect> {
+        self.regions
+            .iter()
+            .rev()
+            .find(|(_, hit)| *hit == target)
+            .map(|&(rect, _)| rect)
+    }
+
     /// 根据代码块 ID 获取完整源码文本。
     pub(crate) fn code_text(&self, id: u64) -> Option<Arc<str>> {
         self.code_blocks
             .iter()
             .rev()
             .find(|(cid, _)| *cid == id)
+            .map(|(_, text)| Arc::clone(text))
+    }
+
+    /// 根据助手回复条目 ID 获取完整 Markdown 原文。
+    pub(crate) fn assistant_text(&self, id: u64) -> Option<Arc<str>> {
+        self.assistant_texts
+            .iter()
+            .rev()
+            .find(|(eid, _)| *eid == id)
             .map(|(_, text)| Arc::clone(text))
     }
 }

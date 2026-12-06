@@ -1,9 +1,8 @@
-//! Agent 对话时间线工具聚合卡（ReadGroup）与单条工具执行卡渲染：
-//! - 支持语义图标、动态加载/完成/失败状态指示；
-//! - 内凹 1px 描边输出控制台（终端输出、代码结果预览）；
-//! - 带真实文件类型图标的 `ToolDiff` 跳转行与带边框的内联 PNG 图像渲染。
+//! 【Winc Agent】【工具组与公共工具渲染辅助】提供：
+//! - 连续只读探索聚合组（Synara `.work-row-branches` 树形分支连线）；
+//! - 工具卡片共用的控制台输出块、等宽终端行与等比缩放 PNG 图像预览测量与绘制。
 
-use cpui_render::{Frame, Rect};
+use cpui_render::{Font, Frame, Rect};
 use winc_agent::transcript::{Entry, EntryKind};
 
 use super::markdown::wrap_text_lines;
@@ -12,9 +11,20 @@ use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
 use crate::theme::RADIUS_ROW;
-use crate::view::{draw_button, draw_file_icon, ellipsize, truncate_end, ui_text_small};
+use crate::view::{truncate_end, ui_text_small};
 
-/// 绘制连续只读探索工具聚合组卡片。
+/// 控制台/终端输出区最多直接展示的折叠行数。
+pub(super) const MAX_CONSOLE_LINES: usize = 14;
+
+/// 绘制连续只读探索工具聚合组（带 Synara 树形分支连线展开明细）。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `group_id`: 聚合组唯一标识
+/// - `entries`: 组内条目切片
+/// - `rect`: 绘制外框
+/// - `clip`: 裁剪区域
 pub(super) fn draw_read_group(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -32,227 +42,235 @@ pub(super) fn draw_read_group(
     let hit = AgentHit::ReadGroupToggle(group_id);
     let expanded = app.agent.expanded_read_groups.contains(&group_id);
 
-    // 去盒化只读探索行：无外框直接落在画布上，悬停显现轻柔行底
-    let head = Rect::new(rect.x, rect.y, rect.w, 26.0);
-    if hover == Some(hit) {
+    // 1. 紧凑贴合内容的去盒化折叠标题行（悬停仅轻染标题胶囊）
+    let summary = format!("已查阅工作区 · {} 项检索与读取", entries.len());
+    let summary_w = frame.measure(Font::ui(app.fonts.ui_small), &summary);
+    let head_w = (summary_w + 42.0).min(rect.w);
+    let head = Rect::new(rect.x, rect.y, head_w, 26.0);
+    let hovered = hover == Some(hit);
+    if hovered {
         frame.rect_clipped(head, RADIUS_ROW, p.hover, clip);
     }
     let cy = head.y + head.h / 2.0;
-    icons::search(frame, (head.x + 10.0, cy), 0.8, p.text_dim, clip);
-    let summary = format!("已查阅工作区 · {} 项检索与读取", entries.len());
-    ui_text_small(frame, app, head.x + 22.0, head, &summary, p.text_dim, clip);
+    let ink = if hovered { p.text_muted } else { p.text_dim };
+    icons::search(frame, (head.x + 10.0, cy), 0.78, ink, clip);
+    ui_text_small(frame, app, head.x + 22.0, head, &summary, ink, clip);
     icons::chevron(
         frame,
-        (head.right() - 10.0, cy),
-        5.5,
+        (head.x + 22.0 + summary_w + 9.0, cy + 0.5),
+        5.0,
         if expanded {
             Direction::Down
         } else {
             Direction::Right
         },
-        p.text_dim,
+        ink,
         clip,
     );
     app.hits.agent.push(head.intersect(clip), hit);
 
+    // 2. 展开后绘制 Synara 风格树形分支连线与缩短路径后的子项清单
     if expanded {
-        let body_top = head.bottom() + 2.0;
-        let body_h = (entries.len() as f32 * 21.0).max(8.0);
-        let guide = Rect::new(rect.x + 10.0, body_top + 2.0, 1.5, body_h - 4.0);
-        frame.rect_clipped(guide, 1.0, ui::hairline(p), clip);
-        let mut y = body_top;
+        let mut row_centers = Vec::with_capacity(entries.len());
+        let mut y = head.bottom() + 4.0;
         for e in entries {
-            let title = match &e.kind {
+            let raw_title = match &e.kind {
                 EntryKind::Tool { title, name, .. } => {
                     if title.trim().is_empty() {
-                        name
+                        name.as_str()
                     } else {
-                        title
+                        title.as_str()
                     }
                 }
-                _ => &e.text,
+                _ => e.text.as_str(),
             };
-            let row = Rect::new(rect.x + 20.0, y, (rect.w - 28.0).max(20.0), 20.0);
-            let txt = truncate_end(frame, title, app.fonts.ui_small, row.w);
+            let title = shorten_workspace_in_text(app, raw_title);
+            let row = Rect::new(rect.x + 22.0, y, (rect.w - 28.0).max(20.0), 20.0);
+            row_centers.push(row.y + row.h / 2.0);
+            let txt = truncate_end(frame, &title, app.fonts.ui_small, row.w);
             ui_text_small(frame, app, row.x, row, &txt, p.text_dim, clip);
-            y += 21.0;
+            y += 22.0;
         }
+        ui::draw_work_branches(
+            frame,
+            head.x + 10.0,
+            head.bottom() - 2.0,
+            &row_centers,
+            rect.x + 19.0,
+            ui::hairline(p),
+            clip,
+        );
     }
 }
 
-/// 绘制单条工具调用记录卡片（含输出控制台、Diff 文件跳转行与内联解码 PNG 图片）。
+/// 将标题字符串中出现的工作区根目录绝对路径前缀替换为简洁相对路径。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `text`: 原始工具标题文本
+///
+/// 返回:
+/// - 精简后的展示文本
+pub(super) fn shorten_workspace_in_text(app: &App, text: &str) -> String {
+    let Some(root) = app.editor.root() else {
+        return text.to_owned();
+    };
+    let root_str = root.to_string_lossy();
+    if root_str.is_empty() {
+        return text.to_owned();
+    }
+    let with_slash = format!("{}/", root_str.trim_end_matches(['/', '\\']));
+    let with_bslash = format!("{}\\", root_str.trim_end_matches(['/', '\\']));
+    text.replace(&with_slash, "").replace(&with_bslash, "")
+}
+
+/// 估算展开态控制台输出框占用的逻辑高度（未展开或为空时返回 `0.0`）。
+pub(super) fn measure_console_output_height(
+    app: &App,
+    frame: &mut Frame<'_>,
+    output: &str,
+    is_open: bool,
+    content_w: f32,
+) -> f32 {
+    if !is_open || output.trim().is_empty() {
+        return 0.0;
+    }
+    let inner_w = (content_w - 32.0).max(60.0);
+    let lines = wrap_text_lines(frame, output.trim(), app.fonts.ui_small, inner_w);
+    let overflow_row = if lines.len() > MAX_CONSOLE_LINES {
+        16.0
+    } else {
+        0.0
+    };
+    lines.len().min(MAX_CONSOLE_LINES) as f32 * 16.0 + overflow_row + 18.0
+}
+
+/// 在工具卡片内部绘制展开后的控制台文本输出框。
+pub(super) fn draw_console_output(
+    app: &App,
+    frame: &mut Frame<'_>,
+    output: &str,
+    is_open: bool,
+    rect: Rect,
+    y: f32,
+    clip: Rect,
+) -> f32 {
+    if !is_open || output.trim().is_empty() {
+        return y;
+    }
+    let p = &*app.palette;
+    let inner_w = (rect.w - 32.0).max(40.0);
+    let lines = wrap_text_lines(frame, output.trim(), app.fonts.ui_small, inner_w);
+    let shown = lines.len().min(MAX_CONSOLE_LINES);
+    let has_more = lines.len() > MAX_CONSOLE_LINES;
+    let console_h = shown as f32 * 16.0 + if has_more { 16.0 } else { 0.0 } + 12.0;
+    let console = Rect::new(rect.x + 10.0, y, (rect.w - 20.0).max(30.0), console_h);
+    ui::draw_bordered_card(
+        frame,
+        console,
+        RADIUS_ROW + 2.0,
+        ui::soft_divider(p),
+        ui::soft_surface(p),
+        clip,
+    );
+    let mut cy_line = console.y + 6.0;
+    for line in lines.iter().take(MAX_CONSOLE_LINES) {
+        let row = Rect::new(console.x + 8.0, cy_line, inner_w, 16.0);
+        ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+        cy_line += 16.0;
+    }
+    if has_more {
+        let foot = Rect::new(console.x + 8.0, cy_line, inner_w, 16.0);
+        let hint = format!("… 仅展示前 {MAX_CONSOLE_LINES} 行（共 {} 行）", lines.len());
+        ui_text_small(frame, app, foot.x, foot, &hint, p.text_dim, clip);
+    }
+    console.bottom() + 6.0
+}
+
+/// 估算工具附带内联图片占用的逻辑高度。
+pub(super) fn measure_tool_images_height(
+    app: &App,
+    entry_id: u64,
+    images: &[winc_agent::acp::ToolImage],
+    image_collapsed: bool,
+) -> f32 {
+    if images.is_empty() || image_collapsed {
+        return 0.0;
+    }
+    let mut h = 0.0;
+    for (i, img) in images.iter().enumerate() {
+        let key = img
+            .path
+            .clone()
+            .unwrap_or_else(|| format!("entry:{entry_id}:img:{i}"));
+        if let Some(cached) = app.agent.image_cache.get(&key) {
+            h += cached.height as f32 + 14.0;
+        } else {
+            h += 24.0;
+        }
+    }
+    h
+}
+
+/// 在工具卡片内部绘制工具产出的等比缩放 PNG 图像预览。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_tool_entry(
+pub(super) fn draw_tool_images(
     app: &mut App,
     frame: &mut Frame<'_>,
     entry_id: u64,
-    name: &str,
-    title: &str,
-    kind: &str,
-    status: &str,
-    output: &str,
-    diffs: &[winc_agent::acp::ToolDiff],
     images: &[winc_agent::acp::ToolImage],
-    expanded: bool,
     image_collapsed: bool,
     rect: Rect,
+    mut y: f32,
     clip: Rect,
-) {
+) -> f32 {
+    if images.is_empty() || image_collapsed {
+        return y;
+    }
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
-    let hover = match app.pointer.hover {
-        Hover::Agent(h) => Some(h),
-        _ => None,
-    };
-    let hit = AgentHit::ToolToggle(entry_id);
-    let is_open = expanded || app.agent.expanded_tools.contains(&entry_id);
-    let has_body = (is_open && !output.trim().is_empty())
-        || !diffs.is_empty()
-        || (!images.is_empty() && !image_collapsed);
-    // 仅在包含展开输出、Diff 或图片内容时使用柔色底面；纯折叠行直接去盒化融入时间线
-    if has_body {
-        frame.rect_clipped(rect, RADIUS_ROW + 2.0, ui::soft_surface(p), clip);
-    }
-
-    let head = Rect::new(rect.x, rect.y, rect.w, 28.0);
-    if hover == Some(hit) {
-        frame.rect_clipped(head, RADIUS_ROW, p.hover, clip);
-    }
-    let cy = head.y + head.h / 2.0;
-
-    // 1. 语义类型图标（命令 / 搜索 / 差异 / 智能体）
-    let k_low = kind.to_ascii_lowercase();
-    let ix = if has_body { head.x + 12.0 } else { head.x + 10.0 };
-    match k_low.as_str() {
-        "execute" | "command" | "bash" => {
-            icons::terminal(frame, (ix, cy), p.text_muted, clip);
-        }
-        "read" | "search" | "explore" => {
-            icons::search(frame, (ix, cy), 0.8, p.text_dim, clip);
-        }
-        "edit" | "write" => {
-            icons::compare(frame, (ix, cy), p.git_modified, clip);
-        }
-        _ => {
-            icons::sparkle(frame, (ix, cy), p.text_dim, clip);
-        }
-    }
-
-    // 2. 右侧状态矢量图标与折叠指示箭头
-    let s_low = status.to_ascii_lowercase();
-    let status_x = head.right() - 26.0;
-    if matches!(s_low.as_str(), "failed" | "error") {
-        icons::error(frame, (status_x, cy), p.error, clip);
-    } else if matches!(s_low.as_str(), "in_progress" | "running" | "pending") {
-        icons::spinner(frame, (status_x, cy), 4.0, icons::spin_turn(), p.accent, clip);
-    } else {
-        icons::done(frame, (status_x, cy), p.git_added, clip);
-    }
-    icons::chevron(
-        frame,
-        (head.right() - 10.0, cy),
-        5.5,
-        if is_open {
-            Direction::Down
-        } else {
-            Direction::Right
-        },
-        p.text_dim,
-        clip,
-    );
-
-    // 3. 简洁单行标题（去掉与动词重复的灰底胶囊前缀）
-    let verb = if title.trim().is_empty() { name } else { title };
-    let text_x = ix + 13.0;
-    let max_title_w = (status_x - 10.0 - text_x).max(20.0);
-    let txt = truncate_end(frame, verb, app.fonts.ui_small, max_title_w);
-    let title_col = if has_body { p.text } else { p.text_muted };
-    ui_text_small(frame, app, text_x, head, &txt, title_col, clip);
-    app.hits.agent.push(head.intersect(clip), hit);
-
-    // 4. 展开后的控制台输出内凹卡片
-    let mut y = head.bottom() + 2.0;
-    if is_open && !output.trim().is_empty() {
-        let inner_w = (rect.w - 30.0).max(40.0);
-        let lines = wrap_text_lines(frame, output.trim(), app.fonts.ui_small, inner_w);
-        let shown = lines.len().min(14);
-        let console_h = shown as f32 * 16.0 + 10.0;
-        let console = Rect::new(rect.x + 8.0, y, (rect.w - 16.0).max(30.0), console_h);
-        ui::draw_bordered_card(frame, console, RADIUS_ROW, p.separator, p.editor_bg, clip);
-        let mut cy_line = console.y + 5.0;
-        for line in lines.iter().take(14) {
-            let row = Rect::new(console.x + 7.0, cy_line, inner_w, 16.0);
-            ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
-            cy_line += 16.0;
-        }
-        y = console.bottom() + 6.0;
-    }
-
-    // 5. Diff 文件跳转行
-    for diff in diffs.iter().take(6) {
-        let row = Rect::new(rect.x + 8.0, y, (rect.w - 16.0).max(30.0), 23.0);
-        let diff_idx = app.hits.agent.tool_diffs.len();
-        app.hits.agent.tool_diffs.push(diff.clone());
-        let diff_hit = AgentHit::ToolDiffOpen(diff_idx);
-        draw_button(frame, p, row, clip, hover == Some(diff_hit), false);
-        let rcy = row.y + row.h / 2.0;
-        let fx = draw_file_icon(frame, p, (row.x + 8.0, rcy), &diff.path, clip) + 6.0;
-        let path = ellipsize(
-            frame,
-            &diff.path,
-            app.fonts.ui_small,
-            (row.right() - 42.0 - fx).max(16.0),
-        );
-        ui_text_small(frame, app, fx, row, &path, p.text_muted, clip);
-        ui_text_small(frame, app, row.right() - 32.0, row, "Diff", p.accent, clip);
-        app.hits.agent.push(row.intersect(clip), diff_hit);
-        y += 25.0;
-    }
-
-    // 6. 工具附带图像的内联带边框渲染
-    if !images.is_empty() && !image_collapsed {
-        for (i, img) in images.iter().enumerate() {
-            let key = img
-                .path
-                .clone()
-                .unwrap_or_else(|| format!("entry:{entry_id}:img:{i}"));
-            let idx = app.hits.agent.image_keys.len();
-            app.hits.agent.image_keys.push(key.clone());
-            let img_hit = AgentHit::ImagePreview(idx);
-            if let Some(cached) = app.agent.image_cache.get(&key) {
-                let frame_r = Rect::new(
-                    rect.x + 10.0,
-                    y + 2.0,
-                    cached.width as f32 + 4.0,
-                    cached.height as f32 + 4.0,
+    for (i, img) in images.iter().enumerate() {
+        let key = img
+            .path
+            .clone()
+            .unwrap_or_else(|| format!("entry:{entry_id}:img:{i}"));
+        let idx = app.hits.agent.image_keys.len();
+        app.hits.agent.image_keys.push(key.clone());
+        let img_hit = AgentHit::ImagePreview(idx);
+        if let Some(cached) = app.agent.image_cache.get(&key) {
+            let frame_r = Rect::new(
+                rect.x + 10.0,
+                y + 2.0,
+                cached.width as f32 + 4.0,
+                cached.height as f32 + 4.0,
+            );
+            let target = frame_r.inset(2.0, 2.0);
+            let visible = target.intersect(clip);
+            if visible.w > 0.0 && visible.h > 0.0 {
+                ui::draw_bordered_card(
+                    frame,
+                    frame_r,
+                    RADIUS_ROW + 2.0,
+                    ui::hairline(p),
+                    p.editor_bg,
+                    clip,
                 );
-                let target = frame_r.inset(2.0, 2.0);
-                let visible = target.intersect(clip);
-                if visible.w > 0.0 && visible.h > 0.0 {
-                    ui::draw_bordered_card(
-                        frame,
-                        frame_r,
-                        RADIUS_ROW,
-                        p.separator,
-                        p.editor_bg,
-                        clip,
-                    );
-                    frame.pixels(
-                        (target.x, target.y),
-                        cached.pixels.width,
-                        cached.pixels.height,
-                        &cached.pixels.rgba,
-                        clip,
-                    );
-                    app.hits.agent.push(visible, img_hit);
-                }
-                y += cached.height as f32 + 12.0;
-            } else {
-                let row = Rect::new(rect.x + 10.0, y, (rect.w - 20.0).max(20.0), 22.0);
-                ui_text_small(frame, app, row.x, row, "内联图像附件", p.text_muted, clip);
-                app.hits.agent.push(row.intersect(clip), img_hit);
-                y += 24.0;
+                frame.pixels(
+                    (target.x, target.y),
+                    cached.pixels.width,
+                    cached.pixels.height,
+                    &cached.pixels.rgba,
+                    clip,
+                );
+                app.hits.agent.push(visible, img_hit);
             }
+            y += cached.height as f32 + 14.0;
+        } else {
+            let row = Rect::new(rect.x + 10.0, y, (rect.w - 20.0).max(20.0), 22.0);
+            ui_text_small(frame, app, row.x, row, "内联图像附件", p.text_muted, clip);
+            app.hits.agent.push(row.intersect(clip), img_hit);
+            y += 24.0;
         }
     }
+    y
 }

@@ -1,8 +1,10 @@
-//! Agent 对话流顶部轻量化摘要条（执行计划、本轮改动文件、后台子任务）：
-//! 采用与主画布齐平的无边框纤细行 + 极淡底部分割线，避免多重卡片堆叠挤占对话视口。
+//! 【Winc Agent】【顶部轻量摘要条】承载执行计划、本轮改动文件与后台子任务摘要：
+//! - 内容与下方居中阅读列保持同一水平轴线，以极淡底部分割线收束；
+//! - 展开改动文件行时展示简短工作区相对路径与绿/红 `+N -M` 行差计数。
 
 use cpui_render::{Frame, Rect};
 
+use super::icons as agent_icons;
 use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
@@ -11,6 +13,12 @@ use crate::theme::RADIUS_ROW;
 use crate::view::{draw_file_icon, ellipsize, truncate_end, ui_text_small};
 
 /// 测量当前处于激活状态的顶部摘要条总高度（逻辑像素）。
+///
+/// 参数:
+/// - `app`: 应用状态
+///
+/// 返回:
+/// - 摘要条总逻辑高度
 pub(super) fn measure_pinned_height(app: &App) -> f32 {
     let mut h = 0.0_f32;
     if !app.agent.transcript.latest_plan.is_empty() {
@@ -40,6 +48,11 @@ pub(super) fn measure_pinned_height(app: &App) -> f32 {
 }
 
 /// 在顶部 `rect` 中绘制贴边极简摘要条并注册展开/Diff 命中。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `rect`: 顶部摘要条可用矩形
 pub(super) fn draw_pinned_strips(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     if rect.h <= 1.0 {
         return;
@@ -50,8 +63,8 @@ pub(super) fn draw_pinned_strips(app: &mut App, frame: &mut Frame<'_>, rect: Rec
         Hover::Agent(h) => Some(h),
         _ => None,
     };
+    let (col_x, col_w) = ui::column_span(rect, 14.0);
     let mut y = rect.y;
-    let pad_x = 14.0;
 
     // 1. 执行计划轻量摘要条
     if !app.agent.transcript.latest_plan.is_empty() {
@@ -64,7 +77,12 @@ pub(super) fn draw_pinned_strips(app: &mut App, frame: &mut Frame<'_>, rect: Rec
             .filter(|it| it.status == "completed")
             .count();
         let expanded = app.agent.plan_expanded;
-        let strip_h = 30.0 + if expanded { total.min(6) as f32 * 22.0 + 6.0 } else { 0.0 };
+        let strip_h = 30.0
+            + if expanded {
+                total.min(6) as f32 * 22.0 + 6.0
+            } else {
+                0.0
+            };
         let strip = Rect::new(rect.x, y, rect.w, strip_h);
 
         let hdr = Rect::new(strip.x, strip.y, strip.w, 30.0);
@@ -79,16 +97,20 @@ pub(super) fn draw_pinned_strips(app: &mut App, frame: &mut Frame<'_>, rect: Rec
         };
         icons::progress_ring(
             frame,
-            (hdr.x + pad_x + 6.0, hcy),
+            (col_x + 7.0, hcy),
             frac,
             p.accent,
             ui::hairline(p),
             hdr,
         );
         let label = format!("执行计划 · {done}/{total}");
-        ui_text_small(frame, app, hdr.x + pad_x + 18.0, hdr, &label, p.text_muted, hdr);
-        let dir = if expanded { Direction::Down } else { Direction::Right };
-        icons::chevron(frame, (hdr.right() - pad_x - 4.0, hcy), 5.5, dir, p.text_dim, hdr);
+        ui_text_small(frame, app, col_x + 20.0, hdr, &label, p.text_muted, hdr);
+        let dir = if expanded {
+            Direction::Down
+        } else {
+            Direction::Right
+        };
+        icons::chevron(frame, (col_x + col_w - 6.0, hcy), 5.5, dir, p.text_dim, hdr);
         app.hits.agent.push(hdr, AgentHit::TogglePlan);
 
         if expanded {
@@ -103,7 +125,7 @@ pub(super) fn draw_pinned_strips(app: &mut App, frame: &mut Frame<'_>, rect: Rec
             let turn = icons::spin_turn();
             let mut iy = hdr.bottom() + 1.0;
             for (content, status) in &items {
-                let row = Rect::new(strip.x + pad_x + 4.0, iy, (strip.w - pad_x * 2.0 - 4.0).max(20.0), 21.0);
+                let row = Rect::new(col_x + 4.0, iy, (col_w - 4.0).max(20.0), 21.0);
                 let cy = row.y + row.h / 2.0;
                 let col = match status.as_str() {
                     "completed" => {
@@ -111,7 +133,7 @@ pub(super) fn draw_pinned_strips(app: &mut App, frame: &mut Frame<'_>, rect: Rec
                         p.text_dim
                     }
                     "in_progress" => {
-                        icons::spinner(frame, (row.x + 6.0, cy), 4.2, turn, p.accent, row);
+                        icons::spinner(frame, (row.x + 6.0, cy), 4.0, turn, p.accent, row);
                         p.text
                     }
                     _ => {
@@ -132,15 +154,24 @@ pub(super) fn draw_pinned_strips(app: &mut App, frame: &mut Frame<'_>, rect: Rec
                 iy += 22.0;
             }
         }
-        frame.rect(Rect::new(strip.x, strip.bottom() - 1.0, strip.w, 1.0), ui::hairline(p));
+        frame.rect(
+            Rect::new(strip.x, strip.bottom() - 1.0, strip.w, 1.0),
+            ui::soft_divider(p),
+        );
         y = strip.bottom();
     }
 
-    // 2. 本轮改动文件轻量摘要条（点击文件直接打开原生 DiffView）
+    // 2. 本轮改动文件轻量摘要条（展示总增删行并支持一键跳转原生 DiffView）
     if !app.agent.changed_files.is_empty() {
         let count = app.agent.changed_files.len();
+        let (tot_add, tot_rem) = ui::sum_diff_stats(&app.agent.changed_files);
         let expanded = app.agent.files_strip_expanded;
-        let strip_h = 30.0 + if expanded { count.min(6) as f32 * 24.0 + 6.0 } else { 0.0 };
+        let strip_h = 30.0
+            + if expanded {
+                count.min(6) as f32 * 24.0 + 6.0
+            } else {
+                0.0
+            };
         let strip = Rect::new(rect.x, y, rect.w, strip_h);
 
         let hdr = Rect::new(strip.x, strip.y, strip.w, 30.0);
@@ -148,36 +179,66 @@ pub(super) fn draw_pinned_strips(app: &mut App, frame: &mut Frame<'_>, rect: Rec
             frame.rect_clipped(hdr, 0.0, p.hover, rect);
         }
         let hcy = hdr.y + hdr.h / 2.0;
-        icons::compare(frame, (hdr.x + pad_x + 6.0, hcy), p.accent, hdr);
-        let label = format!("改动文件 · {count}");
-        ui_text_small(frame, app, hdr.x + pad_x + 18.0, hdr, &label, p.text_muted, hdr);
-        let dir = if expanded { Direction::Down } else { Direction::Right };
-        icons::chevron(frame, (hdr.right() - pad_x - 4.0, hcy), 5.5, dir, p.text_dim, hdr);
+        agent_icons::file_diff_mark(frame, (col_x + 7.0, hcy), p.text_muted, hdr);
+        let label = format!("已改动 {count} 个文件");
+        let label_end = ui_text_small(frame, app, col_x + 20.0, hdr, &label, p.text_muted, hdr);
+        let chevron_x = col_x + col_w - 6.0;
+        let dir = if expanded {
+            Direction::Down
+        } else {
+            Direction::Right
+        };
+        icons::chevron(frame, (chevron_x, hcy), 5.5, dir, p.text_dim, hdr);
+        if chevron_x - label_end > 68.0 {
+            ui::draw_diff_counts_right(app, frame, chevron_x - 14.0, hdr, tot_add, tot_rem, hdr);
+        }
         app.hits.agent.push(hdr, AgentHit::ToggleFilesStrip);
 
         if expanded {
             let diffs = app.agent.changed_files.clone();
             let mut fy = hdr.bottom() + 1.0;
             for (idx, diff) in diffs.iter().take(6).enumerate() {
-                let row = Rect::new(strip.x + pad_x - 4.0, fy, (strip.w - pad_x * 2.0 + 8.0).max(20.0), 22.0);
-                if hover == Some(AgentHit::OpenChangedDiff(idx)) {
+                let row = Rect::new(col_x - 4.0, fy, (col_w + 8.0).max(20.0), 22.0);
+                let hovered = hover == Some(AgentHit::OpenChangedDiff(idx));
+                if hovered {
                     frame.rect_clipped(row, RADIUS_ROW, p.hover, rect);
                 }
                 let cy = row.y + row.h / 2.0;
                 let tx = draw_file_icon(frame, p, (row.x + 8.0, cy), &diff.path, row) + 6.0;
+                let (da, dr) = ui::diff_line_stats(diff);
+                let counts_left = ui::draw_diff_counts_right(
+                    app,
+                    frame,
+                    chevron_x - 14.0,
+                    row,
+                    da,
+                    dr,
+                    row,
+                );
+                let rel = ui::display_rel_path(app, &diff.path);
                 let label = ellipsize(
                     frame,
-                    &diff.path,
+                    &rel,
                     app.fonts.ui_small,
-                    (row.right() - 42.0 - tx).max(20.0),
+                    (counts_left - 10.0 - tx).max(20.0),
                 );
-                ui_text_small(frame, app, tx, row, &label, p.text_muted, row);
-                ui_text_small(frame, app, row.right() - 32.0, row, "Diff", p.accent, row);
+                ui_text_small(
+                    frame,
+                    app,
+                    tx,
+                    row,
+                    &label,
+                    if hovered { p.text } else { p.text_muted },
+                    row,
+                );
                 app.hits.agent.push(row, AgentHit::OpenChangedDiff(idx));
                 fy += 24.0;
             }
         }
-        frame.rect(Rect::new(strip.x, strip.bottom() - 1.0, strip.w, 1.0), ui::hairline(p));
+        frame.rect(
+            Rect::new(strip.x, strip.bottom() - 1.0, strip.w, 1.0),
+            ui::soft_divider(p),
+        );
         y = strip.bottom();
     }
 
@@ -202,13 +263,16 @@ pub(super) fn draw_pinned_strips(app: &mut App, frame: &mut Frame<'_>, rect: Rec
         let msg = parts.join(" · ");
         icons::spinner(
             frame,
-            (row.x + pad_x + 6.0, row.y + 14.0),
-            4.2,
+            (col_x + 7.0, row.y + 14.0),
+            4.0,
             icons::spin_turn(),
             p.accent,
             row,
         );
-        ui_text_small(frame, app, row.x + pad_x + 18.0, row, &msg, p.text_muted, row);
-        frame.rect(Rect::new(row.x, row.bottom() - 1.0, row.w, 1.0), ui::hairline(p));
+        ui_text_small(frame, app, col_x + 20.0, row, &msg, p.text_muted, row);
+        frame.rect(
+            Rect::new(row.x, row.bottom() - 1.0, row.w, 1.0),
+            ui::soft_divider(p),
+        );
     }
 }

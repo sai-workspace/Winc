@@ -193,6 +193,10 @@ pub struct AgentState {
     pub(crate) timeline_scroll: f32,
     /// 对话时间线最大可滚动距离（绘制帧更新）。
     pub(crate) timeline_max_scroll: f32,
+    /// 左侧并行线程列表纵向滚动偏移（逻辑像素）。
+    pub(crate) thread_list_scroll: f32,
+    /// 左侧并行线程列表最大可滚动距离（绘制帧更新）。
+    pub(crate) thread_list_max_scroll: f32,
     /// 新消息到达时自动吸附滚动到底部。
     pub(crate) auto_follow: bool,
     /// 本会话内累计通过工具修改过的文件差异快照（按路径去重更新）。
@@ -278,6 +282,8 @@ impl Default for AgentState {
             files_strip_expanded: false,
             timeline_scroll: 0.0,
             timeline_max_scroll: 0.0,
+            thread_list_scroll: 0.0,
+            thread_list_max_scroll: 0.0,
             auto_follow: true,
             changed_files: Vec::new(),
             markdown_cache: AgentMarkdownCache::default(),

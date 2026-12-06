@@ -1381,43 +1381,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             (app.layout.agent_divider.w > 0.0)
                 .then(|| (app.layout.agent_divider, t!("agent-tip-divider").to_owned()))
         }
-        Hover::Agent(hit) => {
-            use crate::app::agent::AgentHit;
-            let rect = app
-                .hits
-                .agent
-                .regions
-                .iter()
-                .rev()
-                .find(|(_, h)| *h == hit)?
-                .0;
-            let label = match hit {
-                AgentHit::HeaderThreadSwitcher => t!("agent-tip-thread-switcher").to_owned(),
-                AgentHit::HeaderNewThread => {
-                    with_key(t!("agent-tip-new-thread"), Some(Action::NewAgentThread))
-                }
-                AgentHit::HeaderTree => t!("agent-tip-tree").to_owned(),
-                AgentHit::HeaderConnect => t!("agent-tip-connect").to_owned(),
-                AgentHit::HeaderGoal => t!("agent-tip-goal").to_owned(),
-                AgentHit::HeaderInspector => t!("agent-tip-inspector").to_owned(),
-                AgentHit::HeaderAutoFollow => t!("agent-tip-auto-follow").to_owned(),
-                AgentHit::HeaderMaximize => {
-                    with_key(t!("agent-tip-maximize"), Some(Action::ToggleAgentMaximize))
-                }
-                AgentHit::HeaderClose => {
-                    with_key(t!("agent-tip-close"), Some(Action::ToggleAgent))
-                }
-                AgentHit::ComposerAttachContext => t!("agent-tip-attach-context").to_owned(),
-                AgentHit::ComposerToggleAutoAttach => t!("agent-tip-auto-attach").to_owned(),
-                AgentHit::ComposerPickMode => t!("agent-tip-pick-mode").to_owned(),
-                AgentHit::ComposerPickModel => t!("agent-tip-pick-model").to_owned(),
-                AgentHit::ComposerPickEffort => t!("agent-tip-pick-effort").to_owned(),
-                AgentHit::ComposerSubmit => t!("agent-tip-submit").to_owned(),
-                AgentHit::ComposerStop => t!("agent-tip-stop").to_owned(),
-                _ => return None,
-            };
-            Some((rect, label))
-        }
         _ => None,
     }
 }

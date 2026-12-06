@@ -1,4 +1,5 @@
-//! Agent 助手消息 Markdown 排版绘制（`winc_typeset`）与多端字素折行辅助。
+//! 【Winc Agent】【助手 Markdown 排版与静谧尾栏】复用 `winc_typeset` 渲染正文与代码块卡片，
+//! 参考 Synara 排版审美提供简洁 12px 代码块外框与无噪点轮次元信息尾栏。
 
 use std::sync::Arc;
 
@@ -8,14 +9,21 @@ use winc_agent::transcript::Entry;
 use winc_typeset::{Item, LaidBlock};
 
 use super::ui;
-use crate::app::agent::typeset_cache::CODE_BLOCK_HEADER_H;
 use crate::app::agent::AgentHit;
+use crate::app::agent::typeset_cache::CODE_BLOCK_HEADER_H;
 use crate::app::{App, Hover};
 use crate::icons;
-use crate::theme::RADIUS_ROW;
 use crate::view::{draw_button, truncate_end, ui_text, ui_text_small};
 
-/// 绘制一条助手回复条目（复用预排版 Markdown 块并在代码块顶部提供带矢量图标的 语言 / 复制 / 插入 操作胶囊）。
+/// 绘制一条助手回复条目（含独立顶栏圆角代码块与静谧元信息尾栏）。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `entry`: 助手消息条目
+/// - `done_line`: 可选轮次完成元信息文本
+/// - `rect`: 绘制外框
+/// - `clip`: 裁剪区域
 pub(super) fn draw_assistant_entry(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -31,7 +39,7 @@ pub(super) fn draw_assistant_entry(
         _ => None,
     };
     let blocks_drawn = if let Some(cached) = app.agent.markdown_cache.entries.get(&entry.id) {
-        // 1. 为每个独立代码块绘制统一的圆角描边外框与独立顶栏（语言标签在左，复制/插入在右，不遮挡长代码行）
+        // 1. 为每个代码块绘制统一 12px 圆角描边外框与轻柔顶栏（语言在左，复制/插入在右）
         for (idx, meta) in cached.code_blocks.iter().enumerate() {
             let cid = (entry.id << 16) ^ (idx as u64);
             app.hits
@@ -47,7 +55,7 @@ pub(super) fn draw_assistant_entry(
             ui::draw_bordered_card(
                 frame,
                 card_r,
-                RADIUS_ROW + 2.0,
+                ui::RADIUS_SURFACE,
                 ui::hairline(p),
                 ui::soft_surface(p),
                 clip,
@@ -62,7 +70,7 @@ pub(super) fn draw_assistant_entry(
             frame.rect_clipped(
                 Rect::new(hdr.x, hdr.bottom() - 1.0, hdr.w, 1.0),
                 0.0,
-                ui::hairline(p),
+                ui::soft_divider(p),
                 clip,
             );
 
@@ -79,17 +87,45 @@ pub(super) fn draw_assistant_entry(
             };
             let max_lang_w = (copy_r.x - hdr.x - 16.0).max(20.0);
             let lang_txt = truncate_end(frame, lang_lbl, app.fonts.ui_small, max_lang_w);
-            ui_text_small(frame, app, hdr.x + 10.0, hdr, &lang_txt, p.text_dim, clip);
+            ui_text_small(frame, app, hdr.x + 12.0, hdr, &lang_txt, p.text_dim, clip);
 
-            // 无重描边幽灵操作键（悬停才浮现柔色圆角背景，避免卡片内套框）
-            draw_button(frame, p, copy_r, clip, hover == Some(copy_hit), false);
-            icons::copy(frame, (copy_r.x + 9.0, copy_r.y + 10.0), p.text_dim, clip);
-            ui_text_small(frame, app, copy_r.x + 18.0, copy_r, "复制", p.text_muted, clip);
+            let copy_hov = hover == Some(copy_hit);
+            draw_button(frame, p, copy_r, clip, copy_hov, false);
+            icons::copy(
+                frame,
+                (copy_r.x + 9.0, copy_r.y + 10.0),
+                if copy_hov { p.text } else { p.text_dim },
+                clip,
+            );
+            ui_text_small(
+                frame,
+                app,
+                copy_r.x + 18.0,
+                copy_r,
+                "复制",
+                if copy_hov { p.text } else { p.text_muted },
+                clip,
+            );
             app.hits.agent.push(copy_r.intersect(clip), copy_hit);
 
-            draw_button(frame, p, ins_r, clip, hover == Some(insert_hit), false);
-            icons::plus(frame, (ins_r.x + 9.0, ins_r.y + 10.0), 7.5, p.accent, clip);
-            ui_text_small(frame, app, ins_r.x + 17.0, ins_r, "插入", p.accent, clip);
+            let ins_hov = hover == Some(insert_hit);
+            draw_button(frame, p, ins_r, clip, ins_hov, false);
+            icons::plus(
+                frame,
+                (ins_r.x + 9.0, ins_r.y + 10.0),
+                7.5,
+                if ins_hov { p.text } else { p.text_muted },
+                clip,
+            );
+            ui_text_small(
+                frame,
+                app,
+                ins_r.x + 17.0,
+                ins_r,
+                "插入",
+                if ins_hov { p.text } else { p.text_muted },
+                clip,
+            );
             app.hits.agent.push(ins_r.intersect(clip), insert_hit);
         }
 
@@ -102,18 +138,43 @@ pub(super) fn draw_assistant_entry(
         let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, rect.w);
         let mut y = rect.y;
         for line in &lines {
-            let row = Rect::new(rect.x, y, rect.w, 20.0);
+            let row = Rect::new(rect.x, y, rect.w, 21.0);
             ui_text(frame, app, row.x, row, line, p.text, clip);
-            y += 20.0;
+            y += 21.0;
         }
         y
     };
 
-    if let Some(done) = done_line {
-        let foot = Rect::new(rect.x, blocks_drawn + 4.0, rect.w, 18.0);
-        let msg = truncate_end(frame, done, app.fonts.ui_small, foot.w - 16.0);
-        icons::done(frame, (foot.x + 6.0, foot.y + 9.0), p.git_added, clip);
-        ui_text_small(frame, app, foot.x + 16.0, foot, &msg, p.text_dim, clip);
+    // 3. Synara 静谧操作与元信息尾栏（轻柔复制回复图标 + 纯淡灰元信息）
+    let has_text = !entry.text.trim().is_empty();
+    if has_text || done_line.is_some() {
+        let foot = Rect::new(rect.x, blocks_drawn + 4.0, rect.w, 20.0);
+        let mut x = foot.x;
+        if has_text {
+            app.hits
+                .agent
+                .assistant_texts
+                .push((entry.id, Arc::from(entry.text.as_str())));
+            let copy_hit = AgentHit::AssistantCopy(entry.id);
+            let copy_r = Rect::new(x, foot.y, 22.0, 20.0);
+            let copy_hov = hover == Some(copy_hit);
+            draw_button(frame, p, copy_r, clip, copy_hov, false);
+            icons::copy(
+                frame,
+                (copy_r.x + 11.0, copy_r.y + 10.0),
+                if copy_hov { p.text } else { p.text_dim },
+                clip,
+            );
+            app.hits.agent.push(copy_r.intersect(clip), copy_hit);
+            x = copy_r.right() + 6.0;
+        }
+        if let Some(done) = done_line {
+            let max_w = (foot.right() - x).max(0.0);
+            if max_w > 16.0 {
+                let msg = truncate_end(frame, done, app.fonts.ui_small, max_w);
+                ui_text_small(frame, app, x, foot, &msg, p.text_dim, clip);
+            }
+        }
     }
 }
 
@@ -179,11 +240,39 @@ fn draw_laid_block(
     }
 }
 
-/// 按给定最大逻辑像素宽度折行（支持中英混排字素不切断）。
+/// 按给定最大逻辑像素宽度折行（英文单词优先按空白边界回退换行，中文与超长连续标识按字素折行不切断）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `text`: 待折行文本
+/// - `size`: 字号
+/// - `max_w`: 最大逻辑像素宽度
+///
+/// 返回:
+/// - 折行后的字符串列表
 pub(super) fn wrap_text_lines(
     frame: &mut Frame<'_>,
     text: &str,
     size: f32,
+    max_w: f32,
+) -> Vec<String> {
+    wrap_font_lines(frame, text, Font::ui(size), max_w)
+}
+
+/// 按指定字体与最大逻辑像素宽度折行（支持比例字体与等宽终端字体统一排版）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `text`: 待折行文本
+/// - `font`: 目标测量字体（如 `Font::ui` 或 `Font::mono`）
+/// - `max_w`: 最大逻辑像素宽度
+///
+/// 返回:
+/// - 折行后的字符串列表
+pub(super) fn wrap_font_lines(
+    frame: &mut Frame<'_>,
+    text: &str,
+    font: Font,
     max_w: f32,
 ) -> Vec<String> {
     let max_w = max_w.max(40.0);
@@ -196,8 +285,30 @@ pub(super) fn wrap_text_lines(
         let mut cur = String::new();
         let mut cur_w = 0.0;
         for g in para.graphemes(true) {
-            let gw = frame.measure(Font::ui(size), g);
+            let gw = frame.measure(font, g);
             if !cur.is_empty() && cur_w + gw > max_w {
+                if g == " " || g == "\t" {
+                    out.push(cur.trim_end().to_owned());
+                    cur.clear();
+                    cur_w = 0.0;
+                    continue;
+                }
+                if let Some(sp) = cur.rfind([' ', '\t']) {
+                    let head = cur[..sp].trim_end();
+                    let tail = cur[sp..].trim_start();
+                    if !head.is_empty() && !tail.is_empty() {
+                        let mut next = String::with_capacity(tail.len() + g.len());
+                        next.push_str(tail);
+                        next.push_str(g);
+                        let next_w = frame.measure(font, &next);
+                        if next_w <= max_w {
+                            out.push(head.to_owned());
+                            cur = next;
+                            cur_w = next_w;
+                            continue;
+                        }
+                    }
+                }
                 out.push(cur);
                 cur = String::from(g);
                 cur_w = gw;
@@ -206,7 +317,9 @@ pub(super) fn wrap_text_lines(
                 cur_w += gw;
             }
         }
-        out.push(cur);
+        if !cur.is_empty() || out.is_empty() {
+            out.push(cur);
+        }
     }
     if out.is_empty() {
         out.push(String::new());

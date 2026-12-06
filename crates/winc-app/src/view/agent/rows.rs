@@ -1,25 +1,26 @@
-//! Agent 对话时间线单条条目与聚合分组卡片渲染：
-//! - 用户消息卡片（柔色描边气泡与清爽附图胶囊）
-//! - 思考过程步骤（极简中性引导线 + 折叠箭头 + 耗时徽章）
-//! - 连续只读探索组聚合条（带搜索矢量图标与明细切换）
-//! - 语义化工具执行卡片（Bash / Read / Edit / Search / Jev，配备实时状态与独立控制台输出框）
-//! - 助手 Markdown 正文渲染（接入 `markdown::draw_assistant_entry`）
+//! 【Winc Agent】【时间线条目与聚合渲染】参考 Synara 对话流视觉语言：
+//! - 右对齐且贴合内容宽度的柔和圆角用户气泡（不再整行铺满）；
+//! - 静谧尾部箭头思考折叠行（`已思考 1.2s ›`）；
+//! - 连续只读探索组聚合、分组文件改动卡片与等比缩放的内联图像解码缓存。
 
 use std::sync::Arc;
 
-use cpui_render::Frame;
-use cpui_render::Rect;
+use cpui_render::{Font, Frame, Rect};
 use winc_agent::transcript::{Entry, EntryKind, ThoughtDisplay};
 use winc_preview::image::{decode_bytes, load_full};
 
 use super::markdown::{draw_assistant_entry, wrap_text_lines};
-use super::tool_card::{draw_read_group, draw_tool_entry};
+use super::tool_card::draw_read_group;
+use super::tool_cards::{ToolViewArgs, draw_tool, measure_tool_height};
 use super::ui;
 use crate::app::agent::{AgentDecodedImage, AgentHit};
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::{RADIUS_CARD, RADIUS_ROW};
+use crate::theme::RADIUS_ROW;
 use crate::view::{draw_button, truncate_end, ui_text, ui_text_small};
+
+/// 用户气泡单行行高（逻辑像素）。
+const USER_LINE_H: f32 = 21.0;
 
 /// 时间线可渲染单元：单条记录或聚合后的连续只读工具组。
 pub(super) enum RenderUnit<'a> {
@@ -31,6 +32,12 @@ pub(super) enum RenderUnit<'a> {
 }
 
 /// 将原始对话流按连续只读探索工具合并为渲染单元序列。
+///
+/// 参数:
+/// - `entries`: 原始对话条目切片
+///
+/// 返回:
+/// - 聚合后的渲染单元列表
 pub(super) fn group_entries(entries: &[Entry]) -> Vec<RenderUnit<'_>> {
     let mut units = Vec::new();
     let mut i = 0;
@@ -72,6 +79,9 @@ fn is_read_group_candidate(entry: &Entry) -> bool {
     }
     let k = kind.to_ascii_lowercase();
     let n = name.to_ascii_lowercase();
+    if matches!(n.as_str(), "web_search" | "search_web" | "websearch") {
+        return false;
+    }
     matches!(k.as_str(), "read" | "search" | "explore")
         || matches!(
             n.as_str(),
@@ -88,7 +98,18 @@ fn is_read_group_candidate(entry: &Entry) -> bool {
         )
 }
 
-/// 预先确保助手正文 Markdown 排版与内联工具图片像素缓存均已就绪。
+/// 计算右对齐用户消息气泡的最大宽度（与 Synara `max-w-[82%]` 一致）。
+fn user_bubble_max_w(content_w: f32) -> f32 {
+    (content_w * 0.82).clamp(120.0, 560.0).min(content_w)
+}
+
+/// 预先确保助手正文 Markdown 排版与等比缩放后的内联工具图片像素缓存就绪。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `unit`: 待预热的渲染单元
+/// - `content_w`: 居中阅读列宽度
 pub(super) fn prepare_unit_assets(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -138,12 +159,14 @@ pub(super) fn prepare_unit_assets(
                                 .and_then(|p| load_full(p).ok())
                         });
                     if let Some(px) = decoded {
-                        let max_logical = (content_w - 24.0).clamp(120.0, 420.0);
-                        let target_w =
-                            ((px.width as f32).min(max_logical * scale)).round().max(1.0) as u32;
-                        let aspect = (px.height as f32 / px.width.max(1) as f32).max(0.05);
-                        let target_h = ((target_w as f32 * aspect).round().max(1.0) as u32)
-                            .min((240.0 * scale) as u32);
+                        // 1. 按最大宽高盒统一等比缩放，避免超长移动端竖图被纵向压扁变形
+                        let max_w = (content_w - 28.0).clamp(120.0, 420.0) * scale;
+                        let max_h = 240.0 * scale;
+                        let factor = (max_w / px.width.max(1) as f32)
+                            .min(max_h / px.height.max(1) as f32)
+                            .min(1.0);
+                        let target_w = ((px.width as f32 * factor).round().max(1.0)) as u32;
+                        let target_h = ((px.height as f32 * factor).round().max(1.0)) as u32;
                         let scaled = if target_w != px.width || target_h != px.height {
                             px.bilinear_region((target_w, target_h), [0, 0, target_w, target_h])
                         } else {
@@ -168,7 +191,16 @@ pub(super) fn prepare_unit_assets(
     }
 }
 
-/// 估算渲染单元占用的总高度（逻辑像素）。
+/// 估算渲染单元占用的总高度（逻辑像素，需与绘制层严格一致）。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `unit`: 渲染单元
+/// - `content_w`: 居中阅读列宽度
+///
+/// 返回:
+/// - 单元逻辑高度
 pub(super) fn measure_unit_height(
     app: &App,
     frame: &mut Frame<'_>,
@@ -179,17 +211,18 @@ pub(super) fn measure_unit_height(
         RenderUnit::ReadGroup { group_id, entries } => {
             let expanded = app.agent.expanded_read_groups.contains(group_id);
             if expanded {
-                32.0 + entries.len() as f32 * 22.0 + 8.0
+                26.0 + entries.len() as f32 * 22.0 + 6.0
             } else {
-                32.0
+                26.0
             }
         }
         RenderUnit::Single(entry) => match &entry.kind {
             EntryKind::User { images } => {
-                let inner_w = (content_w - 28.0).max(60.0);
+                let max_bw = user_bubble_max_w(content_w);
+                let inner_w = (max_bw - 28.0).max(40.0);
                 let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, inner_w);
                 let img_h = if images.is_empty() { 0.0 } else { 26.0 };
-                18.0 + lines.len().max(1) as f32 * 20.0 + img_h
+                18.0 + lines.len().max(1) as f32 * USER_LINE_H + img_h
             }
             EntryKind::Thought { display, .. } => {
                 let expanded = app.agent.expanded_thoughts.contains(&entry.id)
@@ -197,17 +230,23 @@ pub(super) fn measure_unit_height(
                 if *display == ThoughtDisplay::Collapsed
                     && !app.agent.expanded_thoughts.contains(&entry.id)
                 {
-                    26.0
+                    24.0
                 } else {
-                    let inner_w = (content_w - 28.0).max(60.0);
-                    let mut lines = wrap_text_lines(frame, &entry.text, app.fonts.ui_small, inner_w);
+                    let inner_w = (content_w - 24.0).max(60.0);
+                    let mut lines =
+                        wrap_text_lines(frame, &entry.text, app.fonts.ui_small, inner_w);
                     if !expanded && lines.len() > 3 {
                         lines.drain(..lines.len() - 3);
                     }
-                    26.0 + lines.len().max(1) as f32 * 17.0 + 6.0
+                    24.0 + lines.len().max(1) as f32 * 17.5 + 8.0
                 }
             }
             EntryKind::Tool {
+                name,
+                title,
+                kind,
+                status,
+                raw_input,
                 output,
                 diffs,
                 images,
@@ -215,30 +254,20 @@ pub(super) fn measure_unit_height(
                 image_collapsed,
                 ..
             } => {
-                let is_open = *expanded || app.agent.expanded_tools.contains(&entry.id);
-                let mut h = 32.0;
-                if is_open && !output.trim().is_empty() {
-                    let inner_w = (content_w - 30.0).max(60.0);
-                    let lines = wrap_text_lines(frame, output.trim(), app.fonts.ui_small, inner_w);
-                    h += lines.len().min(14) as f32 * 16.0 + 16.0;
-                }
-                if !diffs.is_empty() {
-                    h += diffs.len().min(6) as f32 * 25.0 + 4.0;
-                }
-                if !images.is_empty() && !*image_collapsed {
-                    for (i, img) in images.iter().enumerate() {
-                        let key = img
-                            .path
-                            .clone()
-                            .unwrap_or_else(|| format!("entry:{}:img:{i}", entry.id));
-                        if let Some(cached) = app.agent.image_cache.get(&key) {
-                            h += cached.height as f32 + 12.0;
-                        } else {
-                            h += 24.0;
-                        }
-                    }
-                }
-                h + 4.0
+                let args = ToolViewArgs {
+                    entry_id: entry.id,
+                    name,
+                    title,
+                    kind,
+                    status,
+                    raw_input: raw_input.as_ref(),
+                    output,
+                    diffs,
+                    images,
+                    expanded: *expanded,
+                    image_collapsed: *image_collapsed,
+                };
+                measure_tool_height(app, frame, &args, content_w)
             }
             EntryKind::Assistant { done_line } => {
                 let md_h = app
@@ -249,25 +278,34 @@ pub(super) fn measure_unit_height(
                     .map(|e| e.total_height)
                     .unwrap_or_else(|| {
                         let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, content_w);
-                        lines.len().max(1) as f32 * 20.0
+                        lines.len().max(1) as f32 * 21.0
                     });
-                let done_h = if done_line.is_some() { 22.0 } else { 4.0 };
-                md_h + done_h + 6.0
+                let has_footer = !entry.text.trim().is_empty() || done_line.is_some();
+                let done_h = if has_footer { 24.0 } else { 4.0 };
+                md_h + done_h + 4.0
             }
             EntryKind::Plan { items, .. } => {
                 let count = items.len().min(5);
-                30.0 + count as f32 * 20.0 + 6.0
+                32.0 + count as f32 * 21.0 + 6.0
             }
-            EntryKind::Notice { .. } => {
-                let inner_w = (content_w - 28.0).max(60.0);
+            EntryKind::Notice { is_error } => {
+                let right_pad = if *is_error { 68.0 } else { 42.0 };
+                let inner_w = (content_w - right_pad).max(60.0);
                 let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui_small, inner_w);
-                14.0 + lines.len().max(1) as f32 * 18.0
+                16.0 + lines.len().max(1) as f32 * 18.0
             }
         },
     }
 }
 
 /// 在时间线裁剪区 `clip` 内绘制指定渲染单元，并将内部可点击热点写入 `app.hits.agent`。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `unit`: 渲染单元
+/// - `box_rect`: 单元边界矩形
+/// - `clip`: 裁剪区域
 pub(super) fn draw_unit(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -293,6 +331,7 @@ pub(super) fn draw_unit(
                 title,
                 kind,
                 status,
+                raw_input,
                 output,
                 diffs,
                 images,
@@ -300,34 +339,33 @@ pub(super) fn draw_unit(
                 image_collapsed,
                 ..
             } => {
-                draw_tool_entry(
-                    app,
-                    frame,
-                    entry.id,
+                let args = ToolViewArgs {
+                    entry_id: entry.id,
                     name,
                     title,
                     kind,
                     status,
+                    raw_input: raw_input.as_ref(),
                     output,
                     diffs,
                     images,
-                    *expanded,
-                    *image_collapsed,
-                    box_rect,
-                    clip,
-                );
+                    expanded: *expanded,
+                    image_collapsed: *image_collapsed,
+                };
+                draw_tool(app, frame, &args, box_rect, clip);
             }
             EntryKind::Assistant { done_line } => {
                 draw_assistant_entry(app, frame, entry, done_line.as_deref(), box_rect, clip);
             }
             EntryKind::Plan { items, .. } => draw_inline_plan(app, frame, items, box_rect, clip),
             EntryKind::Notice { is_error } => {
-                draw_notice_entry(app, frame, &entry.text, *is_error, box_rect, clip);
+                draw_notice_entry(app, frame, entry.id, &entry.text, *is_error, box_rect, clip);
             }
         },
     }
 }
 
+/// 绘制右对齐且贴合内容宽度的 Synara 用户气泡。
 fn draw_user_entry(
     app: &App,
     frame: &mut Frame<'_>,
@@ -337,22 +375,54 @@ fn draw_user_entry(
     clip: Rect,
 ) {
     let p = &*app.palette;
-    // 无重描边柔色气泡：仅靠色调层次与助手正文区分，彻底消除蓝框压迫感
-    frame.rect_clipped(rect, RADIUS_CARD - 2.0, ui::soft_surface(p), clip);
+    let max_bw = user_bubble_max_w(rect.w);
+    let inner_max = (max_bw - 28.0).max(40.0);
+    let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, inner_max);
 
-    let inner_w = (rect.w - 28.0).max(40.0);
-    let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, inner_w);
-    let mut y = rect.y + 9.0;
+    // 1. 按真实最长行与附图胶囊宽度贴合计算气泡宽度，并右对齐于阅读列右缘
+    let mut max_line_w = 0.0_f32;
     for line in &lines {
-        let row = Rect::new(rect.x + 14.0, y, inner_w, 20.0);
-        ui_text(frame, app, row.x, row, line, p.text, clip);
-        y += 20.0;
+        let lw = frame.measure(Font::ui(app.fonts.ui), line);
+        if lw > max_line_w {
+            max_line_w = lw;
+        }
     }
     if !images.is_empty() {
-        let mut cx = rect.x + 14.0;
+        let chips_w: f32 = images
+            .iter()
+            .map(|img| ui::measure_pill_w(app, frame, &img.label) + 6.0)
+            .sum();
+        max_line_w = max_line_w.max(chips_w);
+    }
+    let bubble_w = (max_line_w + 28.0).clamp(52.0, max_bw);
+    let bubble = Rect::new(
+        (rect.right() - bubble_w).round(),
+        rect.y,
+        bubble_w,
+        rect.h,
+    );
+    ui::draw_bordered_card(
+        frame,
+        bubble,
+        ui::RADIUS_COMPOSER,
+        ui::soft_divider(p),
+        ui::user_bubble_surface(p),
+        clip,
+    );
+
+    // 2. 绘制多行用户正文与可选附图胶囊
+    let text_w = (bubble.w - 28.0).max(24.0);
+    let mut y = bubble.y + 9.0;
+    for line in &lines {
+        let row = Rect::new(bubble.x + 14.0, y, text_w, USER_LINE_H);
+        ui_text(frame, app, row.x, row, line, p.text, clip);
+        y += USER_LINE_H;
+    }
+    if !images.is_empty() {
+        let mut cx = bubble.x + 14.0;
         let cy = y + 11.0;
         for img in images {
-            if cx + 48.0 > rect.right() - 10.0 {
+            if cx + 48.0 > bubble.right() - 10.0 {
                 break;
             }
             let right = ui::draw_pill_badge(
@@ -362,7 +432,7 @@ fn draw_user_entry(
                 cy,
                 &img.label,
                 ui::elevated_surface(p),
-                None,
+                Some(ui::hairline(p)),
                 p.text_muted,
                 clip,
             );
@@ -371,6 +441,7 @@ fn draw_user_entry(
     }
 }
 
+/// 绘制 Synara 风格尾部箭头思考折叠条（`已思考 1.2s ›`）与细导引线正文。
 fn draw_thought_entry(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -391,51 +462,57 @@ fn draw_thought_entry(
     let is_expanded = toggled || display == ThoughtDisplay::Expanded;
     let collapsed = display == ThoughtDisplay::Collapsed && !toggled;
 
-    let head = Rect::new(rect.x, rect.y, rect.w, 24.0);
-    draw_button(frame, p, head, clip, hover == Some(hit), false);
+    let label = match elapsed {
+        Some(d) if d.as_secs_f32() >= 0.05 => format!("已思考 {:.1}s", d.as_secs_f32()),
+        _ => "思考过程".to_owned(),
+    };
+    let label_w = frame.measure(Font::ui(app.fonts.ui_small), &label);
+    let trigger_w = (label_w + 26.0).min(rect.w);
+    let head = Rect::new(rect.x, rect.y, trigger_w, 24.0);
+    let hovered = hover == Some(hit);
+    if hovered {
+        frame.rect_clipped(head, RADIUS_ROW, p.hover, clip);
+    }
     let cy = head.y + head.h / 2.0;
+    let ink = if hovered { p.text_muted } else { p.text_dim };
+    ui_text_small(frame, app, head.x + 4.0, head, &label, ink, clip);
     icons::chevron(
         frame,
-        (head.x + 10.0, cy),
-        6.0,
+        (head.x + 4.0 + label_w + 9.0, cy + 0.5),
+        5.0,
         if collapsed {
             Direction::Right
         } else {
             Direction::Down
         },
-        p.text_dim,
+        ink,
         clip,
     );
-    let label = match elapsed {
-        Some(d) if d.as_secs_f32() >= 0.05 => format!("已思考 {:.1}s", d.as_secs_f32()),
-        _ => "思考过程".to_owned(),
-    };
-    ui_text_small(frame, app, head.x + 20.0, head, &label, p.text_dim, clip);
     app.hits.agent.push(head.intersect(clip), hit);
 
     if collapsed {
         return;
     }
 
-    let inner_w = (rect.w - 28.0).max(40.0);
+    let inner_w = (rect.w - 24.0).max(40.0);
     let mut lines = wrap_text_lines(frame, &entry.text, app.fonts.ui_small, inner_w);
     if !is_expanded && lines.len() > 3 {
         lines.drain(..lines.len() - 3);
     }
-    let body_top = head.bottom() + 2.0;
-    let body_h = (lines.len().max(1) as f32 * 17.0).max(8.0);
-    // 极简中性竖向导引线（使用中性 separator 色且圆角柔和）
-    let guide = Rect::new(rect.x + 10.0, body_top + 2.0, 2.0, body_h - 4.0);
-    frame.rect_clipped(guide, 1.0, p.separator, clip);
+    let body_top = head.bottom() + 4.0;
+    let body_h = (lines.len().max(1) as f32 * 17.5).max(8.0);
+    let guide = Rect::new(rect.x + 6.0, body_top + 2.0, 1.5, body_h - 4.0);
+    frame.rect_clipped(guide, 1.0, ui::hairline(p), clip);
 
     let mut y = body_top;
     for line in &lines {
-        let row = Rect::new(rect.x + 20.0, y, inner_w, 17.0);
+        let row = Rect::new(rect.x + 18.0, y, inner_w, 17.5);
         ui_text_small(frame, app, row.x, row, line, p.text_dim, clip);
-        y += 17.0;
+        y += 17.5;
     }
 }
 
+/// 绘制内联任务步骤卡片（统一 12px 细描边圆角表面）。
 fn draw_inline_plan(
     app: &App,
     frame: &mut Frame<'_>,
@@ -444,19 +521,26 @@ fn draw_inline_plan(
     clip: Rect,
 ) {
     let p = &*app.palette;
-    frame.rect_clipped(rect, RADIUS_ROW + 2.0, ui::soft_surface(p), clip);
+    ui::draw_bordered_card(
+        frame,
+        rect,
+        ui::RADIUS_SURFACE,
+        ui::hairline(p),
+        ui::elevated_surface(p),
+        clip,
+    );
     ui_text_small(
         frame,
         app,
         rect.x + 12.0,
-        Rect::new(rect.x, rect.y + 4.0, rect.w, 22.0),
+        Rect::new(rect.x, rect.y + 5.0, rect.w, 22.0),
         "任务步骤",
         p.text_muted,
         clip,
     );
-    let mut y = rect.y + 26.0;
+    let mut y = rect.y + 28.0;
     for item in items.iter().take(5) {
-        let row = Rect::new(rect.x + 12.0, y, (rect.w - 24.0).max(20.0), 19.0);
+        let row = Rect::new(rect.x + 12.0, y, (rect.w - 24.0).max(20.0), 20.0);
         let cy = row.y + row.h / 2.0;
         if item.status.eq_ignore_ascii_case("completed") {
             icons::done(frame, (row.x + 6.0, cy), p.git_added, clip);
@@ -471,39 +555,73 @@ fn draw_inline_plan(
                 clip,
             );
         }
-        let txt = truncate_end(frame, &item.content, app.fonts.ui_small, (row.w - 20.0).max(20.0));
+        let txt = truncate_end(
+            frame,
+            &item.content,
+            app.fonts.ui_small,
+            (row.w - 20.0).max(20.0),
+        );
         ui_text_small(frame, app, row.x + 18.0, row, &txt, p.text_muted, clip);
-        y += 20.0;
+        y += 21.0;
     }
 }
 
+/// 绘制系统通知与错误提示条（克制 1px 柔色描边圆角卡，错误条目附带静谧一键复制按钮）。
 fn draw_notice_entry(
-    app: &App,
+    app: &mut App,
     frame: &mut Frame<'_>,
+    entry_id: u64,
     text: &str,
     is_error: bool,
     rect: Rect,
     clip: Rect,
 ) {
-    let p = &*app.palette;
-    let (bg, ink) = if is_error {
-        (ui::tinted_surface(ui::soft_surface(p), p.error, 0.10), p.error)
-    } else {
-        (ui::soft_surface(p), p.text_muted)
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let hover = match app.pointer.hover {
+        Hover::Agent(h) => Some(h),
+        _ => None,
     };
-    frame.rect_clipped(rect, RADIUS_ROW + 2.0, bg, clip);
-    let cy = rect.y + 15.0;
+    let (border, bg, ink) = if is_error {
+        (
+            p.error.alpha(0.32),
+            ui::tinted_surface(ui::elevated_surface(p), p.error, 0.08),
+            p.error,
+        )
+    } else {
+        (ui::hairline(p), ui::soft_surface(p), p.text_muted)
+    };
+    ui::draw_bordered_card(frame, rect, ui::RADIUS_SURFACE, border, bg, clip);
+    let cy = rect.y + 17.0;
     if is_error {
         icons::error(frame, (rect.x + 14.0, cy), p.error, clip);
     } else {
         icons::info(frame, (rect.x + 14.0, cy), p.text_dim, clip);
     }
-    let inner_w = (rect.w - 38.0).max(40.0);
+    let right_pad = if is_error { 68.0 } else { 42.0 };
+    let inner_w = (rect.w - right_pad).max(60.0);
     let lines = wrap_text_lines(frame, text, app.fonts.ui_small, inner_w);
-    let mut y = rect.y + 7.0;
+    let mut y = rect.y + 8.0;
     for line in &lines {
-        let row = Rect::new(rect.x + 26.0, y, inner_w, 18.0);
+        let row = Rect::new(rect.x + 28.0, y, inner_w, 18.0);
         ui_text_small(frame, app, row.x, row, line, ink, clip);
         y += 18.0;
+    }
+    if is_error && !text.trim().is_empty() {
+        app.hits
+            .agent
+            .assistant_texts
+            .push((entry_id, Arc::from(text)));
+        let copy_hit = AgentHit::NoticeCopy(entry_id);
+        let copy_r = Rect::new(rect.right() - 28.0, rect.y + 6.0, 22.0, 22.0);
+        let copy_hov = hover == Some(copy_hit);
+        draw_button(frame, p, copy_r, clip, copy_hov, false);
+        icons::copy(
+            frame,
+            (copy_r.x + 11.0, copy_r.y + 11.0),
+            if copy_hov { p.error } else { p.error.alpha(0.70) },
+            clip,
+        );
+        app.hits.agent.push(copy_r.intersect(clip), copy_hit);
     }
 }

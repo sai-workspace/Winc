@@ -1,0 +1,124 @@
+//! 【Winc Agent】【原生悬停提示】统一承接 Agent 面板全部控件的动态悬停提示与快捷键标注，
+//! 覆盖顶栏动作、上下文容量环精确 Token 明细、模型/模式/深度选择器与回复复制操作。
+
+use cpui_render::Rect;
+
+use crate::app::agent::AgentHit;
+use crate::app::{App, Hover};
+use crate::keymap::Action;
+use crate::layout::with_key;
+
+/// 返回鼠标当前悬停的 Agent 控件定位框与提示文案；无对应提示时返回 `None`。
+///
+/// 参数:
+/// - `app`: 应用状态
+///
+/// 返回:
+/// - `(锚点矩形, 提示文本)`
+pub(in crate::view) fn agent_tip(app: &App) -> Option<(Rect, String)> {
+    let Hover::Agent(hit) = app.pointer.hover else {
+        return None;
+    };
+    let rect = app.hits.agent.hit_rect(hit)?;
+    let label = tooltip_text(app, hit)?;
+    Some((rect, label))
+}
+
+/// 根据具体 `AgentHit` 生成带实时状态与快捷键的中文提示文案。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `hit`: 命中的 Agent 控件枚举
+///
+/// 返回:
+/// - 提示文案；无需显示提示时返回 `None`
+fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
+    let text = match hit {
+        AgentHit::HeaderThreadSwitcher => "切换历史对话或并行线程 (/sessions)".to_owned(),
+        AgentHit::HeaderNewThread => with_key("新建对话线程", Some(Action::NewAgentThread)),
+        AgentHit::HeaderTree => "查看与分叉会话历史树 (/tree)".to_owned(),
+        AgentHit::HeaderConnect => "接入或管理 AI 模型供应商 (/connect)".to_owned(),
+        AgentHit::HeaderGoal => {
+            if let Some(goal) = &app.agent.current_goal {
+                format!("长程目标：{}", goal.objective)
+            } else {
+                "设定长程自治目标 (/goal)".to_owned()
+            }
+        }
+        AgentHit::HeaderInspector => "审查系统提示词与暴露工具 (/system-prompt)".to_owned(),
+        AgentHit::HeaderMaximize => {
+            let lbl = if app.agent.maximized {
+                "还原为右侧停靠分栏"
+            } else {
+                "展开为宽屏双栏工作区"
+            };
+            with_key(lbl, Some(Action::ToggleAgentMaximize))
+        }
+        AgentHit::HeaderClose => with_key("收起 Agent 面板", Some(Action::ToggleAgent)),
+        AgentHit::HeaderAutoFollow => "滚动到底部并恢复自动跟随".to_owned(),
+        AgentHit::ThreadClose(_) => "关闭此后台并行线程".to_owned(),
+        AgentHit::AssistantCopy(_) => "复制整条回复 (Markdown)".to_owned(),
+        AgentHit::NoticeCopy(_) => "复制错误信息".to_owned(),
+        AgentHit::CodeCopy(_) => "复制代码到剪贴板".to_owned(),
+        AgentHit::CodeInsert(_) => "插入当前焦点编辑器光标处".to_owned(),
+        AgentHit::ComposerAttachContext => "附加当前打开文件与诊断上下文".to_owned(),
+        AgentHit::ComposerToggleAutoAttach => {
+            if app.agent.auto_attach_active {
+                "已开启：自动附带当前编辑器文件与诊断（点击关闭）".to_owned()
+            } else {
+                "已关闭：点击恢复自动附带当前编辑器上下文".to_owned()
+            }
+        }
+        AgentHit::ComposerPickMode => format!(
+            "切换执行权限模式（当前：{}）",
+            if app.agent.current_mode.is_empty() {
+                "default"
+            } else {
+                app.agent.current_mode.as_str()
+            }
+        ),
+        AgentHit::ComposerPickModel => {
+            format!("切换模型（当前：{}）", app.current_agent_model_label())
+        }
+        AgentHit::ComposerPickEffort => match app.current_agent_effort_label() {
+            Some(eff) => format!("调整推理思考深度（当前：{eff}）"),
+            None => "调整推理思考深度 (/effort)".to_owned(),
+        },
+        AgentHit::ComposerContextMeter => {
+            let used = app.agent.transcript.context_used;
+            let win = app.agent.transcript.context_window;
+            if win == 0 {
+                return None;
+            }
+            let pct = ((used as f64 / win as f64) * 100.0)
+                .clamp(0.0, 100.0)
+                .round() as u32;
+            format!(
+                "上下文容量：{} / {} tokens ({pct}%)",
+                format_compact_tokens(used),
+                format_compact_tokens(win)
+            )
+        }
+        AgentHit::ComposerSubmit => {
+            if app.agent.busy {
+                "发送即时插话引导 (Steer)".to_owned()
+            } else {
+                "发送消息 (Enter)".to_owned()
+            }
+        }
+        AgentHit::ComposerStop => "中断当前模型执行 (Esc)".to_owned(),
+        _ => return None,
+    };
+    Some(text)
+}
+
+/// 将 Token 数格式化为易读紧凑文本（如 `42.0k`、`1.0M`）。
+fn format_compact_tokens(tokens: u64) -> String {
+    if tokens >= 1_000_000 {
+        format!("{:.1}M", tokens as f64 / 1_000_000.0)
+    } else if tokens >= 1_000 {
+        format!("{:.1}k", tokens as f64 / 1_000.0)
+    } else {
+        tokens.to_string()
+    }
+}

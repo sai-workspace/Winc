@@ -1,20 +1,54 @@
-//! Agent 工作区共享桌面视觉基元（对齐 Winc 原生克制美学与 Cursor / Codex 桌面端层次）。
+//! 【Winc Agent】【共享视觉基元】提供参考 Synara 审美的桌面表面层级、居中阅读列、
+//! Diff 行数统计与分支导引线绘制能力，适配 Winc 原生全部深浅色主题。
 //!
 //! 设计约束：
-//! - 默认采用色调层次（surface contrast）与留白划分结构，避免层层套边框造成视觉拥堵；
-//! - 仅对真正浮起的容器（输入台、代码块、授权抽屉、弹窗与浮条）施以极细 1px 描边与轻柔投影；
+//! - 使用柔和色调层次与极细 1px 描边界定浮起容器（输入台、改动卡片、抽屉与浮窗）；
+//! - 宽屏下时间线、抽屉与输入台统一对齐同一居中阅读列，保持克制留白；
 //! - 严禁 Emoji 与左侧异色尖角描边。
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cpui_render::{Color, Font, Frame, Rect};
+use cpui_render::{Color, Font, Frame, Rect, Stroke};
+use winc_agent::acp::ToolDiff;
 
 use crate::app::App;
 use crate::theme::{Palette, RADIUS_ROW};
 use crate::view::workspace::panel::over;
 use crate::view::{truncate_end, ui_text_small};
 
+/// 宽屏工作区居中阅读列最大逻辑宽度（时间线、改动卡片、抽屉与悬浮输入台共享同一轴线）。
+pub(super) const COLUMN_MAX_W: f32 = 740.0;
+/// 悬浮输入台与用户气泡圆角半径（逻辑像素）。
+pub(super) const RADIUS_COMPOSER: f32 = 16.0;
+/// 浮层、抽屉与补全卡片圆角半径（逻辑像素）。
+pub(super) const RADIUS_PANEL: f32 = 14.0;
+/// 改动文件汇总卡与代码块卡片圆角半径（逻辑像素）。
+pub(super) const RADIUS_SURFACE: f32 = 12.0;
+
+/// 计算主工作区中居中对齐的内容列水平范围 `(left_x, content_w)`。
+///
+/// 参数:
+/// - `area`: 面板可用区域
+/// - `min_pad`: 窄停靠模式下的最小左右留白
+///
+/// 返回:
+/// - `(列左边界, 列宽)`
+pub(super) fn column_span(area: Rect, min_pad: f32) -> (f32, f32) {
+    let max_avail = (area.w - min_pad * 2.0).max(80.0);
+    let col_w = max_avail.min(COLUMN_MAX_W);
+    let left_x = (area.x + (area.w - col_w) / 2.0).round();
+    (left_x, col_w)
+}
+
 /// 绘制 1px 极细描边圆角表面（先画外框再向内缩进 1 逻辑像素填底，边缘锐利不虚化）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `rect`: 目标矩形
+/// - `radius`: 圆角半径
+/// - `border`: 描边颜色
+/// - `fill`: 填充颜色
+/// - `clip`: 裁剪区域
 pub(super) fn draw_bordered_card(
     frame: &mut Frame<'_>,
     rect: Rect,
@@ -30,7 +64,16 @@ pub(super) fn draw_bordered_card(
     frame.rect_clipped(rect.inset(1.0, 1.0), (radius - 1.0).max(0.0), fill, clip);
 }
 
-/// 绘制带克制投影与 1px 细描边的浮起卡片（用于输入台、浮层与 Toast）。
+/// 绘制带克制分散投影与 1px 细描边的浮起卡片（用于输入台、改动卡片、浮层与 Toast）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `rect`: 卡片外框
+/// - `radius`: 圆角半径
+/// - `border`: 描边颜色
+/// - `fill`: 底色
+/// - `shadow`: 投影基准色
+/// - `clip`: 裁剪区域
 pub(super) fn draw_elevated_card(
     frame: &mut Frame<'_>,
     rect: Rect,
@@ -45,33 +88,266 @@ pub(super) fn draw_elevated_card(
     }
     let covered = frame.covered(rect, radius);
     frame.within(clip, |frame| {
-        frame.shadow(rect, radius, 10.0, 2.0, shadow, Some(covered));
+        frame.shadow(rect, radius, 12.0, 3.0, shadow, Some(covered));
     });
     draw_bordered_card(frame, rect, radius, border, fill, clip);
 }
 
-/// 生成柔和浮起层底色（深色下微提亮，浅色下保持纯净白纸底色）。
-pub(super) fn elevated_surface(p: &Palette) -> Color {
+/// 生成左侧并行线程栏表面底色（浅色微冷灰、深色微沉炭灰，与主画布形成安静层次）。
+///
+/// 参数:
+/// - `p`: 当前主题调色板
+///
+/// 返回:
+/// - 侧栏底色
+pub(super) fn sidebar_surface(p: &Palette) -> Color {
     if p.dark {
-        over(p.editor_bg, p.popup_bg.alpha(0.72))
+        over(p.editor_bg, p.frame_bg.alpha(0.62))
+    } else {
+        over(p.editor_bg, p.frame_bg.alpha(0.55))
+    }
+}
+
+/// 生成左侧栏及选择器内的克制中性选中态填充色（避免高饱和蓝块打破静谧感）。
+///
+/// 参数:
+/// - `p`: 当前主题调色板
+/// - `base`: 所在容器背景色
+///
+/// 返回:
+/// - 柔和中性选中底色
+pub(super) fn neutral_selected(p: &Palette, base: Color) -> Color {
+    let alpha = if p.dark { 0.095 } else { 0.075 };
+    over(base, p.text.alpha(alpha))
+}
+
+/// 生成悬浮输入台底色（浅色保持纯净亮白浮于画布之上，深色略高于主画布）。
+///
+/// 参数:
+/// - `p`: 当前主题调色板
+///
+/// 返回:
+/// - 输入台底色
+pub(super) fn composer_surface(p: &Palette) -> Color {
+    if p.dark {
+        over(p.editor_bg, p.popup_bg.alpha(0.84))
     } else {
         p.popup_bg
     }
 }
 
-/// 生成输入台与次级卡片的柔色表面（直接合成主题原生 `group_bg`，保留原校准透明度）。
+/// 生成柔和浮起层底色（改动文件卡片、代码块、回到底部圆钮与抽屉共用）。
+///
+/// 参数:
+/// - `p`: 当前主题调色板
+///
+/// 返回:
+/// - 浮起表面色
+pub(super) fn elevated_surface(p: &Palette) -> Color {
+    if p.dark {
+        over(p.editor_bg, p.popup_bg.alpha(0.76))
+    } else {
+        p.popup_bg
+    }
+}
+
+/// 生成次级柔色表面（轻灰芯片与辅助容器底色）。
+///
+/// 参数:
+/// - `p`: 当前主题调色板
+///
+/// 返回:
+/// - 柔色填充色
 pub(super) fn soft_surface(p: &Palette) -> Color {
     over(p.editor_bg, p.group_bg)
 }
 
-/// 生成极淡细描边色（复用主题原校准 `separator`，避免覆盖原 alpha 造成深黑硬边）。
+/// 生成右对齐用户消息气泡底色（浅色温润浅灰、深色微提亮炭灰）。
+///
+/// 参数:
+/// - `p`: 当前主题调色板
+///
+/// 返回:
+/// - 用户气泡填充色
+pub(super) fn user_bubble_surface(p: &Palette) -> Color {
+    if p.dark {
+        over(p.editor_bg, p.popup_bg.alpha(0.95))
+    } else {
+        over(p.editor_bg, p.frame_bg.alpha(0.62))
+    }
+}
+
+/// 生成卡片外框细描边色（复用主题原校准 `separator`）。
+///
+/// 参数:
+/// - `p`: 当前主题调色板
+///
+/// 返回:
+/// - 细描边颜色
 pub(super) fn hairline(p: &Palette) -> Color {
     p.separator
 }
 
+/// 生成内部超淡分隔线色（用于顶栏底线、改动卡片内部行分隔，比卡片外框更轻盈）。
+///
+/// 参数:
+/// - `p`: 当前主题调色板
+///
+/// 返回:
+/// - 柔化后的内部分隔线色
+pub(super) fn soft_divider(p: &Palette) -> Color {
+    let base = p.separator;
+    base.alpha(base.a * 0.65)
+}
+
 /// 生成带微弱强调色或状态色染色的表面填充色。
+///
+/// 参数:
+/// - `base`: 基准背景色
+/// - `tint`: 染色目标色
+/// - `strength`: 染色透明度权重
+///
+/// 返回:
+/// - 混合后的表面色
 pub(super) fn tinted_surface(base: Color, tint: Color, strength: f32) -> Color {
     over(base, tint.alpha(strength))
+}
+
+/// 绘制展开只读探索组中的树形主干与圆润横支连线（参考 Synara `.work-row-branches`）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `trunk_x`: 竖直主干横坐标
+/// - `top_y`: 主干起点纵坐标
+/// - `row_centers`: 每个子行的垂直中心纵坐标切片
+/// - `branch_end_x`: 横向支线终点横坐标
+/// - `color`: 连线颜色
+/// - `clip`: 裁剪区域
+pub(super) fn draw_work_branches(
+    frame: &mut Frame<'_>,
+    trunk_x: f32,
+    top_y: f32,
+    row_centers: &[f32],
+    branch_end_x: f32,
+    color: Color,
+    clip: Rect,
+) {
+    let Some(&last_cy) = row_centers.last() else {
+        return;
+    };
+    let curve_r = 4.0_f32.min((branch_end_x - trunk_x).max(0.0));
+    let mut strokes = Vec::with_capacity(row_centers.len() * 2 + 1);
+    // 1. 绘制从折叠标题下方延伸至最后一行拐点前的连续竖直主干
+    let trunk_end = (last_cy - curve_r).max(top_y);
+    strokes.push(Stroke::Line(trunk_x, top_y, trunk_x, trunk_end));
+    // 2. 为每个子行绘制向右侧内容延伸的轻巧分支拐角线
+    for &cy in row_centers {
+        let elbow_y = (cy - curve_r).max(top_y);
+        strokes.push(Stroke::Line(trunk_x, elbow_y, trunk_x + curve_r * 0.5, cy));
+        strokes.push(Stroke::Line(trunk_x + curve_r * 0.5, cy, branch_end_x, cy));
+    }
+    frame.stroke(&strokes, 1.0, color, clip);
+}
+
+/// 统计单份 `ToolDiff` 的增删行数 `(added, removed)`（基于轻量行集合差值估算）。
+///
+/// 参数:
+/// - `diff`: 文件前后文本差异结构
+///
+/// 返回:
+/// - `(新增行数, 删除行数)`
+pub(super) fn diff_line_stats(diff: &ToolDiff) -> (usize, usize) {
+    let old_lines: Vec<&str> = diff.old_text.lines().collect();
+    let new_lines: Vec<&str> = diff.new_text.lines().collect();
+    // 1. 计算首尾公共前缀与后缀行数，聚焦中间变更区间
+    let prefix = old_lines
+        .iter()
+        .zip(new_lines.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let old_rem = &old_lines[prefix..];
+    let new_rem = &new_lines[prefix..];
+    let suffix = old_rem
+        .iter()
+        .rev()
+        .zip(new_rem.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let removed = old_rem.len().saturating_sub(suffix);
+    let added = new_rem.len().saturating_sub(suffix);
+    (added, removed)
+}
+
+/// 汇总多份 `ToolDiff` 的总增删行数 `(total_added, total_removed)`。
+///
+/// 参数:
+/// - `diffs`: 差异切片
+///
+/// 返回:
+/// - `(累计新增行数, 累计删除行数)`
+pub(super) fn sum_diff_stats(diffs: &[ToolDiff]) -> (usize, usize) {
+    diffs.iter().fold((0, 0), |(a, r), d| {
+        let (da, dr) = diff_line_stats(d);
+        (a + da, r + dr)
+    })
+}
+
+/// 在指定位置绘制 `+N -M` 绿/红行差统计并返回左侧或右侧边界坐标。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `right_edge`: 右对齐基准横坐标
+/// - `row`: 所在行矩形
+/// - `added`: 新增行数
+/// - `removed`: 删除行数
+/// - `clip`: 裁剪区域
+///
+/// 返回:
+/// - 统计文本左边界横坐标（用于给左侧标题留白）
+pub(super) fn draw_diff_counts_right(
+    app: &App,
+    frame: &mut Frame<'_>,
+    right_edge: f32,
+    row: Rect,
+    added: usize,
+    removed: usize,
+    clip: Rect,
+) -> f32 {
+    let p = &*app.palette;
+    let rem_str = format!("-{removed}");
+    let add_str = format!("+{added}");
+    let rem_w = frame.measure(Font::ui(app.fonts.ui_small), &rem_str);
+    let add_w = frame.measure(Font::ui(app.fonts.ui_small), &add_str);
+    let rem_x = right_edge - rem_w;
+    let add_x = rem_x - 6.0 - add_w;
+    let rem_col = if removed > 0 { p.error } else { p.text_dim };
+    let add_col = if added > 0 { p.git_added } else { p.text_dim };
+    ui_text_small(frame, app, add_x, row, &add_str, add_col, clip);
+    ui_text_small(frame, app, rem_x, row, &rem_str, rem_col, clip);
+    add_x
+}
+
+/// 将绝对文件路径收敛为适合卡片阅读的简短相对显示路径（优先剥离工作区前缀）。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `raw`: 原始文件路径
+///
+/// 返回:
+/// - 缩短后的路径字符串
+pub(super) fn display_rel_path(app: &App, raw: &str) -> String {
+    if let Some(root) = app.editor.root() {
+        let root_str = root.to_string_lossy();
+        let trimmed = root_str.trim_end_matches(['/', '\\']);
+        if let Some(rest) = raw.strip_prefix(trimmed)
+            && let Some(clean) = rest.strip_prefix(['/', '\\'])
+            && !clean.is_empty()
+        {
+            return clean.to_owned();
+        }
+    }
+    raw.to_owned()
 }
 
 /// 绘制紧凑圆角微胶囊（返回右边缘横坐标），默认无边框，仅在显式传入时绘制细边。
@@ -104,7 +380,7 @@ pub(super) fn measure_pill_w(app: &App, frame: &mut Frame<'_>, text: &str) -> f3
     (frame.measure(Font::ui(app.fonts.ui_small), text) + 12.0).max(20.0)
 }
 
-/// 绘制极细圆角进度条（用于上下文容量占比与 Goal 预算消耗）。
+/// 绘制极细圆角进度条（用于 Goal 预算消耗等辅助场景）。
 pub(super) fn draw_progress_bar(
     frame: &mut Frame<'_>,
     rect: Rect,
@@ -185,7 +461,11 @@ pub(super) fn format_short_timestamp(raw: &str) -> String {
 
 fn parse_iso_utc(s: &str) -> Option<(i32, u32, u32, u32, u32, u32)> {
     let bytes = s.as_bytes();
-    if bytes.len() < 19 || bytes[4] != b'-' || bytes[7] != b'-' || (bytes[10] != b'T' && bytes[10] != b' ') {
+    if bytes.len() < 19
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || (bytes[10] != b'T' && bytes[10] != b' ')
+    {
         return None;
     }
     let y: i32 = s.get(0..4)?.parse().ok()?;

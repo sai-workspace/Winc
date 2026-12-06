@@ -126,6 +126,33 @@ pub(crate) struct AgentPickerState {
     pub(crate) selected: usize,
 }
 
+impl AgentPickerState {
+    /// 判断当前选择器是否需要显示内联搜索框（模型/会话列表或超过 6 项时启用，短列表直接紧凑展示）。
+    pub(crate) fn shows_search(&self) -> bool {
+        matches!(self.kind, AgentPickerKind::Model | AgentPickerKind::Session)
+            || self.items.len() > 6
+    }
+
+    /// 按当前筛选词返回匹配条目在 `items` 中的下标列表。
+    pub(crate) fn filtered_indices(&self) -> Vec<usize> {
+        if !self.shows_search() {
+            return (0..self.items.len()).collect();
+        }
+        let q = self.filter.text().trim().to_ascii_lowercase();
+        self.items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                q.is_empty()
+                    || item.label.to_ascii_lowercase().contains(&q)
+                    || item.id.to_ascii_lowercase().contains(&q)
+                    || item.detail.to_ascii_lowercase().contains(&q)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+}
+
 /// `/tree` 会话树分支检查器状态。
 pub(crate) struct TreeViewerState {
     pub(crate) snapshot: SessionTreeSnapshot,
@@ -363,7 +390,7 @@ impl App {
     /// 打开指定类别的 Agent 搜索选择器（模型、思考深度、模式、后端、会话历史）。
     pub(crate) fn open_agent_picker(&mut self, kind: AgentPickerKind) {
         self.ensure_agent_started();
-        let (title, items) = match kind {
+        let (title, items): (String, Vec<AgentPickerItem>) = match kind {
             AgentPickerKind::Model => {
                 let opt = self
                     .agent
@@ -485,12 +512,13 @@ impl App {
             }
         };
 
+        let selected = items.iter().position(|i| i.active).unwrap_or(0);
         self.agent.modal = Some(AgentModal::Picker(AgentPickerState {
             kind,
             title,
             items,
             filter: TextField::default(),
-            selected: 0,
+            selected,
         }));
         self.focus = Focus::AgentModal;
         self.reset_blink();
@@ -665,7 +693,8 @@ impl App {
             return self.connect_focused_field_mut();
         }
         match &mut self.agent.modal {
-            Some(AgentModal::Picker(p)) => Some(&mut p.filter),
+            Some(AgentModal::Picker(p)) if p.shows_search() => Some(&mut p.filter),
+            Some(AgentModal::Picker(_)) => None,
             Some(AgentModal::Goal(g)) => match g.focused_field {
                 1 => Some(&mut g.token_budget),
                 2 => Some(&mut g.max_turns),

@@ -5,7 +5,6 @@ use cpui_render::{Frame, Rect};
 use crate::app::agent::AgentHit;
 use crate::app::{App, Focus, Hover};
 use crate::icons;
-use crate::theme::RADIUS_CARD;
 use crate::view::agent::ui;
 use crate::view::{
     ButtonRole, draw_action_button, draw_bar_field, draw_card, field_box, truncate_end,
@@ -43,7 +42,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         Hover::Agent(h) => Some(h),
         _ => None,
     };
-    draw_card(frame, p, card, RADIUS_CARD, p.popup_bg);
+    draw_card(frame, p, card, ui::RADIUS_PANEL, p.popup_bg);
     app.hits.agent.inline_edit_card = Some(card);
 
     let head = Rect::new(card.x + 12.0, card.y + 8.0, card.w - 24.0, 20.0);

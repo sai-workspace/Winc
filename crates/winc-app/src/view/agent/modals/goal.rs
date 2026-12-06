@@ -7,7 +7,6 @@ use super::draw_modal_header;
 use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Focus, Hover};
 use crate::icons;
-use crate::theme::RADIUS_ROW;
 use crate::view::agent::ui;
 use crate::view::{
     ButtonRole, draw_action_button, draw_bar_field, draw_button, field_box, ui_text_small,
@@ -133,17 +132,24 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         app.hits.agent.push(toggle_r, AgentHit::GoalAutoToggle);
 
         if let Some(goal) = &app.agent.current_goal {
-            let status_card = Rect::new(body.x, toggle_r.bottom() + 8.0, body.w, 40.0);
-            ui::draw_bordered_card(frame, status_card, RADIUS_ROW, p.separator, p.group_bg, body);
-            let scy = status_card.y + 12.0;
+            let status_card = Rect::new(body.x, toggle_r.bottom() + 8.0, body.w, 42.0);
+            ui::draw_bordered_card(
+                frame,
+                status_card,
+                ui::RADIUS_SURFACE - 2.0,
+                ui::hairline(&p),
+                ui::soft_surface(&p),
+                body,
+            );
+            let scy = status_card.y + 13.0;
             let bx = ui::draw_pill_badge(
                 app,
                 frame,
                 status_card.x + 10.0,
                 scy,
                 goal.status.display_label(),
-                ui::tinted_surface(p.popup_bg, p.accent, 0.14),
-                None,
+                ui::elevated_surface(&p),
+                Some(ui::soft_divider(&p)),
                 p.accent,
                 status_card,
             );
@@ -164,7 +170,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                 let frac = (goal.tokens_used as f32 / budget as f32).clamp(0.0, 1.0);
                 let fill = if frac >= 0.85 { p.warning } else { p.accent };
                 let bar = Rect::new(status_card.x + 10.0, status_card.bottom() - 10.0, status_card.w - 20.0, 4.0);
-                ui::draw_progress_bar(frame, bar, frac, p.separator, fill, status_card);
+                ui::draw_progress_bar(frame, bar, frac, ui::hairline(&p), fill, status_card);
             }
         }
     }

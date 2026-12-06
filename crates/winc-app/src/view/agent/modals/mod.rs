@@ -18,7 +18,7 @@ use cpui_render::{Frame, Rect};
 use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Hover};
 use crate::icons;
-use crate::theme::RADIUS_CARD;
+use crate::view::agent::ui;
 use crate::view::{center, draw_button, draw_card, ui_text};
 
 /// 在编辑区之上绘制 `Ctrl/Cmd+K` 内联快速编辑浮条。
@@ -26,12 +26,20 @@ pub(in crate::view) fn draw_inline_edit(app: &mut App, frame: &mut Frame<'_>) {
     inline_edit::draw(app, frame);
 }
 
-/// 绘制当前已打开的 Agent 居中高阶浮层（若有），打开期间负责半透明遮罩与主卡片定位。
+/// 绘制当前已打开的 Agent 浮层：
+/// - `Picker`（模型/深度/权限/后端/会话）绘制为无全屏遮罩的 Synara 触发锚定下拉浮层；
+/// - `Connect`/`Tree`/`Goal`/`Inspector` 绘制为带柔和遮罩的居中工作流模态窗。
 pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
     let Some(modal_kind) = modal_tag(app) else {
         app.hits.agent.modal_card = None;
         return;
     };
+
+    // 1. 下拉选择器走轻量触发锚定浮层，不遮暗整个工作区
+    if matches!(modal_kind, ModalKind::Picker) {
+        picker::draw_anchored(app, frame);
+        return;
+    }
 
     let p = &*app.palette;
     let win = app.layout.window;
@@ -39,10 +47,10 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
 
     let (target_w, target_h): (f32, f32) = match modal_kind {
         ModalKind::Connect => (560.0, 470.0),
-        ModalKind::Picker => (520.0, 430.0),
         ModalKind::Tree => (580.0, 460.0),
         ModalKind::Goal => (540.0, 390.0),
         ModalKind::Inspector => (660.0, 500.0),
+        ModalKind::Picker => unreachable!(),
     };
     let card_w = target_w.min((win.w - 40.0).max(280.0));
     let card_h = target_h.min((win.h - 48.0).max(240.0));
@@ -53,15 +61,15 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         card_h,
     );
 
-    draw_card(frame, p, card, RADIUS_CARD, p.popup_bg);
+    draw_card(frame, p, card, ui::RADIUS_PANEL, p.popup_bg);
     app.hits.agent.modal_card = Some(card);
 
     match modal_kind {
         ModalKind::Connect => connect::draw(app, frame, card),
-        ModalKind::Picker => picker::draw(app, frame, card),
         ModalKind::Tree => tree::draw(app, frame, card),
         ModalKind::Goal => goal::draw(app, frame, card),
         ModalKind::Inspector => inspector::draw(app, frame, card),
+        ModalKind::Picker => unreachable!(),
     }
 }
 
@@ -113,6 +121,6 @@ pub(super) fn draw_modal_header(
     app.hits.agent.push(close_r, AgentHit::ModalClose);
 
     let line = Rect::new(card.x, head.bottom() + 8.0, card.w, 1.0);
-    frame.rect(line, p.separator);
+    frame.rect(line, ui::soft_divider(p));
     line.bottom() + 12.0
 }
