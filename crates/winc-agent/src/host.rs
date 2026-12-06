@@ -109,6 +109,7 @@ impl AgentHost {
     /// 返回:
     /// - 空宿主控制器实例
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        crate::image_bridge::install();
         let (tx, rx) = std_mpsc::channel();
         Self {
             tx,

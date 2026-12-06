@@ -3005,6 +3005,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "sai-core"
+version = "0.3.0"
+source = "git+https://github.com/sai-workspace/sai.git?rev=ba19976a1692bd621f36d04042929c9f53506248#ba19976a1692bd621f36d04042929c9f53506248"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "hex",
+ "libc",
+ "md5",
+ "mime_guess",
+ "png",
+ "rand 0.8.8",
+ "reqwest",
+ "rquickjs",
+ "serde",
+ "serde_json",
+ "similar",
+ "tokio",
+ "urlencoding",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4080,23 +4104,10 @@ name = "winc-agent"
 version = "0.0.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
- "chrono",
- "hex",
- "libc",
- "md5",
- "mime_guess",
  "png",
- "rand 0.8.8",
- "reqwest",
- "rquickjs",
- "serde",
- "serde_json",
- "similar",
+ "sai-core",
  "tokio",
- "urlencoding",
  "winc-preview",
- "windows-sys 0.59.0",
 ]
 
 [[package]]

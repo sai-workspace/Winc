@@ -1,6 +1,6 @@
 [package]
 name = "winc-agent"
-description = "内置多协议 Agent 内核、ACP v1 客户端、CodeMode JS 沙盒、Jev 路由与会话管理。无 GUI 依赖。"
+description = "Winc 桌面端 Agent 薄适配层：桥接 sai-core 无头内核、多后端并发宿主与 winc-preview 图片解码。"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
@@ -9,28 +9,14 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+sai-core.workspace = true
 anyhow.workspace = true
-base64.workspace = true
-chrono.workspace = true
-hex.workspace = true
-md5.workspace = true
-mime_guess.workspace = true
-png.workspace = true
-rand.workspace = true
-reqwest.workspace = true
-rquickjs.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-similar.workspace = true
 tokio.workspace = true
-urlencoding.workspace = true
 winc-preview.workspace = true
 
-[target.'cfg(unix)'.dependencies]
-libc.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Globalization", "Win32_System_Console"] }
+[dev-dependencies]
+png.workspace = true
+sai-core = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true
