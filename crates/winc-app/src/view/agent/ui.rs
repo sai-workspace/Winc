@@ -351,7 +351,7 @@ pub(super) fn draw_diff_counts_right(
     add_x
 }
 
-/// 将绝对文件路径收敛为适合卡片阅读的简短相对显示路径（优先剥离工作区前缀）。
+/// 【Winc Agent】【路径收敛】将绝对文件路径收敛为适合卡片阅读的简短相对显示路径（优先剥离工作区前缀，兼容跨平台分隔符与 Windows 前缀）。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -360,17 +360,61 @@ pub(super) fn draw_diff_counts_right(
 /// 返回:
 /// - 缩短后的路径字符串
 pub(super) fn display_rel_path(app: &App, raw: &str) -> String {
-    if let Some(root) = app.editor.root() {
-        let root_str = root.to_string_lossy();
-        let trimmed = root_str.trim_end_matches(['/', '\\']);
-        if let Some(rest) = raw.strip_prefix(trimmed)
-            && let Some(clean) = rest.strip_prefix(['/', '\\'])
-            && !clean.is_empty()
-        {
-            return clean.to_owned();
+    let Some(root) = app.editor.root() else {
+        return raw.to_owned();
+    };
+    strip_workspace_prefix(&root.to_string_lossy(), raw).unwrap_or_else(|| raw.to_owned())
+}
+
+/// 尝试从目标路径中剥离工作区根目录前缀（容忍 `/` 与 `\` 混用、Windows `\\?\` 前缀及盘符大小写差异）。
+///
+/// 参数:
+/// - `root`: 工作区根目录字符串
+/// - `raw`: 原始文件路径
+///
+/// 返回:
+/// - 剥离前缀后的非空相对路径；不匹配时返回 `None`
+fn strip_workspace_prefix(root: &str, raw: &str) -> Option<String> {
+    let clean_root = root
+        .strip_prefix(r"\\?\")
+        .unwrap_or(root)
+        .trim_end_matches(['/', '\\']);
+    if clean_root.is_empty() {
+        return None;
+    }
+    let clean_raw = raw.strip_prefix(r"\\?\").unwrap_or(raw);
+
+    // 1. 快速路径：原始前缀直接匹配
+    if let Some(rest) = clean_raw.strip_prefix(clean_root)
+        && let Some(rel) = rest.strip_prefix(['/', '\\'])
+        && !rel.is_empty()
+    {
+        return Some(rel.to_owned());
+    }
+
+    // 2. 跨平台兜底：统一分隔符并在 Windows 盘符路径下忽略大小写
+    let norm_root = clean_root.replace('\\', "/");
+    let norm_raw = clean_raw.replace('\\', "/");
+    let is_windows_drive = norm_root.as_bytes().get(1) == Some(&b':')
+        && norm_raw.as_bytes().get(1) == Some(&b':');
+    if (cfg!(windows) || is_windows_drive)
+        && norm_root.len() < norm_raw.len()
+        && norm_raw.is_char_boundary(norm_root.len())
+        && norm_raw[..norm_root.len()].eq_ignore_ascii_case(&norm_root)
+        && norm_raw.as_bytes().get(norm_root.len()) == Some(&b'/')
+    {
+        let rel = &norm_raw[norm_root.len() + 1..];
+        if !rel.is_empty() {
+            return Some(rel.to_owned());
         }
     }
-    raw.to_owned()
+    if let Some(rest) = norm_raw.strip_prefix(&norm_root)
+        && let Some(rel) = rest.strip_prefix('/')
+        && !rel.is_empty()
+    {
+        return Some(rel.to_owned());
+    }
+    None
 }
 
 /// 绘制紧凑圆角微胶囊（返回右边缘横坐标），默认无边框，仅在显式传入时绘制细边。
@@ -514,4 +558,33 @@ pub(super) fn draw_shimmer_text(
         cx += gw;
     }
     cx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_workspace_prefix;
+
+    #[test]
+    fn strip_workspace_prefix_handles_posix_and_windows_variants() {
+        assert_eq!(
+            strip_workspace_prefix("/private/var/folders/ab/T/ws", "/private/var/folders/ab/T/ws/src/rows.rs").as_deref(),
+            Some("src/rows.rs")
+        );
+        assert_eq!(
+            strip_workspace_prefix(r"C:\Users\runner\Temp\ws", r"C:\Users\runner\Temp\ws\src/rows.rs").as_deref(),
+            Some("src/rows.rs")
+        );
+        assert_eq!(
+            strip_workspace_prefix(r"C:\Users\runner\Temp\ws", "c:/Users/runner/Temp/ws/src/rows.rs").as_deref(),
+            Some("src/rows.rs")
+        );
+        assert_eq!(
+            strip_workspace_prefix(r"\\?\C:\Users\runner\Temp\ws", r"C:\Users\runner\Temp\ws\src\rows.rs").as_deref(),
+            Some(r"src\rows.rs")
+        );
+        assert_eq!(
+            strip_workspace_prefix("/tmp/ws-a", "/tmp/ws-b/src/rows.rs"),
+            None
+        );
+    }
 }

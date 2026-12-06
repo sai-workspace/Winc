@@ -16,11 +16,11 @@ pub(super) const MAX_CONSOLE_LINES: usize = 14;
 /// 点击「展开全部输出」后单张卡片最多安全渲染的行数上限（避免极端万行输出卡顿）。
 pub(super) const MAX_EXPANDED_CONSOLE_LINES: usize = 240;
 
-/// 将标题字符串中出现的工作区根目录绝对路径前缀替换为简洁相对路径。
+/// 【Winc Agent】【文本路径精简】将文本中出现的工作区根目录绝对路径前缀替换为简洁相对路径。
 ///
 /// 参数:
 /// - `app`: 应用状态
-/// - `text`: 原始工具标题文本
+/// - `text`: 原始工具标题或输出文本
 ///
 /// 返回:
 /// - 精简后的展示文本
@@ -29,12 +29,21 @@ pub(super) fn shorten_workspace_in_text(app: &App, text: &str) -> String {
         return text.to_owned();
     };
     let root_str = root.to_string_lossy();
-    if root_str.is_empty() {
+    let trimmed = root_str
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&root_str)
+        .trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
         return text.to_owned();
     }
-    let with_slash = format!("{}/", root_str.trim_end_matches(['/', '\\']));
-    let with_bslash = format!("{}\\", root_str.trim_end_matches(['/', '\\']));
-    text.replace(&with_slash, "").replace(&with_bslash, "")
+    let with_slash = format!("{trimmed}/");
+    let with_bslash = format!("{trimmed}\\");
+    let mut out = text.replace(&with_slash, "").replace(&with_bslash, "");
+    if trimmed.contains('\\') {
+        let norm_slash = format!("{}/", trimmed.replace('\\', "/"));
+        out = out.replace(&norm_slash, "");
+    }
+    out
 }
 
 /// 估算展开态控制台输出框占用的逻辑高度（支持点击展开全部长输出；未展开或为空时返回 `0.0`）。
@@ -50,7 +59,8 @@ pub(super) fn measure_console_output_height(
         return 0.0;
     }
     let inner_w = (content_w - 32.0).max(60.0);
-    let lines = wrap_text_lines(frame, output.trim(), app.fonts.ui_small, inner_w);
+    let display = shorten_workspace_in_text(app, output.trim());
+    let lines = wrap_text_lines(frame, &display, app.fonts.ui_small, inner_w);
     let full_open = app.agent.expanded_full_outputs.contains(&entry_id);
     let cap = if full_open {
         MAX_EXPANDED_CONSOLE_LINES
@@ -87,7 +97,8 @@ pub(super) fn draw_console_output(
         _ => None,
     };
     let inner_w = (rect.w - 32.0).max(40.0);
-    let lines = wrap_text_lines(frame, output.trim(), app.fonts.ui_small, inner_w);
+    let display = shorten_workspace_in_text(app, output.trim());
+    let lines = wrap_text_lines(frame, &display, app.fonts.ui_small, inner_w);
     let full_open = app.agent.expanded_full_outputs.contains(&entry_id);
     let cap = if full_open {
         MAX_EXPANDED_CONSOLE_LINES
@@ -291,7 +302,7 @@ fn parse_console_file_path(token: &str) -> Option<(usize, usize, String, Option<
     if end > start && token[start..end].ends_with('.') {
         let without_dot = &token[start..end - 1];
         if without_dot
-            .rsplit('/')
+            .rsplit(['/', '\\'])
             .next()
             .is_some_and(|seg| seg.contains('.'))
         {

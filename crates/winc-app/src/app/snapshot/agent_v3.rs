@@ -20,23 +20,18 @@ fn shoot_v3(app: &mut App, name: &str) {
     }
 }
 
-/// 构建带真实本地文件的测试工作区与全量模型/模式配置，返回 `(App, 目录路径)`。
-fn build_v3_app(name: &str, dark: bool) -> (App, PathBuf) {
-    let dir = sample_folder(name);
-    let src_dir = dir.join("src");
-    let _ = std::fs::create_dir_all(&src_dir);
-    let rows_file = src_dir.join("rows.rs");
-    let _ = std::fs::write(
-        &rows_file,
-        "pub fn draw_thought_entry() {\n    // calm static preview\n}\n",
-    );
-    let _ = std::fs::write(
-        src_dir.join("activity.rs"),
-        "pub fn resolve_live_activity() {\n    // single unified shimmer\n}\n",
-    );
-    let _ = std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n");
-
-    let mut app = app_with(&rows_file, dark);
+/// 在指定工作区目录中初始化带预设配置与已打开源文件的测试 `App` 实例。
+///
+/// 参数:
+/// - `dir`: 工作区根目录路径
+/// - `dark`: 是否使用暗色主题
+///
+/// 返回:
+/// - 已完成初始布局的测试 `App` 实例
+fn open_v3_app_in(dir: &std::path::Path, dark: bool) -> App {
+    let rows_file = dir.join("src").join("rows.rs");
+    let mut app = app_with(dir, dark);
+    app.open_path(&rows_file);
     app.agent.prefs.tool_labels = winc_agent::ToolLabelStyle::Zh;
     app.agent.open = true;
     app.agent.activated = true;
@@ -63,6 +58,26 @@ fn build_v3_app(name: &str, dark: bool) -> (App, PathBuf) {
     }];
     app.agent.current_mode = "yolo".into();
     app.relayout();
+    app
+}
+
+/// 构建带真实本地文件的测试工作区与全量模型/模式配置，返回 `(App, 目录路径)`。
+fn build_v3_app(name: &str, dark: bool) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let src_dir = dir.join("src");
+    let _ = std::fs::create_dir_all(&src_dir);
+    let rows_file = src_dir.join("rows.rs");
+    let _ = std::fs::write(
+        &rows_file,
+        "pub fn draw_thought_entry() {\n    // calm static preview\n}\n",
+    );
+    let _ = std::fs::write(
+        src_dir.join("activity.rs"),
+        "pub fn resolve_live_activity() {\n    // single unified shimmer\n}\n",
+    );
+    let _ = std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n");
+
+    let app = open_v3_app_in(&dir, dark);
     (app, dir)
 }
 
@@ -341,8 +356,8 @@ fn v3_tui_style_explore_group_and_read_search_cards_interact_and_open_files() {
         "clicking ToolOpenFile should open target file cleanly"
     );
 
-    // 6. 暗色主题渲染校验
-    let (mut dark_app, _dark_dir) = build_v3_app("agent-v3-explore-read-dark", true);
+    // 6. 暗色主题渲染校验（复用同一工作区目录，确保路径相对化与浅色实例一致）
+    let mut dark_app = open_v3_app_in(&dir, true);
     dark_app.agent.transcript = std::mem::take(&mut app.agent.transcript);
     dark_app.agent.expanded_read_groups = app.agent.expanded_read_groups.clone();
     dark_app.agent.expanded_tools = app.agent.expanded_tools.clone();
@@ -352,10 +367,14 @@ fn v3_tui_style_explore_group_and_read_search_cards_interact_and_open_files() {
 #[test]
 fn v4_tui_edit_single_line_final_changes_progressive_read_welcome_autohide_and_turn_metrics() {
     let (mut app, dir) = build_v3_app("agent-v4-tui-parity", false);
-    let rows_path = dir.join("src/rows.rs").to_string_lossy().into_owned();
-    let act_path = dir.join("src/activity.rs").to_string_lossy().into_owned();
+    let rows_path = dir.join("src").join("rows.rs").to_string_lossy().into_owned();
+    let act_path = dir
+        .join("src")
+        .join("activity.rs")
+        .to_string_lossy()
+        .into_owned();
     // 构造 80 行本地文件用于验证少量展开 -> 增量 +40 -> 全部展开 -> 查看完整文件
-    let long_file = dir.join("src/long_sample.rs");
+    let long_file = dir.join("src").join("long_sample.rs");
     let mut long_disk = String::new();
     for i in 1..=80 {
         long_disk.push_str(&format!("pub fn line_{i}() -> usize {{ {i} }}\n"));
@@ -579,7 +598,7 @@ fn v4_tui_edit_single_line_final_changes_progressive_read_welcome_autohide_and_t
 
     // 展开首条单行编辑看内联 Diff，验证仅路径文本命中打开 Diff、顶栏空白处仍命中收起
     app.handle_agent_hit_click(AgentHit::ToolToggle(edit1), 0.0, 0.0);
-    let (mut dark_app, _dark_dir) = build_v3_app("agent-v4-tui-parity-dark", true);
+    let mut dark_app = open_v3_app_in(&dir, true);
     dark_app.agent.transcript = std::mem::take(&mut app.agent.transcript);
     dark_app.agent.expanded_tools = app.agent.expanded_tools.clone();
     dark_app.agent.fold_state.toggle_turn_work(final_asst_id);
