@@ -128,6 +128,7 @@ pub(crate) enum AgentModal {
     Context(super::context_window::ContextWindowModalState),
     Skills(super::skills_panel::SkillsModalState),
     Jev(super::jev_panel::JevModalState),
+    WorkerDetail(super::worker_hud::WorkerDetailModalState),
 }
 
 impl App {

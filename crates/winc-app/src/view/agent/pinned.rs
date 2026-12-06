@@ -20,8 +20,15 @@ struct HudChip {
     label: String,
 }
 
-/// 统计当前运行中的全部 Worker 数量（子代理 + 内置后台命令 + 后台并行运行标签）。
-fn count_live_workers(app: &App) -> (usize, usize, usize) {
+/// 统计当前全部 Worker 数量 `(托管Worker总数, 托管待审数, 子代理, 内置后台命令, 后台并行标签)`。
+fn count_live_workers(app: &App) -> (usize, usize, usize, usize, usize) {
+    let managed = app.agent.managed_workers.len();
+    let managed_perm = app
+        .agent
+        .managed_workers
+        .iter()
+        .filter(|w| w.pending_permission.is_some())
+        .count();
     let active_sub = app
         .agent
         .subagents
@@ -36,7 +43,7 @@ fn count_live_workers(app: &App) -> (usize, usize, usize) {
         .values()
         .filter(|s| s.busy || s.permission.is_some() || s.elicitation.is_some())
         .count();
-    (active_sub, active_bg, active_tabs)
+    (managed, managed_perm, active_sub, active_bg, active_tabs)
 }
 
 /// 判断当前时间线右上角是否需要展示悬浮状态胶囊栏（覆盖长程目标 Goal、执行计划与运行中 Worker/后台任务）。
@@ -47,10 +54,10 @@ fn count_live_workers(app: &App) -> (usize, usize, usize) {
 /// 返回:
 /// - 存在长程目标、执行计划或运行中 Worker/子代理/后台任务时返回 `true`
 pub(super) fn has_floating_hud(app: &App) -> bool {
-    let (sub, bg, tabs) = count_live_workers(app);
+    let (managed, _, sub, bg, tabs) = count_live_workers(app);
     app.agent.current_goal.is_some()
         || !app.agent.transcript.latest_plan.is_empty()
-        || (sub + bg + tabs) > 0
+        || (managed + sub + bg + tabs) > 0
 }
 
 /// 在时间线 `timeline_rect` 右上角绘制紧凑悬浮状态胶囊条及可展开详情浮窗。
@@ -74,8 +81,8 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         .iter()
         .filter(|it| it.status == "completed")
         .count();
-    let (active_sub, active_bg, active_tabs) = count_live_workers(app);
-    let live_count = active_sub + active_bg + active_tabs;
+    let (managed_total, managed_perm, active_sub, active_bg, active_tabs) = count_live_workers(app);
+    let live_count = managed_total + active_sub + active_bg + active_tabs;
 
     if !has_goal && plan_total == 0 && live_count == 0 {
         app.agent.pinned_hud_tab = None;
@@ -133,9 +140,14 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         });
     }
     if live_count > 0 {
-        let lbl = if active_sub > 0 && active_bg == 0 && active_tabs == 0 {
+        let managed_running = app.agent.managed_workers.iter().filter(|w| w.busy).count();
+        let lbl = if managed_perm > 0 {
+            format!("{live_count} Worker · {managed_perm} 待审")
+        } else if managed_total > 0 && managed_running == 0 && active_sub == 0 && active_bg == 0 && active_tabs == 0 {
+            format!("{managed_total} Worker")
+        } else if active_sub > 0 && managed_total == 0 && active_bg == 0 && active_tabs == 0 {
             format!("{active_sub} 子代理")
-        } else if active_bg > 0 && active_sub == 0 && active_tabs == 0 {
+        } else if active_bg > 0 && managed_total == 0 && active_sub == 0 && active_tabs == 0 {
             format!("{active_bg} 后台 Worker")
         } else {
             format!("{live_count} Worker 运行中")

@@ -1,0 +1,198 @@
+//! 【Winc Agent】【右上角 Worker HUD 与详情/审批/合并浮卡回归测试】覆盖：
+//! 1. 统一 `WorkerRuntime` 托管的异构 Worker 收拢在右上角 Worker HUD，不污染顶部主标签栏；
+//! 2. 点击 HUD 胶囊展开浮窗，清晰列出各 Worker 后端徽标、状态与待审批高亮；
+//! 3. 点击条目弹出紧凑详情浮卡，待审批 Worker 直接渲染审批按钮与停止按钮，带 Worktree 已完成 Worker 渲染合并/Squash/关闭按钮；
+//! 4. 亮/暗双主题离屏渲染验证。
+
+use serde_json::json;
+use winc_agent::acp::{PermissionOption, PermissionRequest};
+use winc_agent::{
+    WorkerDetailSnapshot, WorkerPermissionPolicy, WorkerRuntimeEvent, WorkerSummary,
+    WorkerTranscriptLine,
+};
+
+use super::*;
+use crate::app::agent::{AgentHit, AgentModal};
+
+fn sample_workers() -> Vec<WorkerDetailSnapshot> {
+    let w1 = WorkerDetailSnapshot {
+        summary: WorkerSummary {
+            worker_id: "w-1".into(),
+            name: "audit-codex".into(),
+            status: "waiting_permission".into(),
+            acp: "codex".into(),
+            acp_cmd: "codex-acp".into(),
+            model: "gpt-5.3-codex".into(),
+            cwd: "/tmp/demo".into(),
+            parent_session_id: "sess-main".into(),
+            session_id: Some("sid-w1".into()),
+            permission: WorkerPermissionPolicy::Ask,
+            oneshot: false,
+            depth: 1,
+            turns_completed: 0,
+            role: Some("reviewer".into()),
+            group: Some("audit".into()),
+            scope: None,
+            worktree_branch: None,
+            worktree_path: None,
+            timeout_secs: Some(300),
+            duration_ms: Some(4200),
+            tool_calls_count: 2,
+            changed_files: Vec::new(),
+            diff_stat: None,
+            exit_reason: None,
+            artifact_path: None,
+            last_reply: None,
+            last_error: None,
+        },
+        busy: true,
+        pending_permission: Some(PermissionRequest {
+            rpc_id: json!(42),
+            session_id: "sid-w1".into(),
+            tool_call_id: "tc-1".into(),
+            title: "bash: cargo check".into(),
+            kind: "execute".into(),
+            raw_input: Some(json!({"command": "cargo check"})),
+            options: vec![
+                PermissionOption {
+                    option_id: "allow_once".into(),
+                    name: "允许一次".into(),
+                    kind: "allow_once".into(),
+                },
+                PermissionOption {
+                    option_id: "allow_always".into(),
+                    name: "始终允许".into(),
+                    kind: "allow_always".into(),
+                },
+            ],
+            audit_escalation: None,
+        }),
+        recent_lines: vec![
+            WorkerTranscriptLine {
+                kind: "user".into(),
+                title: "任务指令".into(),
+                text: "检查核心模块的边界错误与并发风险".into(),
+                status: None,
+            },
+            WorkerTranscriptLine {
+                kind: "tool".into(),
+                title: "bash: cargo check".into(),
+                text: "等待人工放行命令执行".into(),
+                status: Some("running".into()),
+            },
+        ],
+    };
+
+    let w2 = WorkerDetailSnapshot {
+        summary: WorkerSummary {
+            worker_id: "w-2".into(),
+            name: "coder-fix".into(),
+            status: "completed".into(),
+            acp: "builtin".into(),
+            acp_cmd: "builtin".into(),
+            model: "deepseek-v4.1".into(),
+            cwd: "/tmp/wt/w-2".into(),
+            parent_session_id: "sess-main".into(),
+            session_id: Some("sid-w2".into()),
+            permission: WorkerPermissionPolicy::Ask,
+            oneshot: true,
+            depth: 1,
+            turns_completed: 1,
+            role: Some("coder".into()),
+            group: Some("audit".into()),
+            scope: None,
+            worktree_branch: Some("agy-worker/w-2-coder-fix-1001".into()),
+            worktree_path: Some("/tmp/wt/w-2".into()),
+            timeout_secs: Some(600),
+            duration_ms: Some(12800),
+            tool_calls_count: 5,
+            changed_files: vec!["src/lib.rs".into(), "src/worker.rs".into()],
+            diff_stat: Some("2 files changed, 48 insertions(+), 6 deletions(-)".into()),
+            exit_reason: Some("completed".into()),
+            artifact_path: None,
+            last_reply: Some("已完成隔离 Worktree 改动并通过单元测试。".into()),
+            last_error: None,
+        },
+        busy: false,
+        pending_permission: None,
+        recent_lines: vec![WorkerTranscriptLine {
+            kind: "assistant".into(),
+            title: "回复".into(),
+            text: "已完成隔离 Worktree 改动并通过单元测试。".into(),
+            status: None,
+        }],
+    };
+    vec![w1, w2]
+}
+
+#[test]
+fn worker_hud_and_detail_modal_cover_approval_and_worktree_merge() {
+    let dir = sample_folder("agent-v12-worker-hud");
+    let mut app = app_with(&dir, false);
+    app.agent.open = true;
+    app.agent.activated = true;
+    app.agent.maximized = true;
+    app.agent.motion = None;
+    app.agent.grow = None;
+    app.agent.active_backend = "builtin".into();
+    app.agent.transcript.session_id = Some("sess-main".into());
+    app.agent.transcript.push_user("派发两个异构 Worker 并行审查与修复".into(), Vec::new());
+
+    let tabs_before = app.agent_open_tabs().len();
+    app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(sample_workers()));
+    assert_eq!(
+        app.agent_open_tabs().len(),
+        tabs_before,
+        "托管 Worker 应仅收拢在右上角 HUD，不应污染顶部主标签栏"
+    );
+
+    // 1. 渲染主画面并点击右上角 Worker HUD 胶囊展开浮窗
+    paint(&mut app);
+    let hud_chip = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::PinnedHudTab(2))
+        .expect("右上角应绘制 Worker HUD 胶囊");
+    click(
+        &mut app,
+        (hud_chip.x + hud_chip.w / 2.0, hud_chip.y + hud_chip.h / 2.0),
+    );
+    paint(&mut app);
+
+    let row0 = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::WorkerDetailOpen(0))
+        .expect("HUD 展开浮窗应列出第 0 个托管 Worker");
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::WorkerDetailOpen(1)).is_some(),
+        "HUD 展开浮窗应列出第 1 个托管 Worker"
+    );
+
+    // 2. 点击第 0 项打开待审批 Worker 详情卡，验证权限放行/拒绝与停止按钮均可见
+    click(&mut app, (row0.x + row0.w / 2.0, row0.y + row0.h / 2.0));
+    paint(&mut app);
+    assert!(matches!(app.agent.modal, Some(AgentModal::WorkerDetail(_))));
+    assert!(app.hits.agent.hit_rect(AgentHit::WorkerPermAllow(0)).is_some());
+    assert!(app.hits.agent.hit_rect(AgentHit::WorkerPermDeny).is_some());
+    assert!(app.hits.agent.hit_rect(AgentHit::WorkerCancel).is_some());
+    assert!(app.hits.agent.hit_rect(AgentHit::WorkerClose).is_some());
+
+    // 3. 切换打开第 1 项（已完成且带 Worktree），验证合并/Squash/关闭按钮渲染并校验暗色主题
+    app.open_agent_worker_detail(1);
+    paint(&mut app);
+    assert!(app.hits.agent.hit_rect(AgentHit::WorkerMerge(false)).is_some());
+    assert!(app.hits.agent.hit_rect(AgentHit::WorkerMerge(true)).is_some());
+    assert!(app.hits.agent.hit_rect(AgentHit::WorkerClose).is_some());
+
+    let mut dark_app = app_with(&dir, true);
+    dark_app.agent.open = true;
+    dark_app.agent.activated = true;
+    dark_app.agent.maximized = true;
+    dark_app.agent.motion = None;
+    dark_app.agent.grow = None;
+    dark_app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(sample_workers()));
+    dark_app.open_agent_worker_detail(0);
+    paint(&mut dark_app);
+    assert!(dark_app.hits.agent.hit_rect(AgentHit::WorkerPermAllow(0)).is_some());
+}

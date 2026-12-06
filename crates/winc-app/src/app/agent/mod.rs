@@ -30,6 +30,7 @@ pub mod tabs_query;
 pub mod text_select;
 pub mod tree_view;
 pub mod typeset_cache;
+pub mod worker_hud;
 pub mod workspaces;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -308,6 +309,8 @@ pub struct AgentState {
     pub(crate) sidebar_filter: TextField,
     /// 左侧线程栏当前选中的后端筛选标识（`None` 表示展示全部内核/ACP 会话）。
     pub(crate) sidebar_backend_filter: Option<String>,
+    /// 统一 `WorkerRuntime` 托管的并行/异构 Worker 快照列表（展示于右上角 Worker HUD）。
+    pub(crate) managed_workers: Vec<winc_agent::WorkerDetailSnapshot>,
 }
 
 impl Default for AgentState {
@@ -426,6 +429,7 @@ impl Default for AgentState {
             next_connect_request_id: 1,
             sidebar_filter: TextField::default(),
             sidebar_backend_filter: None,
+            managed_workers: Vec::new(),
         }
     }
 }

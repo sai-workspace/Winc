@@ -19,6 +19,11 @@ use crate::kernel::discovery::{
     fetch_provider_models,
 };
 use crate::session_discovery::canonical_backend_id;
+use crate::{
+    WorkerDetailSnapshot, WorkerHostBridge, WorkerRpcRequest, WorkerRpcResponse,
+    WorkerRuntimeEvent, WorkerRuntimeHandle,
+};
+use sai_core::WorkerRuntimeConfig;
 
 static SHARED_RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
 
@@ -80,6 +85,17 @@ pub enum AgentHostEvent {
     },
     /// `/connect` 供应商模型异步发现结果
     Connect(ConnectDiscoveryEvent),
+    /// 统一 `WorkerRuntime` 推送的托管 Worker 快照或待审批权限事件
+    Worker(WorkerRuntimeEvent),
+    /// GUI 直接触发的 Worker 控制操作（合并/停止/关闭）异步执行反馈
+    WorkerActionResult {
+        /// 目标 Worker ID
+        worker_id: String,
+        /// 操作是否成功
+        ok: bool,
+        /// 人类可读的结果提示
+        message: String,
+    },
 }
 
 /// 进程池中托管的单个实时后端实例。
@@ -98,6 +114,8 @@ pub struct AgentHost {
     backends: HashMap<String, ManagedBackend>,
     active_backend: String,
     launch: BuiltinLaunchConfig,
+    /// 惰性初始化的统一无头 Worker 编排运行时（仅在首次启动 Agent 时拉起，零冷启动开销）
+    worker_runtime: Option<WorkerRuntimeHandle>,
 }
 
 impl AgentHost {
@@ -119,6 +137,7 @@ impl AgentHost {
             backends: HashMap::new(),
             active_backend: "builtin".into(),
             launch: BuiltinLaunchConfig::default(),
+            worker_runtime: None,
         }
     }
 
@@ -185,12 +204,119 @@ impl AgentHost {
         self.backends.contains_key(&key)
     }
 
-    /// 更新启动参数覆盖项（用于 Winc AI 设置变更后生效）。
+    /// 更新启动参数覆盖项（用于 Winc AI 设置变更后生效，同时同步给 `WorkerRuntime`）。
     ///
     /// 参数:
     /// - `launch`: 内置内核启动覆盖配置
     pub fn set_launch(&mut self, launch: BuiltinLaunchConfig) {
+        if let Some(wr) = &self.worker_runtime {
+            wr.update_launch(launch.clone());
+        }
         self.launch = launch;
+    }
+
+    /// 惰性启动统一 `WorkerRuntime`，使其事件流通过宿主通道推送并唤醒 GUI。
+    fn ensure_worker_runtime(&mut self, base_launch: &BuiltinLaunchConfig) -> Result<WorkerRuntimeHandle> {
+        if let Some(existing) = &self.worker_runtime {
+            existing.update_launch(base_launch.clone());
+            return Ok(existing.clone());
+        }
+        let rt = runtime()?;
+        let _guard = rt.enter();
+        let out_tx = self.tx.clone();
+        let wake = self.wake.clone();
+        let handle = WorkerRuntimeHandle::spawn(WorkerRuntimeConfig {
+            default_acp_cmd: "builtin".into(),
+            launch: base_launch.clone(),
+            on_event: Some(Arc::new(move |ev| {
+                if out_tx.send(AgentHostEvent::Worker(ev)).is_ok() {
+                    (wake)();
+                }
+            })),
+            ..WorkerRuntimeConfig::default()
+        });
+        self.worker_runtime = Some(handle.clone());
+        Ok(handle)
+    }
+
+    /// 返回当前全部托管 Worker 的轻量只读快照（未启动运行时直接返回空列表）。
+    pub fn worker_snapshots(&self) -> Vec<WorkerDetailSnapshot> {
+        self.worker_runtime
+            .as_ref()
+            .map(WorkerRuntimeHandle::snapshots)
+            .unwrap_or_default()
+    }
+
+    /// 回复指定托管 Worker 挂起的人工权限审批请求（非阻塞）。
+    pub fn answer_worker_permission(
+        &self,
+        worker_id: String,
+        rpc_id: serde_json::Value,
+        option_id: Option<String>,
+    ) {
+        if let Some(wr) = &self.worker_runtime {
+            wr.answer_permission(worker_id, rpc_id, option_id);
+        }
+    }
+
+    /// 将指定隔离 Worktree Worker 的代码变更安全合并回源仓库（异步执行并通过 `WorkerActionResult` 回传）。
+    pub fn merge_worker(&self, target: String, squash: bool, keep: bool) {
+        self.dispatch_worker_action(
+            target.clone(),
+            WorkerRpcRequest::Merge {
+                target,
+                squash,
+                keep,
+            },
+        );
+    }
+
+    /// 取消指定运行中 Worker 的当前回合（异步执行并回传反馈）。
+    pub fn cancel_worker(&self, target: String) {
+        self.dispatch_worker_action(target.clone(), WorkerRpcRequest::Cancel { target });
+    }
+
+    /// 关闭指定 Worker 并清理关联 Worktree（异步执行并回传反馈）。
+    pub fn close_worker(&self, target: String) {
+        self.dispatch_worker_action(
+            target.clone(),
+            WorkerRpcRequest::Close {
+                target: Some(target),
+                all: false,
+            },
+        );
+    }
+
+    /// 内部公共异步动作派发器：通过 `WorkerRuntimeHandle` 执行控制请求并唤醒 GUI 接收反馈。
+    fn dispatch_worker_action(&self, worker_id: String, request: WorkerRpcRequest) {
+        let Some(wr) = self.worker_runtime.clone() else {
+            return;
+        };
+        let Ok(rt) = runtime() else {
+            return;
+        };
+        let _guard = rt.enter();
+        let out_tx = self.tx.clone();
+        let wake = self.wake.clone();
+        wr.dispatch_detached(
+            request,
+            Some(Box::new(move |resp| {
+                let (ok, message) = match resp {
+                    WorkerRpcResponse::Ok { message, .. } => (true, message),
+                    WorkerRpcResponse::Err { message } => (false, message),
+                };
+                if out_tx
+                    .send(AgentHostEvent::WorkerActionResult {
+                        worker_id,
+                        ok,
+                        message,
+                    })
+                    .is_ok()
+                {
+                    (wake)();
+                }
+            })),
+        );
     }
 
     /// 获取最近一次启动参数覆盖项只读引用。
@@ -279,9 +405,14 @@ impl AgentHost {
         let wake = self.wake.clone();
         let pump_backend = backend_id.clone();
 
-        // 2. 先拉起目标后端，确保启动失败时不影响同 ID 既有存活实例
+        // 2. 先拉起目标后端，确保启动失败时不影响同 ID 既有存活实例；内置内核自动挂载统一 WorkerRuntime 桥接
         let handle = if resolved.is_builtin {
-            BackendHandle::spawn_builtin(cwd, Vec::new(), launch.clone(), acp_tx)?
+            let mut effective_launch = launch.clone();
+            if effective_launch.worker_bridge.is_none() {
+                let wr = self.ensure_worker_runtime(&launch)?;
+                effective_launch.worker_bridge = Some(Arc::new(wr) as Arc<dyn WorkerHostBridge>);
+            }
+            BackendHandle::spawn_builtin(cwd, Vec::new(), effective_launch, acp_tx)?
         } else {
             BackendHandle::spawn_external_with_env(
                 resolved.program.clone(),
@@ -386,7 +517,9 @@ impl AgentHost {
                         events.push(ev);
                     }
                 }
-                AgentHostEvent::Connect(_) => events.push(ev),
+                AgentHostEvent::Connect(_)
+                | AgentHostEvent::Worker(_)
+                | AgentHostEvent::WorkerActionResult { .. } => events.push(ev),
             }
         }
         events
@@ -461,8 +594,11 @@ impl AgentHost {
         Ok(())
     }
 
-    /// 优雅关闭进程池中的所有后端实例。
+    /// 优雅关闭进程池中的所有后端实例与统一 Worker 运行时。
     pub fn shutdown(&mut self) {
+        if let Some(wr) = self.worker_runtime.take() {
+            wr.shutdown_all();
+        }
         let drained: Vec<ManagedBackend> = self.backends.drain().map(|(_, v)| v).collect();
         if drained.is_empty() {
             return;
@@ -484,149 +620,5 @@ impl Drop for AgentHost {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
-
-    use super::*;
-
-    #[test]
-    fn host_starts_lazily_and_initializes_builtin_session() {
-        let wakes = Arc::new(AtomicUsize::new(0));
-        let wakes_cb = wakes.clone();
-        let mut host = AgentHost::new(Arc::new(move || {
-            wakes_cb.fetch_add(1, Ordering::SeqCst);
-        }));
-        assert!(!host.is_started());
-        assert!(host.drain().is_empty());
-
-        let ws = std::env::temp_dir().join(format!("winc-agent-host-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&ws);
-        let launch = BuiltinLaunchConfig {
-            ephemeral: true,
-            ..BuiltinLaunchConfig::default()
-        };
-        let (epoch, resolved) = host
-            .start_backend(ws.to_string_lossy().into_owned(), Some("builtin"), launch)
-            .expect("should start builtin backend");
-        assert_eq!(epoch, 1);
-        assert!(resolved.is_builtin);
-        assert!(host.is_started());
-        assert!(host.is_backend_started("builtin"));
-
-        // 等待 Initialized 事件唤醒
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        let mut saw_init = false;
-        while std::time::Instant::now() < deadline {
-            for ev in host.drain() {
-                if let AgentHostEvent::Acp {
-                    backend,
-                    event: AcpEvent::Initialized { .. },
-                    ..
-                } = ev
-                    && backend == "builtin"
-                {
-                    saw_init = true;
-                }
-            }
-            if saw_init {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(saw_init, "AgentHost should receive Initialized from builtin kernel");
-        assert!(wakes.load(Ordering::SeqCst) > 0);
-
-        host.shutdown();
-        let _ = std::fs::remove_dir_all(&ws);
-    }
-
-    #[test]
-    fn host_pool_keeps_multiple_backends_alive_and_routes_concurrent_events() {
-        let mut host = AgentHost::new(Arc::new(|| {}));
-        let (tx_builtin, mut rx_builtin) = tokio_mpsc::unbounded_channel();
-        let (tx_codex, mut rx_codex) = tokio_mpsc::unbounded_channel();
-
-        // 1. 同时注入 builtin 与 codex 两个在线后端实例
-        host.backends.insert(
-            "builtin".into(),
-            ManagedBackend {
-                spec: resolve_acp_spec(Some("builtin"), "builtin"),
-                epoch: 1,
-                handle: BackendHandle::dummy_for_test(tx_builtin),
-            },
-        );
-        host.backends.insert(
-            "codex".into(),
-            ManagedBackend {
-                spec: resolve_acp_spec(Some("codex"), "builtin"),
-                epoch: 2,
-                handle: BackendHandle::dummy_for_test(tx_codex),
-            },
-        );
-        host.next_epoch = 2;
-
-        // 2. 切换前台到 codex 后，builtin 与 codex 均保持在线且命令分别路由到对应句柄
-        assert!(host.set_active_backend("codex"));
-        assert_eq!(host.active_backend(), "codex");
-        assert!(!host.is_builtin());
-        assert!(host.is_backend_started("builtin"));
-        assert!(host.is_backend_started("codex"));
-
-        host.send(AcpCommand::NewSession {
-            cwd: "/tmp/codex".into(),
-        });
-        assert!(host.send_to(
-            "builtin",
-            AcpCommand::NewSession {
-                cwd: "/tmp/builtin".into(),
-            }
-        ));
-        assert!(matches!(
-            rx_codex.try_recv(),
-            Ok(AcpCommand::NewSession { cwd }) if cwd == "/tmp/codex"
-        ));
-        assert!(matches!(
-            rx_builtin.try_recv(),
-            Ok(AcpCommand::NewSession { cwd }) if cwd == "/tmp/builtin"
-        ));
-
-        // 3. 排出事件时保留非当前激活后端（builtin）的有效代际事件，仅淘汰过时代际
-        let _ = host.tx.send(AgentHostEvent::Acp {
-            backend: "builtin".into(),
-            epoch: 1,
-            event: AcpEvent::Error("from builtin".into()),
-        });
-        let _ = host.tx.send(AgentHostEvent::Acp {
-            backend: "codex".into(),
-            epoch: 2,
-            event: AcpEvent::Error("from codex".into()),
-        });
-        let _ = host.tx.send(AgentHostEvent::Acp {
-            backend: "codex".into(),
-            epoch: 99,
-            event: AcpEvent::Error("stale".into()),
-        });
-        let drained = host.drain();
-        assert_eq!(drained.len(), 2, "both builtin and codex active epochs must survive drain");
-        assert!(drained.iter().any(|e| matches!(
-            e,
-            AgentHostEvent::Acp { backend, event: AcpEvent::Error(m), .. }
-                if backend == "builtin" && m == "from builtin"
-        )));
-        assert!(drained.iter().any(|e| matches!(
-            e,
-            AgentHostEvent::Acp { backend, event: AcpEvent::Error(m), .. }
-                if backend == "codex" && m == "from codex"
-        )));
-
-        // 4. ensure_backend 对已在线同规格后端直接复用且返回 newly_started == false
-        let (ep, spec, newly_started) = host
-            .ensure_backend("/tmp".into(), Some("builtin"), BuiltinLaunchConfig::default())
-            .expect("reuse builtin");
-        assert_eq!(ep, 1);
-        assert!(spec.is_builtin);
-        assert!(!newly_started);
-        assert!(host.is_backend_started("codex"));
-    }
-}
+#[path = "host_tests.rs"]
+mod tests;

@@ -30,6 +30,12 @@ impl App {
                     self.handle_agent_acp_event(&backend, event);
                 }
                 AgentHostEvent::Connect(cev) => self.handle_agent_connect_event(cev),
+                AgentHostEvent::Worker(wev) => self.handle_agent_worker_event(wev),
+                AgentHostEvent::WorkerActionResult {
+                    worker_id,
+                    ok,
+                    message,
+                } => self.handle_agent_worker_action_result(worker_id, ok, message),
             }
         }
         if any_changed {

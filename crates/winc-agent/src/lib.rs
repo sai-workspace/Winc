@@ -22,7 +22,9 @@ pub use host::{AgentHost, AgentHostEvent, ConnectDiscoveryEvent};
 pub use sai_core::{
     AgentPrefs, BuiltinBackend, BuiltinLaunchConfig, DEFAULT_MAX_SESSIONS_PER_BACKEND,
     DecodedRaster, DiscoveryRoots, NormalizedImage, QueuedMode, ToolLabelStyle, Transcript,
-    UserPrefs, WincAiBridge, backend_display_badge, canonical_backend_id, decode_base64,
+    UserPrefs, WincAiBridge, WorkerDetailSnapshot, WorkerHostBridge, WorkerPermissionPolicy,
+    WorkerRpcRequest, WorkerRpcResponse, WorkerRuntimeEvent, WorkerRuntimeHandle, WorkerSummary,
+    WorkerTranscriptLine, backend_display_badge, canonical_backend_id, decode_base64,
     discover_all_backend_sessions, discover_sessions_from_roots, encode_base64,
     merge_backend_sessions,
 };

@@ -3007,7 +3007,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 [[package]]
 name = "sai-core"
 version = "0.3.0"
-source = "git+https://github.com/sai-workspace/sai.git?rev=ba19976a1692bd621f36d04042929c9f53506248#ba19976a1692bd621f36d04042929c9f53506248"
+source = "git+https://github.com/sai-workspace/sai.git?rev=efa45263d5589943fa5fe80e641261e9bbcd65af#efa45263d5589943fa5fe80e641261e9bbcd65af"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4106,6 +4106,7 @@ dependencies = [
  "anyhow",
  "png",
  "sai-core",
+ "serde_json",
  "tokio",
  "winc-preview",
 ]

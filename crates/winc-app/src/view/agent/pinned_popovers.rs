@@ -169,22 +169,25 @@ pub(super) fn draw_hud_popover(
         }
         if !item.badge.is_empty() {
             let bw = ui::measure_pill_w(app, frame, &item.badge);
-            ui::draw_pill_badge(
-                app,
-                frame,
-                right_x - bw,
-                cy,
-                &item.badge,
-                ui::soft_surface(p),
-                Some(ui::soft_divider(p)),
-                p.text_dim,
-                card,
-            );
+            let (bg, bd, fg) = if item.urgent {
+                (
+                    ui::tinted_surface(p.popup_bg, p.warning, 0.16),
+                    Some(p.warning.alpha(0.36)),
+                    p.warning,
+                )
+            } else {
+                (ui::soft_surface(p), Some(ui::soft_divider(p)), p.text_dim)
+            };
+            ui::draw_pill_badge(app, frame, right_x - bw, cy, &item.badge, bg, bd, fg, card);
             right_x -= bw + 6.0;
         }
         let max_w = (right_x - (row.x + 22.0)).max(24.0);
         let txt = truncate_end(frame, &item.label, app.fonts.ui_small, max_w);
-        ui::draw_shimmer_text(app, frame, row.x + 22.0, row, &txt, p.text_dim, p.text, card);
+        if item.animated {
+            ui::draw_shimmer_text(app, frame, row.x + 22.0, row, &txt, p.text_dim, p.text, card);
+        } else {
+            ui_text_small(frame, app, row.x + 22.0, row, &txt, p.text, card);
+        }
         if let Some(hit) = item.hit {
             app.hits.agent.push(row.intersect(timeline_rect), hit);
         }
@@ -340,16 +343,52 @@ fn draw_goal_popover(
 struct LiveWorkerRow {
     label: String,
     badge: String,
+    urgent: bool,
+    animated: bool,
     hit: Option<AgentHit>,
 }
 
-/// 汇总当前全部活跃 Worker（子代理、内置后台任务及正在运行的其他并行标签）。
+/// 汇总当前全部活跃 Worker（统一 `WorkerRuntime` 托管 Worker、子代理、内置后台任务及并行标签）。
 fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
     let mut out = Vec::new();
+    for (idx, w) in app.agent.managed_workers.iter().enumerate() {
+        let backend_lbl = winc_agent::backend_display_badge(&w.summary.acp);
+        let status_lbl = if w.pending_permission.is_some() {
+            "待审批"
+        } else {
+            match w.summary.status.as_str() {
+                "starting" => "启动中",
+                "running" => "运行中",
+                "waiting_permission" => "待审批",
+                "completed" | "idle" => "已完成",
+                "cancelled" => "已取消",
+                "error" => "失败",
+                other => other,
+            }
+        };
+        let files_suffix = if w.summary.changed_files.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}改动", w.summary.changed_files.len())
+        };
+        let label = match w.summary.role.as_deref() {
+            Some(role) if !role.is_empty() => format!("{} ({role})", w.summary.name),
+            _ => w.summary.name.clone(),
+        };
+        out.push(LiveWorkerRow {
+            label,
+            badge: format!("{status_lbl} · {backend_lbl}{files_suffix}"),
+            urgent: w.pending_permission.is_some(),
+            animated: w.busy && w.pending_permission.is_none(),
+            hit: Some(AgentHit::WorkerDetailOpen(idx)),
+        });
+    }
     for agent in app.agent.subagents.agents.iter().filter(|a| !a.phase.finished()) {
         out.push(LiveWorkerRow {
             label: agent.headline_styled(winc_agent::transcript::ToolLabelStyle::Zh),
             badge: "子代理".into(),
+            urgent: false,
+            animated: true,
             hit: Some(AgentHit::ToolToggle(agent.entry_id)),
         });
     }
@@ -357,6 +396,8 @@ fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
         out.push(LiveWorkerRow {
             label: task.label.clone(),
             badge: format!("后台 {}", format_duration(task.elapsed())),
+            urgent: false,
+            animated: true,
             hit: Some(AgentHit::ToolToggle(task.entry_id)),
         });
     }
@@ -368,15 +409,17 @@ fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
         );
         if !tab.is_active && is_live {
             let b = winc_agent::backend_display_badge(&tab.backend);
-            let badge = if tab.status == crate::app::agent::sessions::ThreadStatusKind::WaitingInput
-            {
+            let waiting = tab.status == crate::app::agent::sessions::ThreadStatusKind::WaitingInput;
+            let badge = if waiting {
                 format!("待确认 · {b}")
             } else {
-                format!("Worker · {b}")
+                format!("标签 · {b}")
             };
             out.push(LiveWorkerRow {
                 label: tab.title,
                 badge,
+                urgent: waiting,
+                animated: !waiting,
                 hit: Some(AgentHit::AgentTab(idx)),
             });
         }

@@ -55,6 +55,10 @@ impl App {
                     st.scroll = (st.scroll - dy).max(0.0);
                     self.request_redraw();
                 }
+                AgentModal::WorkerDetail(st) => {
+                    st.scroll = (st.scroll - dy).max(0.0);
+                    self.request_redraw();
+                }
                 AgentModal::Tree(tree) => {
                     let total = tree.display_rows().len();
                     let steps = take_discrete_steps(
@@ -385,6 +389,9 @@ impl App {
                 st.scroll = target_px;
             }
             AgentModal::Jev(st) => {
+                st.scroll = target_px;
+            }
+            AgentModal::WorkerDetail(st) => {
                 st.scroll = target_px;
             }
             AgentModal::Tree(tree) => {

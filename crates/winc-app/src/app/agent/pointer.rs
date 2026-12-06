@@ -682,6 +682,14 @@ impl App {
                 self.click_field(x, y);
                 self.request_redraw();
             }
+            AgentHit::WorkerDetailOpen(_)
+            | AgentHit::WorkerPermAllow(_)
+            | AgentHit::WorkerPermDeny
+            | AgentHit::WorkerMerge(_)
+            | AgentHit::WorkerCancel
+            | AgentHit::WorkerClose => {
+                self.handle_agent_worker_hit(hit);
+            }
         }
     }
 

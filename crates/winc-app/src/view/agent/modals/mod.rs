@@ -17,6 +17,7 @@ pub(super) mod picker;
 pub(super) mod picker_context;
 pub(super) mod skills;
 pub(super) mod tree;
+pub(super) mod worker_detail;
 
 use cpui_render::{Frame, Rect};
 
@@ -59,6 +60,7 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         ModalKind::Context => context_window::draw(app, frame, card),
         ModalKind::Skills => skills::draw(app, frame, card),
         ModalKind::Jev => jev::draw(app, frame, card),
+        ModalKind::WorkerDetail => worker_detail::draw(app, frame, card),
         ModalKind::Picker => unreachable!(),
     }
 }
@@ -83,6 +85,7 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
         ModalKind::Inspector => (660.0, 500.0, Some(AgentHit::HeaderInspector)),
         ModalKind::Skills => (620.0, 540.0, None),
         ModalKind::Jev => (560.0, 546.0, None),
+        ModalKind::WorkerDetail => (580.0, 486.0, Some(AgentHit::PinnedHudTab(2))),
         ModalKind::Context | ModalKind::Picker => unreachable!(),
     };
     let card_w = target_w.min((scope.w - 24.0).max(260.0)).min((win.w - 24.0).max(260.0));
@@ -207,6 +210,7 @@ enum ModalKind {
     Context,
     Skills,
     Jev,
+    WorkerDetail,
 }
 
 fn modal_tag(app: &App) -> Option<ModalKind> {
@@ -219,6 +223,7 @@ fn modal_tag(app: &App) -> Option<ModalKind> {
         AgentModal::Context(_) => Some(ModalKind::Context),
         AgentModal::Skills(_) => Some(ModalKind::Skills),
         AgentModal::Jev(_) => Some(ModalKind::Jev),
+        AgentModal::WorkerDetail(_) => Some(ModalKind::WorkerDetail),
     }
 }
 
