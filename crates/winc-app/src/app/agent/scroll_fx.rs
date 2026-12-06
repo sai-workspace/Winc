@@ -1,0 +1,438 @@
+//! 【Winc Agent】【丝滑滚动与动效帧驱动】统一管理 Agent 区域滚轮像素映射、60/120fps 指数平滑滚动插值
+//! 以及流光/旋转动效的逐帧唤醒判定。
+
+use std::time::Instant;
+
+use winc_agent::transcript::EntryKind;
+
+use super::modals::AgentModal;
+use super::App;
+
+/// 离散列表（选择器 / 分支树）每步进一行所需的累计像素阈值。
+const DISCRETE_ROW_STEP_PX: f32 = 34.0;
+
+impl App {
+    /// 处理鼠标滚轮或触控板在 Agent 浮层、侧栏线程树或主时间线内的滚动，返回是否已消费。
+    ///
+    /// 参数:
+    /// - `origin`: 鼠标窗口坐标 `(x, y)`
+    /// - `_dx`: 横向滚动像素量
+    /// - `dy`: 纵向滚动像素量（已由 `scroll_by_wheel` 归一化为逻辑像素；正值向上，负值向下）
+    /// - `smooth_glide`: `true` 表示鼠标滚轮整格事件，启用平滑缓动；`false` 表示高精度触控板直推
+    ///
+    /// 返回:
+    /// - 命中 Agent 可滚区域并消费事件时返回 `true`
+    pub(in crate::app) fn agent_wheel(
+        &mut self,
+        origin: (f32, f32),
+        _dx: f32,
+        dy: f32,
+        smooth_glide: bool,
+    ) -> bool {
+        let (x, y) = origin;
+        if dy.abs() < 0.01 {
+            return false;
+        }
+
+        // 1. 浮层/模态窗内部滚动（Inspector 连续像素滚动；Picker / Tree / Connect 按阈值步进）
+        if let Some(modal) = &mut self.agent.modal
+            && self.hits.agent.modal_card.is_some_and(|r| r.contains(x, y))
+        {
+            match modal {
+                AgentModal::Inspector(ins) => {
+                    ins.scroll = (ins.scroll - dy).max(0.0);
+                    self.request_redraw();
+                }
+                AgentModal::Tree(tree) => {
+                    let total = tree.display_rows().len();
+                    let steps = take_discrete_steps(
+                        &mut self.agent.modal_wheel_accum,
+                        dy,
+                        smooth_glide,
+                    );
+                    if total > 1 && steps != 0 {
+                        let next = (tree.scroll as isize + steps)
+                            .clamp(0, (total - 1) as isize) as usize;
+                        tree.scroll = next;
+                        self.request_redraw();
+                    }
+                }
+                AgentModal::Picker(picker) => {
+                    let count = picker.filtered_indices().len();
+                    let steps = take_discrete_steps(
+                        &mut self.agent.modal_wheel_accum,
+                        dy,
+                        smooth_glide,
+                    );
+                    if count > 0 && steps != 0 {
+                        let max_idx = count.saturating_sub(1) as isize;
+                        picker.selected =
+                            (picker.selected as isize + steps).clamp(0, max_idx) as usize;
+                        self.request_redraw();
+                    }
+                }
+                AgentModal::Connect(wiz) => {
+                    if let super::ConnectStep::SelectModels {
+                        models,
+                        selected_idx,
+                        ..
+                    } = &mut wiz.step
+                        && !models.is_empty()
+                    {
+                        let steps = take_discrete_steps(
+                            &mut self.agent.modal_wheel_accum,
+                            dy,
+                            smooth_glide,
+                        );
+                        if steps != 0 {
+                            let max_idx = models.len().saturating_sub(1) as isize;
+                            *selected_idx =
+                                (*selected_idx as isize + steps).clamp(0, max_idx) as usize;
+                            self.request_redraw();
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return true;
+        }
+
+        // 2. 右上角悬浮状态面板内阻止事件穿透到底层时间线
+        if self.hits.agent.pinned_hud_card.is_some_and(|r| r.contains(x, y)) {
+            return true;
+        }
+
+        // 3. 左侧并行线程栏与主侧栏 Agent 视图平滑滚轮滚动
+        if self.hits.agent.thread_list_rect.w > 0.0
+            && self.hits.agent.thread_list_rect.contains(x, y)
+        {
+            let max = self.agent.thread_list_max_scroll;
+            if max > 0.0 {
+                if smooth_glide {
+                    let base = self
+                        .agent
+                        .thread_list_scroll_target
+                        .unwrap_or(self.agent.thread_list_scroll);
+                    let target = (base - dy).clamp(0.0, max);
+                    self.agent.thread_list_scroll_target = Some(target);
+                    self.agent.scroll_glide_at = Some(Instant::now());
+                    // 首帧立即推进 28%，兼顾零延迟手感与多帧丝滑过渡
+                    self.agent.thread_list_scroll =
+                        lerp_snap(self.agent.thread_list_scroll, target, 0.28);
+                    if (self.agent.thread_list_scroll - target).abs() < 0.35 {
+                        self.agent.thread_list_scroll = target;
+                        self.agent.thread_list_scroll_target = None;
+                    }
+                } else {
+                    self.agent.thread_list_scroll_target = None;
+                    self.agent.thread_list_scroll =
+                        (self.agent.thread_list_scroll - dy).clamp(0.0, max);
+                }
+                self.request_redraw();
+            }
+            return true;
+        }
+
+        // 4. 主对话时间线平滑滚轮滚动
+        if self.agent.open
+            && self.layout.agent.w > 0.0
+            && self.layout.agent.contains(x, y)
+            && self.hits.agent.timeline_rect.contains(x, y)
+        {
+            let max = self.agent.timeline_max_scroll;
+            if max > 0.0 {
+                if smooth_glide {
+                    let base = self
+                        .agent
+                        .timeline_scroll_target
+                        .unwrap_or(self.agent.timeline_scroll);
+                    let target = (base - dy).clamp(0.0, max);
+                    self.agent.timeline_scroll_target = Some(target);
+                    self.agent.scroll_glide_at = Some(Instant::now());
+                    self.agent.timeline_scroll =
+                        lerp_snap(self.agent.timeline_scroll, target, 0.28);
+                    if (self.agent.timeline_scroll - target).abs() < 0.35 {
+                        self.agent.timeline_scroll = target;
+                        self.agent.timeline_scroll_target = None;
+                    }
+                    self.agent.auto_follow = target >= max - 2.0;
+                } else {
+                    self.agent.timeline_scroll_target = None;
+                    let next = (self.agent.timeline_scroll - dy).clamp(0.0, max);
+                    self.agent.timeline_scroll = next;
+                    self.agent.auto_follow = next >= max - 2.0;
+                }
+                self.request_redraw();
+            }
+            return true;
+        }
+        false
+    }
+
+    /// 按帧步进 Agent 时间线与侧栏线程树的指数平滑滚动过渡。
+    pub(in crate::app) fn step_agent_scroll_glides(&mut self) {
+        if self.agent.timeline_scroll_target.is_none()
+            && self.agent.thread_list_scroll_target.is_none()
+        {
+            self.agent.scroll_glide_at = None;
+            return;
+        }
+        let now = Instant::now();
+        let dt = self
+            .agent
+            .scroll_glide_at
+            .map(|prev| now.saturating_duration_since(prev).as_secs_f32())
+            .unwrap_or(1.0 / 60.0)
+            .clamp(0.001, 0.05);
+        self.agent.scroll_glide_at = Some(now);
+        // 指数衰减系数 18.0：约 130ms 自然收敛，触感轻盈跟手
+        let alpha = 1.0 - (-dt * 18.0).exp();
+
+        if let Some(target) = self.agent.timeline_scroll_target {
+            let max_scroll = self.agent.timeline_max_scroll.max(0.0);
+            let clamped = target.clamp(0.0, max_scroll);
+            let next = lerp_snap(self.agent.timeline_scroll, clamped, alpha);
+            if (next - clamped).abs() < 0.35 {
+                self.agent.timeline_scroll = clamped;
+                self.agent.timeline_scroll_target = None;
+            } else {
+                self.agent.timeline_scroll = next;
+            }
+            self.agent.auto_follow =
+                self.agent.timeline_scroll >= max_scroll - 2.0
+                    && self.agent.timeline_scroll_target.is_none();
+        }
+
+        if let Some(target) = self.agent.thread_list_scroll_target {
+            let max_scroll = self.agent.thread_list_max_scroll.max(0.0);
+            let clamped = target.clamp(0.0, max_scroll);
+            let next = lerp_snap(self.agent.thread_list_scroll, clamped, alpha);
+            if (next - clamped).abs() < 0.35 {
+                self.agent.thread_list_scroll = clamped;
+                self.agent.thread_list_scroll_target = None;
+            } else {
+                self.agent.thread_list_scroll = next;
+            }
+        }
+    }
+
+    /// 检测坐标 `(x, y)` 是否命中 Agent 时间线右侧滚动条轨道，命中时返回 `(Scrollbar, grab)`。
+    pub(in crate::app) fn agent_scrollbar_at(
+        &self,
+        x: f32,
+        y: f32,
+        hit_margin: f32,
+    ) -> Option<(crate::layout::Scrollbar, f32)> {
+        if !self.agent.open {
+            return None;
+        }
+        let track = self.hits.agent.scrollbar_track;
+        let hit_left = (track.right() - hit_margin.max(12.0)).min(track.x - 4.0);
+        if track.w <= 0.0
+            || track.h <= 0.0
+            || x < hit_left
+            || x > track.right() + 4.0
+            || y < track.y
+            || y > track.bottom()
+            || self.agent.timeline_max_scroll <= 0.0
+        {
+            return None;
+        }
+        let content = self.agent.timeline_max_scroll + track.h;
+        let thumb = crate::layout::scrollbar_thumb(track, self.agent.timeline_scroll, content)?;
+        let grab = if (thumb.y..=thumb.bottom()).contains(&y) {
+            y - thumb.y
+        } else {
+            thumb.h / 2.0
+        };
+        Some((crate::layout::Scrollbar::AgentTimeline, grab))
+    }
+
+    /// 判断坐标 `(x, y)` 是否命中当前打开的 Agent 浮层滚动条轨道（支持点击跳转与拖拽）。
+    pub(in crate::app) fn agent_modal_scrollbar_at(
+        &self,
+        x: f32,
+        y: f32,
+        hit_margin: f32,
+    ) -> Option<(crate::layout::Scrollbar, f32)> {
+        self.agent.modal.as_ref()?;
+        let track = self.hits.agent.modal_scrollbar_track;
+        let thumb = self.hits.agent.modal_scrollbar_thumb;
+        if track.w <= 0.0 || track.h <= 0.0 || thumb.h <= 0.0 {
+            return None;
+        }
+        let hit_left = (track.right() - hit_margin.max(12.0)).min(track.x - 4.0);
+        let hit_right = track.right() + 4.0;
+        if x < hit_left || x > hit_right || y < track.y || y > track.bottom() {
+            return None;
+        }
+        let grab = if (thumb.y..=thumb.bottom()).contains(&y) {
+            y - thumb.y
+        } else {
+            thumb.h / 2.0
+        };
+        Some((crate::layout::Scrollbar::AgentModal, grab))
+    }
+
+    /// 判断坐标 `(x, y)` 是否命中左侧 Agent 对话树滚动条轨道（支持点击跳转与拖拽）。
+    pub(in crate::app) fn agent_sidebar_scrollbar_at(
+        &self,
+        x: f32,
+        y: f32,
+        hit_margin: f32,
+    ) -> Option<(crate::layout::Scrollbar, f32)> {
+        let track = self.hits.agent.sidebar_scrollbar_track;
+        let thumb = self.hits.agent.sidebar_scrollbar_thumb;
+        if track.w <= 0.0
+            || track.h <= 0.0
+            || thumb.h <= 0.0
+            || self.agent.thread_list_max_scroll <= 0.0
+        {
+            return None;
+        }
+        let hit_left = (track.right() - hit_margin.max(10.0)).min(track.x - 4.0);
+        let hit_right = track.right() + 4.0;
+        if x < hit_left || x > hit_right || y < track.y || y > track.bottom() {
+            return None;
+        }
+        let grab = if (thumb.y..=thumb.bottom()).contains(&y) {
+            y - thumb.y
+        } else {
+            thumb.h / 2.0
+        };
+        Some((crate::layout::Scrollbar::AgentSidebar, grab))
+    }
+
+    /// 根据鼠标拖拽/点击纵坐标 `y` 更新当前 Agent 浮层的滚动位置（覆盖 Tree / Inspector / Picker / Connect）。
+    pub(in crate::app) fn drag_agent_modal_scrollbar(&mut self, y: f32, grab: f32) {
+        let track = self.hits.agent.modal_scrollbar_track;
+        let thumb = self.hits.agent.modal_scrollbar_thumb;
+        let content = self.hits.agent.modal_scroll_content;
+        let viewport = self.hits.agent.modal_scroll_viewport;
+        let row_h = self.hits.agent.modal_scroll_row_h;
+        let max_px = (content - viewport).max(0.0);
+        if track.h <= 0.0 || thumb.h <= 0.0 || max_px <= 0.0 {
+            return;
+        }
+        let travel = (track.h - thumb.h).max(1.0);
+        let frac = ((y - grab - track.y) / travel).clamp(0.0, 1.0);
+        let target_px = frac * max_px;
+
+        let Some(modal) = &mut self.agent.modal else {
+            return;
+        };
+        match modal {
+            AgentModal::Inspector(ins) => {
+                ins.scroll = target_px;
+            }
+            AgentModal::Tree(tree) => {
+                let total = tree.display_rows().len();
+                let cap = if row_h > 0.0 {
+                    (viewport / row_h).floor().max(1.0) as usize
+                } else {
+                    1
+                };
+                let max_start = total.saturating_sub(cap);
+                tree.scroll = ((frac * max_start as f32).round() as usize).min(max_start);
+            }
+            AgentModal::Picker(picker) => {
+                let count = picker.filtered_indices().len();
+                if count > 0 {
+                    let max_idx = count.saturating_sub(1);
+                    picker.selected = ((frac * max_idx as f32).round() as usize).min(max_idx);
+                }
+            }
+            AgentModal::Connect(wiz) => {
+                if let super::ConnectStep::SelectModels {
+                    models,
+                    selected_idx,
+                    ..
+                } = &mut wiz.step
+                    && !models.is_empty()
+                {
+                    let max_idx = models.len().saturating_sub(1);
+                    *selected_idx = ((frac * max_idx as f32).round() as usize).min(max_idx);
+                }
+            }
+            _ => {}
+        }
+        self.request_redraw();
+    }
+
+    /// 根据鼠标拖拽/点击纵坐标 `y` 更新左侧 Agent 对话树滚动偏移。
+    pub(in crate::app) fn drag_agent_sidebar_scrollbar(&mut self, y: f32, grab: f32) {
+        let track = self.hits.agent.sidebar_scrollbar_track;
+        let thumb = self.hits.agent.sidebar_scrollbar_thumb;
+        let max_scroll = self.agent.thread_list_max_scroll.max(0.0);
+        if track.h <= 0.0 || thumb.h <= 0.0 || max_scroll <= 0.0 {
+            return;
+        }
+        let travel = (track.h - thumb.h).max(1.0);
+        let frac = ((y - grab - track.y) / travel).clamp(0.0, 1.0);
+        self.agent.thread_list_scroll_target = None;
+        self.agent.thread_list_scroll = (frac * max_scroll).clamp(0.0, max_scroll);
+        self.request_redraw();
+    }
+
+    /// 判断 Agent 面板当前是否存在需要持续逐帧驱动的滚动缓动或流光/忙碌动效。
+    ///
+    /// 返回:
+    /// - 存在活跃滚动缓动、流光推理或运行中子任务时返回 `true`
+    pub(in crate::app) fn agent_animating(&self) -> bool {
+        if self.agent.timeline_scroll_target.is_some()
+            || self.agent.thread_list_scroll_target.is_some()
+        {
+            return true;
+        }
+        let sidebar_agent = self.panels.sidebar.visible
+            && self.panels.sidebar.view == crate::layout::SidebarView::Agent;
+        if !self.agent.open && !sidebar_agent {
+            return false;
+        }
+        if self.agent.busy || self.agent.connecting {
+            return true;
+        }
+        if self
+            .agent
+            .subagents
+            .agents
+            .iter()
+            .any(|a| !a.phase.finished())
+            || !self.agent.background.running_tasks().is_empty()
+            || self.agent.parallel_sessions.values().any(|s| s.busy)
+        {
+            return true;
+        }
+        self.agent.transcript.entries.iter().any(|e| match &e.kind {
+            EntryKind::Tool { status, .. } => matches!(
+                status.trim().to_ascii_lowercase().as_str(),
+                "in_progress" | "running" | "pending"
+            ),
+            _ => false,
+        })
+    }
+}
+
+/// 将累计滚动像素转换为离散列表步进格数（鼠标每格立即响应，触控板按行阈值平滑步进）。
+fn take_discrete_steps(accum: &mut f32, dy: f32, smooth_glide: bool) -> isize {
+    if smooth_glide {
+        *accum = 0.0;
+        return if dy < 0.0 { 1 } else { -1 };
+    }
+    *accum -= dy;
+    let steps = (*accum / DISCRETE_ROW_STEP_PX).trunc() as isize;
+    if steps != 0 {
+        *accum -= steps as f32 * DISCRETE_ROW_STEP_PX;
+    }
+    steps
+}
+
+/// 线性插值一步并在极近目标时直接吸附。
+fn lerp_snap(cur: f32, target: f32, alpha: f32) -> f32 {
+    let next = cur + (target - cur) * alpha;
+    if (next - target).abs() < 0.35 {
+        target
+    } else {
+        next
+    }
+}

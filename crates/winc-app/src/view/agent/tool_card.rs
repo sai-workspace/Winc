@@ -1,9 +1,7 @@
-//! 【Winc Agent】【工具组与公共工具渲染辅助】提供：
-//! - 连续只读探索聚合组（Synara `.work-row-branches` 树形分支连线）；
-//! - 工具卡片共用的控制台输出块、等宽终端行与等比缩放 PNG 图像预览测量与绘制。
+//! 【Winc Agent】【公共工具渲染辅助】提供工具卡片共用的工作区路径精简、控制台输出块与
+//! 等比缩放 PNG 图像预览测量与绘制。
 
 use cpui_render::{Font, Frame, Rect};
-use winc_agent::transcript::{Entry, EntryKind};
 
 use super::markdown::wrap_text_lines;
 use super::ui;
@@ -15,93 +13,8 @@ use crate::view::{truncate_end, ui_text_small};
 
 /// 控制台/终端输出区最多直接展示的折叠行数。
 pub(super) const MAX_CONSOLE_LINES: usize = 14;
-
-/// 绘制连续只读探索工具聚合组（带 Synara 树形分支连线展开明细）。
-///
-/// 参数:
-/// - `app`: 应用状态
-/// - `frame`: 当前渲染帧
-/// - `group_id`: 聚合组唯一标识
-/// - `entries`: 组内条目切片
-/// - `rect`: 绘制外框
-/// - `clip`: 裁剪区域
-pub(super) fn draw_read_group(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    group_id: u64,
-    entries: &[&Entry],
-    rect: Rect,
-    clip: Rect,
-) {
-    let palette = std::sync::Arc::clone(&app.palette);
-    let p = &*palette;
-    let hover = match app.pointer.hover {
-        Hover::Agent(h) => Some(h),
-        _ => None,
-    };
-    let hit = AgentHit::ReadGroupToggle(group_id);
-    let expanded = app.agent.expanded_read_groups.contains(&group_id);
-
-    // 1. 紧凑贴合内容的去盒化折叠标题行（悬停仅轻染标题胶囊）
-    let summary = format!("已查阅工作区 · {} 项检索与读取", entries.len());
-    let summary_w = frame.measure(Font::ui(app.fonts.ui_small), &summary);
-    let head_w = (summary_w + 42.0).min(rect.w);
-    let head = Rect::new(rect.x, rect.y, head_w, 26.0);
-    let hovered = hover == Some(hit);
-    if hovered {
-        frame.rect_clipped(head, RADIUS_ROW, p.hover, clip);
-    }
-    let cy = head.y + head.h / 2.0;
-    let ink = if hovered { p.text_muted } else { p.text_dim };
-    icons::search(frame, (head.x + 10.0, cy), 0.78, ink, clip);
-    ui_text_small(frame, app, head.x + 22.0, head, &summary, ink, clip);
-    icons::chevron(
-        frame,
-        (head.x + 22.0 + summary_w + 9.0, cy + 0.5),
-        5.0,
-        if expanded {
-            Direction::Down
-        } else {
-            Direction::Right
-        },
-        ink,
-        clip,
-    );
-    app.hits.agent.push(head.intersect(clip), hit);
-
-    // 2. 展开后绘制 Synara 风格树形分支连线与缩短路径后的子项清单
-    if expanded {
-        let mut row_centers = Vec::with_capacity(entries.len());
-        let mut y = head.bottom() + 4.0;
-        for e in entries {
-            let raw_title = match &e.kind {
-                EntryKind::Tool { title, name, .. } => {
-                    if title.trim().is_empty() {
-                        name.as_str()
-                    } else {
-                        title.as_str()
-                    }
-                }
-                _ => e.text.as_str(),
-            };
-            let title = shorten_workspace_in_text(app, raw_title);
-            let row = Rect::new(rect.x + 22.0, y, (rect.w - 28.0).max(20.0), 20.0);
-            row_centers.push(row.y + row.h / 2.0);
-            let txt = truncate_end(frame, &title, app.fonts.ui_small, row.w);
-            ui_text_small(frame, app, row.x, row, &txt, p.text_dim, clip);
-            y += 22.0;
-        }
-        ui::draw_work_branches(
-            frame,
-            head.x + 10.0,
-            head.bottom() - 2.0,
-            &row_centers,
-            rect.x + 19.0,
-            ui::hairline(p),
-            clip,
-        );
-    }
-}
+/// 点击「展开全部输出」后单张卡片最多安全渲染的行数上限（避免极端万行输出卡顿）。
+pub(super) const MAX_EXPANDED_CONSOLE_LINES: usize = 240;
 
 /// 将标题字符串中出现的工作区根目录绝对路径前缀替换为简洁相对路径。
 ///
@@ -124,10 +37,11 @@ pub(super) fn shorten_workspace_in_text(app: &App, text: &str) -> String {
     text.replace(&with_slash, "").replace(&with_bslash, "")
 }
 
-/// 估算展开态控制台输出框占用的逻辑高度（未展开或为空时返回 `0.0`）。
+/// 估算展开态控制台输出框占用的逻辑高度（支持点击展开全部长输出；未展开或为空时返回 `0.0`）。
 pub(super) fn measure_console_output_height(
     app: &App,
     frame: &mut Frame<'_>,
+    entry_id: u64,
     output: &str,
     is_open: bool,
     content_w: f32,
@@ -137,18 +51,26 @@ pub(super) fn measure_console_output_height(
     }
     let inner_w = (content_w - 32.0).max(60.0);
     let lines = wrap_text_lines(frame, output.trim(), app.fonts.ui_small, inner_w);
+    let full_open = app.agent.expanded_full_outputs.contains(&entry_id);
+    let cap = if full_open {
+        MAX_EXPANDED_CONSOLE_LINES
+    } else {
+        MAX_CONSOLE_LINES
+    };
     let overflow_row = if lines.len() > MAX_CONSOLE_LINES {
-        16.0
+        22.0
     } else {
         0.0
     };
-    lines.len().min(MAX_CONSOLE_LINES) as f32 * 16.0 + overflow_row + 18.0
+    lines.len().min(cap) as f32 * 16.0 + overflow_row + 18.0
 }
 
-/// 在工具卡片内部绘制展开后的控制台文本输出框。
+/// 在工具卡片内部绘制展开后的控制台文本输出框（超过 14 行时提供可点击展开/收起按钮）。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_console_output(
-    app: &App,
+    app: &mut App,
     frame: &mut Frame<'_>,
+    entry_id: u64,
     output: &str,
     is_open: bool,
     rect: Rect,
@@ -158,12 +80,23 @@ pub(super) fn draw_console_output(
     if !is_open || output.trim().is_empty() {
         return y;
     }
-    let p = &*app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let hover = match app.pointer.hover {
+        Hover::Agent(h) => Some(h),
+        _ => None,
+    };
     let inner_w = (rect.w - 32.0).max(40.0);
     let lines = wrap_text_lines(frame, output.trim(), app.fonts.ui_small, inner_w);
-    let shown = lines.len().min(MAX_CONSOLE_LINES);
-    let has_more = lines.len() > MAX_CONSOLE_LINES;
-    let console_h = shown as f32 * 16.0 + if has_more { 16.0 } else { 0.0 } + 12.0;
+    let full_open = app.agent.expanded_full_outputs.contains(&entry_id);
+    let cap = if full_open {
+        MAX_EXPANDED_CONSOLE_LINES
+    } else {
+        MAX_CONSOLE_LINES
+    };
+    let shown = lines.len().min(cap);
+    let has_toggle = lines.len() > MAX_CONSOLE_LINES;
+    let console_h = shown as f32 * 16.0 + if has_toggle { 22.0 } else { 0.0 } + 12.0;
     let console = Rect::new(rect.x + 10.0, y, (rect.w - 20.0).max(30.0), console_h);
     ui::draw_bordered_card(
         frame,
@@ -174,15 +107,41 @@ pub(super) fn draw_console_output(
         clip,
     );
     let mut cy_line = console.y + 6.0;
-    for line in lines.iter().take(MAX_CONSOLE_LINES) {
+    for line in lines.iter().take(shown) {
         let row = Rect::new(console.x + 8.0, cy_line, inner_w, 16.0);
         ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
         cy_line += 16.0;
     }
-    if has_more {
-        let foot = Rect::new(console.x + 8.0, cy_line, inner_w, 16.0);
-        let hint = format!("… 仅展示前 {MAX_CONSOLE_LINES} 行（共 {} 行）", lines.len());
-        ui_text_small(frame, app, foot.x, foot, &hint, p.text_dim, clip);
+    if has_toggle {
+        let exp_hit = AgentHit::ToolOutputExpand(entry_id);
+        let exp_hov = hover == Some(exp_hit);
+        let foot = Rect::new(console.x + 6.0, cy_line + 2.0, (console.w - 12.0).max(24.0), 20.0);
+        if exp_hov {
+            frame.rect_clipped(foot, RADIUS_ROW, p.hover, clip);
+        }
+        let hint = if full_open {
+            format!("收起长输出（共 {} 行）", lines.len())
+        } else {
+            format!("展开全部 {} 行（当前仅展示前 {MAX_CONSOLE_LINES} 行）", lines.len())
+        };
+        let hint_w = frame.measure(Font::ui(app.fonts.ui_small), &hint);
+        let ink = if exp_hov { p.accent } else { p.text_muted };
+        let shown_hint = truncate_end(frame, &hint, app.fonts.ui_small, (foot.w - 22.0).max(20.0));
+        ui_text_small(frame, app, foot.x + 4.0, foot, &shown_hint, ink, clip);
+        let chev_x = (foot.x + 4.0 + hint_w + 9.0).min(foot.right() - 8.0);
+        icons::chevron(
+            frame,
+            (chev_x, foot.y + foot.h / 2.0),
+            4.8,
+            if full_open {
+                Direction::Up
+            } else {
+                Direction::Down
+            },
+            ink,
+            clip,
+        );
+        app.hits.agent.push(foot.intersect(clip), exp_hit);
     }
     console.bottom() + 6.0
 }

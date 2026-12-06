@@ -230,7 +230,7 @@ impl App {
         let (dx, dy) = axis.keep(dx, dy);
 
         let origin = self.pointer.mouse;
-        if self.agent_wheel(origin, dx, dy) {
+        if self.agent_wheel(origin, dx, dy, line) {
             self.pace_wheel_frame();
             return;
         }
@@ -374,6 +374,7 @@ impl App {
     ///
     /// 记下的区域已不可滚动时（切换了标签页、关闭了面板）丢弃余下的距离。
     pub(in crate::app) fn advance_wheel_glide(&mut self) {
+        self.step_agent_scroll_glides();
         let Some(pane) = self.scroll.wheel.glide.as_ref().map(|g| g.pane) else {
             return;
         };

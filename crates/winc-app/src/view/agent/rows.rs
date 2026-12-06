@@ -10,8 +10,9 @@ use winc_agent::transcript::{Entry, EntryKind, ThoughtDisplay};
 use winc_preview::image::{decode_bytes, load_full};
 
 use super::markdown::{draw_assistant_entry, wrap_text_lines};
-use super::tool_card::draw_read_group;
-use super::tool_cards::{ToolViewArgs, draw_tool, measure_tool_height};
+use super::tool_cards::{
+    ToolViewArgs, draw_read_group, draw_tool, measure_read_group_height, measure_tool_height,
+};
 use super::ui;
 use crate::app::agent::{AgentDecodedImage, AgentHit};
 use crate::app::{App, Hover};
@@ -22,24 +23,23 @@ use crate::view::{draw_button, truncate_end, ui_text, ui_text_small};
 /// 用户气泡单行行高（逻辑像素）。
 const USER_LINE_H: f32 = 21.0;
 
-/// 时间线可渲染单元：单条记录或聚合后的连续只读工具组。
+/// 时间线可渲染单元：单条记录、增量计划更新或聚合后的连续只读工具组。
 pub(super) enum RenderUnit<'a> {
     Single(&'a Entry),
+    PlanUpdate {
+        entry: &'a Entry,
+        prev_items: Option<&'a [winc_agent::acp::PlanItem]>,
+    },
     ReadGroup {
         group_id: u64,
         entries: Vec<&'a Entry>,
     },
 }
 
-/// 将原始对话流按连续只读探索工具合并为渲染单元序列。
-///
-/// 参数:
-/// - `entries`: 原始对话条目切片
-///
-/// 返回:
-/// - 聚合后的渲染单元列表
+/// 将原始对话流按连续只读探索工具合并为渲染单元序列，并串联相邻计划快照以提炼单条更新项。
 pub(super) fn group_entries(entries: &[Entry]) -> Vec<RenderUnit<'_>> {
     let mut units = Vec::new();
+    let mut prev_plan: Option<&[winc_agent::acp::PlanItem]> = None;
     let mut i = 0;
     while i < entries.len() {
         if is_read_group_candidate(&entries[i]) {
@@ -55,6 +55,13 @@ pub(super) fn group_entries(entries: &[Entry]) -> Vec<RenderUnit<'_>> {
             } else {
                 units.push(RenderUnit::Single(&entries[start]));
             }
+        } else if let EntryKind::Plan { items, .. } = &entries[i].kind {
+            units.push(RenderUnit::PlanUpdate {
+                entry: &entries[i],
+                prev_items: prev_plan,
+            });
+            prev_plan = Some(items.as_slice());
+            i += 1;
         } else {
             units.push(RenderUnit::Single(&entries[i]));
             i += 1;
@@ -88,10 +95,17 @@ fn is_read_group_candidate(entry: &Entry) -> bool {
             "read_file"
                 | "read"
                 | "view_file"
+                | "cat"
+                | "read_resource"
                 | "glob"
                 | "grep"
+                | "grep_search"
+                | "ls"
                 | "list_dir"
+                | "list_directory"
+                | "find"
                 | "find_files"
+                | "find_by_name"
                 | "fast_context"
                 | "search_code"
                 | "semble_search"
@@ -187,7 +201,7 @@ pub(super) fn prepare_unit_assets(
             }
             _ => {}
         },
-        RenderUnit::ReadGroup { .. } => {}
+        RenderUnit::ReadGroup { .. } | RenderUnit::PlanUpdate { .. } => {}
     }
 }
 
@@ -208,13 +222,15 @@ pub(super) fn measure_unit_height(
     content_w: f32,
 ) -> f32 {
     match unit {
-        RenderUnit::ReadGroup { group_id, entries } => {
-            let expanded = app.agent.expanded_read_groups.contains(group_id);
-            if expanded {
-                26.0 + entries.len() as f32 * 22.0 + 6.0
+        RenderUnit::PlanUpdate { entry, .. } => {
+            if let EntryKind::Plan { items, .. } = &entry.kind {
+                super::pinned::measure_inline_plan_height(app, entry.id, items)
             } else {
-                26.0
+                28.0
             }
+        }
+        RenderUnit::ReadGroup { group_id, entries } => {
+            measure_read_group_height(app, frame, *group_id, entries, content_w)
         }
         RenderUnit::Single(entry) => match &entry.kind {
             EntryKind::User { images } => {
@@ -224,21 +240,22 @@ pub(super) fn measure_unit_height(
                 let img_h = if images.is_empty() { 0.0 } else { 26.0 };
                 18.0 + lines.len().max(1) as f32 * USER_LINE_H + img_h
             }
-            EntryKind::Thought { display, .. } => {
+            EntryKind::Thought {
+                elapsed, display, ..
+            } => {
+                let is_streaming = elapsed.is_none() && app.agent.busy;
+                if is_streaming && entry.text.trim().is_empty() {
+                    return 0.0;
+                }
                 let expanded = app.agent.expanded_thoughts.contains(&entry.id)
                     || *display == ThoughtDisplay::Expanded;
-                if *display == ThoughtDisplay::Collapsed
-                    && !app.agent.expanded_thoughts.contains(&entry.id)
-                {
+                if !expanded || entry.text.trim().is_empty() {
                     24.0
                 } else {
-                    let inner_w = (content_w - 24.0).max(60.0);
-                    let mut lines =
-                        wrap_text_lines(frame, &entry.text, app.fonts.ui_small, inner_w);
-                    if !expanded && lines.len() > 3 {
-                        lines.drain(..lines.len() - 3);
-                    }
-                    24.0 + lines.len().max(1) as f32 * 17.5 + 8.0
+                    let inner_w = (content_w - 22.0).max(60.0);
+                    let lines =
+                        wrap_text_lines(frame, entry.text.trim(), app.fonts.ui_small, inner_w);
+                    24.0 + lines.len().max(1) as f32 * 17.5 + 10.0
                 }
             }
             EntryKind::Tool {
@@ -285,8 +302,7 @@ pub(super) fn measure_unit_height(
                 md_h + done_h + 4.0
             }
             EntryKind::Plan { items, .. } => {
-                let count = items.len().min(5);
-                32.0 + count as f32 * 21.0 + 6.0
+                super::pinned::measure_inline_plan_height(app, entry.id, items)
             }
             EntryKind::Notice { is_error } => {
                 let right_pad = if *is_error { 68.0 } else { 42.0 };
@@ -314,6 +330,19 @@ pub(super) fn draw_unit(
     clip: Rect,
 ) {
     match unit {
+        RenderUnit::PlanUpdate { entry, prev_items } => {
+            if let EntryKind::Plan { items, .. } = &entry.kind {
+                super::pinned::draw_inline_plan(
+                    app,
+                    frame,
+                    entry.id,
+                    items,
+                    *prev_items,
+                    box_rect,
+                    clip,
+                );
+            }
+        }
         RenderUnit::ReadGroup { group_id, entries } => {
             draw_read_group(app, frame, *group_id, entries, box_rect, clip);
         }
@@ -357,7 +386,9 @@ pub(super) fn draw_unit(
             EntryKind::Assistant { done_line } => {
                 draw_assistant_entry(app, frame, entry, done_line.as_deref(), box_rect, clip);
             }
-            EntryKind::Plan { items, .. } => draw_inline_plan(app, frame, items, box_rect, clip),
+            EntryKind::Plan { items, .. } => {
+                super::pinned::draw_inline_plan(app, frame, entry.id, items, None, box_rect, clip);
+            }
             EntryKind::Notice { is_error } => {
                 draw_notice_entry(app, frame, entry.id, &entry.text, *is_error, box_rect, clip);
             }
@@ -394,7 +425,8 @@ fn draw_user_entry(
             .sum();
         max_line_w = max_line_w.max(chips_w);
     }
-    let bubble_w = (max_line_w + 28.0).clamp(52.0, max_bw);
+    let min_bw = 52.0_f32.min(max_bw);
+    let bubble_w = (max_line_w + 28.0).clamp(min_bw, max_bw);
     let bubble = Rect::new(
         (rect.right() - bubble_w).round(),
         rect.y,
@@ -441,7 +473,7 @@ fn draw_user_entry(
     }
 }
 
-/// 绘制 Synara 风格尾部箭头思考折叠条（`已思考 1.2s ›`）与细导引线正文。
+/// 绘制带单行正文预览的可展开思考条（折叠态单行 `已思考 0.9s · 单行摘要… ›`，点击展开完整思考正文）。
 fn draw_thought_entry(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -458,16 +490,50 @@ fn draw_thought_entry(
         _ => None,
     };
     let hit = AgentHit::ThoughtToggle(entry.id);
-    let toggled = app.agent.expanded_thoughts.contains(&entry.id);
-    let is_expanded = toggled || display == ThoughtDisplay::Expanded;
-    let collapsed = display == ThoughtDisplay::Collapsed && !toggled;
+    let is_expanded = app.agent.expanded_thoughts.contains(&entry.id)
+        || display == ThoughtDisplay::Expanded;
+    let body_trimmed = entry.text.trim();
+    let has_body = !body_trimmed.is_empty();
+    let is_streaming = elapsed.is_none() && app.agent.busy;
+    if is_streaming && !has_body {
+        return;
+    }
 
+    // 思考中流光已收敛到底部唯一状态行（activity.rs），此处仅保持静谧单行预览，杜绝双思考动效
     let label = match elapsed {
         Some(d) if d.as_secs_f32() >= 0.05 => format!("已思考 {:.1}s", d.as_secs_f32()),
         _ => "思考过程".to_owned(),
     };
-    let label_w = frame.measure(Font::ui(app.fonts.ui_small), &label);
-    let trigger_w = (label_w + 26.0).min(rect.w);
+    let font = Font::ui(app.fonts.ui_small);
+    let label_w = frame.measure(font, &label);
+
+    // 1. 折叠态提炼单行思考摘要预览（流式期间取最新非空行，完成后取首条非空行，单行内联展示）
+    let preview_snippet = if !is_expanded && has_body {
+        let chosen = if is_streaming {
+            body_trimmed
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+        } else {
+            body_trimmed.lines().map(str::trim).find(|l| !l.is_empty())
+        };
+        chosen.map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+    } else {
+        None
+    };
+
+    let preview_budget = (rect.w - label_w - 36.0).max(0.0);
+    let shown_preview = preview_snippet
+        .filter(|s| !s.is_empty() && preview_budget >= 36.0)
+        .map(|s| {
+            let prefixed = format!("· {s}");
+            truncate_end(frame, &prefixed, app.fonts.ui_small, preview_budget).into_owned()
+        });
+    let preview_w = shown_preview
+        .as_deref()
+        .map_or(0.0, |s| frame.measure(font, s) + 6.0);
+    let trigger_w = (label_w + preview_w + 26.0).min(rect.w);
     let head = Rect::new(rect.x, rect.y, trigger_w, 24.0);
     let hovered = hover == Some(hit);
     if hovered {
@@ -476,93 +542,49 @@ fn draw_thought_entry(
     let cy = head.y + head.h / 2.0;
     let ink = if hovered { p.text_muted } else { p.text_dim };
     ui_text_small(frame, app, head.x + 4.0, head, &label, ink, clip);
-    icons::chevron(
-        frame,
-        (head.x + 4.0 + label_w + 9.0, cy + 0.5),
-        5.0,
-        if collapsed {
-            Direction::Right
+    let mut after_x = head.x + 4.0 + label_w;
+    if let Some(prev) = shown_preview.as_deref() {
+        let px = after_x + 6.0;
+        let prev_col = if hovered {
+            p.text_muted
         } else {
-            Direction::Down
-        },
-        ink,
-        clip,
-    );
-    app.hits.agent.push(head.intersect(clip), hit);
+            p.text_dim.alpha(0.85)
+        };
+        ui_text_small(frame, app, px, head, prev, prev_col, clip);
+        after_x = px + frame.measure(font, prev);
+    }
+    if has_body {
+        icons::chevron(
+            frame,
+            ((after_x + 9.0).min(head.right() - 8.0), cy + 0.5),
+            5.0,
+            if is_expanded {
+                Direction::Down
+            } else {
+                Direction::Right
+            },
+            ink,
+            clip,
+        );
+        app.hits.agent.push(head.intersect(clip), hit);
+    }
 
-    if collapsed {
+    if !is_expanded || !has_body {
         return;
     }
 
-    let inner_w = (rect.w - 24.0).max(40.0);
-    let mut lines = wrap_text_lines(frame, &entry.text, app.fonts.ui_small, inner_w);
-    if !is_expanded && lines.len() > 3 {
-        lines.drain(..lines.len() - 3);
-    }
+    let inner_w = (rect.w - 22.0).max(40.0);
+    let lines = wrap_text_lines(frame, body_trimmed, app.fonts.ui_small, inner_w);
     let body_top = head.bottom() + 4.0;
     let body_h = (lines.len().max(1) as f32 * 17.5).max(8.0);
-    let guide = Rect::new(rect.x + 6.0, body_top + 2.0, 1.5, body_h - 4.0);
-    frame.rect_clipped(guide, 1.0, ui::hairline(p), clip);
+    let guide = Rect::new(rect.x + 6.0, body_top + 2.0, 1.5, (body_h - 4.0).max(4.0));
+    frame.rect_clipped(guide, 1.0, ui::soft_divider(p), clip);
 
     let mut y = body_top;
     for line in &lines {
-        let row = Rect::new(rect.x + 18.0, y, inner_w, 17.5);
-        ui_text_small(frame, app, row.x, row, line, p.text_dim, clip);
+        let row = Rect::new(rect.x + 16.0, y, inner_w, 17.5);
+        ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
         y += 17.5;
-    }
-}
-
-/// 绘制内联任务步骤卡片（统一 12px 细描边圆角表面）。
-fn draw_inline_plan(
-    app: &App,
-    frame: &mut Frame<'_>,
-    items: &[winc_agent::acp::PlanItem],
-    rect: Rect,
-    clip: Rect,
-) {
-    let p = &*app.palette;
-    ui::draw_bordered_card(
-        frame,
-        rect,
-        ui::RADIUS_SURFACE,
-        ui::hairline(p),
-        ui::elevated_surface(p),
-        clip,
-    );
-    ui_text_small(
-        frame,
-        app,
-        rect.x + 12.0,
-        Rect::new(rect.x, rect.y + 5.0, rect.w, 22.0),
-        "任务步骤",
-        p.text_muted,
-        clip,
-    );
-    let mut y = rect.y + 28.0;
-    for item in items.iter().take(5) {
-        let row = Rect::new(rect.x + 12.0, y, (rect.w - 24.0).max(20.0), 20.0);
-        let cy = row.y + row.h / 2.0;
-        if item.status.eq_ignore_ascii_case("completed") {
-            icons::done(frame, (row.x + 6.0, cy), p.git_added, clip);
-        } else {
-            icons::checkbox(
-                frame,
-                (row.x + 6.0, cy),
-                None,
-                p.accent,
-                p.text_dim,
-                p.text_on_accent,
-                clip,
-            );
-        }
-        let txt = truncate_end(
-            frame,
-            &item.content,
-            app.fonts.ui_small,
-            (row.w - 20.0).max(20.0),
-        );
-        ui_text_small(frame, app, row.x + 18.0, row, &txt, p.text_muted, clip);
-        y += 21.0;
     }
 }
 

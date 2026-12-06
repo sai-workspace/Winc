@@ -181,6 +181,7 @@ impl JsonlSessionStore {
                         cwd: tree.header.cwd.clone(),
                         title: tree.derived_title(),
                         updated_at,
+                        backend: "builtin".to_owned(),
                     },
                 ));
             }

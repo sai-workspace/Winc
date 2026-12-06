@@ -1,22 +1,23 @@
-//! 【Winc Agent】【极简顶栏】参考 Synara 顶栏克制美学：
-//! - 左侧展示会话前置图标 + 无框静谧标题切换器（仅悬停浮现柔和胶囊）；
-//! - 右侧收敛为核心幽灵动作键，宽屏时按需展开高阶工作区工具，避免视觉拥堵；
-//! - 严格避让左上角收起侧栏按钮与右上角系统窗口按钮，滑入窄帧零越界。
+//! 【Winc Agent】【多标签顶栏】同时支持单会话静谧标题切换器与多并行 Agent 标签页条：
+//! - 仅有一个活跃会话时呈极简标题切换器（点击在正下方弹出历史会话浮层）；
+//! - 开启多个并行 Agent 会话时自动呈现原生圆角多标签条（支持一键切换、运行流光/等待红点与单独关闭 `×`）；
+//! - 严格避让左上角收起侧栏按钮与右上角系统窗口控制键，窄停靠滑入零越界。
 
 use cpui_render::{Font, Frame, Rect};
 
 use super::icons as agent_icons;
 use super::ui;
+use crate::app::agent::sessions::ThreadStatusKind;
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
 use crate::theme::{BAR_HEIGHT, BUTTON_SMALL, RADIUS_ROW};
-use crate::view::{center, draw_button, ellipsize, ui_text};
+use crate::view::{center, draw_button, ellipsize, truncate_end, ui_text, ui_text_small};
 
 /// Agent 面板顶栏高度（逻辑像素，对齐 Winc 标准顶栏 `BAR_HEIGHT`）。
 pub(super) const AGENT_HEADER_H: f32 = BAR_HEIGHT;
 
-/// 绘制 Agent 面板顶栏并返回底部纵坐标。
+/// 绘制 Agent 面板顶栏（含多标签页条与右侧工具按钮）并返回底部纵坐标。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -36,7 +37,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     };
 
     // 1. 避让左侧悬停侧栏开关与右侧系统窗口控制按钮
-    let mut left_x = bar.x + 14.0;
+    let mut left_x = bar.x + 12.0;
     if app.layout.sidebar_button.w > 0.0
         && app.layout.sidebar_button.y < bar.bottom()
         && app.layout.sidebar_button.right() > bar.x
@@ -58,7 +59,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     let step = BUTTON_SMALL + 4.0;
     let mut cursor_right = right_edge;
 
-    // 2. 右侧 3 枚静谧核心按钮：关闭 / 宽屏双栏切换 / 新建对话
+    // 2. 右侧 3 枚静谧核心按钮：关闭 / 宽屏双栏切换 / 新建标签页
     let close_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
     if close_rect.x > left_x + 48.0 {
         draw_button(
@@ -101,6 +102,48 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         cursor_right = max_rect.x - 4.0;
     }
 
+    // 2.1 停靠方向切换按钮（左侧停靠 / 右侧停靠）；若空欢迎页已隐藏则同时展示恢复欢迎页入口
+    if !app.agent.maximized {
+        let dock_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
+        if dock_rect.x > left_x + 104.0 {
+            let hovered = hover == Some(AgentHit::HeaderDockSide);
+            if app.agent.dock_left {
+                let fill = if hovered {
+                    p.hover
+                } else {
+                    ui::neutral_selected(p, p.editor_bg)
+                };
+                frame.rect_clipped(dock_rect, RADIUS_ROW, fill, bar);
+            } else {
+                draw_button(frame, p, dock_rect, bar, hovered, false);
+            }
+            let icon_color = if app.agent.dock_left || hovered {
+                p.text
+            } else {
+                p.text_muted
+            };
+            agent_icons::dock_side(frame, center(dock_rect), app.agent.dock_left, icon_color, bar);
+            app.hits.agent.push(dock_rect, AgentHit::HeaderDockSide);
+            cursor_right = dock_rect.x - 4.0;
+        }
+    }
+
+    if app.agent_hiding_welcome() {
+        let show_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
+        if show_rect.x > left_x + 104.0 {
+            let hovered = hover == Some(AgentHit::HeaderShowWelcome);
+            draw_button(frame, p, show_rect, bar, hovered, false);
+            agent_icons::editor_pane(
+                frame,
+                center(show_rect),
+                if hovered { p.text } else { p.text_muted },
+                bar,
+            );
+            app.hits.agent.push(show_rect, AgentHit::HeaderShowWelcome);
+            cursor_right = show_rect.x - 4.0;
+        }
+    }
+
     let new_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
     if new_rect.x > left_x + 104.0 {
         let hovered = hover == Some(AgentHit::HeaderNewThread);
@@ -116,7 +159,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         cursor_right = new_rect.x - 8.0;
     }
 
-    // 3. 仅在宽屏工作区剩余空间充裕时静默展开高阶工具图标，窄侧栏保持纯粹干净
+    // 3. 宽屏工作区剩余空间充裕时展开高阶工作流入口（提示词审查 / 长程目标 / 分支树 / 接入供应商）
     if cursor_right - left_x >= 460.0 {
         let sep = Rect::new(cursor_right, bar.y + 11.0, 1.0, h - 22.0);
         frame.rect(sep, ui::soft_divider(p));
@@ -161,60 +204,220 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         cursor_right -= 4.0;
     }
 
-    // 4. 左侧无框静谧会话标题切换器（前置状态/线程图标 + 纯净标题 + 悬停柔色圆角）
+    // 4. 左侧区：多并行会话时呈 Agent 原生多标签条，单会话时呈静谧标题切换器
     let avail_w = cursor_right - left_x;
-    if avail_w >= 44.0 {
-        let title_raw = app
-            .agent
-            .transcript
-            .title
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("新对话");
-        let waiting = app.agent.permission.is_some() || app.agent.elicitation.is_some();
-        let lead = 22.0;
-        let measured = frame.measure(Font::ui(app.fonts.ui), title_raw) + lead + 22.0;
-        let min_w = 56.0_f32.min(avail_w);
-        let pill_w = measured.clamp(min_w, avail_w);
-        let pill = Rect::new(left_x - 4.0, btn_y, pill_w, BUTTON_SMALL);
+    let tabs = app.agent_open_tabs();
+    let session_open = matches!(
+        app.agent.modal.as_ref(),
+        Some(AgentModal::Picker(pk)) if pk.kind == AgentPickerKind::Session
+    );
 
-        let session_open = matches!(
-            app.agent.modal.as_ref(),
-            Some(AgentModal::Picker(pk)) if pk.kind == AgentPickerKind::Session
-        );
-        if session_open {
-            frame.rect_clipped(pill, RADIUS_ROW, ui::neutral_selected(p, p.editor_bg), bar);
-        } else if hover == Some(AgentHit::HeaderThreadSwitcher) {
-            frame.rect_clipped(pill, RADIUS_ROW, p.hover, bar);
-        }
-
-        let lead_pos = (pill.x + 11.0, cy);
-        if waiting {
-            agent_icons::status_dot(frame, lead_pos, 2.8, p.warning, pill);
-        } else if app.agent.busy {
-            icons::spinner(frame, lead_pos, 4.0, icons::spin_turn(), p.accent, pill);
-        } else {
-            icons::sparkle(frame, lead_pos, p.text_dim, pill);
-        }
-
-        let text_x = pill.x + lead;
-        let max_title_w = (pill.right() - 18.0 - text_x).max(0.0);
-        if max_title_w >= 8.0 {
-            let title = ellipsize(frame, title_raw, app.fonts.ui, max_title_w);
-            ui_text(frame, app, text_x, pill, &title, p.text, pill);
-        }
-        icons::chevron(
-            frame,
-            (pill.right() - 9.0, cy + 0.5),
-            5.5,
-            Direction::Down,
-            p.text_dim,
-            pill,
-        );
-        app.hits.agent.push(pill, AgentHit::HeaderThreadSwitcher);
+    if tabs.len() > 1 && avail_w >= 136.0 {
+        draw_multi_tabs(app, frame, bar, left_x, cursor_right, cy, btn_y, &tabs, hover, session_open);
+    } else if avail_w >= 44.0 {
+        draw_single_title_switcher(app, frame, bar, left_x, avail_w, cy, btn_y, hover, session_open);
     }
 
     let line = Rect::new(panel.x, bar.bottom() - 1.0, panel.w, 1.0);
     frame.rect(line, ui::soft_divider(p));
     bar.bottom()
+}
+
+/// 绘制多并行会话 Agent 原生标签条（含状态指示、标签关闭 `×` 与历史下拉按钮）。
+#[allow(clippy::too_many_arguments)]
+fn draw_multi_tabs(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    left_x: f32,
+    right_limit: f32,
+    cy: f32,
+    btn_y: f32,
+    tabs: &[crate::app::agent::sessions::ThreadListRow],
+    hover: Option<AgentHit>,
+    session_open: bool,
+) {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let font = Font::ui(app.fonts.ui_small);
+
+    // 预留右侧小型历史会话切换下拉键
+    let drop_w = 22.0;
+    let min_tab_w = 64.0_f32;
+    let tabs_right = (right_limit - drop_w - 4.0).max(left_x + min_tab_w);
+    let max_tab_w = ((tabs_right - left_x) / tabs.len().clamp(1, 5) as f32 - 4.0)
+        .clamp(min_tab_w, 156.0);
+    let mut cx = left_x;
+
+    for (idx, tab) in tabs.iter().take(5).enumerate() {
+        let desired = frame.measure(font, &tab.title) + 42.0;
+        let tw = desired.clamp(min_tab_w, max_tab_w);
+        if cx + min_tab_w > tabs_right && idx > 0 {
+            break;
+        }
+        let rem = (tabs_right - cx).max(0.0);
+        let tab_w = tw.min(rem);
+        if tab_w < 36.0 {
+            break;
+        }
+        let r = Rect::new(cx, btn_y, tab_w, BUTTON_SMALL);
+        let tab_hit = AgentHit::AgentTab(idx);
+        let close_hit = AgentHit::AgentTabClose(idx);
+        let hovered = hover == Some(tab_hit) || hover == Some(close_hit);
+
+        if tab.is_active {
+            ui::draw_bordered_card(
+                frame,
+                r,
+                RADIUS_ROW + 1.0,
+                ui::soft_divider(p),
+                ui::neutral_selected(p, p.editor_bg),
+                bar,
+            );
+        } else if hovered {
+            frame.rect_clipped(r, RADIUS_ROW + 1.0, p.hover, bar);
+        }
+
+        let lead = (r.x + 10.0, cy);
+        match tab.status {
+            ThreadStatusKind::WaitingInput => {
+                agent_icons::status_dot(frame, lead, 2.5, p.warning, r);
+            }
+            ThreadStatusKind::Running => {
+                agent_icons::status_dot(frame, lead, 2.5, p.accent, r);
+            }
+            _ => {
+                icons::sparkle(
+                    frame,
+                    lead,
+                    if tab.is_active { p.text } else { p.text_dim },
+                    r,
+                );
+            }
+        }
+
+        let show_close = (tab.is_active || hovered) && r.w >= 72.0;
+        let text_right = if show_close {
+            let cr = Rect::new(r.right() - 19.0, r.y + (r.h - 16.0) / 2.0, 16.0, 16.0);
+            let close_hov = hover == Some(close_hit);
+            if close_hov {
+                frame.rect_clipped(cr, 4.0, p.hover, r);
+            }
+            icons::close(
+                frame,
+                center(cr),
+                5.4,
+                if close_hov { p.text } else { p.text_dim },
+                r,
+            );
+            app.hits.agent.push(cr, close_hit);
+            cr.x - 2.0
+        } else {
+            r.right() - 6.0
+        };
+
+        let tx = r.x + 19.0;
+        let max_tw = (text_right - tx).max(12.0);
+        let lbl = truncate_end(frame, &tab.title, app.fonts.ui_small, max_tw);
+        if tab.status == ThreadStatusKind::Running {
+            ui::draw_shimmer_text(app, frame, tx, r, &lbl, p.text_dim, p.text, r);
+        } else {
+            ui_text_small(
+                frame,
+                app,
+                tx,
+                r,
+                &lbl,
+                if tab.is_active { p.text } else { p.text_muted },
+                r,
+            );
+        }
+        app.hits.agent.push(r, tab_hit);
+        cx += r.w + 4.0;
+    }
+
+    // 紧随标签条末尾的会话切换下拉按钮
+    let drop_r = Rect::new(cx, btn_y, drop_w, BUTTON_SMALL);
+    if drop_r.right() <= right_limit {
+        if session_open {
+            frame.rect_clipped(drop_r, RADIUS_ROW, ui::neutral_selected(p, p.editor_bg), bar);
+        } else {
+            draw_button(
+                frame,
+                p,
+                drop_r,
+                bar,
+                hover == Some(AgentHit::HeaderThreadSwitcher),
+                false,
+            );
+        }
+        icons::chevron(frame, center(drop_r), 5.2, Direction::Down, p.text_dim, bar);
+        app.hits.agent.push(drop_r, AgentHit::HeaderThreadSwitcher);
+    }
+}
+
+/// 绘制单会话模式下的静谧标题切换器。
+#[allow(clippy::too_many_arguments)]
+fn draw_single_title_switcher(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    left_x: f32,
+    avail_w: f32,
+    cy: f32,
+    btn_y: f32,
+    hover: Option<AgentHit>,
+    session_open: bool,
+) {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let title_raw = app
+        .agent
+        .transcript
+        .title
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("新对话");
+    let waiting = app.agent.permission.is_some() || app.agent.elicitation.is_some();
+    let lead = 22.0;
+    let measured = frame.measure(Font::ui(app.fonts.ui), title_raw) + lead + 22.0;
+    let safe_avail = avail_w.max(0.0);
+    let min_w = 56.0_f32.min(safe_avail);
+    let pill_w = measured.clamp(min_w, safe_avail);
+    let pill = Rect::new(left_x - 4.0, btn_y, pill_w, BUTTON_SMALL);
+
+    if session_open {
+        frame.rect_clipped(pill, RADIUS_ROW, ui::neutral_selected(p, p.editor_bg), bar);
+    } else if hover == Some(AgentHit::HeaderThreadSwitcher) {
+        frame.rect_clipped(pill, RADIUS_ROW, p.hover, bar);
+    }
+
+    let lead_pos = (pill.x + 11.0, cy);
+    if waiting {
+        agent_icons::status_dot(frame, lead_pos, 2.8, p.warning, pill);
+    } else if app.agent.busy {
+        agent_icons::status_dot(frame, lead_pos, 2.8, p.accent, pill);
+    } else {
+        icons::sparkle(frame, lead_pos, p.text_dim, pill);
+    }
+
+    let text_x = pill.x + lead;
+    let max_title_w = (pill.right() - 18.0 - text_x).max(0.0);
+    if max_title_w >= 8.0 {
+        let title = ellipsize(frame, title_raw, app.fonts.ui, max_title_w);
+        if app.agent.busy {
+            ui::draw_shimmer_text(app, frame, text_x, pill, &title, p.text_dim, p.text, pill);
+        } else {
+            ui_text(frame, app, text_x, pill, &title, p.text, pill);
+        }
+    }
+    icons::chevron(
+        frame,
+        (pill.right() - 9.0, cy + 0.5),
+        5.5,
+        Direction::Down,
+        p.text_dim,
+        pill,
+    );
+    app.hits.agent.push(pill, AgentHit::HeaderThreadSwitcher);
 }

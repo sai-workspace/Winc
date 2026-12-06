@@ -634,7 +634,7 @@ impl App {
         }
     }
 
-    /// 计算右侧 Agent 停靠栏或 Codex 宽屏工作区的布局矩形与可拖分隔条。
+    /// 计算 Agent 停靠栏（支持左侧/右侧停靠）、隐藏空欢迎页占满或 Codex 宽屏工作区的布局矩形与可拖分隔条。
     fn place_agent(&mut self) {
         let l = &self.layout;
         let column = Rect::new(
@@ -649,12 +649,19 @@ impl App {
         if shown <= 0.0 || column.w <= 0.0 || column.h <= 0.0 {
             return;
         }
+        let dock_left = self.agent.dock_left;
+        let hiding_welcome = self.agent_hiding_welcome();
         let full = self.agent_fill();
-        if full >= 1.0 {
+        if full >= 1.0 || hiding_welcome {
             self.layout.column = column;
             let slide = 1.0 - shown;
             let dx = ((column.w + ISLAND_GAP) * slide).round();
-            self.layout.agent = Rect::new(column.x + dx, column.y, column.w, column.h);
+            let ax = if dock_left {
+                column.x - dx
+            } else {
+                column.x + dx
+            };
+            self.layout.agent = Rect::new(ax, column.y, column.w, column.h);
             if shown >= 1.0 {
                 let l = &mut self.layout;
                 for rect in [
@@ -678,7 +685,12 @@ impl App {
                 self.layout.column = column;
                 let slide = 1.0 - shown;
                 let dx = ((column.w + ISLAND_GAP) * slide).round();
-                self.layout.agent = Rect::new(column.x + dx, column.y, column.w, column.h);
+                let ax = if dock_left {
+                    column.x - dx
+                } else {
+                    column.x + dx
+                };
+                self.layout.agent = Rect::new(ax, column.y, column.w, column.h);
                 if shown >= 1.0 {
                     let l = &mut self.layout;
                     for rect in [
@@ -701,18 +713,37 @@ impl App {
         };
         let w = w.clamp(agent::MIN_AGENT_WIDTH, room);
         let shrink = ((w + ISLAND_GAP) * shown).round();
-        for rect in [&mut l.top_bar, &mut l.tabs, &mut l.editor, &mut l.text] {
-            rect.w = (rect.w - shrink).max(0.0);
-        }
-        l.search.x -= shrink;
         let top = l.top_bar.y;
         let h = l.editor.bottom() - top;
-        let mut card = Rect::new(l.editor.right() + ISLAND_GAP, top, w, h);
-        let divider = if shown < 1.0 {
-            Rect::default()
+
+        let (mut card, divider) = if dock_left {
+            for rect in [&mut l.top_bar, &mut l.tabs, &mut l.editor, &mut l.text] {
+                rect.x += shrink;
+                rect.w = (rect.w - shrink).max(0.0);
+            }
+            l.gutter.x += shrink;
+            let slide_out = ((w + ISLAND_GAP) * (1.0 - shown)).round();
+            let left_card = Rect::new(column.x - slide_out, top, w, h);
+            let div = if shown < 1.0 {
+                Rect::default()
+            } else {
+                Rect::new(left_card.right(), top, ISLAND_GAP, h)
+            };
+            (left_card, div)
         } else {
-            Rect::new(l.editor.right(), top, ISLAND_GAP, h)
+            for rect in [&mut l.top_bar, &mut l.tabs, &mut l.editor, &mut l.text] {
+                rect.w = (rect.w - shrink).max(0.0);
+            }
+            l.search.x -= shrink;
+            let right_card = Rect::new(l.editor.right() + ISLAND_GAP, top, w, h);
+            let div = if shown < 1.0 {
+                Rect::default()
+            } else {
+                Rect::new(l.editor.right(), top, ISLAND_GAP, h)
+            };
+            (right_card, div)
         };
+
         if full > 0.0 {
             self.layout.column = column;
             let mix = |a: f32, b: f32| (a + (b - a) * full).round();

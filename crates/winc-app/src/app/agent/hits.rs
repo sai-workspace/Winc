@@ -11,6 +11,10 @@ use super::ConnectFormField;
 /// Agent 界面中的可点击与可悬停控件标识。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentHit {
+    /// 顶栏多标签：切换到第 `idx` 个打开的 Agent 会话标签。
+    AgentTab(usize),
+    /// 顶栏多标签：关闭第 `idx` 个 Agent 会话标签。
+    AgentTabClose(usize),
     /// 顶部标题栏按钮：切换会话列表下拉或跳转选择器。
     HeaderThreadSwitcher,
     /// 顶部新建会话按钮（`+`）。
@@ -23,6 +27,12 @@ pub enum AgentHit {
     HeaderGoal,
     /// 顶部打开 `/system-prompt` 提示词审查器。
     HeaderInspector,
+    /// 切换 Cursor 右侧/左侧分栏停靠方向。
+    HeaderDockSide,
+    /// 在空欢迎页顶栏点击隐藏空欢迎面板（让 Agent 占满工作列）。
+    HideWelcomeEditor,
+    /// 在 Agent 顶栏点击恢复显示被隐藏的欢迎/编辑面板。
+    HeaderShowWelcome,
     /// 切换 Cursor 右侧分栏 / Codex 宽屏双栏最大化。
     HeaderMaximize,
     /// 收起右侧 Agent 停靠栏。
@@ -39,6 +49,24 @@ pub enum AgentHit {
     SidebarFilterInput,
     /// 清空侧栏/线程栏筛选输入框。
     SidebarFilterClear,
+    /// 侧栏：按后端来源筛选会话列表（`0=全部, 1=内置, 2=AGY, 3=Codex, 4=Claude`）。
+    SidebarBackendFilter(u8),
+    /// 侧栏：在「项目」分节头点击 `+` 加入新的工作区目录。
+    SidebarAddWorkspace,
+    /// 侧栏：折叠/展开第 `idx` 个工作区分组。
+    SidebarWorkspaceToggle(usize),
+    /// 侧栏：在第 `idx` 个工作区下快速新建对话。
+    SidebarWorkspaceNewThread(usize),
+    /// 侧栏：展开/收起第 `idx` 个工作区的全部历史对话。
+    SidebarWorkspaceShowMore(usize),
+    /// 侧栏：折叠/展开当前项目对话分组。
+    SidebarProjectToggle,
+    /// 侧栏：展开/收起当前项目更多历史对话。
+    SidebarShowMore,
+    /// 侧栏：折叠/展开「其他对话」分组。
+    SidebarChatsToggle,
+    /// 右上角悬浮状态栏胶囊切换：`0`=计划、`1`=改动文件、`2`=子代理与后台任务。
+    PinnedHudTab(u8),
     /// 折叠或展开置顶 Plan / Todo 任务清单条。
     TogglePlan,
     /// 折叠或展开置顶 Changed Files 条。
@@ -49,10 +77,16 @@ pub enum AgentHit {
     ThoughtToggle(u64),
     /// 折叠或展开时间线中第 `item_id` 条工具块。
     ToolToggle(u64),
+    /// 展开或收起时间线中第 `item_id` 条工具卡片的完整长输出（突破 14 行默认截断）。
+    ToolOutputExpand(u64),
+    /// 展开或收起时间线中第 `entry_id` 条内联计划更新行的完整步骤清单。
+    PlanEntryToggle(u64),
     /// 折叠或展开时间线中第 `group_id` 组批量只读探索摘要。
     ReadGroupToggle(u64),
     /// 点击时间线中第 `diff_idx` 条工具差异打开原生标签对比。
     ToolDiffOpen(usize),
+    /// 点击读取/探索工具卡片中的第 `file_idx` 项打开本地文件（可选定位行号）。
+    ToolOpenFile(usize),
     /// 复制时间线内第 `code_id` 个代码块。
     CodeCopy(u64),
     /// 将第 `code_id` 个代码块插入当前焦点编辑器。
@@ -95,6 +129,8 @@ pub enum AgentHit {
     ComposerRemoveContext(usize),
     /// 移除第 `idx` 张待发送截图。
     ComposerRemoveImage(usize),
+    /// 打开输入台顶部工作区切换器。
+    ComposerPickWorkspace,
     /// 打开执行模式选择器（`/mode`）。
     ComposerPickMode,
     /// 打开模型选择器（`/model`）。
@@ -129,8 +165,16 @@ pub enum AgentHit {
     ConnectModel(usize),
     /// 通用选择器第 `idx` 行。
     PickerItem(usize),
-    /// `/tree` 节点列表第 `idx` 行。
+    /// 模型选择器顶部栏：切换第 `idx` 个 ACP / 内核后端。
+    PickerBackendTab(usize),
+    /// 模型选择器顶部栏：打开 `/connect` 新增供应商。
+    PickerAddProvider,
+    /// 模型选择器底部栏：点击切换第 `idx` 个思考强度档位。
+    PickerEffortOption(usize),
+    /// `/tree` 节点列表第 `idx` 行（普通节点选中或折叠工具分组展开切换）。
     TreeItem(usize),
+    /// `/tree` 顶栏一键切换「显示/隐藏全部工具节点」。
+    TreeToggleAllTools,
     /// `/tree` 切换「生成摘要并跳转」。
     TreeSummarizeToggle,
     /// `/tree` 执行复制或跳转动作。
@@ -147,8 +191,10 @@ pub enum AgentHit {
     GoalResume,
     /// `/goal` 终止目标。
     GoalStop,
-    /// `/system-prompt` 切换查看工具 Schema 列表。
-    InspectorToggleTools,
+    /// `/system-prompt` 切换标签页（`false`=系统提示词，`true`=暴露工具 Schema）。
+    InspectorTab(bool),
+    /// `/system-prompt` 一键复制当前标签页全文。
+    InspectorCopy,
     /// `Ctrl/Cmd+K` 内联快速编辑：采纳或执行。
     InlineEditApply,
     /// `Ctrl/Cmd+K` 内联快速编辑：拒绝或关闭。
@@ -172,10 +218,26 @@ pub(crate) struct AgentHits {
     pub(crate) scrollbar_track: Rect,
     /// 本帧 Agent 面板时间线滚动条滑块矩形。
     pub(crate) scrollbar_thumb: Rect,
+    /// 本帧 Agent 左侧对话侧栏滚动条轨道矩形。
+    pub(crate) sidebar_scrollbar_track: Rect,
+    /// 本帧 Agent 左侧对话侧栏滚动条滑块矩形。
+    pub(crate) sidebar_scrollbar_thumb: Rect,
+    /// 本帧 Agent 局部浮层（分支树 / 审查窗 / 选择器 / 供应商列表）滚动条轨道矩形。
+    pub(crate) modal_scrollbar_track: Rect,
+    /// 本帧 Agent 局部浮层滚动条滑块矩形。
+    pub(crate) modal_scrollbar_thumb: Rect,
+    /// 本帧 Agent 局部浮层滚动内容总高度（逻辑像素）。
+    pub(crate) modal_scroll_content: f32,
+    /// 本帧 Agent 局部浮层滚动视口高度（逻辑像素）。
+    pub(crate) modal_scroll_viewport: f32,
+    /// 本帧 Agent 局部浮层离散行高（`> 0.0` 表示按行索引滚动，`0.0` 表示连续像素滚动）。
+    pub(crate) modal_scroll_row_h: f32,
     /// 本帧补全弹窗整体矩形（防止点穿到时间线）。
     pub(crate) completion_card: Option<Rect>,
     /// 本帧模态框主体卡片矩形（区分卡片内外点击）。
     pub(crate) modal_card: Option<Rect>,
+    /// 本帧右上角悬浮状态详情面板矩形（用于滚轮拦截与点击外部收起）。
+    pub(crate) pinned_hud_card: Option<Rect>,
     /// 本帧 `Ctrl/Cmd+K` 内联编辑浮条矩形。
     pub(crate) inline_edit_card: Option<Rect>,
     /// 代码块编号与源码内容映射，供 `CodeCopy` / `CodeInsert` 即时取用。
@@ -188,6 +250,8 @@ pub(crate) struct AgentHits {
     pub(crate) thread_list_rect: Rect,
     /// 工具差异详情数组（用于从时间线行跳转 `DiffView`）。
     pub(crate) tool_diffs: Vec<winc_agent::acp::ToolDiff>,
+    /// 读取/探索卡片文件跳转目标 `(路径, 可选起始行号)`。
+    pub(crate) file_targets: Vec<(String, Option<usize>)>,
 }
 
 impl AgentHits {
@@ -199,14 +263,23 @@ impl AgentHits {
         self.timeline_rect = Rect::default();
         self.scrollbar_track = Rect::default();
         self.scrollbar_thumb = Rect::default();
+        self.sidebar_scrollbar_track = Rect::default();
+        self.sidebar_scrollbar_thumb = Rect::default();
+        self.modal_scrollbar_track = Rect::default();
+        self.modal_scrollbar_thumb = Rect::default();
+        self.modal_scroll_content = 0.0;
+        self.modal_scroll_viewport = 0.0;
+        self.modal_scroll_row_h = 0.0;
         self.completion_card = None;
         self.modal_card = None;
+        self.pinned_hud_card = None;
         self.inline_edit_card = None;
         self.code_blocks.clear();
         self.assistant_texts.clear();
         self.image_keys.clear();
         self.thread_list_rect = Rect::default();
         self.tool_diffs.clear();
+        self.file_targets.clear();
     }
 
     /// 记录一块可点击/悬停区域。

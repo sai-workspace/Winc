@@ -39,8 +39,8 @@ fn synara_polish_tooltips_reply_copy_read_branches_multi_diff_and_rail_scroll() 
     open_agent_static(&mut app);
     app.agent.maximized = true;
 
-    // 1. 构造 16 条历史会话以验证左侧线程栏滚轮滚动、滚动条绘制与双栏搜索聚焦
-    for i in 0..16 {
+    // 1. 构造 28 条历史会话以验证折叠树展开后左侧线程栏滚轮滚动、滚动条绘制与双栏搜索聚焦
+    for i in 0..28 {
         app.agent
             .recent_sessions
             .push(winc_agent::acp::SessionSummary {
@@ -48,6 +48,7 @@ fn synara_polish_tooltips_reply_copy_read_branches_multi_diff_and_rail_scroll() 
                 cwd: dir.to_string_lossy().into_owned(),
                 title: format!("历史重构任务 #{i}：检查多模态图片与线程布局"),
                 updated_at: "2026-12-06T05:30:00Z".into(),
+                backend: "builtin".into(),
             });
     }
 
@@ -209,10 +210,13 @@ fn synara_polish_tooltips_reply_copy_read_branches_multi_diff_and_rail_scroll() 
     app.press_agent_target(target, filter_rect.x + 12.0, filter_rect.y + 12.0);
     assert_eq!(app.focus, Focus::AgentSidebarFilter);
 
+    app.handle_agent_hit_click(AgentHit::SidebarShowMore, 0.0, 0.0);
+    paint(&mut app);
     assert!(app.agent.thread_list_max_scroll > 0.0);
     let rail = app.hits.agent.thread_list_rect;
-    assert!(app.agent_wheel((rail.x + 20.0, rail.y + 20.0), 0.0, -3.0));
+    assert!(app.agent_wheel((rail.x + 20.0, rail.y + 20.0), 0.0, -96.0, true));
     assert!(app.agent.thread_list_scroll > 0.0);
+    app.step_agent_scroll_glides();
 
     // 6. 上翻至顶部验证展开 ReadGroup 树形连线、顶部滚动分隔线以及 Toast 自动避让圆形「↓」回底按钮
     app.agent.auto_follow = false;
@@ -613,6 +617,83 @@ fn synara_adapted_tool_cards_and_anchored_popovers() {
     shoot_polish(&mut app, "agent-synara-popover-session-dark");
     let sess_card = app.hits.agent.modal_card.expect("anchored session popover");
     assert!(sess_card.y < 80.0, "session popover should drop down below header: {}", sess_card.y);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn welcome_agent_entry_left_dock_and_hide_welcome_panel() {
+    let dir = sample_folder("agent-welcome-left-dock");
+    let file_path = dir.join("short.rs");
+    let mut app = app_with(&file_path, false);
+    // 1. 关闭当前文件标签，进入带目录的空欢迎页，并打开 Agent 面板（默认右侧停靠）
+    app.editor.close(0);
+    assert!(app.editor.active.is_none());
+    open_agent_static(&mut app);
+    app.agent.maximized = false;
+    app.relayout();
+    shoot_polish(&mut app, "agent-v4-welcome-right-dock");
+
+    assert!(
+        app.hits
+            .start
+            .iter()
+            .any(|(_, a)| *a == crate::app::StartAction::Command(crate::keymap::Action::ToggleAgent)),
+        "welcome menu should expose 打开 Agent entry at top"
+    );
+    assert!(
+        app.hits
+            .agent
+            .regions
+            .iter()
+            .any(|(_, h)| *h == AgentHit::HideWelcomeEditor),
+        "empty welcome tab bar should expose 隐藏欢迎页 button when agent is open"
+    );
+    assert!(
+        app.hits
+            .agent
+            .regions
+            .iter()
+            .any(|(_, h)| *h == AgentHit::HeaderDockSide),
+        "agent header should expose left/right dock side toggle"
+    );
+
+    // 2. 点击左右停靠切换按钮：Agent 切至左侧，欢迎/编辑区移至右侧，并验证左停靠拖拽增宽方向正确
+    app.handle_agent_hit_click(AgentHit::HeaderDockSide, 0.0, 0.0);
+    assert!(app.agent.dock_left);
+    assert!(
+        app.layout.agent.x < app.layout.editor.x,
+        "agent should be docked on the left of editor: agent={:?}, editor={:?}",
+        app.layout.agent,
+        app.layout.editor
+    );
+    let w_before = app.agent.width;
+    app.drag_agent_divider(520.0, 480.0, w_before);
+    assert!(app.agent.width > w_before, "dragging left-dock divider right should widen agent");
+    shoot_polish(&mut app, "agent-v4-left-dock");
+
+    // 3. 点击左上「隐藏欢迎页」：空欢迎面板隐藏，Agent 占满工作列，且顶栏出现恢复欢迎页按钮
+    app.handle_agent_hit_click(AgentHit::HideWelcomeEditor, 0.0, 0.0);
+    assert!(app.agent_hiding_welcome());
+    assert_eq!(app.layout.editor.w, 0.0);
+    assert!((app.layout.agent.w - app.layout.column.w).abs() < 1.0);
+    shoot_polish(&mut app, "agent-v4-welcome-hidden");
+    assert!(
+        app.hits
+            .agent
+            .regions
+            .iter()
+            .any(|(_, h)| *h == AgentHit::HeaderShowWelcome),
+        "agent header should expose restore welcome button while welcome is hidden"
+    );
+
+    // 4. 打开任意文件后自动恢复编辑区，并与左侧停靠的 Agent 并排显示
+    app.open_path(&file_path);
+    app.relayout();
+    assert!(!app.agent_hiding_welcome());
+    assert!(app.layout.editor.w > 200.0);
+    assert!(app.layout.agent.x < app.layout.editor.x);
+    shoot_polish(&mut app, "agent-v4-left-dock-with-file");
 
     std::fs::remove_dir_all(dir).unwrap();
 }

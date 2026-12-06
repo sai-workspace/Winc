@@ -133,6 +133,12 @@ pub struct State {
     pub agent_maximized: bool,
     /// Agent 右侧停靠栏宽度（逻辑像素）；`None` 表示使用默认宽度。所有窗口共用，下次启动沿用。
     pub agent_width: Option<f32>,
+    /// Agent 停靠栏是否停靠在编辑区左侧（默认 `false` 停靠右侧）。所有窗口共用，下次启动沿用。
+    pub agent_dock_left: bool,
+    /// 打开 Agent 且当前无已打开文件标签时，是否隐藏空欢迎面板。所有窗口共用，下次启动沿用。
+    pub agent_hide_welcome: bool,
+    /// Agent 左侧项目栏中用户手动加入或切换过的工作区目录列表。所有窗口共用，下次启动沿用。
+    pub agent_workspaces: Vec<PathBuf>,
     /// 各类能预览的文件打开时的显示方式：键为种类（`markdown`、`svg`、`table`），值为
     /// `"split"`（分栏）或 `"preview"`（只看预览），没有记录的种类显示源代码。记录用户最近一次
     /// 在标签栏右端为该类文件选择的方式，下次启动沿用。
@@ -560,6 +566,14 @@ impl State {
             .get("agentWidth")
             .and_then(Json::as_number)
             .map(|width| width as f32);
+        state.agent_dock_left = root.get("agentDockLeft").and_then(Json::as_bool) == Some(true);
+        state.agent_hide_welcome =
+            root.get("agentHideWelcome").and_then(Json::as_bool) == Some(true);
+        for path in paths(root.get("agentWorkspaces")) {
+            if !state.agent_workspaces.contains(&path) && state.agent_workspaces.len() < 32 {
+                state.agent_workspaces.push(path);
+            }
+        }
         state.window = root
             .get("window")
             .and_then(Json::as_object)
@@ -772,6 +786,19 @@ impl State {
         }
         if let Some(width) = self.agent_width {
             fields.push(("agentWidth", Json::Number(f64::from(width))));
+        }
+        if self.agent_dock_left {
+            fields.push(("agentDockLeft", Json::Bool(true)));
+        }
+        if self.agent_hide_welcome {
+            fields.push(("agentHideWelcome", Json::Bool(true)));
+        }
+        if !self.agent_workspaces.is_empty() {
+            let ws = self
+                .agent_workspaces
+                .iter()
+                .map(|p| Json::String(p.to_string_lossy().into_owned()));
+            fields.push(("agentWorkspaces", Json::Array(ws.collect())));
         }
         if !self.preview_modes.is_empty() {
             let modes = self.preview_modes.iter();

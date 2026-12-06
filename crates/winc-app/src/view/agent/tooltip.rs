@@ -35,6 +35,11 @@ pub(in crate::view) fn agent_tip(app: &App) -> Option<(Rect, String)> {
 fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
     let text = match hit {
         AgentHit::HeaderThreadSwitcher => "切换历史对话或并行线程 (/sessions)".to_owned(),
+        AgentHit::AgentTab(_) => "切换到此并行 Agent 标签".to_owned(),
+        AgentHit::AgentTabClose(_) => "关闭此 Agent 会话标签".to_owned(),
+        AgentHit::PinnedHudTab(2) => "查看运行中的子代理与后台任务".to_owned(),
+        AgentHit::PickerAddProvider => "接入自定义模型供应商 (/connect)".to_owned(),
+        AgentHit::InspectorCopy => "复制当前审查页全文".to_owned(),
         AgentHit::HeaderNewThread => with_key("新建对话线程", Some(Action::NewAgentThread)),
         AgentHit::HeaderTree => "查看与分叉会话历史树 (/tree)".to_owned(),
         AgentHit::HeaderConnect => "接入或管理 AI 模型供应商 (/connect)".to_owned(),
@@ -46,6 +51,15 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             }
         }
         AgentHit::HeaderInspector => "审查系统提示词与暴露工具 (/system-prompt)".to_owned(),
+        AgentHit::HeaderDockSide => {
+            if app.agent.dock_left {
+                "切换 Agent 至右侧停靠".to_owned()
+            } else {
+                "切换 Agent 至左侧停靠".to_owned()
+            }
+        }
+        AgentHit::HideWelcomeEditor => "隐藏空欢迎面板，由 Agent 占满工作区（打开任意文件自动恢复编辑区）".to_owned(),
+        AgentHit::HeaderShowWelcome => "恢复显示欢迎/编辑面板".to_owned(),
         AgentHit::HeaderMaximize => {
             let lbl = if app.agent.maximized {
                 "还原为右侧停靠分栏"
@@ -56,6 +70,14 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         }
         AgentHit::HeaderClose => with_key("收起 Agent 面板", Some(Action::ToggleAgent)),
         AgentHit::HeaderAutoFollow => "滚动到底部并恢复自动跟随".to_owned(),
+        AgentHit::SidebarAddWorkspace => "向项目列表加入新的工作区目录".to_owned(),
+        AgentHit::SidebarBackendFilter(_) => "按内核或外部 ACP 后端筛选历史对话".to_owned(),
+        AgentHit::SidebarWorkspaceNewThread(_) => "在此工作区中新建对话".to_owned(),
+        AgentHit::ComposerPickWorkspace => "切换或更改当前 Agent 工作区目录".to_owned(),
+        AgentHit::ToolOutputExpand(_) => "展开或收起全部命令输出结果".to_owned(),
+        AgentHit::ToolOpenFile(_) => "在编辑器中打开该文件".to_owned(),
+        AgentHit::PlanEntryToggle(_) => "展开或收起该步骤快照的完整任务列表".to_owned(),
+        AgentHit::TreeToggleAllTools => "切换是否显示全部工具调用节点".to_owned(),
         AgentHit::ThreadClose(_) => "关闭此后台并行线程".to_owned(),
         AgentHit::AssistantCopy(_) => "复制整条回复 (Markdown)".to_owned(),
         AgentHit::NoticeCopy(_) => "复制错误信息".to_owned(),

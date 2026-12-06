@@ -1136,6 +1136,8 @@ impl App {
             | Pick::WslFolder(_)
             | Pick::WorktreeFolder
             | Pick::AddFolder
+            | Pick::AgentAddWorkspace
+            | Pick::AgentSwitchWorkspace
             | Pick::BackgroundImage
             | Pick::OpenProject
             | Pick::ImportSettings
@@ -1171,6 +1173,8 @@ impl App {
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
                 | Pick::AddFolder
+                | Pick::AgentAddWorkspace
+                | Pick::AgentSwitchWorkspace
                 | Pick::Download(_) => Panel::Open {
                     files: false,
                     dir: dir.as_deref(),
@@ -1241,7 +1245,9 @@ impl App {
                 | Pick::FolderOf(_)
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
-                | Pick::AddFolder => {
+                | Pick::AddFolder
+                | Pick::AgentAddWorkspace
+                | Pick::AgentSwitchWorkspace => {
                     let choose = Choose::Open {
                         directory: true,
                         dir: dir.as_deref(),
@@ -1300,7 +1306,8 @@ impl App {
                 Pick::OpenFolder | Pick::FolderOf(_) | Pick::WorktreeFolder => {
                     t!("cmd-open-folder")
                 }
-                Pick::AddFolder => t!("cmd-add-folder"),
+                Pick::AddFolder | Pick::AgentAddWorkspace => t!("cmd-add-folder"),
+                Pick::AgentSwitchWorkspace => t!("cmd-open-folder"),
                 Pick::WslFolder(_) => t!("cmd-open-wsl-folder"),
                 Pick::SaveAs(_) => t!("cmd-save-as"),
                 Pick::SaveProject => t!("cmd-save-project-as"),
@@ -1352,6 +1359,8 @@ impl App {
                     | Pick::WslFolder(_)
                     | Pick::WorktreeFolder
                     | Pick::AddFolder
+                    | Pick::AgentAddWorkspace
+                    | Pick::AgentSwitchWorkspace
                     | Pick::Download(_) => dialog.pick_folder(),
                     Pick::SaveAs(_) | Pick::SaveProject | Pick::ExportSettings => {
                         dialog.set_file_name(&name).save_file()
@@ -1400,6 +1409,8 @@ impl App {
             | Pick::WslFolder(_)
             | Pick::WorktreeFolder
             | Pick::AddFolder
+            | Pick::AgentAddWorkspace
+            | Pick::AgentSwitchWorkspace
             | Pick::BackgroundImage
             | Pick::KeyFile
             | Pick::Download(_)
@@ -1417,6 +1428,8 @@ impl App {
             Pick::OpenFolder | Pick::FolderOf(_) | Pick::WslFolder(_) => self.open_path(&path),
             Pick::WorktreeFolder => self.worktree_folder_picked(path),
             Pick::AddFolder => self.add_folder(&path),
+            Pick::AgentAddWorkspace => self.register_agent_workspace(path, false),
+            Pick::AgentSwitchWorkspace => self.register_agent_workspace(path, true),
             Pick::BackgroundImage => self.set_background_image(Some(path)),
             Pick::KeyFile => self.key_file_picked(&path),
             Pick::Download(paths) => self.download(paths, path),

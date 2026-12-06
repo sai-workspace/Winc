@@ -310,6 +310,20 @@ impl ToolLabelStyle {
         }
     }
 
+    /// 返回连续读取分组中的失败计数后缀（如 ` · 1 项失败` / ` · 1 failed`）。
+    ///
+    /// 参数:
+    /// - `failed_count`: 失败/错误/取消的条目数量
+    ///
+    /// 返回:
+    /// - 格式化后的失败计数后缀
+    pub fn read_group_failed_suffix(self, failed_count: usize) -> String {
+        match self {
+            Self::Zh => format!(" · {failed_count} 项失败"),
+            Self::Semantic => format!(" · {failed_count} failed"),
+        }
+    }
+
     /// 返回已展开连续读取组的顶部控制行文案（如 `探索 · 3 次读取` / `Explored · 3 reads`）。
     ///
     /// 参数:

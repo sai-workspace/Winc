@@ -67,8 +67,10 @@ impl Purpose {
         match self {
             Purpose::Open => Verb::Open,
             Purpose::Add => Verb::Add,
-            Purpose::Pick(Pick::AddFolder) => Verb::Add,
-            Purpose::Pick(Pick::WorktreeFolder | Pick::Download(_)) => Verb::Select,
+            Purpose::Pick(Pick::AddFolder | Pick::AgentAddWorkspace) => Verb::Add,
+            Purpose::Pick(
+                Pick::WorktreeFolder | Pick::AgentSwitchWorkspace | Pick::Download(_),
+            ) => Verb::Select,
             Purpose::Pick(_) => Verb::Open,
         }
     }

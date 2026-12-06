@@ -3,8 +3,8 @@
 //! - 去盒化留白空态欢迎页、底部居中 28px 圆形向下回底按钮、与输入台同宽的柔和排队条与极细滚动条。
 
 use cpui_render::{Font, Frame, Rect};
-use winc_agent::transcript::{Entry, EntryKind};
 
+use super::activity::{ACTIVITY_ROW_H, draw_activity_row, resolve_live_activity};
 use super::icons as agent_icons;
 use super::rows::{draw_unit, group_entries, measure_unit_height, prepare_unit_assets};
 use super::ui;
@@ -61,16 +61,23 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         prepare_unit_assets(app, frame, unit, content_w);
     }
 
+    let top_pad = if super::pinned::has_floating_hud(app) {
+        46.0_f32
+    } else {
+        16.0_f32
+    };
     let mut heights = Vec::with_capacity(units.len());
-    let mut total_h = 20.0_f32;
+    let mut total_h = top_pad + 4.0;
     for u in &units {
         let h = measure_unit_height(app, frame, u, content_w);
         heights.push(h);
-        total_h += h + 14.0;
+        if h > 0.5 {
+            total_h += h + 14.0;
+        }
     }
-    let show_thinking = needs_thinking_tail(app, entry_snapshot.last());
-    if app.agent.connecting || show_thinking {
-        total_h += 32.0;
+    let live_activity = resolve_live_activity(app, &entry_snapshot);
+    if live_activity.is_some() {
+        total_h += ACTIVITY_ROW_H + 8.0;
     }
 
     let max_scroll = (total_h - rect.h).max(0.0);
@@ -83,32 +90,20 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     let scroll = app.agent.timeline_scroll;
 
     frame.within(rect, |frame| {
-        let mut y = rect.y + 16.0 - scroll;
+        let mut y = rect.y + top_pad - scroll;
         for (unit, h) in units.iter().zip(heights) {
+            if h <= 0.5 {
+                continue;
+            }
             let card = Rect::new(col_x, y, content_w, h);
             if card.bottom() >= rect.y - 24.0 && card.y <= rect.bottom() + 24.0 {
                 draw_unit(app, frame, unit, card, rect);
             }
             y += h + 14.0;
         }
-        if app.agent.connecting || show_thinking {
-            let palette = std::sync::Arc::clone(&app.palette);
-            let p = &*palette;
-            let row = Rect::new(col_x, y, content_w, 24.0);
-            icons::spinner(
-                frame,
-                (row.x + 8.0, row.y + 12.0),
-                4.0,
-                icons::spin_turn(),
-                p.accent,
-                rect,
-            );
-            let status_txt = if app.agent.connecting {
-                "正在连接 Agent 内核…"
-            } else {
-                "正在思考…"
-            };
-            ui_text_small(frame, app, row.x + 22.0, row, status_txt, p.text_dim, rect);
+        if let Some(ref activity) = live_activity {
+            let row = Rect::new(col_x, y, content_w, ACTIVITY_ROW_H);
+            draw_activity_row(app, frame, activity, row, rect);
         }
     });
 
@@ -172,32 +167,6 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     } else {
         app.hits.agent.scrollbar_track = Rect::default();
         app.hits.agent.scrollbar_thumb = Rect::default();
-    }
-}
-
-/// 判断是否需要在时间线尾部展示静谧的「正在思考…」微动效提示。
-///
-/// 参数:
-/// - `app`: 应用状态
-/// - `last`: 当前对话记录最后一条条目
-///
-/// 返回:
-/// - 处于等待首个流式令牌或工具完成后待续推阶段时返回 `true`
-fn needs_thinking_tail(app: &App, last: Option<&Entry>) -> bool {
-    if !app.agent.busy
-        || app.agent.connecting
-        || app.agent.permission.is_some()
-        || app.agent.elicitation.is_some()
-    {
-        return false;
-    }
-    match last.map(|e| &e.kind) {
-        None | Some(EntryKind::User { .. } | EntryKind::Notice { .. }) => true,
-        Some(EntryKind::Tool { status, .. }) => !matches!(
-            status.to_ascii_lowercase().as_str(),
-            "in_progress" | "running" | "pending"
-        ),
-        _ => false,
     }
 }
 

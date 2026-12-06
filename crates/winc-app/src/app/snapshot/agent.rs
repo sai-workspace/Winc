@@ -443,12 +443,7 @@ fn connect_wizard_drawers_modals_and_inline_quick_edit() {
         on_active_path: true,
         child_count: 0,
     });
-    app.agent.modal = Some(AgentModal::Tree(TreeViewerState {
-        snapshot: snap_tree,
-        selected: 0,
-        scroll: 0,
-        fork_mode: false,
-    }));
+    app.agent.modal = Some(AgentModal::Tree(TreeViewerState::new(snap_tree)));
     shoot_if_asked(&mut app, "agent-tree");
     let _ = app.close_agent_modal();
 

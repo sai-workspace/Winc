@@ -9,6 +9,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cpui_render::{Color, Font, Frame, Rect, Stroke};
+use unicode_segmentation::UnicodeSegmentation;
 use winc_agent::acp::ToolDiff;
 
 use crate::app::App;
@@ -430,63 +431,65 @@ pub(super) fn draw_keycap_pill(
     r.x
 }
 
-/// 将 ISO-8601 UTC 时间字符串（如 `2026-12-06T05:13:15.437Z`）格式化为易读的相对时间或短日期。
-pub(super) fn format_short_timestamp(raw: &str) -> String {
-    let s = raw.trim();
-    let Some((year, month, day, hour, minute, second)) = parse_iso_utc(s) else {
-        return s.to_owned();
-    };
-    let ts_secs = civil_to_unix_secs(year, month, day, hour, minute, second);
-    let now_secs = SystemTime::now()
+/// 返回流光扫光周期相位 `0.0..1.0`（2.0 秒周期，与 TUI 余弦扫光节拍一致）。
+pub(super) fn shimmer_phase() -> f32 {
+    let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(ts_secs, |d| d.as_secs() as i64);
-    let diff = now_secs - ts_secs;
-    if (0..60).contains(&diff) {
-        return "刚刚".to_owned();
-    }
-    if (60..3600).contains(&diff) {
-        return format!("{} 分钟前", diff / 60);
-    }
-    if (3600..86400).contains(&diff) {
-        return format!("{} 小时前", diff / 3600);
-    }
-    if (86400..172_800).contains(&diff) {
-        return "昨天".to_owned();
-    }
-    if (172_800..604_800).contains(&diff) {
-        return format!("{} 天前", diff / 86400);
-    }
-    format!("{month:02}-{day:02}")
+        .map_or(0, |d| d.as_millis() % 2000);
+    ms as f32 / 2000.0
 }
 
-fn parse_iso_utc(s: &str) -> Option<(i32, u32, u32, u32, u32, u32)> {
-    let bytes = s.as_bytes();
-    if bytes.len() < 19
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || (bytes[10] != b'T' && bytes[10] != b' ')
-    {
-        return None;
+/// 按比例 `t` 在两个颜色间线性混合（含 Alpha 通道）。
+pub(super) fn blend_color(a: Color, b: Color, t: f32) -> Color {
+    let k = t.clamp(0.0, 1.0);
+    Color {
+        r: a.r + (b.r - a.r) * k,
+        g: a.g + (b.g - a.g) * k,
+        b: a.b + (b.b - a.b) * k,
+        a: a.a + (b.a - a.a) * k,
     }
-    let y: i32 = s.get(0..4)?.parse().ok()?;
-    let m: u32 = s.get(5..7)?.parse().ok()?;
-    let d: u32 = s.get(8..10)?.parse().ok()?;
-    let hh: u32 = s.get(11..13)?.parse().ok()?;
-    let mm: u32 = s.get(14..16)?.parse().ok()?;
-    let ss: u32 = s.get(17..19)?.parse().ok()?;
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
-        return None;
-    }
-    Some((y, m, d, hh, mm, ss))
 }
 
-fn civil_to_unix_secs(year: i32, month: u32, day: u32, hour: u32, min: u32, sec: u32) -> i64 {
-    let y = i64::from(year) - i64::from(month <= 2);
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let m = i64::from(month);
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    days * 86_400 + i64::from(hour) * 3600 + i64::from(min) * 60 + i64::from(sec)
+/// 绘制逐字素扫光流光文字（推理中 / 思考中 / 运行中子代理标题专用，零阴影模糊开销）。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `x`: 起始横坐标
+/// - `row`: 文本行矩形
+/// - `text`: 绘制文本
+/// - `base`: 常态低饱和文字色
+/// - `glow`: 流光峰值高亮色
+/// - `clip`: 裁剪区域
+///
+/// 返回:
+/// - 末尾横坐标
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_shimmer_text(
+    app: &App,
+    frame: &mut Frame<'_>,
+    x: f32,
+    row: Rect,
+    text: &str,
+    base: Color,
+    glow: Color,
+    clip: Rect,
+) -> f32 {
+    let font = Font::ui(app.fonts.ui_small);
+    let baseline = row.y + (row.h + app.fonts.ui_small * 0.72) / 2.0;
+    let total_w = frame.measure(font, text).max(1.0);
+    // 相位映射至 -0.35..1.35，使光带从左侧自然滑入并自右侧柔和淡出
+    let wave = shimmer_phase() * 1.70 - 0.35;
+    let band = 0.34_f32;
+    let mut cx = x;
+    for g in text.graphemes(true) {
+        let gw = frame.measure(font, g);
+        let frac = ((cx - x) + gw * 0.5) / total_w;
+        let dist = ((frac - wave).abs() / band).min(1.0);
+        let intensity = 0.5 * (1.0 + (std::f32::consts::PI * dist).cos());
+        let col = blend_color(base, glow, intensity);
+        frame.text(font, (cx, baseline), g, col, clip);
+        cx += gw;
+    }
+    cx
 }

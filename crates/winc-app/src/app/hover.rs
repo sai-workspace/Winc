@@ -310,14 +310,28 @@ impl Hover {
                 | Hover::LspDiagnostic(_)
                 | Hover::Agent(
                     crate::app::agent::AgentHit::HeaderThreadSwitcher
+                        | crate::app::agent::AgentHit::AgentTab(_)
+                        | crate::app::agent::AgentHit::AgentTabClose(_)
+                        | crate::app::agent::AgentHit::PinnedHudTab(_)
+                        | crate::app::agent::AgentHit::PickerAddProvider
+                        | crate::app::agent::AgentHit::InspectorCopy
                         | crate::app::agent::AgentHit::HeaderNewThread
                         | crate::app::agent::AgentHit::HeaderTree
                         | crate::app::agent::AgentHit::HeaderConnect
                         | crate::app::agent::AgentHit::HeaderGoal
                         | crate::app::agent::AgentHit::HeaderInspector
+                        | crate::app::agent::AgentHit::HeaderDockSide
+                        | crate::app::agent::AgentHit::HideWelcomeEditor
+                        | crate::app::agent::AgentHit::HeaderShowWelcome
                         | crate::app::agent::AgentHit::HeaderMaximize
                         | crate::app::agent::AgentHit::HeaderClose
                         | crate::app::agent::AgentHit::HeaderAutoFollow
+                        | crate::app::agent::AgentHit::SidebarAddWorkspace
+                        | crate::app::agent::AgentHit::SidebarWorkspaceNewThread(_)
+                        | crate::app::agent::AgentHit::ComposerPickWorkspace
+                        | crate::app::agent::AgentHit::ToolOutputExpand(_)
+                        | crate::app::agent::AgentHit::PlanEntryToggle(_)
+                        | crate::app::agent::AgentHit::TreeToggleAllTools
                         | crate::app::agent::AgentHit::ThreadClose(_)
                         | crate::app::agent::AgentHit::AssistantCopy(_)
                         | crate::app::agent::AgentHit::NoticeCopy(_)

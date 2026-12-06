@@ -295,7 +295,14 @@ impl App {
             Target::Picker => {
                 self.click_picker(x, y);
             }
-            Target::Scrollbar(bar @ (Scrollbar::Picker | Scrollbar::SearchResults), grab) => {
+            Target::Scrollbar(
+                bar @ (Scrollbar::Picker
+                | Scrollbar::SearchResults
+                | Scrollbar::AgentTimeline
+                | Scrollbar::AgentSidebar
+                | Scrollbar::AgentModal),
+                grab,
+            ) => {
                 self.grab_scrollbar(bar, grab);
             }
             Target::SearchDialog(part) => self.press_search_dialog(part, x, y),

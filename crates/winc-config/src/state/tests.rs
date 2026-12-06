@@ -259,6 +259,9 @@ fn sample() -> State {
         agent_open: true,
         agent_maximized: false,
         agent_width: Some(460.0),
+        agent_dock_left: false,
+        agent_hide_welcome: false,
+        agent_workspaces: Vec::new(),
         preview_modes: [
             ("markdown".into(), "preview".into()),
             ("svg".into(), "split".into()),

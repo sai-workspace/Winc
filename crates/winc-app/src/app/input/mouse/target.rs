@@ -430,10 +430,13 @@ impl App {
             return Target::WindowControl(control);
         }
         // Agent 交互模态浮层、Ctrl/Cmd+K 内联编辑条置于工作区底层之前。
-        if self.agent.modal.is_some()
-            && let Some(target) = self.agent_pointer_target_at(x, y)
-        {
-            return Target::Agent(target);
+        if self.agent.modal.is_some() {
+            if let Some((bar, grab)) = self.agent_modal_scrollbar_at(x, y, SCROLLBAR_HIT) {
+                return Target::Scrollbar(bar, grab);
+            }
+            if let Some(target) = self.agent_pointer_target_at(x, y) {
+                return Target::Agent(target);
+            }
         }
         if self.agent.inline_edit.is_some()
             && self
@@ -681,6 +684,12 @@ impl App {
         }
         if let Some(hit) = hit(self.terminal_hits_at(x, y), x, y) {
             return Target::TerminalHeader(hit);
+        }
+        if let Some((bar, grab)) = self
+            .agent_sidebar_scrollbar_at(x, y, SCROLLBAR_HIT)
+            .or_else(|| self.agent_scrollbar_at(x, y, SCROLLBAR_HIT))
+        {
+            return Target::Scrollbar(bar, grab);
         }
         if let Some(target) = self.agent_pointer_target_at(x, y) {
             return Target::Agent(target);

@@ -19,6 +19,10 @@ pub enum Pick {
     WorktreeFolder,
     /// 选择要加为附加目录的目录。
     AddFolder,
+    /// 向 Agent 侧栏「项目」列表加入新的工作区目录。
+    AgentAddWorkspace,
+    /// 更改当前 Agent 会话绑定的工作区目录。
+    AgentSwitchWorkspace,
     /// 设置中选择窗口的背景图片。
     BackgroundImage,
     /// 连接远端主机对话框中密钥文件右端的按钮：选密钥文件，从 `~/.ssh` 开始。
@@ -48,6 +52,8 @@ impl Pick {
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
                 | Pick::AddFolder
+                | Pick::AgentAddWorkspace
+                | Pick::AgentSwitchWorkspace
                 | Pick::Download(_)
         )
     }

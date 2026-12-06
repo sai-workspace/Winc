@@ -6,8 +6,14 @@
 
 mod command;
 mod diff_card;
+mod explore;
 mod question;
+mod read_group;
+mod read_parse;
+mod shell_fmt;
 mod specialty;
+
+pub(in crate::view::agent) use read_group::{draw_read_group, measure_read_group_height};
 
 use cpui_render::{Frame, Rect};
 use serde_json::Value;
@@ -107,7 +113,7 @@ pub(super) fn classify_tool(args: &ToolViewArgs<'_>) -> ToolCardKind {
     {
         return ToolCardKind::Jev;
     }
-    if matches!(k.as_str(), "read" | "search" | "explore") {
+    if read_parse::is_explore_or_read_tool(args.name, args.kind) {
         return ToolCardKind::ReadSearch;
     }
     ToolCardKind::Generic
@@ -139,6 +145,7 @@ pub(in crate::view::agent) fn measure_tool_height(
         ToolCardKind::EditedFiles => diff_card::measure_height(app, frame, args, content_w),
         ToolCardKind::Command => command::measure_height(app, frame, args, content_w),
         ToolCardKind::Question => question::measure_height(app, frame, args, content_w),
+        ToolCardKind::ReadSearch => explore::measure_height(app, frame, args, content_w),
         other => specialty::measure_height(app, frame, args, other, content_w),
     }
 }
@@ -162,6 +169,7 @@ pub(in crate::view::agent) fn draw_tool(
         ToolCardKind::EditedFiles => diff_card::draw(app, frame, args, rect, clip),
         ToolCardKind::Command => command::draw(app, frame, args, rect, clip),
         ToolCardKind::Question => question::draw(app, frame, args, rect, clip),
+        ToolCardKind::ReadSearch => explore::draw(app, frame, args, rect, clip),
         other => specialty::draw(app, frame, args, other, rect, clip),
     }
 }

@@ -102,33 +102,79 @@ impl App {
 
     /// 按指定后端别名（`builtin` / `agy` / `codex` / `claude` / 自定义命令）重启并切换主后端。
     pub(crate) fn switch_agent_backend(&mut self, spec: &str) {
+        self.switch_agent_backend_with_resume(spec, None, None);
+    }
+
+    /// 按指定后端别名切换主后端，并可选在建连初始化完成后自动恢复目标历史会话。
+    ///
+    /// 参数:
+    /// - `spec`: 目标后端别名或命令串
+    /// - `resume_session_id`: 建连后需要恢复的历史会话 ID
+    /// - `resume_cwd`: 恢复历史会话时优先传递的工作目录
+    pub(crate) fn switch_agent_backend_with_resume(
+        &mut self,
+        spec: &str,
+        resume_session_id: Option<String>,
+        resume_cwd: Option<String>,
+    ) {
+        // 1. 重置当前前台会话与运行态，保留历史多后端清单并写入待恢复目标
         self.agent.parallel_sessions.clear();
+        self.agent.host_recent_sessions.clear();
         self.agent.transcript = winc_agent::Transcript::new();
         self.agent.markdown_cache.clear();
         self.agent.busy = false;
         self.agent.connecting = true;
+        self.agent.turn_started_at = Some(std::time::Instant::now());
+        self.agent.pending_resume = resume_session_id.clone();
+        self.agent.pending_resume_cwd = resume_cwd.clone();
         self.agent.permission = None;
         self.agent.elicitation = None;
         self.agent.changed_files.clear();
         self.agent.current_goal = None;
+        self.agent.modes.clear();
+        self.agent.current_mode.clear();
+        self.agent.config_options.clear();
+        self.agent.pinned_hud_tab = None;
 
+        // 2. 启动目标后端进程或内置内核
         let launch = self.agent_launch_config();
-        let cwd = self.agent_cwd();
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "Agent 后端子进程在本机运行，需校验本机工作目录是否仍然存在"
+        )]
+        let cwd = resume_cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && std::path::Path::new(s).is_dir())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| self.agent_cwd());
         self.ensure_agent_started();
         if let Some(host) = &mut self.agent.host {
             match host.start_backend(cwd, Some(spec), launch) {
                 Ok((_, resolved)) => {
                     self.agent.agent_banner = resolved.label.clone();
-                    self.agent
-                        .push_toast(format!("已切换至 Agent 后端：{}", resolved.raw_cmd), false);
+                    let badge = winc_agent::backend_display_badge(&resolved.label);
+                    let msg = if let Some(sid) = resume_session_id.as_deref() {
+                        format!(
+                            "正在切换至 {badge} 并恢复会话 #{}",
+                            winc_agent::transcript::short_id(sid)
+                        )
+                    } else {
+                        format!("已切换至 Agent 后端：{}", resolved.raw_cmd)
+                    };
+                    self.agent.push_toast(msg, false);
                 }
                 Err(err) => {
                     self.agent.connecting = false;
+                    self.agent.turn_started_at = None;
+                    self.agent.pending_resume = None;
+                    self.agent.pending_resume_cwd = None;
                     self.agent
                         .push_toast(format!("切换后端失败：{err}"), true);
                 }
             }
         }
+        self.sync_multi_backend_sessions();
         self.request_redraw();
     }
 
@@ -177,20 +223,31 @@ impl App {
         }
     }
 
-    /// 切换执行模式（`default` / `accept-edits` / `plan` / `yolo`）并持久化偏好。
+    /// 切换执行模式并按当前后端可用模式做兼容映射，防止跨 ACP 切换时发送未定义模式报错。
     pub(crate) fn apply_agent_mode(&mut self, mode_id: &str) {
-        self.agent.preferred_execution_mode = Some(mode_id.to_string());
-        self.agent.prefs.execution_mode = Some(mode_id.to_string());
+        let resolved = if self.agent.modes.is_empty() {
+            mode_id.to_string()
+        } else if let Some(compat) = resolve_compatible_mode(&self.agent.modes, mode_id) {
+            compat
+        } else {
+            self.agent.push_toast(
+                format!("当前后端不支持模式 `{mode_id}`，已保留当前模式"),
+                false,
+            );
+            return;
+        };
+        self.agent.preferred_execution_mode = Some(resolved.clone());
+        self.agent.prefs.execution_mode = Some(resolved.clone());
         self.agent.prefs.save();
         if let Some(sid) = self.agent.transcript.session_id.clone()
             && let Some(host) = &self.agent.host
         {
             host.send(AcpCommand::SetMode {
                 session_id: sid,
-                mode_id: mode_id.to_string(),
+                mode_id: resolved.clone(),
             });
         }
-        self.agent.current_mode = mode_id.to_string();
+        self.agent.current_mode = resolved;
         self.request_redraw();
     }
 
@@ -214,5 +271,86 @@ impl App {
         if let Some(host) = &self.agent.host {
             host.send(AcpCommand::InspectSessionTree { session_id: sid });
         }
+    }
+}
+
+/// 【Winc Agent】【跨后端模式兼容】按目标后端实际声明的 `available` 模式列表解析兼容模式 ID，
+/// 防止内置内核偏好（如 `yolo`）在切换至外部 ACP 后端时被原样下发并触发「未定义的模式」报错。
+///
+/// 参数:
+/// - `available`: 目标后端当前上报的可用模式列表
+/// - `desired`: 用户偏好或输入的模式标识
+///
+/// 返回:
+/// - 目标后端支持的匹配模式 ID；若后端未声明任何兼容模式则返回 `None`（跳过下发）
+pub(crate) fn resolve_compatible_mode(
+    available: &[winc_agent::acp::ModeInfo],
+    desired: &str,
+) -> Option<String> {
+    if available.is_empty() {
+        return None;
+    }
+    let q = desired.trim();
+    if q.is_empty() {
+        return None;
+    }
+    // 1. 优先精确忽略大小写匹配
+    if let Some(hit) = available.iter().find(|m| m.id.eq_ignore_ascii_case(q)) {
+        return Some(hit.id.clone());
+    }
+    // 2. 按语义组映射（如 builtin `yolo` <-> Claude `bypassPermissions` / Codex `full-auto`）
+    let group = canonical_mode_group(q)?;
+    available
+        .iter()
+        .find(|m| canonical_mode_group(&m.id) == Some(group))
+        .map(|m| m.id.clone())
+}
+
+/// 将各后端不同命名的执行模式归一化为四大语义分组。
+fn canonical_mode_group(mode_id: &str) -> Option<&'static str> {
+    let norm: String = mode_id
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    match norm.as_str() {
+        "yolo" | "full" | "fullauto" | "fullaccess" | "bypass" | "bypasspermissions"
+        | "dontask" | "auto" | "unrestricted" => Some("yolo"),
+        "acceptedits" | "autoedit" | "autoedits" | "edits" => Some("accept-edits"),
+        "plan" | "readonly" | "architect" => Some("plan"),
+        "default" | "ask" | "normal" | "suggest" | "standard" => Some("default"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod mode_compat_tests {
+    use super::*;
+    use winc_agent::acp::ModeInfo;
+
+    fn mode(id: &str) -> ModeInfo {
+        ModeInfo {
+            id: id.into(),
+            name: id.into(),
+            description: String::new(),
+        }
+    }
+
+    #[test]
+    fn maps_yolo_safely_across_builtin_and_external_acp_backends() {
+        let claude = vec![mode("default"), mode("acceptEdits"), mode("bypassPermissions")];
+        assert_eq!(
+            resolve_compatible_mode(&claude, "yolo").as_deref(),
+            Some("bypassPermissions")
+        );
+        assert_eq!(
+            resolve_compatible_mode(&claude, "accept-edits").as_deref(),
+            Some("acceptEdits")
+        );
+
+        let restrictive = vec![mode("ask"), mode("plan")];
+        assert_eq!(resolve_compatible_mode(&restrictive, "yolo"), None);
+        assert_eq!(resolve_compatible_mode(&[], "yolo"), None);
     }
 }

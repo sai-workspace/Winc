@@ -46,12 +46,20 @@ impl App {
                 };
                 let cwd = self.agent_cwd();
                 let pending = self.agent.pending_resume.clone();
+                let load_cwd = self
+                    .agent
+                    .pending_resume_cwd
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| cwd.clone());
                 if let Some(host) = &self.agent.host {
                     host.send(AcpCommand::ListSessions { cwd: None });
                     if let Some(sid) = pending {
                         host.send(AcpCommand::LoadSession {
                             session_id: sid,
-                            cwd,
+                            cwd: load_cwd,
                         });
                     } else {
                         host.send(AcpCommand::NewSession { cwd });
@@ -70,6 +78,10 @@ impl App {
                 self.agent.parallel_sessions.remove(&session_id);
                 self.agent.connecting = false;
                 self.agent.pending_resume = None;
+                self.agent.pending_resume_cwd = None;
+                if !self.agent.busy {
+                    self.agent.turn_started_at = None;
+                }
                 self.agent.background.clear();
                 self.agent.todo_call_ids.clear();
                 self.agent.async_turn_last_event = None;
@@ -103,7 +115,8 @@ impl App {
                 self.drain_queued_agent_prompts_if_idle();
             }
             AcpEvent::SessionsListed(list) => {
-                self.agent.recent_sessions = list;
+                self.agent.host_recent_sessions = list;
+                self.sync_multi_backend_sessions();
             }
             AcpEvent::Update { session_id, update } => {
                 if !session_id.is_empty()
@@ -171,6 +184,7 @@ impl App {
                     .finish_turn(&model_label, reason_text, usage.as_ref());
                 self.agent.background.on_prompt_finished(&stop_reason);
                 if !self.agent.busy {
+                    self.agent.turn_started_at = None;
                     self.sync_agent_workspace_changes();
                     self.refresh_agent_sessions();
                     self.drain_queued_agent_prompts_if_idle();
@@ -191,6 +205,9 @@ impl App {
                 }
                 self.agent.in_flight_prompts.retain(|id| *id != prompt_id);
                 self.agent.busy = !self.agent.in_flight_prompts.is_empty();
+                if !self.agent.busy {
+                    self.agent.turn_started_at = None;
+                }
                 self.agent.transcript.push_notice(message, true);
             }
             AcpEvent::ConfigUpdated(opts) => {
@@ -569,13 +586,15 @@ impl App {
                 }
             }
         }
-        if let Some(mode) = self.agent.preferred_execution_mode.clone()
-            && self.agent.current_mode != mode
+        if let Some(desired) = self.agent.preferred_execution_mode.clone()
+            && let Some(compat) =
+                super::commands::resolve_compatible_mode(&self.agent.modes, &desired)
+            && self.agent.current_mode != compat
             && let Some(host) = &self.agent.host
         {
             host.send(AcpCommand::SetMode {
                 session_id: sid,
-                mode_id: mode,
+                mode_id: compat,
             });
         }
     }

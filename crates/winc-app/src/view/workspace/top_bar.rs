@@ -426,6 +426,27 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         app.overlays.menu_button == Some(MenuButton::NewTab),
     );
     icons::plus(frame, center(new_tab), 9.0, p.text_muted, area);
+    // 无打开文件标签且 Agent 面板处于打开状态时，在左上角 `+` 旁提供一键隐藏空欢迎面板入口
+    if app.editor.active.is_none()
+        && app.agent.open
+        && !app.panes.drawing_background
+        && area.w > new_tab.w + 72.0
+    {
+        let lbl = "隐藏欢迎页";
+        let font = Font::ui(app.fonts.ui_small);
+        let bw = frame.measure(font, lbl) + 22.0;
+        let hide_x = new_tab.right() + 6.0;
+        if hide_x + bw <= area.right() {
+            let hide_r = Rect::new(hide_x, button_y, bw, BUTTON);
+            let hide_hit = crate::app::agent::AgentHit::HideWelcomeEditor;
+            let hide_hov = app.pointer.hover == Hover::Agent(hide_hit);
+            draw_button(frame, p, hide_r, area, hide_hov, false);
+            let ink = if hide_hov { p.text } else { p.text_muted };
+            icons::close(frame, (hide_r.x + 9.0, hide_r.y + hide_r.h / 2.0), 6.0, ink, area);
+            ui_text_small(frame, app, hide_r.x + 17.0, hide_r, lbl, ink, area);
+            app.hits.agent.push(hide_r.intersect(area), hide_hit);
+        }
+    }
     if let Some(list) = list {
         // 菜单打开时按钮显示为按下状态。
         let open = app.overlays.menu_button == Some(MenuButton::TabList);

@@ -21,6 +21,8 @@ use crate::layout::{
 
 mod agent;
 mod agent_polish;
+mod agent_v2;
+mod agent_v3;
 mod editor;
 #[cfg(unix)]
 mod git;

@@ -11,8 +11,11 @@ pub mod hits;
 pub mod ide_bridge;
 pub mod modals;
 pub mod pointer;
+pub mod scroll_fx;
 pub mod sessions;
+pub mod tree_view;
 pub mod typeset_cache;
+pub mod workspaces;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -90,6 +93,10 @@ pub struct AgentState {
     pub(crate) open: bool,
     /// Agent 是否占满编辑区一栏（Codex Desktop 双栏宽屏工作区模式）。
     pub(crate) maximized: bool,
+    /// Agent 停靠栏是否位于编辑区左侧（`false` 为右侧停靠，`true` 为左侧停靠）。
+    pub(crate) dock_left: bool,
+    /// Agent 打开且编辑区无任何已打开文件标签时，是否隐藏空欢迎面板。
+    pub(crate) hide_welcome_editor: bool,
     /// 右侧停靠栏目标宽度（逻辑像素）。
     pub(crate) width: f32,
     /// 打开/关闭侧滑过渡动画。
@@ -114,10 +121,16 @@ pub struct AgentState {
     pub(crate) transcript: Transcript,
     /// 后台并行会话槽位（按 `session_id` 索引）。
     pub(crate) parallel_sessions: HashMap<String, ThreadSlot>,
-    /// 从后端枚举到的最近历史会话清单。
+    /// 合并本机多后端与活跃宿主后的历史会话清单。
     pub(crate) recent_sessions: Vec<SessionSummary>,
+    /// 当前活跃后端最近一次上报的原始会话清单（用于与本地多后端发现结果合并）。
+    pub(crate) host_recent_sessions: Vec<SessionSummary>,
     /// 建连后需要恢复的历史会话 ID。
     pub(crate) pending_resume: Option<String>,
+    /// 建连后恢复历史会话时优先绑定的工作目录。
+    pub(crate) pending_resume_cwd: Option<String>,
+    /// 当前活跃回合开始时间（用于底部统一流光状态行展示整数秒耗时）。
+    pub(crate) turn_started_at: Option<Instant>,
     /// 自增 Prompt 请求编号。
     pub(crate) next_prompt_id: u64,
     /// 当前已派发但尚未收尾的 Prompt ID 队列。
@@ -184,19 +197,47 @@ pub struct AgentState {
     /// 用户显式展开/折叠的条目集合。
     pub(crate) expanded_thoughts: HashSet<u64>,
     pub(crate) expanded_tools: HashSet<u64>,
+    /// 已点击「展开全部输出」的长输出工具条目 ID 集合。
+    pub(crate) expanded_full_outputs: HashSet<u64>,
+    /// 已在时间线中展开查看完整任务清单的 Plan 条目 ID 集合。
+    pub(crate) expanded_plans: HashSet<u64>,
     pub(crate) expanded_read_groups: HashSet<u64>,
+    /// 用户主动在 Agent 中切换的目标工作区覆盖目录（优先于编辑器当前目录）。
+    pub(crate) workspace_override: Option<PathBuf>,
+    /// 左侧「项目」分节中已加入的多工作区目录列表。
+    pub(crate) workspaces: Vec<PathBuf>,
+    /// 侧栏中已折叠收起的工作区路径键集合。
+    pub(crate) collapsed_workspaces: HashSet<String>,
+    /// 侧栏中已点击「展开更多」显示全部对话的工作区路径键集合。
+    pub(crate) expanded_all_workspaces: HashSet<String>,
     /// 置顶 Plan 条是否展开全文。
     pub(crate) plan_expanded: bool,
     /// 置顶 Changed Files 条是否展开文件列表。
     pub(crate) files_strip_expanded: bool,
+    /// 右上角悬浮状态面板当前展开的标签页：`Some(0)` 计划、`Some(1)` 改动文件、`Some(2)` 子代理。
+    pub(crate) pinned_hud_tab: Option<u8>,
     /// 对话时间线纵向滚动偏移（逻辑像素）。
     pub(crate) timeline_scroll: f32,
+    /// 对话时间线平滑滚动目标偏移（逻辑像素）。
+    pub(crate) timeline_scroll_target: Option<f32>,
     /// 对话时间线最大可滚动距离（绘制帧更新）。
     pub(crate) timeline_max_scroll: f32,
     /// 左侧并行线程列表纵向滚动偏移（逻辑像素）。
     pub(crate) thread_list_scroll: f32,
+    /// 左侧并行线程列表平滑滚动目标偏移（逻辑像素）。
+    pub(crate) thread_list_scroll_target: Option<f32>,
     /// 左侧并行线程列表最大可滚动距离（绘制帧更新）。
     pub(crate) thread_list_max_scroll: f32,
+    /// 平滑滚动插值上一帧时间戳。
+    pub(crate) scroll_glide_at: Option<Instant>,
+    /// 离散列表（浮层选择器 / 分支树）滚轮像素累计器。
+    pub(crate) modal_wheel_accum: f32,
+    /// 左侧项目线程分组是否展开。
+    pub(crate) sidebar_project_expanded: bool,
+    /// 左侧当前项目线程列表是否展开显示全部（默认展示前 5 条并附带「展开更多」）。
+    pub(crate) sidebar_show_all_project: bool,
+    /// 左侧「其他对话」折叠分组是否展开。
+    pub(crate) sidebar_chats_expanded: bool,
     /// 新消息到达时自动吸附滚动到底部。
     pub(crate) auto_follow: bool,
     /// 本会话内累计通过工具修改过的文件差异快照（按路径去重更新）。
@@ -211,6 +252,8 @@ pub struct AgentState {
     pub(crate) next_connect_request_id: u64,
     /// 左侧线程栏当前选中的筛选关键字（空表示显示全部）。
     pub(crate) sidebar_filter: TextField,
+    /// 左侧线程栏当前选中的后端筛选标识（`None` 表示展示全部内核/ACP 会话）。
+    pub(crate) sidebar_backend_filter: Option<String>,
 }
 
 impl Default for AgentState {
@@ -228,6 +271,8 @@ impl Default for AgentState {
         Self {
             open: false,
             maximized: false,
+            dock_left: false,
+            hide_welcome_editor: false,
             width: DEFAULT_AGENT_WIDTH,
             motion: None,
             grow: None,
@@ -246,7 +291,10 @@ impl Default for AgentState {
             transcript,
             parallel_sessions: HashMap::new(),
             recent_sessions: Vec::new(),
+            host_recent_sessions: Vec::new(),
             pending_resume: None,
+            pending_resume_cwd: None,
+            turn_started_at: None,
             next_prompt_id: 1,
             in_flight_prompts: VecDeque::new(),
             prompt_queue: VecDeque::new(),
@@ -277,13 +325,27 @@ impl Default for AgentState {
             async_turn_saw_usage: false,
             expanded_thoughts: HashSet::new(),
             expanded_tools: HashSet::new(),
+            expanded_full_outputs: HashSet::new(),
+            expanded_plans: HashSet::new(),
             expanded_read_groups: HashSet::new(),
+            workspace_override: None,
+            workspaces: Vec::new(),
+            collapsed_workspaces: HashSet::new(),
+            expanded_all_workspaces: HashSet::new(),
             plan_expanded: false,
             files_strip_expanded: false,
+            pinned_hud_tab: None,
             timeline_scroll: 0.0,
+            timeline_scroll_target: None,
             timeline_max_scroll: 0.0,
             thread_list_scroll: 0.0,
+            thread_list_scroll_target: None,
             thread_list_max_scroll: 0.0,
+            scroll_glide_at: None,
+            modal_wheel_accum: 0.0,
+            sidebar_project_expanded: true,
+            sidebar_show_all_project: false,
+            sidebar_chats_expanded: false,
             auto_follow: true,
             changed_files: Vec::new(),
             markdown_cache: AgentMarkdownCache::default(),
@@ -291,6 +353,7 @@ impl Default for AgentState {
             toast: None,
             next_connect_request_id: 1,
             sidebar_filter: TextField::default(),
+            sidebar_backend_filter: None,
         }
     }
 }
@@ -347,8 +410,11 @@ impl App {
         self.agent_enabled()
     }
 
-    /// 解析当前 Agent 绑定的工作区目录路径字符串。
+    /// 解析当前 Agent 绑定的工作区目录路径字符串（优先使用用户显式切换的工作区）。
     pub(crate) fn agent_cwd(&self) -> String {
+        if let Some(ov) = &self.agent.workspace_override {
+            return ov.to_string_lossy().into_owned();
+        }
         if let Some(root) = self.editor.root() {
             return root.to_string_lossy().into_owned();
         }
@@ -448,6 +514,9 @@ impl App {
         self.agent.activated = true;
         self.state.agent_open = true;
         self.ensure_agent_started();
+        if self.agent.recent_sessions.is_empty() {
+            self.sync_multi_backend_sessions();
+        }
         if !was_open {
             self.agent.motion = self
                 .clock(SIDEBAR_ANIMATION)
@@ -501,6 +570,9 @@ impl App {
         {
             self.agent.width = w;
         }
+        self.agent.dock_left = self.state.agent_dock_left;
+        self.agent.hide_welcome_editor = self.state.agent_hide_welcome;
+        self.agent.workspaces = self.state.agent_workspaces.clone();
         if self.config.agent_enabled == Some(true) || self.state.agent_open {
             self.agent.activated = true;
         }
@@ -514,10 +586,39 @@ impl App {
         self.relayout();
     }
 
+    /// 切换 Agent 停靠方向（编辑区左侧 / 右侧）并持久化至状态。
+    pub(crate) fn toggle_agent_dock_side(&mut self) {
+        if !self.agent.open {
+            self.open_agent();
+        }
+        self.agent.dock_left = !self.agent.dock_left;
+        self.state.agent_dock_left = self.agent.dock_left;
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 设置是否在 Agent 打开且无文件标签时隐藏空欢迎面板并持久化至状态。
+    ///
+    /// 参数:
+    /// - `hide`: `true` 隐藏空欢迎页让 Agent 占满工作列；`false` 恢复显示欢迎页
+    pub(crate) fn set_agent_hide_welcome(&mut self, hide: bool) {
+        self.agent.hide_welcome_editor = hide;
+        self.state.agent_hide_welcome = hide;
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 当前是否正处于「Agent 已打开且自动隐藏空欢迎面板」状态（打开任意文件后自动恢复编辑区）。
+    pub(crate) fn agent_hiding_welcome(&self) -> bool {
+        self.agent.open && self.agent.hide_welcome_editor && self.editor.active.is_none()
+    }
+
     /// Agent 面板是否正在铺满编辑区一栏。
     pub(crate) fn agent_fullscreen(&self) -> bool {
         (self.agent.open || self.agent.motion.is_some())
-            && (self.agent.maximized || self.agent.grow.is_some())
+            && (self.agent.maximized
+                || self.agent.grow.is_some()
+                || self.agent_hiding_welcome())
     }
 
     /// Agent 分隔条是否处于悬停或拖动状态。
@@ -537,10 +638,35 @@ impl App {
         )
     }
 
+    /// Agent 左侧对话树侧栏滚动条是否正在拖动中。
+    pub(crate) fn agent_sidebar_dragging(&self) -> bool {
+        matches!(
+            self.pointer.drag,
+            crate::app::Drag::Scrollbar {
+                bar: crate::layout::Scrollbar::AgentSidebar,
+                ..
+            }
+        )
+    }
+
+    /// Agent 局部浮层滚动条是否正在拖动中。
+    pub(crate) fn agent_modal_dragging(&self) -> bool {
+        matches!(
+            self.pointer.drag,
+            crate::app::Drag::Scrollbar {
+                bar: crate::layout::Scrollbar::AgentModal,
+                ..
+            }
+        )
+    }
+
     /// 切换左侧边栏至 `Agent` 多线程与任务概览视图。
     pub(crate) fn show_agent_sidebar(&mut self) {
         self.agent.activated = true;
         self.ensure_agent_started();
+        if self.agent.recent_sessions.is_empty() {
+            self.sync_multi_backend_sessions();
+        }
         self.set_sidebar_view(crate::layout::SidebarView::Agent);
         self.request_redraw();
     }
@@ -570,11 +696,16 @@ impl App {
         active
     }
 
-    /// 拖动 Agent 右侧停靠栏与编辑区之间的分隔条调整宽度。
+    /// 拖动 Agent 停靠栏与编辑区之间的分隔条调整宽度（兼容左侧与右侧停靠方向）。
     pub(in crate::app) fn drag_agent_divider(&mut self, x: f32, anchor: f32, start_width: f32) {
         let avail_w = self.layout.editor.w + self.layout.agent.w;
         let max_w = (avail_w - AGENT_EDITOR_MIN_WIDTH).max(MIN_AGENT_WIDTH);
-        let new_w = (start_width + (anchor - x)).clamp(MIN_AGENT_WIDTH, max_w);
+        let delta = if self.agent.dock_left {
+            x - anchor
+        } else {
+            anchor - x
+        };
+        let new_w = (start_width + delta).clamp(MIN_AGENT_WIDTH, max_w);
         self.agent.width = new_w;
         self.state.agent_width = Some(new_w);
         self.relayout();

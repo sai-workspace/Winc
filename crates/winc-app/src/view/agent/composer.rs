@@ -1,8 +1,7 @@
-//! 【Winc Agent】【居中悬浮输入台】参考 Synara 悬浮输入卡片与补全浮窗设计：
-//! - 卡片宽度与上方居中阅读列严格对齐，采用 16px 圆角、纯净浮起底色、1px 极细描边与轻柔外投影；
-//! - 底部工具栏采用 Synara 左右均衡排布：左侧 `+` 与带盾牌/警示标的权限模式触发器；
-//!   右侧依次排布环形上下文进度环、模型与思考深度选择器、高对比 28px 圆形发送/停止键；
-//! - 补全浮窗支持前置语义图标、中性 10px 选中胶囊与右对齐命令提示。
+//! 【Winc Agent】【Synara 双层嵌套输入台】参考 Synara 输入区双层结构与美学：
+//! - 外层柔和浅底托盘顶部呈现紧凑环境胶囊（本机 / 工作区目录 / Git 分支）与右侧「当前文件」自动附带开关；
+//! - 内层 16px 浮起纯白/亮炭圆角卡片内支持粘贴图片真实缩略图预览（`frame.pixels` + 悬停删除角标）与附加文件胶囊；
+//! - 底部工具栏左置圆形 `+` 与权限模式触发器，右置上下文进度环、模型/思考强度阶梯条与 28px 高对比发送/停止圆键。
 
 use cpui_render::{Font, Frame, Rect};
 
@@ -11,13 +10,17 @@ use super::ui;
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::app::{App, Focus, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::RADIUS_ROW;
 use crate::view::{
-    AREA_LINE, center, draw_area_field, draw_card, draw_file_icon, truncate_end, ui_text_small,
+    AREA_LINE, center, draw_area_field, draw_file_icon, truncate_end, ui_text_small,
     wrap_area_field,
 };
 
-/// 依据输入行数与上下文胶囊计算居中悬浮输入台整体高度。
+/// 粘贴图片缩略图卡片边长（逻辑像素）。
+const THUMB_CARD_SIZE: f32 = 52.0;
+/// 外层环境顶条高度（逻辑像素）。
+const ENV_TRAY_TOP_H: f32 = 28.0;
+
+/// 依据输入行数、粘贴图片缩略图与附加文件胶囊计算双层悬浮输入台整体高度。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -28,21 +31,28 @@ use crate::view::{
 /// - 输入台区域逻辑高度
 pub(super) fn measure_composer_height(app: &mut App, frame: &mut Frame<'_>, panel_w: f32) -> f32 {
     let (_, col_w) = ui::column_span(Rect::new(0.0, 0.0, panel_w, 100.0), 14.0);
-    let text_w = (col_w - 30.0).max(60.0);
+    let text_w = (col_w - 36.0).max(60.0);
     let mut composer = std::mem::take(&mut app.agent.composer);
     let focused = app.focus == Focus::AgentComposer;
     let wrap = wrap_area_field(app, frame, text_w, &mut composer, focused);
     let lines = wrap.lines().clamp(1, 5);
     app.agent.composer = composer;
 
-    let has_chips = !app.agent.attached_contexts.is_empty()
-        || !app.agent.attached_images.is_empty()
-        || app.active_editor_context_badge().is_some();
-    let chips_h = if has_chips { 28.0 } else { 0.0 };
-    28.0 + chips_h + lines as f32 * AREA_LINE + 40.0
+    let tray_h = if col_w >= 260.0 { ENV_TRAY_TOP_H } else { 0.0 };
+    let img_h = if app.agent.attached_images.is_empty() {
+        0.0
+    } else {
+        THUMB_CARD_SIZE + 10.0
+    };
+    let ctx_h = if app.agent.attached_contexts.is_empty() {
+        0.0
+    } else {
+        26.0
+    };
+    tray_h + 26.0 + img_h + ctx_h + lines as f32 * AREA_LINE + 40.0
 }
 
-/// 在面板底部 `rect` 绘制居中悬浮圆角输入台。
+/// 在面板底部 `rect` 绘制 Synara 双层嵌套圆角输入台。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -56,155 +66,71 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         _ => None,
     };
 
-    // 1. 与时间线共用居中阅读列宽，底部留出 12px 呼吸间距形成纯净悬浮感
+    // 1. 外层 Synara 浅底托盘（含顶部环境上下文栏）与内层 16px 浮起编辑卡片
     let (col_x, col_w) = ui::column_span(rect, 14.0);
-    let card = Rect::new(col_x, rect.y + 4.0, col_w, (rect.h - 16.0).max(58.0));
+    let show_tray = col_w >= 260.0;
+    let tray = Rect::new(col_x, rect.y + 4.0, col_w, (rect.h - 14.0).max(60.0));
     let focused = app.focus == Focus::AgentComposer;
     let fill = ui::composer_surface(p);
-    let border = if focused { p.border } else { ui::hairline(p) };
-    ui::draw_elevated_card(frame, card, ui::RADIUS_COMPOSER, border, fill, p.shadow, rect);
+
+    let card = if show_tray {
+        ui::draw_elevated_card(
+            frame,
+            tray,
+            ui::RADIUS_COMPOSER + 2.0,
+            ui::hairline(p),
+            ui::soft_surface(p),
+            p.shadow,
+            rect,
+        );
+        draw_env_tray_bar(app, frame, tray, hover);
+        let inner = Rect::new(
+            tray.x + 3.0,
+            tray.y + ENV_TRAY_TOP_H,
+            (tray.w - 6.0).max(60.0),
+            (tray.h - ENV_TRAY_TOP_H - 3.0).max(56.0),
+        );
+        let inner_border = if focused {
+            p.accent.alpha(0.45)
+        } else {
+            ui::soft_divider(p)
+        };
+        ui::draw_bordered_card(frame, inner, ui::RADIUS_COMPOSER, inner_border, fill, tray);
+        inner
+    } else {
+        let border = if focused { p.border } else { ui::hairline(p) };
+        ui::draw_elevated_card(frame, tray, ui::RADIUS_COMPOSER, border, fill, p.shadow, rect);
+        tray
+    };
     app.hits.agent.composer_card = Some(card);
+
     let open_picker = match app.agent.modal.as_ref() {
         Some(AgentModal::Picker(pk)) => Some(pk.kind),
         _ => None,
     };
 
-    let mut y = card.y + 11.0;
+    let mut y = card.y + 10.0;
 
-    // 2. 顶部轻量化上下文芯片条（仅当存在当前文件/手工附加/截图时显示）
-    let active_badge = app.active_editor_context_badge();
-    let show_chips = !app.agent.attached_contexts.is_empty()
-        || !app.agent.attached_images.is_empty()
-        || active_badge.is_some();
-    if show_chips {
-        let mut cx = card.x + 13.0;
-        let chip_y = y;
-
-        if let Some((badge, diag_count)) = active_badge {
-            let text = if diag_count > 0 {
-                format!("{badge} · {diag_count}")
-            } else {
-                badge.clone()
-            };
-            let max_w = (card.right() - cx - 13.0).min(196.0);
-            if max_w > 54.0 {
-                let txt = truncate_end(frame, &text, app.fonts.ui_small, max_w - 30.0);
-                let bw = frame.measure(Font::ui(app.fonts.ui_small), &txt) + 30.0;
-                let auto_r = Rect::new(cx, chip_y, bw, 21.0);
-                let on = app.agent.auto_attach_active;
-                let chip_bg = if hover == Some(AgentHit::ComposerToggleAutoAttach) {
-                    p.hover
-                } else if on {
-                    ui::soft_surface(p)
-                } else {
-                    fill
-                };
-                ui::draw_bordered_card(
-                    frame,
-                    auto_r,
-                    auto_r.h / 2.0,
-                    ui::soft_divider(p),
-                    chip_bg,
-                    card,
-                );
-                let icon_name = badge.split(':').next().unwrap_or(&badge);
-                let f_end = draw_file_icon(
-                    frame,
-                    p,
-                    (auto_r.x + 8.0, auto_r.y + 10.5),
-                    icon_name,
-                    auto_r,
-                );
-                let ink = if on {
-                    p.text
-                } else if diag_count > 0 {
-                    p.warning
-                } else {
-                    p.text_dim
-                };
-                ui_text_small(frame, app, f_end + 5.0, auto_r, &txt, ink, auto_r);
-                app.hits
-                    .agent
-                    .push(auto_r.intersect(rect), AgentHit::ComposerToggleAutoAttach);
-                cx = auto_r.right() + 6.0;
-            }
-        }
-
-        for (idx, ctx) in app.agent.attached_contexts.iter().enumerate() {
-            let avail = card.right() - cx - 13.0;
-            if avail < 52.0 {
-                break;
-            }
-            let lbl = truncate_end(
-                frame,
-                &ctx.label,
-                app.fonts.ui_small,
-                (avail - 24.0).min(118.0),
-            );
-            let w = frame.measure(Font::ui(app.fonts.ui_small), &lbl) + 24.0;
-            let cr = Rect::new(cx, chip_y, w, 21.0);
-            ui::draw_bordered_card(
-                frame,
-                cr,
-                cr.h / 2.0,
-                ui::soft_divider(p),
-                ui::soft_surface(p),
-                card,
-            );
-            ui_text_small(frame, app, cr.x + 8.0, cr, &lbl, p.text_muted, card);
-            icons::close(frame, (cr.right() - 9.0, cr.y + 10.5), 5.2, p.text_dim, card);
-            app.hits
-                .agent
-                .push(cr.intersect(rect), AgentHit::ComposerRemoveContext(idx));
-            cx = cr.right() + 5.0;
-        }
-
-        for (idx, img) in app.agent.attached_images.iter().enumerate() {
-            let avail = card.right() - cx - 13.0;
-            if avail < 56.0 {
-                break;
-            }
-            let img_raw = match &img.thumb {
-                Some(px) => format!("{} ({}×{})", img.label, px.width, px.height),
-                None => img.label.clone(),
-            };
-            let lbl = truncate_end(
-                frame,
-                &img_raw,
-                app.fonts.ui_small,
-                (avail - 24.0).min(108.0),
-            );
-            let w = frame.measure(Font::ui(app.fonts.ui_small), &lbl) + 24.0;
-            let ir = Rect::new(cx, chip_y, w, 21.0);
-            ui::draw_bordered_card(
-                frame,
-                ir,
-                ir.h / 2.0,
-                p.accent.alpha(0.28),
-                ui::tinted_surface(fill, p.accent, 0.08),
-                card,
-            );
-            ui_text_small(frame, app, ir.x + 8.0, ir, &lbl, p.accent, card);
-            icons::close(frame, (ir.right() - 9.0, ir.y + 10.5), 5.2, p.text_dim, card);
-            app.hits
-                .agent
-                .push(ir.intersect(rect), AgentHit::ComposerRemoveImage(idx));
-            cx = ir.right() + 5.0;
-        }
-
-        y += 28.0;
+    // 2. 粘贴图片真实缩略图预览行（展示 `frame.pixels` 圆角图块 + 右上角删除 `×`）
+    if !app.agent.attached_images.is_empty() {
+        y = draw_attached_image_thumbs(app, frame, card, rect, y, hover);
     }
 
-    // 3. 舒展留白的多行对话输入区
+    // 3. 手动附加的编辑器上下文胶囊
+    if !app.agent.attached_contexts.is_empty() {
+        y = draw_attached_context_chips(app, frame, card, rect, y);
+    }
+
+    // 4. 舒展留白的多行对话输入区
     let toolbar_h = 38.0;
     let area_h = (card.bottom() - toolbar_h - 4.0 - y).max(AREA_LINE);
-    let area = Rect::new(card.x + 15.0, y, (card.w - 30.0).max(40.0), area_h);
+    let area = Rect::new(card.x + 14.0, y, (card.w - 28.0).max(40.0), area_h);
     let mut composer = std::mem::take(&mut app.agent.composer);
     let wrap = wrap_area_field(app, frame, area.w, &mut composer, focused);
     let ph = if app.agent.busy {
         "输入内容插话引导，或排队执行…"
     } else {
-        "向 Agent 提问，输入 / 命令或 @ 引用文件…"
+        "向 Agent 提问，输入 / 命令、@ 引用文件或粘贴图片…"
     };
     let caret = draw_area_field(app, frame, area, &mut composer, wrap, ph, focused);
     app.agent.composer = composer;
@@ -213,11 +139,11 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     }
     app.hits.agent.push(area.intersect(rect), AgentHit::ComposerInput);
 
-    // 4. Synara 风格底部工具栏：左侧（+ 附件 + 权限模式）；右侧（上下文圆环 + 模型/深度 + 28px 圆形发送键）
+    // 5. Synara 底部工具栏：左（圆形 `+` + 权限模式）；右（上下文环 + 模型 + 思考深度阶梯条 + 圆形发送/停止键）
     let tb = Rect::new(
-        card.x + 11.0,
+        card.x + 10.0,
         card.bottom() - toolbar_h + 2.0,
-        (card.w - 22.0).max(40.0),
+        (card.w - 20.0).max(40.0),
         28.0,
     );
     let tb_cy = tb.y + tb.h / 2.0;
@@ -225,7 +151,7 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     let send_r = Rect::new(tb.right() - send_size, tb.y, send_size, send_size);
     let mut right_cursor = send_r.x - 8.0;
 
-    // 4.1 最右侧高对比圆形发送 / 停止键（带细腻悬停明度反馈）
+    // 5.1 最右侧高对比圆形发送 / 停止键
     if app.agent.busy {
         let can_steer = !app.agent.composer.text().trim().is_empty()
             || !app.agent.attached_images.is_empty();
@@ -275,24 +201,23 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         app.hits.agent.push(send_r.intersect(rect), AgentHit::ComposerSubmit);
     }
 
-    // 4.2 左侧 `+` 圆形幽灵键与权限模式触发器（先定左侧安全边界，防止窄停靠挤压）
+    // 5.2 左侧 Synara 风格柔和圆形 `+` 键与权限模式触发器
     let mut left_cursor = tb.x;
     let add_r = Rect::new(left_cursor, tb.y + 1.0, 26.0, 26.0);
     let add_hov = hover == Some(AgentHit::ComposerAttachContext);
-    if add_hov {
-        frame.rect_clipped(add_r, 13.0, p.hover, card);
-    }
+    let add_bg = if add_hov { p.hover } else { ui::soft_surface(p) };
+    frame.rect_clipped(add_r, 13.0, add_bg, card);
     icons::plus(
         frame,
         center(add_r),
-        9.2,
+        9.0,
         if add_hov { p.text } else { p.text_muted },
         add_r,
     );
     app.hits
         .agent
         .push(add_r.intersect(rect), AgentHit::ComposerAttachContext);
-    left_cursor = add_r.right() + 4.0;
+    left_cursor = add_r.right() + 6.0;
 
     let mode_raw = if app.agent.current_mode.is_empty() {
         "default".to_string()
@@ -301,12 +226,14 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     };
     let mode_elevated = mode_raw.eq_ignore_ascii_case("yolo")
         || mode_raw.eq_ignore_ascii_case("full")
-        || mode_raw.eq_ignore_ascii_case("bypass");
+        || mode_raw.eq_ignore_ascii_case("bypass")
+        || mode_raw.eq_ignore_ascii_case("bypasspermissions")
+        || mode_raw.eq_ignore_ascii_case("full-auto");
     let mode_label = match mode_raw.as_str() {
         "default" => "默认审批",
-        "yolo" => "完全放行",
+        "yolo" | "bypassPermissions" | "full-auto" => "完全放行",
         "plan" => "规划模式",
-        "accept-edits" => "自动接受修改",
+        "accept-edits" | "acceptEdits" => "自动接受修改",
         other => other,
     };
     let mode_col = if mode_elevated {
@@ -347,15 +274,15 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         left_cursor = mr.right() + 6.0;
     }
 
-    // 4.3 右侧思考深度（仅在宽度充裕时展示，避免窄停靠过度截断模型名）+ 模型名称触发器
+    // 5.3 右侧思考深度（含 Synara 三档信号阶梯条）+ 模型选择器（含 ACP 集成）
     let mut drew_effort = false;
     if let Some(eff) = app.current_agent_effort_label() {
         let avail = right_cursor - left_cursor;
         if avail >= 122.0 {
             let eff_hov = hover == Some(AgentHit::ComposerPickEffort)
                 || open_picker == Some(AgentPickerKind::Effort);
-            let txt = truncate_end(frame, &eff, app.fonts.ui_small, 56.0);
-            let ew = frame.measure(Font::ui(app.fonts.ui_small), &txt) + 20.0;
+            let txt = truncate_end(frame, &eff, app.fonts.ui_small, 52.0);
+            let ew = frame.measure(Font::ui(app.fonts.ui_small), &txt) + 26.0;
             let er = Rect::new(right_cursor - ew, tb.y + 2.0, ew, 24.0);
             if eff_hov {
                 let bg = if open_picker == Some(AgentPickerKind::Effort) {
@@ -367,18 +294,19 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             }
             let ink = if eff_hov { p.text } else { p.text_dim };
             ui_text_small(frame, app, er.x + 6.0, er, &txt, ink, er);
-            icons::chevron(
+            let lvl = effort_signal_level(&eff);
+            agent_icons::effort_bars(
                 frame,
-                (er.right() - 7.0, tb_cy + 0.5),
-                4.8,
-                Direction::Down,
-                p.text_dim,
+                (er.right() - 10.0, tb_cy),
+                lvl,
+                if eff_hov { p.text } else { p.text_muted },
+                ui::hairline(p),
                 er,
             );
             app.hits
                 .agent
                 .push(er.intersect(rect), AgentHit::ComposerPickEffort);
-            right_cursor = er.x - 2.0;
+            right_cursor = er.x - 4.0;
             drew_effort = true;
         }
     }
@@ -391,7 +319,7 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             || open_picker == Some(AgentPickerKind::Backend);
         let show_chevron = !drew_effort;
         let extra = if show_chevron { 34.0 } else { 24.0 };
-        let max_text = (model_avail - extra).clamp(24.0, 172.0);
+        let max_text = (model_avail - extra).clamp(24.0, 178.0);
         let txt = truncate_end(frame, &model_lbl, app.fonts.ui_small, max_text);
         let mw = (frame.measure(Font::ui(app.fonts.ui_small), &txt) + extra).min(model_avail);
         let mr = Rect::new(right_cursor - mw, tb.y + 2.0, mw, 24.0);
@@ -425,7 +353,7 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         right_cursor = mr.x - 8.0;
     }
 
-    // 4.4 Synara 标志性环形上下文进度环（带悬停胶囊、精确 Token 提示与点击弹窗反馈）
+    // 5.4 环形上下文容量进度环
     if app.agent.transcript.context_window > 0 {
         let frac = (app.agent.transcript.context_used as f32
             / app.agent.transcript.context_window as f32)
@@ -488,138 +416,257 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     }
 }
 
-/// 在输入台正上方绘制 Synara 风格 `/` `#` `@` 补全候选浮窗。
-///
-/// 参数:
-/// - `app`: 应用状态
-/// - `frame`: 当前渲染帧
-/// - `panel`: 主工作区矩形
-/// - `composer_rect`: 底部输入台矩形
-pub(super) fn draw_completion_popup(
+/// 绘制 Synara 风格外层环境顶条（左：本机 / 工作区目录 / Git 分支；右：自动附带当前文件开关）。
+fn draw_env_tray_bar(
     app: &mut App,
     frame: &mut Frame<'_>,
-    panel: Rect,
-    composer_rect: Rect,
+    tray: Rect,
+    hover: Option<AgentHit>,
 ) {
-    let Some(menu) = app.agent.completion_menu.as_ref() else {
-        app.hits.agent.completion_card = None;
-        return;
-    };
-    if menu.items.is_empty() {
-        app.hits.agent.completion_card = None;
-        return;
-    }
-
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
-    let hover = match app.pointer.hover {
-        Hover::Agent(h) => Some(h),
-        _ => None,
-    };
+    let bar = Rect::new(tray.x + 10.0, tray.y + 2.0, (tray.w - 20.0).max(40.0), ENV_TRAY_TOP_H - 3.0);
+    let cy = bar.y + bar.h / 2.0;
+    let font = Font::ui(app.fonts.ui_small);
 
-    let (col_x, col_w) = ui::column_span(panel, 14.0);
-    let visible = menu.items.len().min(8);
-    let row_h = 30.0;
-    let header_h = 26.0;
-    let card_h = header_h + visible as f32 * row_h + 10.0;
-    let card_w = col_w.clamp(180.0, 560.0);
-    let card_x = col_x;
-    let card_y = (composer_rect.y - card_h - 4.0).max(panel.y + 42.0);
-    let card = Rect::new(card_x, card_y, card_w, card_h);
-
-    draw_card(frame, p, card, ui::RADIUS_PANEL, p.popup_bg);
-    app.hits.agent.completion_card = Some(card);
-
-    let head = Rect::new(card.x + 14.0, card.y + 5.0, card.w - 28.0, 20.0);
-    let kind_lbl = match menu.kind {
-        winc_agent::completion::CompletionKind::Command => "内置命令",
-        winc_agent::completion::CompletionKind::Skill => "技能",
-        winc_agent::completion::CompletionKind::File => "工作区文件",
-    };
-    let selected = app
-        .agent
-        .completion_selected
-        .min(menu.items.len().saturating_sub(1));
-    let head_lbl = if menu.items.len() > visible {
-        format!("{kind_lbl} · {}/{}", selected + 1, menu.items.len())
-    } else {
-        kind_lbl.to_owned()
-    };
-    ui_text_small(frame, app, head.x, head, &head_lbl, p.text_dim, card);
-    ui::draw_keycap_pill(app, frame, head.right(), head.y + 10.0, "Tab / Enter", card);
-
-    let scroll = selected.saturating_sub(visible.saturating_sub(1));
-    let items: Vec<(String, String)> = menu
-        .items
-        .iter()
-        .skip(scroll)
-        .take(visible)
-        .map(|it| (it.label.clone(), it.description.clone()))
-        .collect();
-    let kind = menu.kind;
-
-    let mut y = card.y + header_h + 2.0;
-    for (offset, (label, detail)) in items.iter().enumerate() {
-        let idx = scroll + offset;
-        let row = Rect::new(card.x + 6.0, y, card.w - 12.0, row_h - 2.0);
-        let hit = AgentHit::CompletionItem(idx);
-        let is_sel = idx == selected;
-        if is_sel {
-            frame.rect_clipped(
-                row,
-                RADIUS_ROW + 4.0,
-                ui::neutral_selected(p, p.popup_bg),
-                card,
-            );
-        } else if hover == Some(hit) {
-            frame.rect_clipped(row, RADIUS_ROW + 4.0, p.hover, card);
-        }
-
-        let rcy = row.y + row.h / 2.0;
-        let icon_col = if is_sel { p.text } else { p.text_dim };
-        let text_start = match kind {
-            winc_agent::completion::CompletionKind::Command => {
-                agent_icons::slash_mark(frame, (row.x + 13.0, rcy), icon_col, row);
-                row.x + 24.0
-            }
-            winc_agent::completion::CompletionKind::Skill => {
-                icons::sparkle(frame, (row.x + 13.0, rcy), icon_col, row);
-                row.x + 24.0
-            }
-            winc_agent::completion::CompletionKind::File => {
-                draw_file_icon(frame, p, (row.x + 10.0, rcy), label, row) + 6.0
-            }
-        };
-
-        // 命令项右侧展示静谧 `/cmd` 提示（参考 Synara 暗色斜杠弹窗）
-        let mut right_edge = row.right() - 10.0;
-        if kind == winc_agent::completion::CompletionKind::Command && row.w >= 260.0 {
-            let hint_w = frame.measure(Font::ui(app.fonts.ui_small), label);
-            let hx = right_edge - hint_w;
-            if hx > text_start + 90.0 {
-                ui_text_small(frame, app, hx, row, label, p.text_dim, row);
-                right_edge = hx - 12.0;
-            }
-        }
-
-        let display_name = if kind == winc_agent::completion::CompletionKind::Command {
-            label.trim_start_matches('/')
+    // 右侧：当前编辑器文件自动附带开关（参考 Synara 右侧 Worktree 勾选区）
+    let mut right_edge = bar.right();
+    if let Some((badge, diag_count)) = app.active_editor_context_badge() {
+        let text = if diag_count > 0 {
+            format!("{badge} · {diag_count}")
         } else {
-            label.as_str()
+            badge.clone()
         };
-        let lw = frame.measure(Font::ui(app.fonts.ui_small), display_name);
-        let title_col = p.text;
-        ui_text_small(frame, app, text_start, row, display_name, title_col, row);
-
-        if !detail.is_empty() {
-            let dx = text_start + lw + 10.0;
-            let dw = (right_edge - dx).max(0.0);
-            if dw > 24.0 {
-                let det = truncate_end(frame, detail, app.fonts.ui_small, dw);
-                ui_text_small(frame, app, dx, row, &det, p.text_dim, row);
-            }
+        let max_w = (bar.w * 0.48).clamp(84.0, 200.0);
+        let shown = truncate_end(frame, &text, app.fonts.ui_small, max_w - 46.0);
+        let bw = frame.measure(font, &shown) + 46.0;
+        let auto_r = Rect::new(right_edge - bw, bar.y + 2.0, bw, bar.h - 4.0);
+        let on = app.agent.auto_attach_active;
+        if hover == Some(AgentHit::ComposerToggleAutoAttach) {
+            frame.rect_clipped(auto_r, 6.0, p.hover, bar);
         }
-        app.hits.agent.push(row, hit);
-        y += row_h;
+        let icon_name = badge.split(':').next().unwrap_or(&badge);
+        let fx = draw_file_icon(frame, p, (auto_r.x + 6.0, cy), icon_name, auto_r) + 5.0;
+        let ink = if on {
+            p.text_muted
+        } else if diag_count > 0 {
+            p.warning
+        } else {
+            p.text_dim
+        };
+        ui_text_small(frame, app, fx, auto_r, &shown, ink, auto_r);
+        icons::checkbox(
+            frame,
+            (auto_r.right() - 10.0, cy),
+            on.then_some(true),
+            p.accent,
+            p.text_dim.alpha(0.65),
+            p.text_on_accent,
+            auto_r,
+        );
+        app.hits.agent.push(auto_r, AgentHit::ComposerToggleAutoAttach);
+        right_edge = auto_r.x - 10.0;
+    }
+
+    // 左侧：本机 + 工作区文件夹 + Git 当前分支
+    let mut cx = bar.x + 2.0;
+    if right_edge - cx >= 220.0 {
+        agent_icons::laptop(frame, (cx + 6.0, cy), p.text_dim, bar);
+        let lbl = "本机";
+        ui_text_small(frame, app, cx + 16.0, bar, lbl, p.text_muted, bar);
+        cx += 16.0 + frame.measure(font, lbl) + 12.0;
+    }
+
+    if let Some(ws) = app.agent_active_workspace_name() {
+        let avail = right_edge - cx;
+        if avail >= 64.0 {
+            let ws_open = matches!(
+                app.agent.modal.as_ref(),
+                Some(AgentModal::Picker(pk)) if pk.kind == AgentPickerKind::Workspace
+            );
+            let ws_hov = hover == Some(AgentHit::ComposerPickWorkspace);
+            let shown = truncate_end(frame, &ws, app.fonts.ui_small, (avail - 34.0).min(132.0));
+            let ws_w = (frame.measure(font, &shown) + 34.0).min(avail);
+            let ws_r = Rect::new(cx, bar.y + 2.0, ws_w, bar.h - 4.0);
+            if ws_open {
+                frame.rect_clipped(
+                    ws_r,
+                    6.0,
+                    ui::neutral_selected(p, ui::soft_surface(p)),
+                    bar,
+                );
+            } else if ws_hov {
+                frame.rect_clipped(ws_r, 6.0, p.hover, bar);
+            }
+            let ws_col = if ws_open || ws_hov {
+                p.text
+            } else {
+                p.text_muted
+            };
+            agent_icons::folder_outline(frame, (ws_r.x + 9.0, cy), ws_col, ws_r);
+            ui_text_small(frame, app, ws_r.x + 19.0, ws_r, &shown, ws_col, ws_r);
+            icons::chevron(
+                frame,
+                (ws_r.right() - 8.0, cy + 0.5),
+                4.5,
+                Direction::Down,
+                p.text_dim,
+                ws_r,
+            );
+            app.hits.agent.push(ws_r, AgentHit::ComposerPickWorkspace);
+            cx = ws_r.right() + 10.0;
+        }
+    }
+
+    let branch = app
+        .git
+        .branches
+        .iter()
+        .find(|b| b.current)
+        .map(|b| b.name.as_str());
+    if let Some(br) = branch {
+        let avail = right_edge - cx;
+        if avail >= 52.0 {
+            icons::git(frame, (cx + 6.0, cy), 0.80, p.text_dim, bar);
+            let shown = truncate_end(frame, br, app.fonts.ui_small, (avail - 18.0).min(128.0));
+            ui_text_small(frame, app, cx + 15.0, bar, &shown, p.text_muted, bar);
+        }
+    }
+}
+
+/// 在输入台顶部绘制粘贴图片的真实圆角缩略图卡片（支持点击右上角 `×` 移除）。
+fn draw_attached_image_thumbs(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    card: Rect,
+    outer_clip: Rect,
+    y: f32,
+    hover: Option<AgentHit>,
+) -> f32 {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let scale = frame.scale().max(1.0);
+    let mut cx = card.x + 12.0;
+    let max_x = card.right() - 12.0;
+
+    for (idx, img) in app.agent.attached_images.iter().enumerate() {
+        if cx + THUMB_CARD_SIZE > max_x {
+            break;
+        }
+        let tile = Rect::new(cx, y, THUMB_CARD_SIZE, THUMB_CARD_SIZE);
+        let hit = AgentHit::ComposerRemoveImage(idx);
+        let hov = hover == Some(hit);
+        ui::draw_bordered_card(
+            frame,
+            tile,
+            10.0,
+            if hov { p.error.alpha(0.55) } else { ui::hairline(p) },
+            ui::soft_surface(p),
+            card,
+        );
+        if let Some(px) = &img.thumb {
+            let inner = tile.inset(3.0, 3.0);
+            let target_side = (inner.w * scale).round().max(1.0) as u32;
+            let factor = (target_side as f32 / px.width.max(1) as f32)
+                .min(target_side as f32 / px.height.max(1) as f32)
+                .min(1.0);
+            let tw = ((px.width as f32 * factor).round().max(1.0)) as u32;
+            let th = ((px.height as f32 * factor).round().max(1.0)) as u32;
+            let scaled = if tw != px.width || th != px.height {
+                px.bilinear_region((tw, th), [0, 0, tw, th])
+            } else {
+                px.clone()
+            };
+            let draw_w = scaled.width as f32 / scale;
+            let draw_h = scaled.height as f32 / scale;
+            let ox = inner.x + (inner.w - draw_w) / 2.0;
+            let oy = inner.y + (inner.h - draw_h) / 2.0;
+            frame.pixels(
+                (ox, oy),
+                scaled.width,
+                scaled.height,
+                &scaled.rgba,
+                inner,
+            );
+        } else {
+            let lbl = truncate_end(frame, &img.label, app.fonts.ui_small, tile.w - 8.0);
+            ui_text_small(frame, app, tile.x + 4.0, tile, &lbl, p.text_dim, tile);
+        }
+
+        // 右上角精巧圆形关闭按钮
+        let close_r = Rect::new(tile.right() - 16.0, tile.y + 2.0, 14.0, 14.0);
+        frame.rect_clipped(
+            close_r,
+            7.0,
+            if hov { p.error } else { p.popup_bg.alpha(0.92) },
+            card,
+        );
+        icons::close(
+            frame,
+            center(close_r),
+            4.6,
+            if hov { p.text_on_accent } else { p.text_muted },
+            card,
+        );
+        app.hits.agent.push(tile.intersect(outer_clip), hit);
+        cx += THUMB_CARD_SIZE + 8.0;
+    }
+
+    y + THUMB_CARD_SIZE + 8.0
+}
+
+/// 绘制手动附加的上下文文件/诊断胶囊条。
+fn draw_attached_context_chips(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    card: Rect,
+    outer_clip: Rect,
+    y: f32,
+) -> f32 {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let mut cx = card.x + 12.0;
+    for (idx, ctx) in app.agent.attached_contexts.iter().enumerate() {
+        let avail = card.right() - cx - 12.0;
+        if avail < 52.0 {
+            break;
+        }
+        let lbl = truncate_end(
+            frame,
+            &ctx.label,
+            app.fonts.ui_small,
+            (avail - 24.0).min(126.0),
+        );
+        let w = frame.measure(Font::ui(app.fonts.ui_small), &lbl) + 24.0;
+        let cr = Rect::new(cx, y, w, 21.0);
+        ui::draw_bordered_card(
+            frame,
+            cr,
+            cr.h / 2.0,
+            ui::soft_divider(p),
+            ui::soft_surface(p),
+            card,
+        );
+        ui_text_small(frame, app, cr.x + 8.0, cr, &lbl, p.text_muted, card);
+        icons::close(frame, (cr.right() - 9.0, cr.y + 10.5), 5.2, p.text_dim, card);
+        app.hits
+            .agent
+            .push(cr.intersect(outer_clip), AgentHit::ComposerRemoveContext(idx));
+        cx = cr.right() + 5.0;
+    }
+    y + 26.0
+}
+
+/// 将思考深度名称映射至 0..=3 级信号柱数。
+fn effort_signal_level(label: &str) -> u8 {
+    let low = label.trim().to_ascii_lowercase();
+    if matches!(low.as_str(), "off" | "none" | "关闭") {
+        0
+    } else if matches!(low.as_str(), "minimal" | "low" | "低") {
+        1
+    } else if matches!(low.as_str(), "medium" | "中") {
+        2
+    } else {
+        3
     }
 }

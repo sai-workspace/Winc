@@ -27,7 +27,8 @@ pub(super) fn measure_height(
     content_w: f32,
 ) -> f32 {
     let is_open = is_tool_open(app, args);
-    let out_h = measure_console_output_height(app, frame, args.output, is_open, content_w);
+    let out_h =
+        measure_console_output_height(app, frame, args.entry_id, args.output, is_open, content_w);
     let img_h = measure_tool_images_height(app, args.entry_id, args.images, args.image_collapsed);
     if out_h > 0.0 || img_h > 0.0 {
         30.0 + out_h + img_h + 6.0
@@ -141,12 +142,16 @@ pub(super) fn draw(
     } else {
         p.text_muted
     };
-    ui_text_small(frame, app, text_x, head, &txt, title_col, clip);
+    if is_running {
+        ui::draw_shimmer_text(app, frame, text_x, head, &txt, p.text_dim, p.text, clip);
+    } else {
+        ui_text_small(frame, app, text_x, head, &txt, title_col, clip);
+    }
     app.hits.agent.push(head.intersect(clip), hit);
 
     // 4. 展开输出框与内联图像预览
     let mut y = head.bottom() + 4.0;
-    y = draw_console_output(app, frame, args.output, is_open, rect, y, clip);
+    y = draw_console_output(app, frame, args.entry_id, args.output, is_open, rect, y, clip);
     let _ = draw_tool_images(
         app,
         frame,

@@ -557,6 +557,7 @@ impl App {
                 let track = self.hits.agent.scrollbar_track;
                 let thumb = self.hits.agent.scrollbar_thumb;
                 if track.h > 0.0 && thumb.h > 0.0 && self.agent.timeline_max_scroll > 0.0 {
+                    self.agent.timeline_scroll_target = None;
                     self.agent.timeline_scroll = scroll_for_thumb(
                         track.y,
                         track.h,
@@ -570,6 +571,14 @@ impl App {
                     self.request_redraw();
                 }
             }
+            Drag::Scrollbar {
+                bar: Scrollbar::AgentSidebar,
+                grab,
+            } => self.drag_agent_sidebar_scrollbar(y, grab),
+            Drag::Scrollbar {
+                bar: Scrollbar::AgentModal,
+                grab,
+            } => self.drag_agent_modal_scrollbar(y, grab),
         }
     }
 

@@ -554,6 +554,10 @@ pub enum Scrollbar {
     SettingsNav,
     /// Agent 对话时间线竖直滚动条。
     AgentTimeline,
+    /// Agent 左侧对话树侧栏竖直滚动条。
+    AgentSidebar,
+    /// Agent 局部浮层（分支树 / 审查窗 / 选择器 / 供应商列表）竖直滚动条。
+    AgentModal,
 }
 
 /// 返回缩略图最上方显示的行：`total` 行超出 `shown` 行时，随滚动位置 `scroll`（最大为 `max`）

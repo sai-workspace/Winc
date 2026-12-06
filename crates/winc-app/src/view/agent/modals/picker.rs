@@ -1,20 +1,20 @@
-//! 【Winc Agent】【锚定下拉选择浮层】参考 Synara 输入台与顶栏轻量 Popover 设计：
-//! - 模型、思考深度、权限模式、后端与会话切换全部就地锚定在对应触发按钮上方/下方弹出；
-//! - 无全屏暗色遮罩，与 `/` 补全浮窗保持统一 14px 圆角卡、柔和投影、10px 中性选中胶囊；
-//! - 高度随候选条目自适应贴合，仅在模型/会话或长列表时展示内联搜索框，短列表极简呈现。
+//! 【Winc Agent】【锚定下拉选择浮层】参考 Synara 模型/权限/会话 Popover 设计：
+//! - 无全屏暗色遮罩，紧贴对应触发控件弹出，宽度自动适配面板列宽不越过分隔线；
+//! - `Model` 浮层顶部集成内核与外部 ACP 后端一键切换标签条（内置 / AGY / Codex / Claude）及 `+` 接入入口，
+//!   底部集成推理思考强度分段滑块（与 Synara 参考图一致，一站式切换后端、模型与思考深度）。
 
-use cpui_render::{Frame, Rect};
+use cpui_render::{Font, Frame, Rect};
 
+use super::draw_modal_scrollbar;
 use crate::app::agent::modals::AgentPickerState;
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::app::{App, Focus, Hover};
 use crate::icons;
-use crate::layout::scrollbar_thumb;
 use crate::theme::{RADIUS_ROW, SCROLLBAR_THUMB};
 use crate::view::agent::ui;
-use crate::view::{draw_bar_field, draw_card, field_box, truncate_end, ui_text, ui_text_small};
+use crate::view::{center, draw_bar_field, draw_card, field_box, truncate_end, ui_text, ui_text_small};
 
-/// 绘制紧贴触发控件的 Synara 风格下拉选择浮层（自动定位、自适配高度与防越界钳位）。
+/// 绘制紧贴触发控件的 Synara 风格下拉选择浮层（模型浮层集成 ACP 切换栏与思考深度滑块）。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -31,21 +31,52 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             _ => None,
         };
 
-        // 1. 依据内容与筛选结果计算紧凑浮层尺寸
+        let is_model_hub = picker.kind == AgentPickerKind::Model;
+        let backend_tabs = if is_model_hub {
+            app.agent_backend_tabs()
+        } else {
+            Vec::new()
+        };
+        let effort_choices: Vec<(String, String, bool)> = if is_model_hub {
+            app.agent
+                .config_options
+                .iter()
+                .find(|c| c.id == "thought_level" || c.category == "thought_level")
+                .map(|opt| {
+                    opt.options
+                        .iter()
+                        .map(|o| (o.value.clone(), o.name.clone(), o.value == opt.current_value))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let has_effort_bar = effort_choices.len() >= 2;
+
+        // 1. 按候选数与扩展区计算自适应紧凑浮层高宽
         let filtered = picker.filtered_indices();
         let has_search = picker.shows_search();
         let has_detail = picker.items.iter().any(|it| !it.detail.trim().is_empty());
-        let row_h: f32 = if has_detail { 40.0 } else { 30.0 };
-        let max_rows = if has_search { 7 } else { 6 };
+        let row_h: f32 = if has_detail { 38.0 } else { 30.0 };
+        let max_rows = if is_model_hub {
+            6
+        } else if has_search {
+            7
+        } else {
+            6
+        };
         let visible_rows = filtered.len().clamp(1, max_rows);
 
-        let header_h = 26.0;
+        let top_bar_h = if is_model_hub { 34.0 } else { 26.0 };
         let search_h = if has_search { 34.0 } else { 0.0 };
         let list_h = if filtered.is_empty() {
             34.0
         } else {
             visible_rows as f32 * row_h
         };
+        let effort_h = if has_effort_bar { 56.0 } else { 0.0 };
+
         let win = app.layout.window;
         let main = app.hits.agent.main_area;
         let target_w = preferred_popover_width(picker);
@@ -55,31 +86,35 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             win.w - 20.0
         };
         let card_w = target_w.min(panel_cap.min(win.w - 20.0).max(180.0));
-        let card_h = (header_h + search_h + list_h + 12.0).min((win.h - 24.0).max(120.0));
+        let card_h = (top_bar_h + search_h + list_h + effort_h + 12.0).min((win.h - 24.0).max(120.0));
 
-        // 2. 按对应触发控件锚点计算弹出坐标并钳位至工作区/窗口可视边界
+        // 2. 计算锚定坐标并绘制无全屏黑幕的浮起卡片
         let card = compute_popover_rect(app, picker.kind, card_w, card_h);
         draw_card(frame, p, card, ui::RADIUS_PANEL, p.popup_bg);
         app.hits.agent.modal_card = Some(card);
 
-        // 3. 顶部静谧标题行（与 `/` 补全浮窗同款视觉语言：左侧标题/进度，右侧键帽提示）
-        let head = Rect::new(card.x + 12.0, card.y + 5.0, (card.w - 24.0).max(40.0), 20.0);
-        let short_title = compact_picker_title(picker.kind, &picker.title);
-        let sel_idx = if filtered.is_empty() {
-            0
+        // 3. 顶部栏：模型浮层渲染集成 ACP 后端标签条 + `+` 接入键；其余渲染紧凑标题条
+        let mut cursor_y = if is_model_hub {
+            draw_backend_tab_bar(app, frame, card, &backend_tabs, hover)
         } else {
-            picker.selected.min(filtered.len() - 1)
+            let head = Rect::new(card.x + 12.0, card.y + 5.0, (card.w - 24.0).max(40.0), 20.0);
+            let short_title = compact_picker_title(picker.kind, &picker.title);
+            let sel_idx = if filtered.is_empty() {
+                0
+            } else {
+                picker.selected.min(filtered.len() - 1)
+            };
+            let head_lbl = if filtered.len() > visible_rows {
+                format!("{short_title} · {}/{}", sel_idx + 1, filtered.len())
+            } else {
+                short_title.to_owned()
+            };
+            ui_text_small(frame, app, head.x, head, &head_lbl, p.text_dim, card);
+            ui::draw_keycap_pill(app, frame, head.right(), head.y + 10.0, "Enter", card);
+            card.y + top_bar_h + 2.0
         };
-        let head_lbl = if filtered.len() > visible_rows {
-            format!("{short_title} · {}/{}", sel_idx + 1, filtered.len())
-        } else {
-            short_title.to_owned()
-        };
-        ui_text_small(frame, app, head.x, head, &head_lbl, p.text_dim, card);
-        ui::draw_keycap_pill(app, frame, head.right(), head.y + 10.0, "Enter", card);
 
-        // 4. 长列表/模型/会话浮层内联搜索输入框
-        let mut cursor_y = card.y + header_h + 2.0;
+        // 4. 内联搜索栏（模型 / 会话 / 超 6 项列表显示）
         if has_search {
             let filter_r = Rect::new(card.x + 10.0, cursor_y, (card.w - 20.0).max(60.0), 27.0);
             let focused = app.focus == Focus::AgentModal;
@@ -111,12 +146,13 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             cursor_y = filter_r.bottom() + 6.0;
         }
 
-        // 5. 候选项列表（中性 10px 选中胶囊 + 当前项勾标 + 极细滚动条）
+        // 5. 候选项列表（中性 10px 选中胶囊 + 当前勾标 + 极细滚动条）
+        let list_bottom = card.bottom() - effort_h - 6.0;
         let list = Rect::new(
             card.x + 6.0,
             cursor_y,
             (card.w - 12.0).max(40.0),
-            (card.bottom() - cursor_y - 6.0).max(26.0),
+            (list_bottom - cursor_y).max(26.0),
         );
         if filtered.is_empty() {
             picker.selected = 0;
@@ -184,7 +220,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                         frame,
                         app,
                         row.x + 10.0,
-                        Rect::new(row.x, row.y + 3.0, row.w, 18.0),
+                        Rect::new(row.x, row.y + 2.0, row.w, 18.0),
                         &lbl_ui,
                         p.text,
                         row,
@@ -194,7 +230,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                         frame,
                         app,
                         row.x + 10.0,
-                        Rect::new(row.x, row.y + 20.0, row.w, 15.0),
+                        Rect::new(row.x, row.y + 19.0, row.w, 15.0),
                         &det,
                         p.text_dim,
                         row,
@@ -211,15 +247,169 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                     SCROLLBAR_THUMB,
                     (list.h - 4.0).max(0.0),
                 );
-                if let Some(thumb) =
-                    scrollbar_thumb(track, start as f32 * row_h, filtered.len() as f32 * row_h)
-                {
-                    frame.rect_clipped(thumb, SCROLLBAR_THUMB / 2.0, p.scrollbar, list);
-                }
+                draw_modal_scrollbar(
+                    app,
+                    frame,
+                    track,
+                    start as f32 * row_h,
+                    filtered.len() as f32 * row_h,
+                    list.h,
+                    row_h,
+                    list,
+                );
             }
+        }
+
+        // 6. 模型浮层底部集成推理思考深度滑块（参考 Synara 图 6 底部滑条）
+        if has_effort_bar {
+            let foot = Rect::new(card.x, card.bottom() - effort_h, card.w, effort_h);
+            draw_effort_slider_footer(app, frame, foot, &effort_choices, hover);
         }
     }
     app.agent.modal = Some(modal);
+}
+
+/// 在模型浮层顶部绘制集成 ACP / 内核后端切换标签栏与 `+` 接入供应商入口。
+fn draw_backend_tab_bar(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    card: Rect,
+    tabs: &[(&str, &str, bool)],
+    hover: Option<AgentHit>,
+) -> f32 {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let bar = Rect::new(card.x + 8.0, card.y + 4.0, (card.w - 16.0).max(80.0), 28.0);
+    let font = Font::ui(app.fonts.ui_small);
+
+    // 右端 `+` 按钮打开 `/connect` 供应商向导
+    let add_r = Rect::new(bar.right() - 24.0, bar.y + 2.0, 24.0, 24.0);
+    let add_hov = hover == Some(AgentHit::PickerAddProvider);
+    if add_hov {
+        frame.rect_clipped(add_r, 6.0, p.hover, bar);
+    }
+    icons::plus(
+        frame,
+        center(add_r),
+        8.5,
+        if add_hov { p.text } else { p.text_muted },
+        add_r,
+    );
+    app.hits.agent.push(add_r, AgentHit::PickerAddProvider);
+
+    let max_right = add_r.x - 6.0;
+    let mut cx = bar.x;
+    for (idx, &(_, label, active)) in tabs.iter().enumerate() {
+        let tw = frame.measure(font, label) + 16.0;
+        if cx + tw > max_right {
+            break;
+        }
+        let tr = Rect::new(cx, bar.y + 2.0, tw, 24.0);
+        let hit = AgentHit::PickerBackendTab(idx);
+        let hov = hover == Some(hit);
+        if hov && !active {
+            frame.rect_clipped(tr, 6.0, p.hover, bar);
+        }
+        let col = if active {
+            p.text
+        } else if hov {
+            p.text_muted
+        } else {
+            p.text_dim
+        };
+        ui_text_small(frame, app, tr.x + 8.0, tr, label, col, tr);
+        if active {
+            // Synara 风格激活底线指示条
+            let ul = Rect::new(tr.x + 6.0, bar.bottom() - 1.0, (tr.w - 12.0).max(8.0), 2.0);
+            frame.rect_clipped(ul, 1.0, p.accent, card);
+        }
+        app.hits.agent.push(tr, hit);
+        cx += tw + 2.0;
+    }
+
+    frame.rect_clipped(
+        Rect::new(card.x + 1.0, bar.bottom() + 1.0, card.w - 2.0, 1.0),
+        0.0,
+        ui::soft_divider(p),
+        card,
+    );
+    bar.bottom() + 7.0
+}
+
+/// 在模型浮层底部绘制 Synara 风格推理强度进度滑块（点击任意档位立即切换）。
+fn draw_effort_slider_footer(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    foot: Rect,
+    choices: &[(String, String, bool)],
+    hover: Option<AgentHit>,
+) {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    frame.rect_clipped(
+        Rect::new(foot.x + 1.0, foot.y, foot.w - 2.0, 1.0),
+        0.0,
+        ui::soft_divider(p),
+        foot,
+    );
+
+    let active_idx = choices.iter().position(|c| c.2).unwrap_or(0);
+    let active_lbl = choices
+        .get(active_idx)
+        .map(|c| c.1.as_str())
+        .unwrap_or("Default");
+    let header_txt = format!("思考强度 · {active_lbl}");
+    let tw = frame.measure(Font::ui(app.fonts.ui_small), &header_txt);
+    let lbl_row = Rect::new(foot.x + 12.0, foot.y + 5.0, foot.w - 24.0, 18.0);
+    ui_text_small(
+        frame,
+        app,
+        (foot.x + (foot.w - tw) / 2.0).max(lbl_row.x),
+        lbl_row,
+        &header_txt,
+        p.accent,
+        foot,
+    );
+
+    let track = Rect::new(foot.x + 14.0, foot.y + 26.0, (foot.w - 28.0).max(60.0), 20.0);
+    frame.rect_clipped(track, track.h / 2.0, ui::soft_surface(p), foot);
+
+    let count = choices.len().max(1);
+    let seg_w = track.w / count as f32;
+    let fill_w = ((active_idx + 1) as f32 * seg_w).clamp(track.h.min(track.w), track.w);
+    frame.rect_clipped(
+        Rect::new(track.x, track.y, fill_w, track.h),
+        track.h / 2.0,
+        p.accent.alpha(if p.dark { 0.85 } else { 0.90 }),
+        foot,
+    );
+
+    // 各档位点击热点与微弱刻度点
+    for idx in 0..count {
+        let seg = Rect::new(track.x + idx as f32 * seg_w, track.y, seg_w, track.h);
+        let hit = AgentHit::PickerEffortOption(idx);
+        if hover == Some(hit) && idx != active_idx {
+            frame.rect_clipped(seg, track.h / 2.0, p.hover, track);
+        }
+        if idx != active_idx {
+            let dot_col = if idx < active_idx {
+                p.text_on_accent.alpha(0.55)
+            } else {
+                p.text_dim.alpha(0.45)
+            };
+            let dot = Rect::new(seg.x + seg.w / 2.0 - 1.5, track.y + track.h / 2.0 - 1.5, 3.0, 3.0);
+            frame.rect_clipped(dot, 1.5, dot_col, track);
+        }
+        app.hits.agent.push(seg, hit);
+    }
+
+    // 圆形滑块旋钮
+    let knob_d = track.h - 4.0;
+    let knob_min = track.x + 2.0;
+    let knob_max = (track.right() - knob_d - 2.0).max(knob_min);
+    let knob_x = (track.x + fill_w - knob_d - 2.0).clamp(knob_min, knob_max);
+    let knob = Rect::new(knob_x, track.y + 2.0, knob_d, knob_d);
+    frame.rect_clipped(knob, knob_d / 2.0, ui::elevated_surface(p), foot);
 }
 
 /// 根据选择器类型返回贴合内容密度的建议浮层宽度。
@@ -228,7 +418,8 @@ fn preferred_popover_width(picker: &AgentPickerState) -> f32 {
         AgentPickerKind::Effort => 216.0,
         AgentPickerKind::Mode => 272.0,
         AgentPickerKind::Backend => 286.0,
-        AgentPickerKind::Model => 332.0,
+        AgentPickerKind::Workspace => 316.0,
+        AgentPickerKind::Model => 336.0,
         AgentPickerKind::Session => 340.0,
     }
 }
@@ -249,6 +440,7 @@ fn compact_picker_title(kind: AgentPickerKind, raw_title: &str) -> &str {
         AgentPickerKind::Mode => "权限模式",
         AgentPickerKind::Backend => "执行后端",
         AgentPickerKind::Session => "切换对话",
+        AgentPickerKind::Workspace => "切换工作区",
     }
 }
 
@@ -257,6 +449,7 @@ fn search_placeholder(kind: AgentPickerKind) -> &'static str {
     match kind {
         AgentPickerKind::Model => "搜索模型…",
         AgentPickerKind::Session => "搜索历史对话…",
+        AgentPickerKind::Workspace => "搜索工作区…",
         _ => "过滤选项…",
     }
 }
@@ -285,6 +478,15 @@ fn compute_popover_rect(app: &App, kind: AgentPickerKind, card_w: f32, card_h: f
                 (c.x + 8.0, c.y - card_h - 6.0)
             } else {
                 (win.x + (win.w - card_w) / 2.0, win.bottom() - card_h - 84.0)
+            }
+        }
+        AgentPickerKind::Workspace => {
+            if let Some(anchor) = app.hits.agent.hit_rect(AgentHit::ComposerPickWorkspace) {
+                (anchor.x, anchor.y - card_h - 8.0)
+            } else if let Some(c) = composer {
+                (c.x + 8.0, c.y - card_h - 6.0)
+            } else {
+                (win.x + (win.w - card_w) / 2.0, win.bottom() - card_h - 110.0)
             }
         }
         AgentPickerKind::Effort => {

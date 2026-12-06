@@ -10,6 +10,8 @@ pub struct SessionSummary {
     pub cwd: String,
     pub title: String,
     pub updated_at: String,
+    /// 会话所属后端短标识（`builtin` / `agy` / `codex` / `claude` 等，空串表示沿用当前活跃后端）。
+    pub backend: String,
 }
 
 #[derive(Debug, Clone)]

@@ -2,12 +2,11 @@
 
 use cpui_render::{Frame, Rect};
 
-use super::draw_modal_header;
+use super::{draw_modal_header, draw_modal_scrollbar};
 use crate::app::agent::connect::ConnectPreset;
 use crate::app::agent::{AgentHit, AgentModal, ConnectFormField, ConnectStep};
 use crate::app::{App, Focus, Hover};
 use crate::icons::{self, Direction};
-use crate::layout::scrollbar_thumb;
 use crate::theme::{RADIUS_ROW, SCROLLBAR_THUMB};
 use crate::view::agent::ui;
 use crate::view::{
@@ -571,11 +570,16 @@ fn draw_select_models_step(
                 SCROLLBAR_THUMB,
                 (list_rect.h - 4.0).max(0.0),
             );
-            if let Some(thumb) =
-                scrollbar_thumb(track, start as f32 * row_step, filtered.len() as f32 * row_step)
-            {
-                frame.rect_clipped(thumb, SCROLLBAR_THUMB / 2.0, p.scrollbar, list_rect);
-            }
+            draw_modal_scrollbar(
+                app,
+                frame,
+                track,
+                start as f32 * row_step,
+                filtered.len() as f32 * row_step,
+                list_rect.h,
+                row_step,
+                list_rect,
+            );
         }
     }
 

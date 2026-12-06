@@ -371,3 +371,104 @@ pub(super) fn shield_audit(frame: &mut Frame<'_>, center: (f32, f32), color: Col
     ];
     frame.stroke(&strokes, STROKE - 0.15, color, clip);
 }
+
+/// 绘制精简笔记本图标（Synara 输入台顶条「本机」环境标识）。
+pub(super) fn laptop(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        Stroke::Line(cx - 4.2, cy - 3.2, cx + 4.2, cy - 3.2),
+        Stroke::Line(cx - 4.2, cy - 3.2, cx - 4.2, cy + 2.0),
+        Stroke::Line(cx + 4.2, cy - 3.2, cx + 4.2, cy + 2.0),
+        Stroke::Line(cx - 4.2, cy + 2.0, cx + 4.2, cy + 2.0),
+        Stroke::Line(cx - 5.5, cy + 3.6, cx + 5.5, cy + 3.6),
+    ];
+    frame.stroke(&strokes, STROKE - 0.15, color, clip);
+}
+
+/// 绘制极简文件夹线框图标（项目目录与侧栏 Projects 分组）。
+pub(super) fn folder_outline(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        Stroke::Line(cx - 4.8, cy - 3.6, cx - 1.2, cy - 3.6),
+        Stroke::Line(cx - 1.2, cy - 3.6, cx + 0.2, cy - 2.2),
+        Stroke::Line(cx + 0.2, cy - 2.2, cx + 4.8, cy - 2.2),
+        Stroke::Line(cx + 4.8, cy - 2.2, cx + 4.8, cy + 3.6),
+        Stroke::Line(cx + 4.8, cy + 3.6, cx - 4.8, cy + 3.6),
+        Stroke::Line(cx - 4.8, cy + 3.6, cx - 4.8, cy - 3.6),
+    ];
+    frame.stroke(&strokes, STROKE - 0.15, color, clip);
+}
+
+/// 绘制三档阶梯信号条图标（思考推理强度指示，参考 Synara 输入台右下角）。
+pub(super) fn effort_bars(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    level: u8,
+    active_col: Color,
+    muted_col: Color,
+    clip: Rect,
+) {
+    let (cx, cy) = center;
+    let bars = [
+        (cx - 3.2, 3.2_f32, level >= 1),
+        (cx, 5.4_f32, level >= 2),
+        (cx + 3.2, 7.6_f32, level >= 3),
+    ];
+    for (bx, h, on) in bars {
+        let col = if on { active_col } else { muted_col };
+        let r = Rect::new(bx - 0.9, cy + 3.8 - h, 1.8, h);
+        frame.rect_clipped(r, 0.9, col, clip);
+    }
+}
+
+/// 绘制左右停靠位置切换图标（外框 + 指示目标停靠侧的窄竖栏）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心坐标
+/// - `dock_left`: 当前是否停靠在左侧（绘制反侧高亮指示可切换目标）
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn dock_side(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    dock_left: bool,
+    color: Color,
+    clip: Rect,
+) {
+    let (cx, cy) = center;
+    let w = 5.4_f32;
+    let h = 4.2_f32;
+    let div_x = if dock_left { cx + 1.4 } else { cx - 1.4 };
+    let strokes = [
+        Stroke::Line(cx - w, cy - h, cx + w, cy - h),
+        Stroke::Line(cx + w, cy - h, cx + w, cy + h),
+        Stroke::Line(cx + w, cy + h, cx - w, cy + h),
+        Stroke::Line(cx - w, cy + h, cx - w, cy - h),
+        Stroke::Line(div_x, cy - h, div_x, cy + h),
+    ];
+    frame.stroke(&strokes, STROKE - 0.15, color, clip);
+    let fill_r = if dock_left {
+        Rect::new(div_x + 0.6, cy - h + 0.7, (cx + w) - div_x - 1.3, h * 2.0 - 1.4)
+    } else {
+        Rect::new(cx - w + 0.7, cy - h + 0.7, div_x - (cx - w) - 1.3, h * 2.0 - 1.4)
+    };
+    frame.rect_clipped(fill_r, 0.6, color.alpha(0.35), clip);
+}
+
+/// 绘制恢复显示欢迎/编辑面板的双栏窗格图标。
+pub(super) fn editor_pane(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let w = 5.2_f32;
+    let h = 4.2_f32;
+    let strokes = [
+        Stroke::Line(cx - w, cy - h, cx + w, cy - h),
+        Stroke::Line(cx + w, cy - h, cx + w, cy + h),
+        Stroke::Line(cx + w, cy + h, cx - w, cy + h),
+        Stroke::Line(cx - w, cy + h, cx - w, cy - h),
+        Stroke::Line(cx, cy - h, cx, cy + h),
+        Stroke::Line(cx - 3.6, cy - 1.5, cx - 1.4, cy - 1.5),
+        Stroke::Line(cx - 3.6, cy + 1.2, cx - 1.4, cy + 1.2),
+    ];
+    frame.stroke(&strokes, STROKE - 0.15, color, clip);
+}

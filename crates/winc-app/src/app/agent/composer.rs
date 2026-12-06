@@ -299,10 +299,33 @@ impl App {
                                 self.commit_agent_picker_selection(None);
                                 return;
                             }
-                            Some(AgentModal::Tree(t)) => {
-                                if let Some(node) = t.snapshot.nodes.get(t.selected) {
-                                    let id = node.id.clone();
-                                    self.act_agent_tree_node(&id, false);
+                            Some(AgentModal::Tree(_)) => {
+                                let mut nav: Option<(String, bool)> = None;
+                                if let Some(AgentModal::Tree(t)) = &mut self.agent.modal {
+                                    let rows = t.display_rows();
+                                    match rows.get(t.selected) {
+                                        Some(super::modals::TreeDisplayRow::ToolGroup {
+                                            group_id,
+                                            ..
+                                        }) => {
+                                            let gid = group_id.clone();
+                                            t.toggle_tool_group(&gid);
+                                        }
+                                        Some(super::modals::TreeDisplayRow::Node {
+                                            node_idx,
+                                            ..
+                                        }) => {
+                                            if let Some(node) = t.snapshot.nodes.get(*node_idx) {
+                                                nav = Some((node.id.clone(), t.fork_mode));
+                                            }
+                                        }
+                                        None => {}
+                                    }
+                                }
+                                if let Some((id, fork)) = nav {
+                                    self.act_agent_tree_node(&id, fork);
+                                } else {
+                                    self.request_redraw();
                                 }
                                 return;
                             }
@@ -376,11 +399,8 @@ impl App {
                 true
             }
             Some(AgentModal::Tree(t)) => {
-                if !t.snapshot.nodes.is_empty() {
-                    let count = t.snapshot.nodes.len() as isize;
-                    t.selected = (t.selected as isize + delta).rem_euclid(count) as usize;
-                    self.request_redraw();
-                }
+                t.step_selection(delta);
+                self.request_redraw();
                 true
             }
             Some(AgentModal::Connect(w)) => {
@@ -396,5 +416,64 @@ impl App {
             }
             _ => false,
         }
+    }
+
+    /// 检测坐标 `(x, y)` 是否落在一个可见的 Agent 输入文本框内，返回其对应 `Focus` 域。
+    pub(in crate::app) fn agent_field_at(&self, x: f32, y: f32) -> Option<Focus> {
+        if let Some(modal) = &self.agent.modal {
+            let hit = match modal {
+                AgentModal::Connect(wiz) => match &wiz.step {
+                    super::ConnectStep::EditForm {
+                        provider_id,
+                        base_url,
+                        api_key,
+                        manual_model,
+                        ..
+                    } => {
+                        provider_id.view.area.contains(x, y)
+                            || base_url.view.area.contains(x, y)
+                            || api_key.view.area.contains(x, y)
+                            || manual_model.view.area.contains(x, y)
+                    }
+                    super::ConnectStep::SelectModels { filter, .. } => {
+                        filter.view.area.contains(x, y)
+                    }
+                    _ => false,
+                },
+                AgentModal::Picker(p) => p.shows_search() && p.filter.view.area.contains(x, y),
+                AgentModal::Goal(g) => {
+                    g.objective.view.area.contains(x, y)
+                        || g.token_budget.view.area.contains(x, y)
+                        || g.max_turns.view.area.contains(x, y)
+                }
+                _ => false,
+            };
+            return hit.then_some(Focus::AgentModal);
+        }
+        if let Some(el) = &self.agent.elicitation
+            && let Some(tf) = el.custom_inputs.get(el.field_index)
+            && tf.view.area.contains(x, y)
+        {
+            return Some(Focus::AgentModal);
+        }
+        if let Some(inline) = &self.agent.inline_edit
+            && inline.input.view.area.contains(x, y)
+        {
+            return Some(Focus::AgentInlineEdit);
+        }
+        if self.agent.open
+            && self.layout.agent.w > 0.0
+            && self.agent.composer.view.area.contains(x, y)
+        {
+            return Some(Focus::AgentComposer);
+        }
+        if ((self.panels.sidebar.visible
+            && self.panels.sidebar.view == crate::layout::SidebarView::Agent)
+            || (self.agent.open && self.agent.maximized))
+            && self.agent.sidebar_filter.view.area.contains(x, y)
+        {
+            return Some(Focus::AgentSidebarFilter);
+        }
+        None
     }
 }

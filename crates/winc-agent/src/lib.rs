@@ -15,6 +15,7 @@ pub mod host;
 pub mod kernel;
 pub mod paths;
 pub mod prefs;
+pub mod session_discovery;
 pub mod subagent;
 pub mod todo;
 pub mod transcript;
@@ -23,6 +24,10 @@ pub use host::{AgentHost, AgentHostEvent, ConnectDiscoveryEvent};
 pub use kernel::tools::image_norm::{NormalizedImage, normalize_image_for_llm};
 pub use kernel::{BuiltinBackend, BuiltinLaunchConfig, WincAiBridge};
 pub use prefs::{AgentPrefs, QueuedMode, UserPrefs};
+pub use session_discovery::{
+    DEFAULT_MAX_SESSIONS_PER_BACKEND, DiscoveryRoots, backend_display_badge, canonical_backend_id,
+    discover_all_backend_sessions, discover_sessions_from_roots, merge_backend_sessions,
+};
 pub use transcript::{ToolLabelStyle, Transcript};
 
 /// 将原始字节编码为标准 Base64 字符串。

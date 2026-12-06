@@ -133,6 +133,7 @@ impl App {
                 self.request_redraw();
             }
             AgentPointerTarget::PanelBody => {
+                self.agent.pinned_hud_tab = None;
                 self.focus = Focus::Agent;
                 self.request_redraw();
             }
@@ -142,6 +143,33 @@ impl App {
     /// 派发并执行具体 [`AgentHit`] 控件点击。
     pub(in crate::app) fn handle_agent_hit_click(&mut self, hit: AgentHit, x: f32, y: f32) {
         match hit {
+            AgentHit::AgentTab(idx) => {
+                let tabs = self.agent_open_tabs();
+                if let Some(tab) = tabs.get(idx)
+                    && !tab.session_id.is_empty()
+                {
+                    let sid = tab.session_id.clone();
+                    self.switch_or_resume_agent_thread(&sid);
+                }
+            }
+            AgentHit::AgentTabClose(idx) => {
+                let tabs = self.agent_open_tabs();
+                if let Some(tab) = tabs.get(idx) {
+                    if tab.is_active {
+                        if tabs.len() > 1 {
+                            self.close_agent_thread_at_row(0);
+                        } else {
+                            self.new_agent_thread();
+                        }
+                    } else if let Some(row_idx) = self
+                        .agent_thread_rows()
+                        .iter()
+                        .position(|r| r.session_id == tab.session_id)
+                    {
+                        self.close_agent_thread_at_row(row_idx);
+                    }
+                }
+            }
             AgentHit::HeaderThreadSwitcher => {
                 self.open_agent_picker(super::AgentPickerKind::Session);
             }
@@ -150,6 +178,9 @@ impl App {
             AgentHit::HeaderConnect => self.open_agent_connect_wizard(),
             AgentHit::HeaderGoal => self.open_agent_goal_modal(),
             AgentHit::HeaderInspector => self.execute_agent_input_text("/system-prompt".into()),
+            AgentHit::HeaderDockSide => self.toggle_agent_dock_side(),
+            AgentHit::HideWelcomeEditor => self.set_agent_hide_welcome(true),
+            AgentHit::HeaderShowWelcome => self.set_agent_hide_welcome(false),
             AgentHit::HeaderMaximize => self.toggle_agent_maximize(),
             AgentHit::HeaderClose => self.close_agent(),
             AgentHit::HeaderAutoFollow => {
@@ -163,8 +194,14 @@ impl App {
                 let rows = self.agent_thread_rows();
                 if let Some(row) = rows.get(idx) {
                     let sid = row.session_id.clone();
+                    let backend = row.backend.clone();
+                    let cwd = row.cwd.clone();
                     self.open_agent();
-                    self.switch_or_resume_agent_thread(&sid);
+                    self.switch_or_resume_agent_thread_for_backend(
+                        &sid,
+                        Some(&backend),
+                        (!cwd.trim().is_empty()).then_some(cwd.as_str()),
+                    );
                 }
             }
             AgentHit::ThreadClose(idx) => {
@@ -178,14 +215,108 @@ impl App {
             AgentHit::SidebarFilterClear => {
                 self.agent.sidebar_filter.set_text("");
                 self.agent.thread_list_scroll = 0.0;
+                self.agent.thread_list_scroll_target = None;
+                self.request_redraw();
+            }
+            AgentHit::SidebarBackendFilter(slot) => {
+                self.agent.sidebar_backend_filter = match slot {
+                    1 => Some("builtin".to_owned()),
+                    2 => Some("agy".to_owned()),
+                    3 => Some("codex".to_owned()),
+                    4 => Some("claude".to_owned()),
+                    _ => None,
+                };
+                self.agent.thread_list_scroll = 0.0;
+                self.agent.thread_list_scroll_target = None;
+                self.request_redraw();
+            }
+            AgentHit::SidebarAddWorkspace => self.trigger_agent_add_workspace(),
+            AgentHit::SidebarWorkspaceToggle(idx) => {
+                let items = self.agent_workspace_items();
+                if let Some(ws) = items.get(idx) {
+                    let key = super::workspaces::normalize_ws_key(&ws.path.to_string_lossy());
+                    if !self.agent.collapsed_workspaces.remove(&key) {
+                        self.agent.collapsed_workspaces.insert(key);
+                    }
+                    self.request_redraw();
+                }
+            }
+            AgentHit::SidebarWorkspaceNewThread(idx) => {
+                let items = self.agent_workspace_items();
+                if let Some(ws) = items.get(idx) {
+                    self.open_agent();
+                    self.new_agent_thread_in_workspace(ws.path.clone());
+                }
+            }
+            AgentHit::SidebarWorkspaceShowMore(idx) => {
+                let items = self.agent_workspace_items();
+                if let Some(ws) = items.get(idx) {
+                    let key = super::workspaces::normalize_ws_key(&ws.path.to_string_lossy());
+                    let now_all = if self.agent.expanded_all_workspaces.remove(&key) {
+                        false
+                    } else {
+                        self.agent.expanded_all_workspaces.insert(key);
+                        true
+                    };
+                    if idx == 0 {
+                        self.agent.sidebar_show_all_project = now_all;
+                    }
+                    self.request_redraw();
+                }
+            }
+            AgentHit::SidebarProjectToggle => {
+                self.agent.sidebar_project_expanded = !self.agent.sidebar_project_expanded;
+                if let Some(first) = self.agent_workspace_items().first() {
+                    let key = super::workspaces::normalize_ws_key(&first.path.to_string_lossy());
+                    if self.agent.sidebar_project_expanded {
+                        self.agent.collapsed_workspaces.remove(&key);
+                    } else {
+                        self.agent.collapsed_workspaces.insert(key);
+                    }
+                }
+                self.request_redraw();
+            }
+            AgentHit::SidebarShowMore => {
+                self.agent.sidebar_show_all_project = !self.agent.sidebar_show_all_project;
+                if let Some(first) = self.agent_workspace_items().first() {
+                    let key = super::workspaces::normalize_ws_key(&first.path.to_string_lossy());
+                    if self.agent.sidebar_show_all_project {
+                        self.agent.expanded_all_workspaces.insert(key);
+                    } else {
+                        self.agent.expanded_all_workspaces.remove(&key);
+                    }
+                }
+                self.request_redraw();
+            }
+            AgentHit::SidebarChatsToggle => {
+                self.agent.sidebar_chats_expanded = !self.agent.sidebar_chats_expanded;
+                self.request_redraw();
+            }
+            AgentHit::PinnedHudTab(tab) => {
+                let next = if self.agent.pinned_hud_tab == Some(tab) {
+                    None
+                } else {
+                    Some(tab)
+                };
+                self.agent.pinned_hud_tab = next;
+                self.agent.plan_expanded = next == Some(0);
+                self.agent.files_strip_expanded = next == Some(1);
                 self.request_redraw();
             }
             AgentHit::TogglePlan => {
                 self.agent.plan_expanded = !self.agent.plan_expanded;
+                self.agent.pinned_hud_tab = self.agent.plan_expanded.then_some(0);
+                if self.agent.plan_expanded {
+                    self.agent.files_strip_expanded = false;
+                }
                 self.request_redraw();
             }
             AgentHit::ToggleFilesStrip => {
                 self.agent.files_strip_expanded = !self.agent.files_strip_expanded;
+                self.agent.pinned_hud_tab = self.agent.files_strip_expanded.then_some(1);
+                if self.agent.files_strip_expanded {
+                    self.agent.plan_expanded = false;
+                }
                 self.request_redraw();
             }
             AgentHit::OpenChangedDiff(idx) => {
@@ -205,6 +336,18 @@ impl App {
                 }
                 self.request_redraw();
             }
+            AgentHit::ToolOutputExpand(entry_id) => {
+                if !self.agent.expanded_full_outputs.remove(&entry_id) {
+                    self.agent.expanded_full_outputs.insert(entry_id);
+                }
+                self.request_redraw();
+            }
+            AgentHit::PlanEntryToggle(entry_id) => {
+                if !self.agent.expanded_plans.remove(&entry_id) {
+                    self.agent.expanded_plans.insert(entry_id);
+                }
+                self.request_redraw();
+            }
             AgentHit::ReadGroupToggle(group_id) => {
                 if !self.agent.expanded_read_groups.remove(&group_id) {
                     self.agent.expanded_read_groups.insert(group_id);
@@ -214,6 +357,11 @@ impl App {
             AgentHit::ToolDiffOpen(idx) => {
                 if let Some(diff) = self.hits.agent.tool_diffs.get(idx).cloned() {
                     self.open_agent_diff(&diff);
+                }
+            }
+            AgentHit::ToolOpenFile(idx) => {
+                if let Some((path, line)) = self.hits.agent.file_targets.get(idx).cloned() {
+                    self.open_agent_location(&path, line);
                 }
             }
             AgentHit::CodeCopy(cid) => {
@@ -304,6 +452,7 @@ impl App {
                     self.request_redraw();
                 }
             }
+            AgentHit::ComposerPickWorkspace => self.open_agent_workspace_picker(),
             AgentHit::ComposerPickMode => self.open_agent_picker(super::AgentPickerKind::Mode),
             AgentHit::ComposerPickModel => self.open_agent_picker(super::AgentPickerKind::Model),
             AgentHit::ComposerPickEffort => self.open_agent_picker(super::AgentPickerKind::Effort),
@@ -367,19 +516,65 @@ impl App {
             AgentHit::ConnectSave => self.commit_connect_selection(),
             AgentHit::ConnectModel(idx) => self.connect_toggle_model(idx),
             AgentHit::PickerItem(idx) => self.commit_agent_picker_selection(Some(idx)),
-            AgentHit::TreeItem(idx) => {
-                let double = self.click_count(x, y) >= 2;
-                if let Some(AgentModal::Tree(tree)) = &mut self.agent.modal
-                    && idx < tree.snapshot.nodes.len()
-                {
-                    let same = tree.selected == idx;
-                    tree.selected = idx;
-                    if same && double {
-                        let id = tree.snapshot.nodes[idx].id.clone();
-                        let fork = tree.fork_mode;
-                        self.act_agent_tree_node(&id, fork);
-                        return;
+            AgentHit::PickerBackendTab(idx) => {
+                let tabs = self.agent_backend_tabs();
+                if let Some(&(spec, _, active)) = tabs.get(idx) {
+                    let _ = self.close_agent_modal();
+                    if !active {
+                        self.switch_agent_backend(spec);
                     }
+                }
+            }
+            AgentHit::PickerAddProvider => {
+                let _ = self.close_agent_modal();
+                self.open_agent_connect_wizard();
+            }
+            AgentHit::PickerEffortOption(idx) => {
+                let chosen = self
+                    .agent
+                    .config_options
+                    .iter()
+                    .find(|c| c.id == "thought_level" || c.category == "thought_level")
+                    .and_then(|opt| opt.options.get(idx).map(|c| (opt.id.clone(), c.value.clone())));
+                if let Some((cid, val)) = chosen {
+                    self.apply_agent_config_option(&cid, &val);
+                    self.request_redraw();
+                }
+            }
+            AgentHit::TreeItem(row_idx) => {
+                let double = self.click_count(x, y) >= 2;
+                let mut navigate: Option<(String, bool)> = None;
+                if let Some(AgentModal::Tree(tree)) = &mut self.agent.modal {
+                    let rows = tree.display_rows();
+                    if let Some(row) = rows.get(row_idx) {
+                        match row {
+                            super::modals::TreeDisplayRow::ToolGroup { group_id, .. } => {
+                                let gid = group_id.clone();
+                                tree.selected = row_idx;
+                                tree.toggle_tool_group(&gid);
+                            }
+                            super::modals::TreeDisplayRow::Node { node_idx, .. } => {
+                                let same = tree.selected == row_idx;
+                                tree.selected = row_idx;
+                                if same
+                                    && double
+                                    && let Some(node) = tree.snapshot.nodes.get(*node_idx)
+                                {
+                                    navigate = Some((node.id.clone(), tree.fork_mode));
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some((id, fork)) = navigate {
+                    self.act_agent_tree_node(&id, fork);
+                    return;
+                }
+                self.request_redraw();
+            }
+            AgentHit::TreeToggleAllTools => {
+                if let Some(AgentModal::Tree(tree)) = &mut self.agent.modal {
+                    tree.toggle_all_tools();
                     self.request_redraw();
                 }
             }
@@ -391,9 +586,8 @@ impl App {
             }
             AgentHit::TreeConfirm => {
                 if let Some(AgentModal::Tree(tree)) = &self.agent.modal
-                    && let Some(node) = tree.snapshot.nodes.get(tree.selected)
+                    && let Some(id) = tree.selected_node_id()
                 {
-                    let id = node.id.clone();
                     let fork = tree.fork_mode;
                     self.act_agent_tree_node(&id, fork);
                 }
@@ -427,11 +621,33 @@ impl App {
                 ));
             }
             AgentHit::GoalStop => self.submit_agent_goal(GoalCommandOp::Clear),
-            AgentHit::InspectorToggleTools => {
-                if let Some(AgentModal::Inspector(ins)) = &mut self.agent.modal {
-                    ins.show_tools = !ins.show_tools;
+            AgentHit::InspectorTab(show_tools) => {
+                if let Some(AgentModal::Inspector(ins)) = &mut self.agent.modal
+                    && ins.show_tools != show_tools
+                {
+                    ins.show_tools = show_tools;
                     ins.scroll = 0.0;
                     self.request_redraw();
+                }
+            }
+            AgentHit::InspectorCopy => {
+                if let Some(AgentModal::Inspector(ins)) = &self.agent.modal {
+                    let text = if ins.show_tools {
+                        let mut out = String::new();
+                        for t in &ins.snapshot.direct_tools {
+                            out.push_str(&format!(
+                                "- {} [{} · ~{} toks]\n  {}\n",
+                                t.name, t.namespace, t.estimated_tokens, t.description
+                            ));
+                        }
+                        for t in &ins.snapshot.deferred_tools {
+                            out.push_str(&format!("- {} [{}]\n", t.name, t.namespace));
+                        }
+                        out
+                    } else {
+                        ins.snapshot.system_prompt.clone()
+                    };
+                    self.copy_agent_text(&text);
                 }
             }
             AgentHit::InlineEditApply => self.submit_agent_inline_edit(),
@@ -442,170 +658,6 @@ impl App {
                 self.request_redraw();
             }
         }
-    }
-
-    /// 处理鼠标滚轮在 Agent 时间线、侧栏线程列表或模态窗内的滚动，返回是否已消费。
-    pub(in crate::app) fn agent_wheel(&mut self, origin: (f32, f32), _dx: f32, dy: f32) -> bool {
-        let (x, y) = origin;
-        // 1. 模态浮层内滚轮滚动（Inspector / Tree / Picker / Connect 模型列表）
-        if let Some(modal) = &mut self.agent.modal
-            && self.hits.agent.modal_card.is_some_and(|r| r.contains(x, y))
-        {
-            match modal {
-                AgentModal::Inspector(ins) => {
-                    ins.scroll = (ins.scroll - dy * 28.0).max(0.0);
-                    self.request_redraw();
-                }
-                AgentModal::Tree(tree) => {
-                    let total = tree.snapshot.nodes.len();
-                    if total > 1 {
-                        let step = if dy < 0.0 { 2isize } else { -2isize };
-                        let next = (tree.scroll as isize + step).clamp(0, (total - 1) as isize) as usize;
-                        tree.scroll = next;
-                        self.request_redraw();
-                    }
-                }
-                AgentModal::Picker(picker) => {
-                    let count = picker.filtered_indices().len();
-                    if count > 0 {
-                        let step = if dy < 0.0 { 1isize } else { -1isize };
-                        let max_idx = count.saturating_sub(1) as isize;
-                        picker.selected = (picker.selected as isize + step).clamp(0, max_idx) as usize;
-                        self.request_redraw();
-                    }
-                }
-                AgentModal::Connect(wiz) => {
-                    if let super::ConnectStep::SelectModels {
-                        models,
-                        selected_idx,
-                        ..
-                    } = &mut wiz.step
-                        && !models.is_empty()
-                    {
-                        let step = if dy < 0.0 { 1isize } else { -1isize };
-                        let max_idx = models.len().saturating_sub(1) as isize;
-                        *selected_idx = (*selected_idx as isize + step).clamp(0, max_idx) as usize;
-                        self.request_redraw();
-                    }
-                }
-                _ => {}
-            }
-            return true;
-        }
-        // 2. 左侧并行线程栏与主侧栏 Agent 视图滚轮滚动
-        if self.hits.agent.thread_list_rect.w > 0.0
-            && self.hits.agent.thread_list_rect.contains(x, y)
-        {
-            let max = self.agent.thread_list_max_scroll;
-            if max > 0.0 {
-                let next = (self.agent.thread_list_scroll - dy * 32.0).clamp(0.0, max);
-                self.agent.thread_list_scroll = next;
-                self.request_redraw();
-            }
-            return true;
-        }
-        // 3. 主对话时间线滚轮滚动
-        if self.agent.open
-            && self.layout.agent.w > 0.0
-            && self.layout.agent.contains(x, y)
-            && self.hits.agent.timeline_rect.contains(x, y)
-        {
-            let max = self.agent.timeline_max_scroll;
-            if max > 0.0 {
-                let next = (self.agent.timeline_scroll - dy * 32.0).clamp(0.0, max);
-                self.agent.timeline_scroll = next;
-                self.agent.auto_follow = next >= max - 2.0;
-                self.request_redraw();
-            }
-            return true;
-        }
-        false
-    }
-
-    /// 检测坐标 `(x, y)` 是否命中 Agent 时间线右侧滚动条轨道，命中时返回 `(Scrollbar, grab)`。
-    pub(in crate::app) fn agent_scrollbar_at(
-        &self,
-        x: f32,
-        y: f32,
-        hit_margin: f32,
-    ) -> Option<(crate::layout::Scrollbar, f32)> {
-        if !self.agent.open {
-            return None;
-        }
-        let track = self.hits.agent.scrollbar_track;
-        if track.w <= 0.0
-            || track.h <= 0.0
-            || !track.contains(x, y)
-            || x < track.right() - hit_margin
-            || self.agent.timeline_max_scroll <= 0.0
-        {
-            return None;
-        }
-        let content = self.agent.timeline_max_scroll + track.h;
-        let thumb = crate::layout::scrollbar_thumb(track, self.agent.timeline_scroll, content)?;
-        let grab = if (thumb.y..=thumb.bottom()).contains(&y) {
-            y - thumb.y
-        } else {
-            thumb.h / 2.0
-        };
-        Some((crate::layout::Scrollbar::AgentTimeline, grab))
-    }
-
-    /// 检测坐标 `(x, y)` 是否落在一个可见的 Agent 输入文本框内，返回其对应 `Focus` 域。
-    pub(in crate::app) fn agent_field_at(&self, x: f32, y: f32) -> Option<Focus> {
-        if let Some(modal) = &self.agent.modal {
-            let hit = match modal {
-                AgentModal::Connect(wiz) => match &wiz.step {
-                    super::ConnectStep::EditForm {
-                        provider_id,
-                        base_url,
-                        api_key,
-                        manual_model,
-                        ..
-                    } => {
-                        provider_id.view.area.contains(x, y)
-                            || base_url.view.area.contains(x, y)
-                            || api_key.view.area.contains(x, y)
-                            || manual_model.view.area.contains(x, y)
-                    }
-                    super::ConnectStep::SelectModels { filter, .. } => filter.view.area.contains(x, y),
-                    _ => false,
-                },
-                AgentModal::Picker(p) => p.shows_search() && p.filter.view.area.contains(x, y),
-                AgentModal::Goal(g) => {
-                    g.objective.view.area.contains(x, y)
-                        || g.token_budget.view.area.contains(x, y)
-                        || g.max_turns.view.area.contains(x, y)
-                }
-                _ => false,
-            };
-            return hit.then_some(Focus::AgentModal);
-        }
-        if let Some(el) = &self.agent.elicitation
-            && let Some(tf) = el.custom_inputs.get(el.field_index)
-            && tf.view.area.contains(x, y)
-        {
-            return Some(Focus::AgentModal);
-        }
-        if let Some(inline) = &self.agent.inline_edit
-            && inline.input.view.area.contains(x, y)
-        {
-            return Some(Focus::AgentInlineEdit);
-        }
-        if self.agent.open
-            && self.layout.agent.w > 0.0
-            && self.agent.composer.view.area.contains(x, y)
-        {
-            return Some(Focus::AgentComposer);
-        }
-        if ((self.panels.sidebar.visible
-            && self.panels.sidebar.view == crate::layout::SidebarView::Agent)
-            || (self.agent.open && self.agent.maximized))
-            && self.agent.sidebar_filter.view.area.contains(x, y)
-        {
-            return Some(Focus::AgentSidebarFilter);
-        }
-        None
     }
 
     /// 判断悬停的 Agent 控件是否应切换为手形可点击指针样式。
@@ -648,7 +700,11 @@ fn is_modal_hit(hit: AgentHit) -> bool {
             | AgentHit::ConnectSave
             | AgentHit::ConnectModel(_)
             | AgentHit::PickerItem(_)
+            | AgentHit::PickerBackendTab(_)
+            | AgentHit::PickerAddProvider
+            | AgentHit::PickerEffortOption(_)
             | AgentHit::TreeItem(_)
+            | AgentHit::TreeToggleAllTools
             | AgentHit::TreeSummarizeToggle
             | AgentHit::TreeConfirm
             | AgentHit::GoalField(_)
@@ -657,6 +713,7 @@ fn is_modal_hit(hit: AgentHit) -> bool {
             | AgentHit::GoalPause
             | AgentHit::GoalResume
             | AgentHit::GoalStop
-            | AgentHit::InspectorToggleTools
+            | AgentHit::InspectorTab(_)
+            | AgentHit::InspectorCopy
     )
 }

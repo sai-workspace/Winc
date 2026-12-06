@@ -111,11 +111,17 @@ fn handle_rpc_result(
                                 .unwrap_or("")
                                 .to_string();
                             let updated_at = extract_timestamp_field(s);
+                            let backend = s["backend"]
+                                .as_str()
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
                             Some(SessionSummary {
                                 session_id,
                                 cwd,
                                 title,
                                 updated_at,
+                                backend,
                             })
                         })
                         .collect()

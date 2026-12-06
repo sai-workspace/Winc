@@ -1,6 +1,8 @@
 //! 【Winc Agent】【桌面视图入口】同时承载右侧停靠分栏与宽屏双栏（左线程栏 + 右主对话区）两种桌面布局模式。
 
+pub(crate) mod activity;
 pub(crate) mod composer;
+pub(crate) mod composer_popup;
 pub(crate) mod drawers;
 pub(crate) mod header;
 pub(crate) mod icons;
@@ -76,42 +78,33 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
 
         app.hits.agent.main_area = main_area;
 
-        // 3. 右侧主工作区垂直排布：顶栏 -> 置顶摘要条 -> 居中时间线 -> 交互抽屉 -> 排队条 -> 悬浮输入台
+        // 3. 右侧主工作区垂直排布：顶栏（含多标签）-> 全高居中时间线（右上角叠加悬浮状态面板）-> 抽屉 -> 排队条 -> 悬浮输入台
         let header_bottom = header::draw_header(app, frame, main_area);
-        let pinned_h = pinned::measure_pinned_height(app);
-        let pinned_rect = Rect::new(
-            main_area.x,
-            header_bottom,
-            main_area.w,
-            pinned_h.min((main_area.bottom() - header_bottom).max(0.0)),
-        );
-        pinned::draw_pinned_strips(app, frame, pinned_rect);
-        let pinned_bottom = pinned_rect.bottom();
 
         let composer_h = composer::measure_composer_height(app, frame, main_area.w);
         let queue_h = timeline::measure_queue_height(app);
         let drawer_h = drawers::measure_drawer_height(app, frame, main_area.w);
         let min_timeline = 48.0;
-        let avail_below = (main_area.bottom() - pinned_bottom - min_timeline).max(0.0);
-        let comp_h = composer_h.min((main_area.bottom() - pinned_bottom).max(0.0));
+        let avail_below = (main_area.bottom() - header_bottom - min_timeline).max(0.0);
+        let comp_h = composer_h.min((main_area.bottom() - header_bottom).max(0.0));
         let q_h = queue_h.min((avail_below - comp_h).max(0.0));
         let draw_h = drawer_h.min((avail_below - comp_h - q_h).max(0.0));
 
         let composer_rect = Rect::new(
             main_area.x,
-            (main_area.bottom() - comp_h).max(pinned_bottom),
+            (main_area.bottom() - comp_h).max(header_bottom),
             main_area.w,
             comp_h,
         );
         let queue_rect = Rect::new(
             main_area.x,
-            (composer_rect.y - q_h).max(pinned_bottom),
+            (composer_rect.y - q_h).max(header_bottom),
             main_area.w,
             q_h,
         );
         let drawer_rect = Rect::new(
             main_area.x,
-            (queue_rect.y - draw_h).max(pinned_bottom),
+            (queue_rect.y - draw_h).max(header_bottom),
             main_area.w,
             draw_h,
         );
@@ -125,16 +118,17 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
         };
         let timeline_rect = Rect::new(
             main_area.x,
-            pinned_bottom,
+            header_bottom,
             main_area.w,
-            (timeline_bottom - pinned_bottom).max(0.0),
+            (timeline_bottom - header_bottom).max(0.0),
         );
 
         timeline::draw_timeline(app, frame, timeline_rect);
+        pinned::draw_floating_hud(app, frame, timeline_rect);
         drawers::draw_drawer(app, frame, drawer_rect);
         timeline::draw_queue_strip(app, frame, queue_rect);
         composer::draw_composer(app, frame, composer_rect);
-        composer::draw_completion_popup(app, frame, main_area, composer_rect);
+        composer_popup::draw_completion_popup(app, frame, main_area, composer_rect);
 
         // 4. 悬浮微提示 Toast（胶囊圆角 + 柔和投影 + 1px 细描边，自动避让抽屉/排队条与圆形回底键）
         if let Some((msg, is_error, at)) = app.agent.toast.as_ref()

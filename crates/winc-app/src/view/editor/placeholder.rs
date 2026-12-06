@@ -157,6 +157,7 @@ fn draw_page(
 pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
     #[derive(Clone, Copy)]
     enum Icon {
+        Agent,
         Open,
         OpenFile,
         New,
@@ -166,23 +167,22 @@ pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
         Settings,
     }
 
-    // 只有 macOS 的选择器能同时选文件和目录，其他平台上打开文件和打开目录是两项。
-    let mut items = if cfg!(target_os = "macos") {
-        vec![(Icon::Open, t!("editor-welcome-open"), Action::OpenFile)]
+    // 只有 macOS 的选择器能同时选文件和目录，其他平台上打开文件和打开目录是两项；首位提供「打开 Agent」入口。
+    let mut items = vec![(Icon::Agent, "打开 Agent", Action::ToggleAgent)];
+    if cfg!(target_os = "macos") {
+        items.push((Icon::Open, t!("editor-welcome-open"), Action::OpenFile));
     } else {
-        vec![
-            (
-                Icon::OpenFile,
-                t!("editor-welcome-open-file"),
-                Action::OpenFile,
-            ),
-            (
-                Icon::Open,
-                t!("editor-welcome-open-folder"),
-                Action::OpenFolder,
-            ),
-        ]
-    };
+        items.push((
+            Icon::OpenFile,
+            t!("editor-welcome-open-file"),
+            Action::OpenFile,
+        ));
+        items.push((
+            Icon::Open,
+            t!("editor-welcome-open-folder"),
+            Action::OpenFolder,
+        ));
+    }
     items.extend([
         (Icon::New, t!("editor-welcome-new-file"), Action::NewFile),
         (
@@ -230,6 +230,7 @@ pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
         hits.push((pill, target));
 
         match icon {
+            Icon::Agent => icons::sparkle(frame, (cx, cy), p.accent, editor),
             Icon::Open => icons::folder(frame, (cx - 7.5, cy - 6.0), true, color, editor),
             Icon::OpenFile => icons::files(frame, (cx, cy), 1.0, color, editor),
             Icon::New => icons::new_file(frame, (cx - 6.0, cy - 7.5), color, editor),

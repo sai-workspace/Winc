@@ -611,6 +611,7 @@ impl App {
             || self.terminal.other.grow.is_some()
             || self.agent.motion.is_some()
             || self.agent.grow.is_some()
+            || self.agent_animating()
             || self.motion.module_fx.moving()
             || self.motion.tool_fold.moving()
             || self.scrollbars_animating()

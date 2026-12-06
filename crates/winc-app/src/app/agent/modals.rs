@@ -17,6 +17,8 @@ use winc_agent::acp::{
 use winc_agent::transcript::{QuestionAnswer, QuestionRecord, QuestionRecordItem};
 
 use super::connect::ConnectWizardState;
+pub(crate) use super::tree_view::{TreeDisplayRow, TreeViewerState};
+use super::workspaces::WORKSPACE_PICK_NEW_ID;
 use super::App;
 use crate::app::Focus;
 use crate::field::TextField;
@@ -105,6 +107,7 @@ pub(crate) enum AgentPickerKind {
     Mode,
     Backend,
     Session,
+    Workspace,
 }
 
 /// 选择器列表单行数据。
@@ -147,18 +150,11 @@ impl AgentPickerState {
                     || item.label.to_ascii_lowercase().contains(&q)
                     || item.id.to_ascii_lowercase().contains(&q)
                     || item.detail.to_ascii_lowercase().contains(&q)
+                    || item.badge.to_ascii_lowercase().contains(&q)
             })
             .map(|(i, _)| i)
             .collect()
     }
-}
-
-/// `/tree` 会话树分支检查器状态。
-pub(crate) struct TreeViewerState {
-    pub(crate) snapshot: SessionTreeSnapshot,
-    pub(crate) selected: usize,
-    pub(crate) scroll: usize,
-    pub(crate) fork_mode: bool,
 }
 
 /// `/goal` 长程自治目标设置弹窗状态。
@@ -493,22 +489,29 @@ impl App {
             }
             AgentPickerKind::Session => {
                 let cur = self.agent.transcript.session_id.as_deref();
+                let cur_backend = self.active_agent_backend_id();
                 let list = self
-                    .agent_thread_rows()
+                    .agent_all_thread_rows()
                     .into_iter()
-                    .map(|r| AgentPickerItem {
-                        id: r.session_id.clone(),
-                        label: r.title,
-                        detail: r.subtitle,
-                        badge: if Some(r.session_id.as_str()) == cur {
-                            "当前".into()
-                        } else {
-                            "".into()
-                        },
-                        active: Some(r.session_id.as_str()) == cur,
+                    .map(|r| {
+                        let is_cur =
+                            Some(r.session_id.as_str()) == cur && r.backend == cur_backend;
+                        let b = winc_agent::backend_display_badge(&r.backend);
+                        let badge = if is_cur { format!("当前 · {b}") } else { b };
+                        AgentPickerItem {
+                            id: format!("{}|{}", r.backend, r.session_id),
+                            label: r.title,
+                            detail: r.subtitle,
+                            badge,
+                            active: is_cur,
+                        }
                     })
                     .collect();
-                ("历史会话与并行线程 (/sessions)".into(), list)
+                ("全部后端历史会话与并行线程 (/sessions)".into(), list)
+            }
+            AgentPickerKind::Workspace => {
+                self.open_agent_workspace_picker();
+                return;
             }
         };
 
@@ -540,6 +543,7 @@ impl App {
                     || i.label.to_ascii_lowercase().contains(&q)
                     || i.detail.to_ascii_lowercase().contains(&q)
                     || i.id.to_ascii_lowercase().contains(&q)
+                    || i.badge.to_ascii_lowercase().contains(&q)
             })
             .nth(target_idx);
         if let Some(item) = chosen {
@@ -550,22 +554,29 @@ impl App {
                 }
                 AgentPickerKind::Mode => self.apply_agent_mode(&item.id),
                 AgentPickerKind::Backend => self.switch_agent_backend(&item.id),
-                AgentPickerKind::Session => self.switch_or_resume_agent_thread(&item.id),
+                AgentPickerKind::Session => {
+                    if let Some((backend, sid)) = item.id.split_once('|') {
+                        self.switch_or_resume_agent_thread_for_backend(sid, Some(backend), None);
+                    } else {
+                        self.switch_or_resume_agent_thread(&item.id);
+                    }
+                }
+                AgentPickerKind::Workspace => {
+                    if item.id == WORKSPACE_PICK_NEW_ID {
+                        self.trigger_agent_switch_workspace_dialog();
+                    } else {
+                        self.switch_agent_workspace(std::path::PathBuf::from(item.id));
+                    }
+                }
             }
         }
         self.focus = Focus::AgentComposer;
         self.request_redraw();
     }
 
-    /// 打开 `/tree` 会话分支树弹窗。
+    /// 打开 `/tree` 会话分支树弹窗（默认折叠隐藏工具节点，按需点击展开）。
     pub(crate) fn open_agent_tree_modal(&mut self, snapshot: SessionTreeSnapshot) {
-        let selected = snapshot.nodes.len().saturating_sub(1);
-        self.agent.modal = Some(AgentModal::Tree(TreeViewerState {
-            snapshot,
-            selected,
-            scroll: 0,
-            fork_mode: false,
-        }));
+        self.agent.modal = Some(AgentModal::Tree(TreeViewerState::new(snapshot)));
         self.focus = Focus::AgentModal;
         self.request_redraw();
     }
