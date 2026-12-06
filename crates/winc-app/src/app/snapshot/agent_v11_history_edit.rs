@@ -14,19 +14,10 @@ use super::*;
 use crate::app::Focus;
 use crate::app::agent::AgentHit;
 
-/// 构造一张最小的 2x2 RGBA PNG 字节流并编码为 Base64，供测试历史消息附图还原与缩略图绘制。
+/// 返回一张预编码的最小 2x2 RGBA PNG Base64 样本（零额外 crate 依赖，兼容 Linux/Windows/macOS）。
 fn sample_png_base64() -> String {
-    let mut out = Vec::new();
-    let mut enc = png::Encoder::new(&mut out, 2, 2);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut writer = enc.write_header().unwrap();
-    let rgba = [
-        48, 128, 224, 255, 86, 172, 240, 255, 64, 150, 232, 255, 36, 108, 206, 255,
-    ];
-    writer.write_image_data(&rgba).unwrap();
-    drop(writer);
-    winc_agent::encode_base64(&out)
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAG0lEQVR4nGMwaHjwP2zNh/8MDtNe/FfJOfcfAFv8CptsAL/XAAAAAElFTkSuQmCC"
+        .to_owned()
 }
 
 /// 构造包含 3 轮对话（含第 2 轮附图）的内置内核测试界面，返回 `(App, 目录, [第1/2/3轮用户条目ID])`。
