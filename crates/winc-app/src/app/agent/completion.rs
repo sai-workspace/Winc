@@ -95,6 +95,8 @@ impl App {
         let new_caret = replace_start + item.insert_text.len();
         self.agent.composer.set_text(&new_text);
         self.agent.composer.set_caret(new_caret, false);
+        // 登记已采纳的 `#skill` / `@file` 为原子令牌，支持后续单次 Backspace/Delete 整块删除
+        self.register_committed_composer_atom(&item.insert_text);
         self.agent.completion_menu = None;
         self.agent.completion_selected = 0;
         self.request_redraw();

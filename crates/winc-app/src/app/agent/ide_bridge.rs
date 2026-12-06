@@ -34,12 +34,13 @@ pub(crate) enum AttachedContextKind {
     Diagnostics,
 }
 
-/// 附加到 Agent 输入栏的截图预览与编码载荷。
+/// 附加到 Agent 输入栏的图片预览与编码载荷（保留 TUI 风格 `[图片 #N]` 占位标记与可选原始路径）。
 #[derive(Clone)]
 pub(crate) struct AttachedImage {
     pub(crate) label: String,
     pub(crate) mime_type: String,
     pub(crate) base64_data: String,
+    pub(crate) source_path: Option<PathBuf>,
     pub(crate) thumb: Option<Pixels>,
 }
 

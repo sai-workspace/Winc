@@ -2,15 +2,17 @@
 
 use winc_agent::acp::{AcpCommand, ImagePayload};
 use winc_agent::completion::rewrite_skill_mentions_for_backend;
+use winc_agent::transcript::ImageChip;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
+use super::composer_atoms::attached_images_to_payloads_and_chips;
 use super::{AgentModal, App, Focus, QueuedPrompt};
-use super::ide_bridge::AttachedImage;
 
 impl App {
-    /// 当输入框文字、光标变化时刷新三触发（`/`、`#`、`@`）补全菜单与视图尺寸。
+    /// 当输入框文字、光标变化时同步原子占位文本/缩略图并刷新三触发（`/`、`#`、`@`）补全菜单。
     pub(crate) fn on_agent_composer_changed(&mut self) {
+        self.sync_composer_atoms_and_images();
         self.refresh_agent_completion();
         self.request_redraw();
     }
@@ -72,19 +74,14 @@ impl App {
             &self.agent.available_commands,
             is_builtin,
         );
-        let images: Vec<ImagePayload> = self
-            .agent
-            .attached_images
-            .drain(..)
-            .map(|img| ImagePayload {
-                mime_type: img.mime_type,
-                base64_data: img.base64_data,
-            })
-            .collect();
+        let (images, image_chips) =
+            attached_images_to_payloads_and_chips(std::mem::take(&mut self.agent.attached_images));
+        self.agent.next_image_seq = 0;
+        self.agent.composer_committed_atoms.clear();
 
         self.agent.composer.set_text("");
         self.agent.completion_menu = None;
-        self.send_or_queue_agent_prompt(rewritten, raw_text, images);
+        self.send_or_queue_agent_prompt_with_chips(rewritten, raw_text, images, image_chips);
     }
 
     /// 按忙闲状态与 `QueuedMode` 决定直接发送、实时 Steer 或入队等待。
@@ -94,12 +91,36 @@ impl App {
         display_text: String,
         images: Vec<ImagePayload>,
     ) {
+        let chips = images
+            .iter()
+            .enumerate()
+            .map(|(i, img)| ImageChip {
+                label: format!("[图片 #{}]", i + 1),
+                path: None,
+                mime_type: Some(img.mime_type.clone()),
+                base64_data: Some(img.base64_data.clone()),
+                expanded: true,
+            })
+            .collect();
+        self.send_or_queue_agent_prompt_with_chips(prompt_text, display_text, images, chips);
+    }
+
+    /// 携带已组装好的用户气泡 `ImageChip` 发送或排队提示词，确保用户气泡实时渲染全部图片。
+    pub(crate) fn send_or_queue_agent_prompt_with_chips(
+        &mut self,
+        prompt_text: String,
+        display_text: String,
+        images: Vec<ImagePayload>,
+        image_chips: Vec<ImageChip>,
+    ) {
         self.ensure_agent_started();
         if self.agent.busy && self.agent.queued_mode == winc_agent::QueuedMode::Queue {
             self.agent.prompt_queue.push_back(QueuedPrompt {
                 text: prompt_text,
                 display_text,
                 images,
+                image_chips,
+                pushed_to_transcript: false,
             });
             self.agent
                 .push_toast("已加入待发送队列（Shift+Enter 可插话引导）", false);
@@ -107,10 +128,12 @@ impl App {
             return;
         }
 
-        // 实时发送或空闲发包时记录用户气泡并投递给后端
-        self.agent.transcript.push_user(display_text.clone(), Vec::new());
+        // 实时发送或空闲发包时将文本与真实图片芯片一同写入用户气泡并投递给后端
+        self.agent
+            .transcript
+            .push_user(display_text.clone(), image_chips.clone());
         self.agent.auto_follow = true;
-        self.dispatch_agent_prompt(prompt_text, display_text, images);
+        self.dispatch_agent_prompt_with_chips(prompt_text, display_text, images, image_chips);
     }
 
     /// 立即引导（Live Steer）：即使当前模式为 `Queue`，也将输入直接作为引导指令发出。
@@ -119,10 +142,17 @@ impl App {
         if raw_text.trim().is_empty() && self.agent.attached_images.is_empty() {
             // 若输入框为空且队列有待发条，立刻弹出首条触发引导
             if let Some(next) = self.agent.prompt_queue.pop_front() {
-                self.agent
-                    .transcript
-                    .push_user(next.display_text.clone(), Vec::new());
-                self.dispatch_agent_prompt(next.text, next.display_text, next.images);
+                if !next.pushed_to_transcript {
+                    self.agent
+                        .transcript
+                        .push_user(next.display_text.clone(), next.image_chips.clone());
+                }
+                self.dispatch_agent_prompt_with_chips(
+                    next.text,
+                    next.display_text,
+                    next.images,
+                    next.image_chips,
+                );
             }
             return;
         }
@@ -136,19 +166,16 @@ impl App {
             &self.agent.available_commands,
             is_builtin,
         );
-        let images: Vec<ImagePayload> = self
-            .agent
-            .attached_images
-            .drain(..)
-            .map(|img| ImagePayload {
-                mime_type: img.mime_type,
-                base64_data: img.base64_data,
-            })
-            .collect();
+        let (images, image_chips) =
+            attached_images_to_payloads_and_chips(std::mem::take(&mut self.agent.attached_images));
+        self.agent.next_image_seq = 0;
+        self.agent.composer_committed_atoms.clear();
         self.agent.composer.set_text("");
         self.agent.completion_menu = None;
-        self.agent.transcript.push_user(raw_text.clone(), Vec::new());
-        self.dispatch_agent_prompt(rewritten, raw_text, images);
+        self.agent
+            .transcript
+            .push_user(raw_text.clone(), image_chips.clone());
+        self.dispatch_agent_prompt_with_chips(rewritten, raw_text, images, image_chips);
     }
 
     /// 停止当前正在执行的模型回合。
@@ -163,33 +190,12 @@ impl App {
         self.request_redraw();
     }
 
-    /// 尝试从系统剪贴板粘贴图片进 Agent 输入框附件胶囊（自动执行安全分辨率与体积收敛），返回是否消费了粘贴动作。
+    /// 尝试从系统剪贴板粘贴图片进 Agent 输入框（插入缩略图并打入 `[图片 #N]` 占位文本），返回是否消费了粘贴动作。
     pub(crate) fn paste_image_into_agent(&mut self) -> bool {
         let Some(png) = self.clipboard.png() else {
             return false;
         };
-        if self.agent.attached_images.len() >= 8 {
-            self.agent.push_toast("单条消息最多附加 8 张图片", true);
-            return true;
-        }
-        let norm = winc_agent::normalize_image_for_llm(&png, "image/png");
-        let b64 = winc_agent::encode_base64(&norm.bytes);
-        let idx = self.agent.attached_images.len() + 1;
-        let preview = winc_preview::image::decode_bytes(&norm.bytes).ok();
-        let toast = match (norm.resized, norm.orig_dims, norm.final_dims) {
-            (true, Some((ow, oh)), Some((fw, fh))) => {
-                format!("已附加剪贴板图片（{ow}×{oh} 自动缩放至 {fw}×{fh}）")
-            }
-            _ => "已从剪贴板附加图片".to_owned(),
-        };
-        self.agent.attached_images.push(AttachedImage {
-            label: format!("image-{idx}.png"),
-            mime_type: norm.mime_type,
-            base64_data: b64,
-            thumb: preview,
-        });
-        self.agent.push_toast(toast, false);
-        self.request_redraw();
+        let _ = self.insert_composer_image(&png, "image/png", None, "剪贴板图片");
         true
     }
 
@@ -255,6 +261,26 @@ impl App {
                 }
                 Key::Named(NamedKey::Enter) => {
                     self.agent_composer_enter(shift || alt);
+                }
+                Key::Named(NamedKey::Backspace) if !cmd && !alt => {
+                    if !self.composer_try_atomic_delete(false) {
+                        self.on_key_field(event, base, cmd);
+                    }
+                }
+                Key::Named(NamedKey::Delete) if !cmd && !alt => {
+                    if !self.composer_try_atomic_delete(true) {
+                        self.on_key_field(event, base, cmd);
+                    }
+                }
+                Key::Named(NamedKey::ArrowLeft) if !cmd && !alt => {
+                    if !self.composer_try_atomic_arrow(false, shift) {
+                        self.on_key_field(event, base, cmd);
+                    }
+                }
+                Key::Named(NamedKey::ArrowRight) if !cmd && !alt => {
+                    if !self.composer_try_atomic_arrow(true, shift) {
+                        self.on_key_field(event, base, cmd);
+                    }
                 }
                 _ if cmd && base == "c"
                     && self.agent.composer.selected_text().is_empty()

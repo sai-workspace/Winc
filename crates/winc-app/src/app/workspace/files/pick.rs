@@ -23,6 +23,8 @@ pub enum Pick {
     AgentAddWorkspace,
     /// 更改当前 Agent 会话绑定的工作区目录。
     AgentSwitchWorkspace,
+    /// 为 Agent 输入框选择要上传的本地文件或图片。
+    AgentAttachFile,
     /// 设置中选择窗口的背景图片。
     BackgroundImage,
     /// 连接远端主机对话框中密钥文件右端的按钮：选密钥文件，从 `~/.ssh` 开始。

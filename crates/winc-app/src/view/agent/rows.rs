@@ -10,7 +10,8 @@ use winc_agent::transcript::{Entry, EntryKind, ThoughtDisplay};
 use winc_preview::image::{decode_bytes, load_full};
 
 use super::entry_rows::{
-    USER_LINE_H, draw_notice_entry, draw_thought_entry, draw_user_entry, user_bubble_max_w,
+    draw_notice_entry, draw_thought_entry, draw_user_entry, measure_user_entry,
+    user_image_cache_key,
 };
 use super::markdown::{draw_assistant_entry, wrap_text_lines};
 use super::tool_cards::{
@@ -282,6 +283,55 @@ pub(super) fn prepare_unit_assets(
                     &|kind| p.token(kind),
                 );
             }
+            EntryKind::User { images } => {
+                let single = images.len() == 1;
+                let (box_w, box_h) = if single {
+                    (188.0_f32.min((content_w * 0.72).max(80.0)), 132.0_f32)
+                } else {
+                    (70.0_f32, 70.0_f32)
+                };
+                for (i, img) in images.iter().enumerate() {
+                    let key = user_image_cache_key(entry.id, i, img);
+                    if app.agent.image_cache.contains_key(&key) {
+                        continue;
+                    }
+                    let decoded = img
+                        .base64_data
+                        .as_deref()
+                        .and_then(winc_agent::decode_base64)
+                        .and_then(|raw| decode_bytes(&raw).ok())
+                        .or_else(|| {
+                            img.path
+                                .as_deref()
+                                .map(std::path::Path::new)
+                                .and_then(|p| load_full(p).ok())
+                        });
+                    if let Some(px) = decoded {
+                        let max_w = box_w * scale;
+                        let max_h = box_h * scale;
+                        let factor = (max_w / px.width.max(1) as f32)
+                            .min(max_h / px.height.max(1) as f32)
+                            .min(1.0);
+                        let target_w = ((px.width as f32 * factor).round().max(1.0)) as u32;
+                        let target_h = ((px.height as f32 * factor).round().max(1.0)) as u32;
+                        let scaled = if target_w != px.width || target_h != px.height {
+                            px.bilinear_region((target_w, target_h), [0, 0, target_w, target_h])
+                        } else {
+                            px
+                        };
+                        let w_l = (scaled.width as f32 / scale).round().max(1.0) as u32;
+                        let h_l = (scaled.height as f32 / scale).round().max(1.0) as u32;
+                        app.agent.image_cache.insert(
+                            key,
+                            AgentDecodedImage {
+                                width: w_l,
+                                height: h_l,
+                                pixels: scaled,
+                            },
+                        );
+                    }
+                }
+            }
             EntryKind::Tool { images, .. } => {
                 for (i, img) in images.iter().enumerate() {
                     let key = img
@@ -371,11 +421,7 @@ pub(super) fn measure_unit_height(
         RenderUnit::TurnWorkToggle { .. } => TURN_WORK_ROW_H,
         RenderUnit::Single(entry) => match &entry.kind {
             EntryKind::User { images } => {
-                let max_bw = user_bubble_max_w(content_w);
-                let inner_w = (max_bw - 28.0).max(40.0);
-                let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, inner_w);
-                let img_h = if images.is_empty() { 0.0 } else { 26.0 };
-                18.0 + lines.len().max(1) as f32 * USER_LINE_H + img_h
+                measure_user_entry(app, frame, entry, images, content_w)
             }
             EntryKind::Thought {
                 elapsed, display, ..

@@ -1131,6 +1131,7 @@ impl App {
             Pick::KeyFile => (String::new(), crate::app::remote::key_dir()),
             Pick::SaveProject => self.project_save_place(),
             Pick::ExportSettings => (EXPORTED_SETTINGS.to_owned(), None),
+            Pick::AgentAttachFile => (String::new(), Some(PathBuf::from(self.agent_cwd()))),
             Pick::Open
             | Pick::OpenFolder
             | Pick::WslFolder(_)
@@ -1153,11 +1154,13 @@ impl App {
                 return;
             };
             let panel = match &kind {
-                Pick::Open | Pick::BackgroundImage | Pick::KeyFile => Panel::Open {
-                    files: true,
-                    dir: dir.as_deref(),
-                    types: &[],
-                },
+                Pick::Open | Pick::BackgroundImage | Pick::KeyFile | Pick::AgentAttachFile => {
+                    Panel::Open {
+                        files: true,
+                        dir: dir.as_deref(),
+                        types: &[],
+                    }
+                }
                 Pick::OpenProject => Panel::Open {
                     files: true,
                     dir: None,
@@ -1208,6 +1211,14 @@ impl App {
                         types: None,
                     };
                     (choose, t!("cmd-open-file"))
+                }
+                Pick::AgentAttachFile => {
+                    let choose = Choose::Open {
+                        directory: false,
+                        dir: dir.as_deref(),
+                        types: None,
+                    };
+                    (choose, "选择文件或图片")
                 }
                 Pick::OpenProject => {
                     let choose = Choose::Open {
@@ -1308,6 +1319,7 @@ impl App {
                 }
                 Pick::AddFolder | Pick::AgentAddWorkspace => t!("cmd-add-folder"),
                 Pick::AgentSwitchWorkspace => t!("cmd-open-folder"),
+                Pick::AgentAttachFile => "选择文件或图片",
                 Pick::WslFolder(_) => t!("cmd-open-wsl-folder"),
                 Pick::SaveAs(_) => t!("cmd-save-as"),
                 Pick::SaveProject => t!("cmd-save-project-as"),
@@ -1352,6 +1364,7 @@ impl App {
                     | Pick::BackgroundImage
                     | Pick::KeyFile
                     | Pick::OpenProject
+                    | Pick::AgentAttachFile
                     | Pick::ImportTheme
                     | Pick::ImportSettings => dialog.pick_file(),
                     Pick::OpenFolder
@@ -1411,6 +1424,7 @@ impl App {
             | Pick::AddFolder
             | Pick::AgentAddWorkspace
             | Pick::AgentSwitchWorkspace
+            | Pick::AgentAttachFile
             | Pick::BackgroundImage
             | Pick::KeyFile
             | Pick::Download(_)
@@ -1430,6 +1444,7 @@ impl App {
             Pick::AddFolder => self.add_folder(&path),
             Pick::AgentAddWorkspace => self.register_agent_workspace(path, false),
             Pick::AgentSwitchWorkspace => self.register_agent_workspace(path, true),
+            Pick::AgentAttachFile => self.attach_agent_file_or_image(&path),
             Pick::BackgroundImage => self.set_background_image(Some(path)),
             Pick::KeyFile => self.key_file_picked(&path),
             Pick::Download(paths) => self.download(paths, path),

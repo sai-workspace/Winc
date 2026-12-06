@@ -555,13 +555,22 @@ fn draw_attached_image_thumbs(
             break;
         }
         let tile = Rect::new(cx, y, THUMB_CARD_SIZE, THUMB_CARD_SIZE);
-        let hit = AgentHit::ComposerRemoveImage(idx);
-        let hov = hover == Some(hit);
+        let preview_hit = AgentHit::ComposerPreviewImage(idx);
+        let remove_hit = AgentHit::ComposerRemoveImage(idx);
+        let preview_hov = hover == Some(preview_hit);
+        let remove_hov = hover == Some(remove_hit);
+        let border_col = if remove_hov {
+            p.error.alpha(0.55)
+        } else if preview_hov {
+            p.accent.alpha(0.65)
+        } else {
+            ui::hairline(p)
+        };
         ui::draw_bordered_card(
             frame,
             tile,
             10.0,
-            if hov { p.error.alpha(0.55) } else { ui::hairline(p) },
+            border_col,
             ui::soft_surface(p),
             card,
         );
@@ -594,22 +603,27 @@ fn draw_attached_image_thumbs(
             ui_text_small(frame, app, tile.x + 4.0, tile, &lbl, p.text_dim, tile);
         }
 
-        // 右上角精巧圆形关闭按钮
+        // 先登记缩略图本体热区（点击查看原图），再登记右上角关闭钮热区（后入栈优先命中）
+        app.hits.agent.push(tile.intersect(outer_clip), preview_hit);
+
         let close_r = Rect::new(tile.right() - 16.0, tile.y + 2.0, 14.0, 14.0);
         frame.rect_clipped(
             close_r,
             7.0,
-            if hov { p.error } else { p.popup_bg.alpha(0.92) },
+            if remove_hov { p.error } else { p.popup_bg.alpha(0.92) },
             card,
         );
         icons::close(
             frame,
             center(close_r),
             4.6,
-            if hov { p.text_on_accent } else { p.text_muted },
+            if remove_hov { p.text_on_accent } else { p.text_muted },
             card,
         );
-        app.hits.agent.push(tile.intersect(outer_clip), hit);
+        let close_hit_r = Rect::new(tile.right() - 18.0, tile.y, 18.0, 18.0);
+        app.hits
+            .agent
+            .push(close_hit_r.intersect(outer_clip), remove_hit);
         cx += THUMB_CARD_SIZE + 8.0;
     }
 

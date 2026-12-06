@@ -427,7 +427,17 @@ impl App {
             return;
         }
         if let Some(next) = self.agent.prompt_queue.pop_front() {
-            self.dispatch_agent_prompt(next.text, next.display_text, next.images);
+            if !next.pushed_to_transcript {
+                self.agent
+                    .transcript
+                    .push_user(next.display_text.clone(), next.image_chips.clone());
+            }
+            self.dispatch_agent_prompt_with_chips(
+                next.text,
+                next.display_text,
+                next.images,
+                next.image_chips,
+            );
         }
     }
 }

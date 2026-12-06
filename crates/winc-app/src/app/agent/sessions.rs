@@ -487,12 +487,25 @@ impl App {
         display_text: String,
         images: Vec<ImagePayload>,
     ) {
+        self.dispatch_agent_prompt_with_chips(text, display_text, images, Vec::new());
+    }
+
+    /// 携带用户气泡 `ImageChip` 派发提示词（若会话尚未就绪则保留芯片入队待建连后补发）。
+    pub(crate) fn dispatch_agent_prompt_with_chips(
+        &mut self,
+        text: String,
+        display_text: String,
+        images: Vec<ImagePayload>,
+        image_chips: Vec<winc_agent::transcript::ImageChip>,
+    ) {
         self.ensure_agent_started();
         let Some(sid) = self.agent.transcript.session_id.clone() else {
             self.agent.prompt_queue.push_back(QueuedPrompt {
                 text,
                 display_text,
                 images,
+                image_chips,
+                pushed_to_transcript: true,
             });
             return;
         };

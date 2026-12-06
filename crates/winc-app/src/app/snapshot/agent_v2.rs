@@ -223,9 +223,10 @@ fn v2_full_workspace_tabs_hud_shell_diff_composer_acp_picker_and_inspector() {
 
     // 5. 在输入台附加一张真实渐变缩略图验证 Synara 双层输入台与缩略图预览
     app.agent.attached_images.push(AttachedImage {
-        label: "粘贴图片 #1".into(),
+        label: "[图片 #1]".into(),
         mime_type: "image/png".into(),
         base64_data: String::new(),
+        source_path: None,
         thumb: Some(make_gradient_thumb()),
     });
 

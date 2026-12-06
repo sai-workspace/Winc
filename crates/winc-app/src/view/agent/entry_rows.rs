@@ -16,35 +16,116 @@ use crate::view::{draw_button, truncate_end, ui_text, ui_text_small};
 
 /// 用户气泡单行行高（逻辑像素）。
 pub(super) const USER_LINE_H: f32 = 21.0;
+/// 用户气泡多图网格单格边长与间距（逻辑像素）。
+const USER_MULTI_TILE: f32 = 76.0;
+const USER_MULTI_GAP: f32 = 6.0;
+
+/// 生成用户消息气泡中第 `idx` 张图片在 `app.agent.image_cache` 中的稳定缓存键。
+pub(super) fn user_image_cache_key(
+    entry_id: u64,
+    idx: usize,
+    img: &winc_agent::transcript::ImageChip,
+) -> String {
+    img.path
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|p| format!("user:{entry_id}:{idx}:{p}"))
+        .unwrap_or_else(|| format!("user:{entry_id}:img:{idx}"))
+}
 
 /// 计算右对齐用户消息气泡的最大宽度（与 Synara `max-w-[82%]` 一致）。
 pub(super) fn user_bubble_max_w(content_w: f32) -> f32 {
     (content_w * 0.82).clamp(120.0, 560.0).min(content_w)
 }
 
-/// 绘制右对齐且贴合内容宽度的用户消息气泡。
+/// 计算用户气泡附图区所需的 `(宽度, 高度)`（测量与绘制共用，确保像素严丝合缝）。
+fn measure_user_gallery(
+    app: &App,
+    frame: &mut Frame<'_>,
+    entry_id: u64,
+    images: &[winc_agent::transcript::ImageChip],
+    inner_max: f32,
+) -> (f32, f32) {
+    if images.is_empty() {
+        return (0.0, 0.0);
+    }
+    if images.len() == 1 {
+        let key = user_image_cache_key(entry_id, 0, &images[0]);
+        if let Some(cached) = app.agent.image_cache.get(&key) {
+            let cw = (cached.width as f32 + 6.0).clamp(52.0, inner_max.min(194.0));
+            let ch = (cached.height as f32 + 6.0).clamp(44.0, 138.0);
+            return (cw, ch);
+        }
+        let pw = ui::measure_pill_w(app, frame, &images[0].label).min(inner_max);
+        return (pw, 24.0);
+    }
+    let per_row = ((inner_max + USER_MULTI_GAP) / (USER_MULTI_TILE + USER_MULTI_GAP))
+        .floor()
+        .max(1.0) as usize;
+    let cols = images.len().min(per_row);
+    let rows = images.len().div_ceil(per_row);
+    let w = cols as f32 * USER_MULTI_TILE + (cols.saturating_sub(1)) as f32 * USER_MULTI_GAP;
+    let h = rows as f32 * USER_MULTI_TILE + (rows.saturating_sub(1)) as f32 * USER_MULTI_GAP;
+    (w.min(inner_max), h)
+}
+
+/// 估算用户消息气泡总高度（含多行文本与真实附图网格/单图预览）。
+pub(super) fn measure_user_entry(
+    app: &App,
+    frame: &mut Frame<'_>,
+    entry: &Entry,
+    images: &[winc_agent::transcript::ImageChip],
+    content_w: f32,
+) -> f32 {
+    let max_bw = user_bubble_max_w(content_w);
+    let inner_w = (max_bw - 28.0).max(40.0);
+    let has_text = !entry.text.trim().is_empty();
+    let text_h = if has_text {
+        let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, inner_w);
+        lines.len().max(1) as f32 * USER_LINE_H
+    } else if images.is_empty() {
+        USER_LINE_H
+    } else {
+        0.0
+    };
+    let (_, gallery_h) = measure_user_gallery(app, frame, entry.id, images, inner_w);
+    let gap_h = if has_text && gallery_h > 0.0 { 8.0 } else { 0.0 };
+    18.0 + text_h + gap_h + gallery_h
+}
+
+/// 绘制右对齐且贴合内容宽度的用户消息气泡（含真实圆角图片缩略图与点击看原图热区）。
 ///
 /// 参数:
-/// - `app`: 应用状态
+/// - `app`: 应用状态（用于读取图片解码缓存并写入点击热区）
 /// - `frame`: 当前渲染帧
 /// - `entry`: 用户消息条目
 /// - `images`: 附图芯片列表
 /// - `rect`: 绘制外框
 /// - `clip`: 裁剪区域
 pub(super) fn draw_user_entry(
-    app: &App,
+    app: &mut App,
     frame: &mut Frame<'_>,
     entry: &Entry,
     images: &[winc_agent::transcript::ImageChip],
     rect: Rect,
     clip: Rect,
 ) {
-    let p = &*app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let hover = match app.pointer.hover {
+        Hover::Agent(h) => Some(h),
+        _ => None,
+    };
     let max_bw = user_bubble_max_w(rect.w);
     let inner_max = (max_bw - 28.0).max(40.0);
-    let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, inner_max);
+    let has_text = !entry.text.trim().is_empty();
+    let lines = if has_text {
+        wrap_text_lines(frame, &entry.text, app.fonts.ui, inner_max)
+    } else {
+        Vec::new()
+    };
 
-    // 1. 按真实最长行与附图胶囊宽度贴合计算气泡宽度，并右对齐于阅读列右缘
+    // 1. 按真实最长行与附图网格宽度贴合计算气泡宽度，并右对齐于阅读列右缘
     let mut max_line_w = 0.0_f32;
     for line in &lines {
         let lw = frame.measure(Font::ui(app.fonts.ui), line);
@@ -52,13 +133,9 @@ pub(super) fn draw_user_entry(
             max_line_w = lw;
         }
     }
-    if !images.is_empty() {
-        let chips_w: f32 = images
-            .iter()
-            .map(|img| ui::measure_pill_w(app, frame, &img.label) + 6.0)
-            .sum();
-        max_line_w = max_line_w.max(chips_w);
-    }
+    let (gallery_w, gallery_h) = measure_user_gallery(app, frame, entry.id, images, inner_max);
+    max_line_w = max_line_w.max(gallery_w);
+
     let min_bw = 52.0_f32.min(max_bw);
     let bubble_w = (max_line_w + 28.0).clamp(min_bw, max_bw);
     let bubble = Rect::new(
@@ -76,7 +153,7 @@ pub(super) fn draw_user_entry(
         clip,
     );
 
-    // 2. 绘制多行用户正文与可选附图胶囊
+    // 2. 绘制多行用户正文
     let text_w = (bubble.w - 28.0).max(24.0);
     let mut y = bubble.y + 9.0;
     for line in &lines {
@@ -84,26 +161,102 @@ pub(super) fn draw_user_entry(
         ui_text(frame, app, row.x, row, line, p.text, clip);
         y += USER_LINE_H;
     }
-    if !images.is_empty() {
-        let mut cx = bubble.x + 14.0;
-        let cy = y + 11.0;
-        for img in images {
-            if cx + 48.0 > bubble.right() - 10.0 {
-                break;
-            }
+
+    if images.is_empty() || gallery_h <= 0.0 {
+        return;
+    }
+    if has_text {
+        y += 8.0;
+    }
+
+    // 3. 在用户气泡内渲染真实解码图片缩略图（单图自适应等比卡片，多图整齐方格；未解码时回退胶囊，均支持点击看原图）
+    let scale = frame.scale().max(1.0);
+    if images.len() == 1 {
+        let key = user_image_cache_key(entry.id, 0, &images[0]);
+        let hit = AgentHit::UserImageOpen(entry.id, 0);
+        let hov = hover == Some(hit);
+        if let Some(cached) = app.agent.image_cache.get(&key) {
+            let cw = (cached.width as f32 + 6.0).clamp(52.0, text_w.min(194.0));
+            let ch = (cached.height as f32 + 6.0).clamp(44.0, 138.0);
+            let tile = Rect::new(bubble.x + 14.0, y, cw, ch);
+            ui::draw_bordered_card(
+                frame,
+                tile,
+                8.0,
+                if hov { p.accent.alpha(0.75) } else { ui::hairline(p) },
+                ui::elevated_surface(p),
+                clip,
+            );
+            let inner = tile.inset(3.0, 3.0);
+            let draw_w = cached.pixels.width as f32 / scale;
+            let draw_h = cached.pixels.height as f32 / scale;
+            let ox = inner.x + (inner.w - draw_w) / 2.0;
+            let oy = inner.y + (inner.h - draw_h) / 2.0;
+            frame.pixels(
+                (ox, oy),
+                cached.pixels.width,
+                cached.pixels.height,
+                &cached.pixels.rgba,
+                inner.intersect(clip),
+            );
+            app.hits.agent.push(tile.intersect(clip), hit);
+        } else {
+            let cy = y + 12.0;
             let right = ui::draw_pill_badge(
                 app,
                 frame,
-                cx,
+                bubble.x + 14.0,
                 cy,
-                &img.label,
+                &images[0].label,
                 ui::elevated_surface(p),
-                Some(ui::hairline(p)),
-                p.text_muted,
+                Some(if hov { p.accent } else { ui::hairline(p) }),
+                if hov { p.text } else { p.text_muted },
                 clip,
             );
-            cx = right + 6.0;
+            let pill_r = Rect::new(bubble.x + 14.0, y + 2.0, (right - (bubble.x + 14.0)).max(24.0), 20.0);
+            app.hits.agent.push(pill_r.intersect(clip), hit);
         }
+        return;
+    }
+
+    let per_row = ((text_w + USER_MULTI_GAP) / (USER_MULTI_TILE + USER_MULTI_GAP))
+        .floor()
+        .max(1.0) as usize;
+    for (idx, img) in images.iter().enumerate() {
+        let col = idx % per_row;
+        let row_i = idx / per_row;
+        let tx = bubble.x + 14.0 + col as f32 * (USER_MULTI_TILE + USER_MULTI_GAP);
+        let ty = y + row_i as f32 * (USER_MULTI_TILE + USER_MULTI_GAP);
+        let tile = Rect::new(tx, ty, USER_MULTI_TILE, USER_MULTI_TILE);
+        let hit = AgentHit::UserImageOpen(entry.id, idx);
+        let hov = hover == Some(hit);
+        ui::draw_bordered_card(
+            frame,
+            tile,
+            8.0,
+            if hov { p.accent.alpha(0.75) } else { ui::hairline(p) },
+            ui::elevated_surface(p),
+            clip,
+        );
+        let key = user_image_cache_key(entry.id, idx, img);
+        if let Some(cached) = app.agent.image_cache.get(&key) {
+            let inner = tile.inset(3.0, 3.0);
+            let draw_w = cached.pixels.width as f32 / scale;
+            let draw_h = cached.pixels.height as f32 / scale;
+            let ox = inner.x + (inner.w - draw_w) / 2.0;
+            let oy = inner.y + (inner.h - draw_h) / 2.0;
+            frame.pixels(
+                (ox, oy),
+                cached.pixels.width,
+                cached.pixels.height,
+                &cached.pixels.rgba,
+                inner.intersect(clip),
+            );
+        } else {
+            let lbl = truncate_end(frame, &img.label, app.fonts.ui_small, tile.w - 8.0);
+            ui_text_small(frame, app, tile.x + 4.0, tile, &lbl, p.text_dim, tile.intersect(clip));
+        }
+        app.hits.agent.push(tile.intersect(clip), hit);
     }
 }
 

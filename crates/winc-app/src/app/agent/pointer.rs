@@ -401,10 +401,17 @@ impl App {
             }
             AgentHit::QueuedSteer(idx) => {
                 if let Some(next) = self.agent.prompt_queue.remove(idx) {
-                    self.agent
-                        .transcript
-                        .push_user(next.display_text.clone(), Vec::new());
-                    self.dispatch_agent_prompt(next.text, next.display_text, next.images);
+                    if !next.pushed_to_transcript {
+                        self.agent
+                            .transcript
+                            .push_user(next.display_text.clone(), next.image_chips.clone());
+                    }
+                    self.dispatch_agent_prompt_with_chips(
+                        next.text,
+                        next.display_text,
+                        next.images,
+                        next.image_chips,
+                    );
                 }
             }
             AgentHit::EmptyConnectCta => self.open_agent_connect_wizard(),
@@ -440,7 +447,7 @@ impl App {
                 self.click_field(x, y);
                 self.request_redraw();
             }
-            AgentHit::ComposerAttachContext => self.attach_active_editor_context(),
+            AgentHit::ComposerAttachContext => self.pick_agent_attachment(),
             AgentHit::ComposerToggleAutoAttach => {
                 self.agent.auto_attach_active = !self.agent.auto_attach_active;
                 self.request_redraw();
@@ -451,12 +458,9 @@ impl App {
                     self.request_redraw();
                 }
             }
-            AgentHit::ComposerRemoveImage(idx) => {
-                if idx < self.agent.attached_images.len() {
-                    self.agent.attached_images.remove(idx);
-                    self.request_redraw();
-                }
-            }
+            AgentHit::ComposerPreviewImage(idx) => self.open_composer_image(idx),
+            AgentHit::ComposerRemoveImage(idx) => self.remove_composer_image_at(idx),
+            AgentHit::UserImageOpen(entry_id, idx) => self.open_user_bubble_image(entry_id, idx),
             AgentHit::ComposerPickWorkspace => self.open_agent_workspace_picker(),
             AgentHit::ComposerPickMode => self.open_agent_picker(super::AgentPickerKind::Mode),
             AgentHit::ComposerPickModel => self.open_agent_picker(super::AgentPickerKind::Model),

@@ -338,6 +338,9 @@ impl Hover {
                         | crate::app::agent::AgentHit::CodeCopy(_)
                         | crate::app::agent::AgentHit::CodeInsert(_)
                         | crate::app::agent::AgentHit::ComposerAttachContext
+                        | crate::app::agent::AgentHit::ComposerPreviewImage(_)
+                        | crate::app::agent::AgentHit::ComposerRemoveImage(_)
+                        | crate::app::agent::AgentHit::UserImageOpen(_, _)
                         | crate::app::agent::AgentHit::ComposerToggleAutoAttach
                         | crate::app::agent::AgentHit::ComposerPickMode
                         | crate::app::agent::AgentHit::ComposerPickModel

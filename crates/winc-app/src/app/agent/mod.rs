@@ -5,6 +5,7 @@
 pub mod commands;
 pub mod completion;
 pub mod composer;
+pub mod composer_atoms;
 pub mod connect;
 pub mod context_collect;
 pub mod context_treemap;
@@ -86,6 +87,8 @@ pub(crate) struct QueuedPrompt {
     pub text: String,
     pub display_text: String,
     pub images: Vec<ImagePayload>,
+    pub image_chips: Vec<winc_agent::transcript::ImageChip>,
+    pub pushed_to_transcript: bool,
 }
 
 /// Agent 消息与工具内联解码图片缓存条目。
@@ -169,6 +172,10 @@ pub struct AgentState {
     pub(crate) auto_attach_active: bool,
     /// 输入器附加的待发截图列表。
     pub(crate) attached_images: Vec<AttachedImage>,
+    /// 本草稿内单调递增的图片占位编号（生成 `[图片 #1]`、`[图片 #2]`）。
+    pub(crate) next_image_seq: usize,
+    /// 已通过补全或文件选择器提交的 `#skill` / `@path` 原子令牌清单（供单键原子删除）。
+    pub(crate) composer_committed_atoms: Vec<String>,
     /// `/`, `#`, `@` 三触发符补全引擎缓存。
     pub(crate) completion: CompletionCache,
     /// 当前激活的补全弹窗列表。
@@ -345,6 +352,8 @@ impl Default for AgentState {
             attached_contexts: Vec::new(),
             auto_attach_active: true,
             attached_images: Vec::new(),
+            next_image_seq: 0,
+            composer_committed_atoms: Vec::new(),
             completion: CompletionCache::default(),
             completion_menu: None,
             completion_selected: 0,

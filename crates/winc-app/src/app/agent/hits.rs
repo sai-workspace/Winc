@@ -128,14 +128,18 @@ pub enum AgentHit {
     ElicitationCancel,
     /// 聚焦多行对话框输入器。
     ComposerInput,
-    /// 打开或快速附加当前活动文件及诊断上下文。
+    /// 点击输入台 `+` 打开系统文件选择器上传文件或图片。
     ComposerAttachContext,
     /// 切换「自动附带当前文件选区与诊断」。
     ComposerToggleAutoAttach,
     /// 移除第 `idx` 个已附加编辑器上下文胶囊。
     ComposerRemoveContext(usize),
-    /// 移除第 `idx` 张待发送截图。
+    /// 点击输入台第 `idx` 张待发送图片缩略图打开查看原图。
+    ComposerPreviewImage(usize),
+    /// 点击缩略图右上角关闭按钮移除第 `idx` 张待发送图片及其占位文本。
     ComposerRemoveImage(usize),
+    /// 点击用户消息气泡中 `entry_id` 的第 `idx` 张图片打开查看原图。
+    UserImageOpen(u64, usize),
     /// 打开输入台顶部工作区切换器。
     ComposerPickWorkspace,
     /// 打开执行模式选择器（`/mode`）。

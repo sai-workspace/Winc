@@ -111,7 +111,22 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         AgentHit::NoticeCopy(_) => "复制错误信息".to_owned(),
         AgentHit::CodeCopy(_) => "复制代码到剪贴板".to_owned(),
         AgentHit::CodeInsert(_) => "插入当前焦点编辑器光标处".to_owned(),
-        AgentHit::ComposerAttachContext => "附加当前打开文件与诊断上下文".to_owned(),
+        AgentHit::ComposerAttachContext => "打开系统文件选择器，上传文件或图片".to_owned(),
+        AgentHit::ComposerPreviewImage(idx) => {
+            if let Some(img) = app.agent.attached_images.get(idx) {
+                format!("点击查看原图 · {}", img.label)
+            } else {
+                "点击查看原图".to_owned()
+            }
+        }
+        AgentHit::ComposerRemoveImage(idx) => {
+            if let Some(img) = app.agent.attached_images.get(idx) {
+                format!("移除 {} 及输入框占位文本", img.label)
+            } else {
+                "移除此图片".to_owned()
+            }
+        }
+        AgentHit::UserImageOpen(_, _) => "点击使用系统看图器查看原图".to_owned(),
         AgentHit::ComposerToggleAutoAttach => {
             if app.agent.auto_attach_active {
                 "已开启：自动附带当前编辑器文件与诊断（点击关闭）".to_owned()

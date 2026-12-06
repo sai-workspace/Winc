@@ -275,6 +275,8 @@ fn rich_transcript_read_group_diff_view_code_copy_insert_and_png_preview() {
         text: "继续补充测试".into(),
         display_text: "继续补充测试".into(),
         images: Vec::new(),
+        image_chips: Vec::new(),
+        pushed_to_transcript: false,
     });
 
     shoot_if_asked(&mut app, "agent-rich-transcript");
