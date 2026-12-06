@@ -29,7 +29,6 @@ struct HudChip {
 /// - 存在执行计划、本轮改动文件或运行中子代理/后台任务时返回 `true`
 pub(super) fn has_floating_hud(app: &App) -> bool {
     !app.agent.transcript.latest_plan.is_empty()
-        || !app.agent.changed_files.is_empty()
         || app
             .agent
             .subagents
@@ -59,7 +58,7 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         .iter()
         .filter(|it| it.status == "completed")
         .count();
-    let file_count = app.agent.changed_files.len();
+    // 改动文件列表收敛在每轮最终回答正文末尾展示，右上角悬浮栏仅保留进行中的计划与子代理/后台任务
     let active_sub = app
         .agent
         .subagents
@@ -70,21 +69,21 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
     let active_bg = app.agent.background.running_tasks().len();
     let live_count = active_sub + active_bg;
 
-    if plan_total == 0 && file_count == 0 && live_count == 0 {
+    if plan_total == 0 && live_count == 0 {
         app.agent.pinned_hud_tab = None;
         return;
     }
 
-    // 同步历史字段 `plan_expanded` / `files_strip_expanded` 到统一激活标签
-    let active_tab = app.agent.pinned_hud_tab.or(
-        if app.agent.plan_expanded && plan_total > 0 {
+    // 同步历史字段 `plan_expanded` 到统一激活标签
+    let active_tab = app
+        .agent
+        .pinned_hud_tab
+        .filter(|&t| (t == 0 && plan_total > 0) || (t == 2 && live_count > 0))
+        .or(if app.agent.plan_expanded && plan_total > 0 {
             Some(0)
-        } else if app.agent.files_strip_expanded && file_count > 0 {
-            Some(1)
         } else {
             None
-        },
-    );
+        });
 
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
@@ -95,7 +94,7 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
     let font = Font::ui(app.fonts.ui_small);
 
     // 1. 组装右上角胶囊栏各项宽度
-    let mut chips: Vec<HudChip> = Vec::with_capacity(3);
+    let mut chips: Vec<HudChip> = Vec::with_capacity(2);
     if plan_total > 0 {
         let lbl = format!("计划 {plan_done}/{plan_total}");
         let w = frame.measure(font, &lbl) + 28.0;
@@ -105,21 +104,6 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
             width: w,
             label: lbl,
             extra: None,
-        });
-    }
-    if file_count > 0 {
-        let (add, rem) = ui::sum_diff_stats(&app.agent.changed_files);
-        let lbl = format!("{file_count} 文件");
-        let add_txt = format!("+{add}");
-        let rem_txt = format!("-{rem}");
-        let counts_w = frame.measure(font, &add_txt) + frame.measure(font, &rem_txt) + 10.0;
-        let w = frame.measure(font, &lbl) + counts_w + 30.0;
-        chips.push(HudChip {
-            tab: 1,
-            hit: AgentHit::ToggleFilesStrip,
-            width: w,
-            label: lbl,
-            extra: Some((add, rem)),
         });
     }
     if live_count > 0 {

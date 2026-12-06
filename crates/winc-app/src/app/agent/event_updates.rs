@@ -1,0 +1,404 @@
+//! 【Winc Agent】【前后台流式更新与回合收尾路由】承载 `SessionUpdate` 在前台标签与后台多内核槽位中的
+//! 状态落盘、回合结束底栏模型落款，以及偏好设置自动应用。
+
+use std::time::Instant;
+
+use winc_agent::acp::{AcpCommand, SessionUpdate, TurnUsage};
+use winc_agent::todo::{extract_plan_items_from_tool, is_todo_tool};
+use winc_agent::transcript::short_id;
+
+use super::App;
+
+impl App {
+    /// 将单条流式 `SessionUpdate` 写入当前前台标签的对话流、计划与改动文件状态。
+    ///
+    /// 参数:
+    /// - `update`: ACP 会话增量更新载荷
+    pub(super) fn handle_foreground_agent_update(&mut self, update: SessionUpdate) {
+        match update {
+            SessionUpdate::UserMessageChunk { text, images } => {
+                self.agent.transcript.append_user_chunk(&text, images);
+            }
+            SessionUpdate::AgentThoughtChunk(text) => {
+                if !self.agent.connecting && self.agent.transcript.turn_started.is_none() {
+                    self.agent.transcript.begin_turn();
+                }
+                self.agent.transcript.append_thought(&text);
+            }
+            SessionUpdate::AgentMessageChunk(text) => {
+                if !self.agent.connecting {
+                    if self.agent.transcript.turn_started.is_none() {
+                        self.agent.transcript.begin_turn();
+                    }
+                    self.agent.background.on_agent_message_chunk(&text);
+                }
+                self.agent.transcript.append_assistant(&text);
+            }
+            SessionUpdate::ToolCall {
+                call_id,
+                name,
+                title,
+                kind,
+                status,
+                raw_input,
+                output,
+                diffs,
+                images,
+            } => {
+                if is_todo_tool(&name) {
+                    if !call_id.is_empty() {
+                        self.agent.todo_call_ids.insert(call_id);
+                    }
+                    if let Some(items) = extract_plan_items_from_tool(&name, raw_input.as_ref()) {
+                        self.agent.transcript.update_plan(items);
+                    }
+                    return;
+                }
+                self.agent.record_tool_diffs(&diffs);
+                let has_diffs = !diffs.is_empty();
+                let entry_id = self.agent.transcript.upsert_tool(
+                    call_id.clone(),
+                    Some(name.clone()),
+                    Some(title.clone()),
+                    Some(kind.clone()),
+                    Some(status.clone()),
+                    raw_input.clone(),
+                    output,
+                    diffs,
+                );
+                self.agent.transcript.attach_tool_images(entry_id, images);
+                if let Some(snap) = self.agent.transcript.tool_snapshot(&call_id) {
+                    self.agent.subagents.update(snap);
+                }
+                if !self.agent.connecting {
+                    let _ = self.agent.background.on_tool_event(
+                        &call_id,
+                        entry_id,
+                        Some(&name),
+                        Some(&title),
+                        Some(&kind),
+                        Some(&status),
+                        raw_input.as_ref(),
+                    );
+                }
+                if has_diffs {
+                    self.sync_agent_workspace_changes();
+                }
+            }
+            SessionUpdate::ToolCallUpdate {
+                call_id,
+                name,
+                title,
+                kind,
+                status,
+                raw_input,
+                output,
+                diffs,
+                images,
+            } => {
+                let matched_todo = name.as_deref().is_some_and(is_todo_tool)
+                    || (!call_id.is_empty() && self.agent.todo_call_ids.contains(&call_id));
+                if matched_todo {
+                    let tool_name = name.as_deref().unwrap_or("update_steps");
+                    if let Some(items) = extract_plan_items_from_tool(tool_name, raw_input.as_ref())
+                    {
+                        self.agent.transcript.update_plan(items);
+                    }
+                    return;
+                }
+                self.agent.record_tool_diffs(&diffs);
+                let has_diffs = !diffs.is_empty();
+                let entry_id = self.agent.transcript.upsert_tool(
+                    call_id.clone(),
+                    name.clone(),
+                    title.clone(),
+                    kind.clone(),
+                    status.clone(),
+                    raw_input.clone(),
+                    output,
+                    diffs,
+                );
+                self.agent.transcript.attach_tool_images(entry_id, images);
+                if let Some(snap) = self.agent.transcript.tool_snapshot(&call_id) {
+                    self.agent.subagents.update(snap);
+                }
+                if !self.agent.connecting {
+                    let _ = self.agent.background.on_tool_event(
+                        &call_id,
+                        entry_id,
+                        name.as_deref(),
+                        title.as_deref(),
+                        kind.as_deref(),
+                        status.as_deref(),
+                        raw_input.as_ref(),
+                    );
+                }
+                if has_diffs {
+                    self.sync_agent_workspace_changes();
+                }
+            }
+            SessionUpdate::ToolCallOutputDelta { call_id, chunk } => {
+                self.agent.transcript.append_tool_output_delta(&call_id, &chunk);
+            }
+            SessionUpdate::Plan(items) => {
+                self.agent.transcript.update_plan(items);
+            }
+            SessionUpdate::AvailableCommands(cmds) => {
+                self.agent.available_commands = cmds;
+            }
+            SessionUpdate::ConfigOptions(opts) => {
+                if !opts.is_empty() {
+                    self.agent.config_options = opts;
+                }
+            }
+            SessionUpdate::CurrentMode(mode) => {
+                self.agent.current_mode = mode;
+            }
+            SessionUpdate::SessionTitle(title) => {
+                if !title.trim().is_empty() {
+                    self.agent.transcript.title = Some(title);
+                }
+            }
+            SessionUpdate::Usage { used, size } => {
+                self.agent.transcript.context_used = used;
+                if size > 0 {
+                    self.agent.transcript.context_window = size;
+                }
+            }
+            SessionUpdate::GoalUpdated(goal) => {
+                self.agent.current_goal = goal;
+            }
+        }
+    }
+
+    /// 按 `(backend, session_id)` 将后台标签的 `SessionUpdate` 定向写入对应槽位。
+    ///
+    /// 参数:
+    /// - `backend`: 事件来源后端规范标识
+    /// - `session_id`: 目标会话 ID
+    /// - `update`: ACP 增量更新载荷
+    pub(super) fn route_background_agent_update(
+        &mut self,
+        backend: &str,
+        session_id: &str,
+        update: SessionUpdate,
+    ) {
+        let Some(slot_key) = self.find_parked_tab_key_by_session(backend, session_id) else {
+            return;
+        };
+        let Some(slot) = self.agent.parallel_sessions.get_mut(&slot_key) else {
+            return;
+        };
+        slot.last_activity = Instant::now();
+        match update {
+            SessionUpdate::UserMessageChunk { text, images } => {
+                slot.transcript.append_user_chunk(&text, images);
+            }
+            SessionUpdate::AgentThoughtChunk(text) => {
+                if !slot.connecting && slot.transcript.turn_started.is_none() {
+                    slot.transcript.begin_turn();
+                }
+                slot.transcript.append_thought(&text);
+            }
+            SessionUpdate::AgentMessageChunk(text) => {
+                if !slot.connecting && slot.transcript.turn_started.is_none() {
+                    slot.transcript.begin_turn();
+                }
+                slot.transcript.append_assistant(&text);
+            }
+            SessionUpdate::ToolCall {
+                call_id,
+                name,
+                title,
+                kind,
+                status,
+                raw_input,
+                output,
+                diffs,
+                images,
+            } => {
+                if is_todo_tool(&name) {
+                    slot.todo_call_ids.insert(call_id);
+                    if let Some(items) = extract_plan_items_from_tool(&name, raw_input.as_ref()) {
+                        slot.transcript.update_plan(items);
+                    }
+                    return;
+                }
+                for d in &diffs {
+                    if let Some(prev) = slot.changed_files.iter_mut().find(|x| x.path == d.path) {
+                        prev.new_text = d.new_text.clone();
+                    } else {
+                        slot.changed_files.push(d.clone());
+                    }
+                }
+                let id = slot.transcript.upsert_tool(
+                    call_id,
+                    Some(name),
+                    Some(title),
+                    Some(kind),
+                    Some(status),
+                    raw_input,
+                    output,
+                    diffs,
+                );
+                slot.transcript.attach_tool_images(id, images);
+            }
+            SessionUpdate::ToolCallUpdate {
+                call_id,
+                name,
+                title,
+                kind,
+                status,
+                raw_input,
+                output,
+                diffs,
+                images,
+            } => {
+                if name.as_deref().is_some_and(is_todo_tool)
+                    || slot.todo_call_ids.contains(&call_id)
+                {
+                    let tname = name.as_deref().unwrap_or("update_steps");
+                    if let Some(items) = extract_plan_items_from_tool(tname, raw_input.as_ref()) {
+                        slot.transcript.update_plan(items);
+                    }
+                    return;
+                }
+                for d in &diffs {
+                    if let Some(prev) = slot.changed_files.iter_mut().find(|x| x.path == d.path) {
+                        prev.new_text = d.new_text.clone();
+                    } else {
+                        slot.changed_files.push(d.clone());
+                    }
+                }
+                let id = slot.transcript.upsert_tool(
+                    call_id, name, title, kind, status, raw_input, output, diffs,
+                );
+                slot.transcript.attach_tool_images(id, images);
+            }
+            SessionUpdate::ToolCallOutputDelta { call_id, chunk } => {
+                slot.transcript.append_tool_output_delta(&call_id, &chunk);
+            }
+            SessionUpdate::Plan(items) => slot.transcript.update_plan(items),
+            SessionUpdate::SessionTitle(title) => {
+                if !title.trim().is_empty() {
+                    slot.transcript.title = Some(title);
+                }
+            }
+            SessionUpdate::Usage { used, size } => {
+                slot.transcript.context_used = used;
+                if size > 0 {
+                    slot.transcript.context_window = size;
+                }
+            }
+            SessionUpdate::GoalUpdated(g) => slot.current_goal = g,
+            SessionUpdate::ConfigOptions(opts) if !opts.is_empty() => slot.config_options = opts,
+            SessionUpdate::CurrentMode(m) => slot.current_mode = m,
+            SessionUpdate::AvailableCommands(cmds) => slot.available_commands = cmds,
+            SessionUpdate::ConfigOptions(_) => {}
+        }
+    }
+
+    /// 将后台标签的 `PromptFinished` 事件定向落盘并使用该槽位自身的模型标签生成回合落款。
+    ///
+    /// 参数:
+    /// - `backend`: 事件来源后端规范标识
+    /// - `prompt_id`: 回合请求编号
+    /// - `stop_reason`: 结束原因
+    /// - `usage`: 可选 Token 用量统计
+    ///
+    /// 返回:
+    /// - `true` 表示命中后台驻留槽位并已消费
+    pub(super) fn route_background_prompt_finished(
+        &mut self,
+        backend: &str,
+        prompt_id: u64,
+        stop_reason: &str,
+        usage: Option<&TurnUsage>,
+    ) -> bool {
+        let want = winc_agent::canonical_backend_id(backend);
+        let Some((tab_key, slot)) = self.agent.parallel_sessions.iter_mut().find(|(_, s)| {
+            winc_agent::canonical_backend_id(&s.backend) == want
+                && s.pending_prompts.contains(&prompt_id)
+        }) else {
+            return false;
+        };
+        let model_label = slot.turn_done_model_label();
+        slot.pending_prompts.retain(|id| *id != prompt_id);
+        slot.busy = !slot.pending_prompts.is_empty();
+        slot.transcript
+            .finish_turn(&model_label, stop_reason, usage);
+        slot.last_activity = Instant::now();
+        let display_id = slot
+            .transcript
+            .session_id
+            .clone()
+            .unwrap_or_else(|| tab_key.clone());
+        let badge = winc_agent::backend_display_badge(&want);
+        if !slot.busy {
+            slot.turn_started_at = None;
+            self.agent.push_toast(
+                format!("[{badge}] 后台会话 #{} 已完成本轮", short_id(&display_id)),
+                false,
+            );
+            self.sync_agent_workspace_changes();
+        }
+        true
+    }
+
+    /// 为当前前台标签自动套用用户偏好的思考深度与兼容执行模式。
+    pub(super) fn apply_agent_preferred_settings(&mut self) {
+        let Some(sid) = self.agent.transcript.session_id.clone() else {
+            return;
+        };
+        let backend = self.active_agent_backend_id();
+        if let Some(level) = self.agent.preferred_thought_level.clone()
+            && let Some(opt) = self
+                .agent
+                .config_options
+                .iter()
+                .find(|c| c.id == "thought_level" || c.category == "thought_level")
+        {
+            let cur_key = format!("{backend}:{sid}:{}", self.current_agent_model_label());
+            if self.agent.last_auto_applied_thought.as_deref() != Some(cur_key.as_str()) {
+                self.agent.last_auto_applied_thought = Some(cur_key);
+                if opt.current_value != level
+                    && opt.options.iter().any(|o| o.value == level)
+                    && let Some(host) = &self.agent.host
+                {
+                    let _ = host.send_to(
+                        &backend,
+                        AcpCommand::SetConfigOption {
+                            session_id: sid.clone(),
+                            config_id: opt.id.clone(),
+                            value: level,
+                        },
+                    );
+                }
+            }
+        }
+        if let Some(desired) = self.agent.preferred_execution_mode.clone()
+            && let Some(compat) =
+                super::commands::resolve_compatible_mode(&self.agent.modes, &desired)
+            && self.agent.current_mode != compat
+            && let Some(host) = &self.agent.host
+        {
+            let _ = host.send_to(
+                &backend,
+                AcpCommand::SetMode {
+                    session_id: sid,
+                    mode_id: compat,
+                },
+            );
+        }
+    }
+
+    /// 当前台标签处于空闲且已就绪时，自动出队发送下一条排队提示词。
+    pub(super) fn drain_queued_agent_prompts_if_idle(&mut self) {
+        if self.agent.busy || self.agent.connecting || self.agent.transcript.session_id.is_none() {
+            return;
+        }
+        if let Some(next) = self.agent.prompt_queue.pop_front() {
+            self.dispatch_agent_prompt(next.text, next.display_text, next.images);
+        }
+    }
+}

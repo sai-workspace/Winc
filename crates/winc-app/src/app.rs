@@ -747,6 +747,8 @@ enum Drag {
     },
     /// 拖动右侧 Agent 停靠栏与编辑区之间的分隔条，记录按下时的横坐标与起始宽度。
     AgentDivider { anchor: f32, start_width: f32 },
+    /// 在 Agent 助手回复正文中拖选文本。
+    AgentText,
 }
 
 impl Drag {

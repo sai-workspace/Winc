@@ -105,7 +105,7 @@ impl App {
         self.switch_agent_backend_with_resume(spec, None, None);
     }
 
-    /// 按指定后端别名切换主后端，并可选在建连初始化完成后自动恢复目标历史会话。
+    /// 按指定后端别名切换至对应 ACP/内核标签页，并可选在建连后自动恢复目标历史会话（完整保留原有全部标签）。
     ///
     /// 参数:
     /// - `spec`: 目标后端别名或命令串
@@ -117,65 +117,7 @@ impl App {
         resume_session_id: Option<String>,
         resume_cwd: Option<String>,
     ) {
-        // 1. 重置当前前台会话与运行态，保留历史多后端清单并写入待恢复目标
-        self.agent.parallel_sessions.clear();
-        self.agent.host_recent_sessions.clear();
-        self.agent.transcript = winc_agent::Transcript::new();
-        self.agent.markdown_cache.clear();
-        self.agent.busy = false;
-        self.agent.connecting = true;
-        self.agent.turn_started_at = Some(std::time::Instant::now());
-        self.agent.pending_resume = resume_session_id.clone();
-        self.agent.pending_resume_cwd = resume_cwd.clone();
-        self.agent.permission = None;
-        self.agent.elicitation = None;
-        self.agent.changed_files.clear();
-        self.agent.current_goal = None;
-        self.agent.modes.clear();
-        self.agent.current_mode.clear();
-        self.agent.config_options.clear();
-        self.agent.pinned_hud_tab = None;
-
-        // 2. 启动目标后端进程或内置内核
-        let launch = self.agent_launch_config();
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "Agent 后端子进程在本机运行，需校验本机工作目录是否仍然存在"
-        )]
-        let cwd = resume_cwd
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && std::path::Path::new(s).is_dir())
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| self.agent_cwd());
-        self.ensure_agent_started();
-        if let Some(host) = &mut self.agent.host {
-            match host.start_backend(cwd, Some(spec), launch) {
-                Ok((_, resolved)) => {
-                    self.agent.agent_banner = resolved.label.clone();
-                    let badge = winc_agent::backend_display_badge(&resolved.label);
-                    let msg = if let Some(sid) = resume_session_id.as_deref() {
-                        format!(
-                            "正在切换至 {badge} 并恢复会话 #{}",
-                            winc_agent::transcript::short_id(sid)
-                        )
-                    } else {
-                        format!("已切换至 Agent 后端：{}", resolved.raw_cmd)
-                    };
-                    self.agent.push_toast(msg, false);
-                }
-                Err(err) => {
-                    self.agent.connecting = false;
-                    self.agent.turn_started_at = None;
-                    self.agent.pending_resume = None;
-                    self.agent.pending_resume_cwd = None;
-                    self.agent
-                        .push_toast(format!("切换后端失败：{err}"), true);
-                }
-            }
-        }
-        self.sync_multi_backend_sessions();
-        self.request_redraw();
+        self.switch_agent_backend_tab(spec, resume_session_id, resume_cwd);
     }
 
     /// 切换模型：精确或模糊匹配当前配置选项，并写入内核。

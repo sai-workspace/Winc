@@ -6,20 +6,24 @@ pub mod commands;
 pub mod completion;
 pub mod composer;
 pub mod connect;
+pub mod event_updates;
 pub mod events;
+pub mod fold_state;
 pub mod hits;
 pub mod ide_bridge;
 pub mod modals;
 pub mod pointer;
 pub mod scroll_fx;
 pub mod sessions;
+pub mod tabs;
+pub mod tabs_query;
+pub mod text_select;
 pub mod tree_view;
 pub mod typeset_cache;
 pub mod workspaces;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use winc_agent::acp::{
@@ -117,14 +121,28 @@ pub struct AgentState {
     pub(crate) connecting: bool,
     /// 后端名称与版本横幅。
     pub(crate) agent_banner: String,
+    /// 当前前台激活标签的稳定唯一键（与 `tab_order` 及 `parallel_sessions` 对应）。
+    pub(crate) active_tab_key: String,
+    /// 自增标签键序号。
+    pub(crate) next_tab_seq: u64,
+    /// 顶栏已打开多标签的稳定左到右顺序列表。
+    pub(crate) tab_order: Vec<String>,
+    /// 当前前台标签所属后端规范短标识（`builtin` / `agy` / `codex` / `claude` 等）。
+    pub(crate) active_backend: String,
+    /// 当前前台标签对应的完整后端启动规格串。
+    pub(crate) active_backend_spec: String,
+    /// 已完成 `Initialized` 握手的后端规范标识集合。
+    pub(crate) initialized_backends: HashSet<String>,
+    /// 各后端最近上报的名称与版本横幅缓存。
+    pub(crate) backend_banners: HashMap<String, String>,
     /// 活跃会话的完整对话流。
     pub(crate) transcript: Transcript,
-    /// 后台并行会话槽位（按 `session_id` 索引）。
+    /// 后台并行会话槽位（按稳定 `tab_key` 索引，允许混合驻留不同 ACP/内核会话）。
     pub(crate) parallel_sessions: HashMap<String, ThreadSlot>,
-    /// 合并本机多后端与活跃宿主后的历史会话清单。
+    /// 合并本机多后端与各在线宿主后的历史会话清单。
     pub(crate) recent_sessions: Vec<SessionSummary>,
-    /// 当前活跃后端最近一次上报的原始会话清单（用于与本地多后端发现结果合并）。
-    pub(crate) host_recent_sessions: Vec<SessionSummary>,
+    /// 各在线后端最近一次上报的原始会话清单（按后端规范标识分桶保存）。
+    pub(crate) host_sessions_by_backend: HashMap<String, Vec<SessionSummary>>,
     /// 建连后需要恢复的历史会话 ID。
     pub(crate) pending_resume: Option<String>,
     /// 建连后恢复历史会话时优先绑定的工作目录。
@@ -194,6 +212,8 @@ pub struct AgentState {
     /// 用户偏好的思考等级与执行模式（新建/恢复会话自动套用）。
     pub(crate) preferred_thought_level: Option<String>,
     pub(crate) preferred_execution_mode: Option<String>,
+    /// 展开态读取/检索卡片的逐级揭示行数与回合改动列表折叠态。
+    pub(crate) fold_state: fold_state::TimelineFoldState,
     /// 用户显式展开/折叠的条目集合。
     pub(crate) expanded_thoughts: HashSet<u64>,
     pub(crate) expanded_tools: HashSet<u64>,
@@ -244,6 +264,8 @@ pub struct AgentState {
     pub(crate) changed_files: Vec<ToolDiff>,
     /// 异步 markdown + `winc_typeset` 排版缓存。
     pub(crate) markdown_cache: AgentMarkdownCache,
+    /// 当前在助手回复正文中拖选的文本选区。
+    pub(crate) text_selection: Option<text_select::AgentTextSelection>,
     /// 本帧内解码的工具图片像素缓存。
     pub(crate) image_cache: HashMap<String, AgentDecodedImage>,
     /// 面板内轻提示消息 `(文本, 是否错误, 触发时间)`。
@@ -288,10 +310,17 @@ impl Default for AgentState {
             busy: false,
             connecting: false,
             agent_banner: "sai-kernel".into(),
+            active_tab_key: "tab-1".into(),
+            next_tab_seq: 2,
+            tab_order: vec!["tab-1".into()],
+            active_backend: "builtin".into(),
+            active_backend_spec: "builtin".into(),
+            initialized_backends: HashSet::new(),
+            backend_banners: HashMap::new(),
             transcript,
             parallel_sessions: HashMap::new(),
             recent_sessions: Vec::new(),
-            host_recent_sessions: Vec::new(),
+            host_sessions_by_backend: HashMap::new(),
             pending_resume: None,
             pending_resume_cwd: None,
             turn_started_at: None,
@@ -323,6 +352,7 @@ impl Default for AgentState {
             current_goal: None,
             async_turn_last_event: None,
             async_turn_saw_usage: false,
+            fold_state: fold_state::TimelineFoldState::default(),
             expanded_thoughts: HashSet::new(),
             expanded_tools: HashSet::new(),
             expanded_full_outputs: HashSet::new(),
@@ -349,6 +379,7 @@ impl Default for AgentState {
             auto_follow: true,
             changed_files: Vec::new(),
             markdown_cache: AgentMarkdownCache::default(),
+            text_selection: None,
             image_cache: HashMap::new(),
             toast: None,
             next_connect_request_id: 1,
@@ -457,46 +488,6 @@ impl App {
         }
     }
 
-    /// 惰性创建并确保 `AgentHost` 与后端会话已连接就绪。
-    pub(crate) fn ensure_agent_started(&mut self) {
-        self.agent.activated = true;
-        let cwd = self.agent_cwd();
-        if self.agent.host.is_none() {
-            let wake_proxy = self.link.proxy.clone();
-            let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-                if let Some(proxy) = &wake_proxy {
-                    let _ = proxy.send_event(UserEvent::Agent);
-                }
-            });
-            self.agent.host = Some(AgentHost::new(wake));
-        }
-
-        let need_start = self
-            .agent
-            .host
-            .as_ref()
-            .is_some_and(|h| !h.is_started());
-        if need_start {
-            let spec = self.config.agent_backend.clone();
-            let launch = self.agent_launch_config();
-            self.agent.connecting = true;
-            self.agent.last_cwd = Some(cwd.clone());
-            if let Some(host) = self.agent.host.as_mut() {
-                match host.start_backend(cwd, spec.as_deref(), launch) {
-                    Ok((_, resolved)) => {
-                        self.agent.agent_banner = resolved.label;
-                    }
-                    Err(err) => {
-                        self.agent.connecting = false;
-                        self.agent
-                            .transcript
-                            .push_notice(format!("启动 Agent 后端失败：{err}"), true);
-                    }
-                }
-            }
-        }
-    }
-
     /// 切换右侧 Agent 停靠栏打开/关闭状态；打开时自动将焦点移入多行输入框。
     pub(crate) fn toggle_agent(&mut self) {
         if self.agent.open && self.focus.in_agent() {
@@ -506,13 +497,17 @@ impl App {
         }
     }
 
-    /// 打开右侧 Agent 停靠栏并惰性初始化内核。
+    /// 打开 Agent 停靠栏并惰性初始化内核；若当前处于无打开文件的欢迎页，则自动隐藏欢迎页。
     pub(crate) fn open_agent(&mut self) {
         let was_open = self.agent.open;
         let from = self.agent_shown();
         self.agent.open = true;
         self.agent.activated = true;
         self.state.agent_open = true;
+        if !was_open && self.editor.active.is_none() {
+            self.agent.hide_welcome_editor = true;
+            self.state.agent_hide_welcome = true;
+        }
         self.ensure_agent_started();
         if self.agent.recent_sessions.is_empty() {
             self.sync_multi_backend_sessions();

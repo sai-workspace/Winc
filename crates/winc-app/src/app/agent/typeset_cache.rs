@@ -22,6 +22,10 @@ pub(crate) struct CachedMarkdownEntry {
     pub(crate) base_size_bits: u32,
     /// `(纵坐标偏移, 横坐标偏移, 已排版块)`，与绘制层严格一一对齐。
     pub(crate) blocks: Vec<(f32, f32, Arc<LaidBlock>)>,
+    /// 各块文本在当前消息展平字符流中的起始字符偏移（供精确字符拖选与高亮使用）。
+    pub(crate) block_starts: Vec<usize>,
+    /// 当前消息全部可拖选字符总数。
+    pub(crate) total_chars: usize,
     pub(crate) total_height: f32,
     /// 代码块原文及起止坐标，供「复制 / 插入编辑器」交互按钮命中。
     pub(crate) code_blocks: Vec<CodeBlockMeta>,
@@ -122,6 +126,8 @@ impl AgentMarkdownCache {
         };
 
         let mut blocks = Vec::with_capacity(parsed.blocks.len());
+        let mut block_starts = Vec::with_capacity(parsed.blocks.len());
+        let mut total_chars = 0usize;
         let mut code_blocks = Vec::new();
         let mut y = 0.0f32;
         let lay_width = width.max(80.0);
@@ -161,6 +167,8 @@ impl AgentMarkdownCache {
                 cx.chars,
                 cx.memo.take_touched(),
             );
+            block_starts.push(total_chars);
+            total_chars += laid.chars;
             blocks.push((block_y, block_x, Arc::new(laid)));
             y += h + if is_code { 8.0 } else { 6.0 };
         }
@@ -171,6 +179,8 @@ impl AgentMarkdownCache {
             dark,
             base_size_bits: b_bits,
             blocks,
+            block_starts,
+            total_chars,
             total_height: y.max(base_size * 1.4),
             code_blocks,
         };

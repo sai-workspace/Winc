@@ -12,7 +12,6 @@ use serde_json::{Map, Value};
 use winc_agent::acp::{
     AcpCommand, ElicitationField, ElicitationFieldKind, ElicitationRequest, GoalCommandOp,
     PermissionRequest, SessionTreeSnapshot, SystemPromptSnapshot, ThreadGoalStatus,
-    resolve_acp_spec,
 };
 use winc_agent::transcript::{QuestionAnswer, QuestionRecord, QuestionRecordItem};
 
@@ -459,12 +458,7 @@ impl App {
                 ("执行权限模式 (/mode)".into(), list)
             }
             AgentPickerKind::Backend => {
-                let cur = self
-                    .agent
-                    .host
-                    .as_ref()
-                    .map_or("builtin", |h| h.current_spec());
-                let cur_label = resolve_acp_spec(Some(cur), "builtin").label;
+                let cur_label = self.active_agent_backend_id();
                 let specs = [
                     ("builtin", "内置内核 (sai-kernel)", "进程内多协议内核 · CodeMode / Goal / Jev"),
                     ("agy", "Antigravity CLI (agy acp)", "外部原生 ACP v1"),

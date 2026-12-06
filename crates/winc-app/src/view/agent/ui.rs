@@ -214,6 +214,28 @@ pub(super) fn tinted_surface(base: Color, tint: Color, strength: f32) -> Color {
     over(base, tint.alpha(strength))
 }
 
+/// 按后端规范标识返回克制的微徽标底色与文字色（供侧栏与顶栏多内核标签共享）。
+///
+/// 参数:
+/// - `p`: 当前主题调色板
+/// - `surface`: 所在容器背景色
+/// - `backend`: 规范后端标识（`builtin` / `agy` / `codex` / `claude` 等）
+///
+/// 返回:
+/// - `(徽标填充底色, 徽标前景文字色)`
+pub(super) fn backend_badge_colors(
+    p: &Palette,
+    surface: Color,
+    backend: &str,
+) -> (Color, Color) {
+    match backend {
+        "agy" => (tinted_surface(surface, p.accent, 0.12), p.accent),
+        "codex" => (tinted_surface(surface, p.git_added, 0.13), p.git_added),
+        "claude" => (tinted_surface(surface, p.warning, 0.14), p.warning),
+        _ => (p.group_bg, p.text_dim),
+    }
+}
+
 /// 绘制展开只读探索组中的树形主干与圆润横支连线（参考 Synara `.work-row-branches`）。
 ///
 /// 参数:

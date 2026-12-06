@@ -1,32 +1,34 @@
-//! 【Winc Agent】【TUI 风格单条读取与检索工具卡片】参考 `agy-tui/src/ui/rows/read_preview.rs`：
-//! 独立承担单条读取、搜索、查找与目录浏览工具的折叠单行与展开源码/结果预览卡片绘制，
-//! 供时间线单条调用及 `read_group` 展开子项共同复用。
+//! 【Winc Agent】【TUI 风格单条读取与检索工具卡片】参考 `agy-tui/src/ui/rows/read_preview.rs` 与 `fold.rs`：
+//! - 单行收起态与展开态均支持**直接点击文件路径文本**在 Winc 编辑区对应行号打开（悬停高亮下划线）；
+//! - 展开态提供 TUI 风格三档渐进操作条：少量预览（16 行）、增量展开（+40 行）、全部展开、查看完整本地文件与收起，
+//!   同时供时间线独立卡片及 `read_group` 展开子项复用。
 
 use cpui_render::{Color, Font, Frame, Rect};
+use winc_agent::transcript::ToolLabelStyle;
 
 use super::read_parse::{
-    ExploreKind, classify_explore_kind, compact_entry_target, compact_parent_dir, explore_verb,
-    extract_read_path, extract_requested_read_range, is_status_failed, is_status_running,
-    parse_read_preview, read_header_range_badge, search_result_badge,
+    ExploreKind, build_read_preview_with_full_file, classify_explore_kind, compact_entry_target,
+    compact_parent_dir, explore_verb, extract_read_path, extract_requested_read_range,
+    is_status_failed, is_status_running, read_header_range_badge, search_result_badge,
 };
 use super::{ToolViewArgs, is_tool_open};
 use crate::app::agent::AgentHit;
+use crate::app::agent::fold_state::{INITIAL_READ_PREVIEW_LINES, READ_REVEAL_STEP};
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
 use crate::theme::{Palette, RADIUS_ROW};
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::markdown::wrap_font_lines;
 use crate::view::agent::tool_card::{
-    MAX_EXPANDED_CONSOLE_LINES, draw_tool_images, measure_tool_images_height,
-    shorten_workspace_in_text,
+    draw_tool_images, measure_tool_images_height, shorten_workspace_in_text,
 };
 use crate::view::agent::ui;
 use crate::view::{center, draw_button, truncate_end, ui_text_small};
 
-/// 展开态源码/检索预览默认展示行数（点击底部按钮可展开至完整内容）。
-const INITIAL_PREVIEW_LINES: usize = 16;
 /// 源码/检索等宽预览单行行高（逻辑像素）。
 const PREVIEW_LINE_H: f32 = 16.5;
+/// TUI 底部渐进操作条高度（逻辑像素）。
+const ACTION_BAR_H: f32 = 22.0;
 
 /// 估算独立读取/搜索/查找/目录工具卡片的逻辑高度。
 pub(super) fn measure_height(
@@ -74,7 +76,7 @@ pub(super) fn measure_item_height(
     }
 }
 
-/// 绘制单条读取/搜索/查找/目录项（折叠为 TUI 风格静谧行，展开升级为带行号槽的 12px 圆角卡）。
+/// 绘制单条读取/搜索/查找/目录项：路径文本可直接点击在编辑器打开，其余区域切换展开与收起。
 pub(super) fn draw_item(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -91,7 +93,11 @@ pub(super) fn draw_item(
     };
     let exp_kind = classify_explore_kind(args.name, args.kind);
     let is_open = is_tool_open(app, args);
-    let has_output = !args.output.trim().is_empty();
+    let raw_path = extract_read_path(args.title, args.raw_input);
+    let has_output = !args.output.trim().is_empty()
+        || (exp_kind == ExploreKind::Read
+            && app.agent.fold_state.is_full_file(args.entry_id)
+            && raw_path.is_some());
     let has_images = !args.images.is_empty() && !args.image_collapsed;
     let has_body = (is_open && has_output) || has_images;
     let is_failed = is_status_failed(args.status);
@@ -117,7 +123,6 @@ pub(super) fn draw_item(
 
     let style = app.agent.prefs.tool_labels;
     let verb = explore_verb(exp_kind, args.status, style);
-    let raw_path = extract_read_path(args.title, args.raw_input);
     let rel_path = raw_path
         .as_deref()
         .map(|rp| shorten_workspace_in_text(app, rp));
@@ -180,7 +185,8 @@ pub(super) fn draw_item(
         (26.0 + verb_w + dot_w + target_w + parent_w + badge_w + open_reserve + 22.0).min(rect.w)
     };
     let head = Rect::new(rect.x, rect.y, head_w, head_h);
-    let hovered = hover == Some(hit) || open_hit.is_some_and(|oh| hover == Some(oh));
+    let path_hovered = open_hit.is_some_and(|oh| hover == Some(oh));
+    let hovered = hover == Some(hit) || path_hovered;
     if hovered {
         frame.rect_clipped(
             if has_body { head.inset(2.0, 2.0) } else { head },
@@ -190,7 +196,10 @@ pub(super) fn draw_item(
         );
     }
 
-    // 2. 左侧语义矢量图标（读取=文件、检索/查找=放大镜、目录=文件夹；失败标红）
+    // 2. 先注册整行展开/收起热区（后续压入的路径文本与打开按钮优先级更高，避免误触折叠）
+    app.hits.agent.push(head.intersect(clip), hit);
+
+    // 3. 左侧语义矢量图标
     let cy = head.y + head.h / 2.0;
     let ix = if has_body { head.x + 13.0 } else { head.x + 10.0 };
     let icon_col = if is_failed {
@@ -204,7 +213,7 @@ pub(super) fn draw_item(
     };
     draw_explore_icon(frame, exp_kind, (ix, cy), icon_col, clip);
 
-    // 3. 右侧控件：折叠箭头 + 可选「在编辑器打开」按钮 + 行号区间/结果数胶囊
+    // 4. 右侧折叠箭头 + 快捷打开文件图标 + 行号区间/结果数胶囊
     let mut right_edge = head.right() - 10.0;
     if has_output || has_images {
         icons::chevron(
@@ -255,7 +264,7 @@ pub(super) fn draw_item(
         }
     }
 
-    // 4. 分离权重渲染动词（`读取` / `搜索`）、中点与目标名/父目录提示
+    // 5. 分离动词权重与可直达编辑器的路径链接文本（悬停高亮主题强调色并绘制细下划线）
     let mut cx = ix + 13.0;
     let verb_col = if is_failed {
         p.error
@@ -271,15 +280,31 @@ pub(super) fn draw_item(
 
     let target_budget = (right_edge - cx).max(20.0);
     let shown_target = truncate_end(frame, &target_label, app.fonts.ui_small, target_budget);
+    let shown_target_w = frame.measure(font, &shown_target);
     let target_col = if is_failed {
         p.error
+    } else if path_hovered {
+        p.accent
     } else if has_body || hovered {
         p.text
     } else {
         p.text_muted
     };
     ui_text_small(frame, app, cx, head, &shown_target, target_col, clip);
-    cx += frame.measure(font, &shown_target);
+    if let Some(oh) = open_hit {
+        let link_r = Rect::new(cx, head.y + 2.0, shown_target_w.max(12.0), head.h - 4.0);
+        if path_hovered {
+            let line_y = (head.y + (head.h + app.fonts.ui_small * 0.72) / 2.0 + 2.0).round();
+            frame.rect_clipped(
+                Rect::new(cx, line_y, shown_target_w, 1.0),
+                0.0,
+                p.accent.alpha(0.75),
+                clip,
+            );
+        }
+        app.hits.agent.push(link_r.intersect(clip), oh);
+    }
+    cx += shown_target_w;
 
     if let Some(parent) = parent_hint.as_deref() {
         let rem = right_edge - cx - 8.0;
@@ -297,21 +322,14 @@ pub(super) fn draw_item(
         }
     }
 
-    // 头部左侧除打开文件按钮外的区域统一触发折叠/展开预览
-    let toggle_w = (head.w - if open_hit.is_some() && (hovered || has_body) { 30.0 } else { 0.0 })
-        .max(24.0);
-    app.hits
-        .agent
-        .push(Rect::new(head.x, head.y, toggle_w, head.h).intersect(clip), hit);
-
     if !has_body {
         return;
     }
 
-    // 5. 绘制展开后的等宽带行号源码井或结构化搜索结果井 + 内联图片
+    // 6. 绘制展开态带行号源码井 / 检索匹配井与 TUI 三档操作条 + 内联图片
     let mut y = head.bottom() + 4.0;
     if is_open && has_output {
-        y = draw_preview_well(app, frame, args, exp_kind, rect, y, clip);
+        y = draw_preview_well(app, frame, args, exp_kind, raw_path.as_deref(), rect, y, clip);
     }
     let _ = draw_tool_images(
         app,
@@ -325,7 +343,7 @@ pub(super) fn draw_item(
     );
 }
 
-/// 估算展开态等宽源码/检索预览井的逻辑高度。
+/// 估算展开态等宽源码/检索预览井与 TUI 底部操作条的逻辑高度。
 fn measure_preview_well_height(
     app: &App,
     frame: &mut Frame<'_>,
@@ -333,45 +351,37 @@ fn measure_preview_well_height(
     exp_kind: ExploreKind,
     content_w: f32,
 ) -> f32 {
+    let raw_path = extract_read_path(args.title, args.raw_input);
+    let legacy_full = app.agent.expanded_full_outputs.contains(&args.entry_id);
+    let full_file = app.agent.fold_state.is_full_file(args.entry_id);
+    let limit = app.agent.fold_state.effective_limit(args.entry_id, legacy_full);
+
+    if exp_kind == ExploreKind::Read
+        && let Some((preview, _)) =
+            build_read_preview_with_full_file(args.output, raw_path.as_deref(), args.raw_input, full_file)
+    {
+        let shown = preview.lines.len().min(limit);
+        let notice_rows = preview.notices.len().min(2);
+        return (shown + notice_rows) as f32 * PREVIEW_LINE_H + ACTION_BAR_H + 18.0;
+    }
+
     if args.output.trim().is_empty() {
         return 0.0;
     }
-    let full_open = app.agent.expanded_full_outputs.contains(&args.entry_id);
-    let cap = if full_open {
-        MAX_EXPANDED_CONSOLE_LINES
-    } else {
-        INITIAL_PREVIEW_LINES
-    };
-    if exp_kind == ExploreKind::Read
-        && let Some(preview) = parse_read_preview(args.output, args.raw_input)
-    {
-        let shown = preview.lines.len().min(cap);
-        let notice_rows = preview.notices.len().min(2);
-        let toggle_h = if preview.lines.len() > INITIAL_PREVIEW_LINES {
-            22.0
-        } else {
-            0.0
-        };
-        return (shown + notice_rows) as f32 * PREVIEW_LINE_H + toggle_h + 18.0;
-    }
-
     let inner_w = (content_w - 36.0).max(60.0);
     let lines = wrap_font_lines(frame, args.output.trim(), Font::mono(app.fonts.ui_small), inner_w);
-    let shown = lines.len().min(cap);
-    let toggle_h = if lines.len() > INITIAL_PREVIEW_LINES {
-        22.0
-    } else {
-        0.0
-    };
-    shown as f32 * PREVIEW_LINE_H + toggle_h + 18.0
+    let shown = lines.len().min(limit);
+    shown as f32 * PREVIEW_LINE_H + ACTION_BAR_H + 18.0
 }
 
-/// 在展开态卡片中绘制等宽源码行号槽或检索结果井，支持一键展开/收起全部行。
+/// 在展开态卡片中绘制等宽源码行号槽或检索结果井，并在底部附带 TUI 风格渐进展开/收起操作条。
+#[allow(clippy::too_many_arguments)]
 fn draw_preview_well(
     app: &mut App,
     frame: &mut Frame<'_>,
     args: &ToolViewArgs<'_>,
     exp_kind: ExploreKind,
+    raw_path: Option<&str>,
     rect: Rect,
     y: f32,
     clip: Rect,
@@ -382,23 +392,19 @@ fn draw_preview_well(
         Hover::Agent(h) => Some(h),
         _ => None,
     };
-    let full_open = app.agent.expanded_full_outputs.contains(&args.entry_id);
-    let cap = if full_open {
-        MAX_EXPANDED_CONSOLE_LINES
-    } else {
-        INITIAL_PREVIEW_LINES
-    };
+    let legacy_full = app.agent.expanded_full_outputs.contains(&args.entry_id);
+    let full_file = app.agent.fold_state.is_full_file(args.entry_id);
+    let limit = app.agent.fold_state.effective_limit(args.entry_id, legacy_full);
     let mono = Font::mono(app.fonts.ui_small);
 
     if exp_kind == ExploreKind::Read
-        && let Some(preview) = parse_read_preview(args.output, args.raw_input)
+        && let Some((preview, can_view_full)) =
+            build_read_preview_with_full_file(args.output, raw_path, args.raw_input, full_file)
     {
         let total = preview.lines.len();
-        let shown = total.min(cap);
+        let shown = total.min(limit);
         let notices = preview.notices.iter().take(2).collect::<Vec<_>>();
-        let has_toggle = total > INITIAL_PREVIEW_LINES;
-        let well_h =
-            (shown + notices.len()) as f32 * PREVIEW_LINE_H + if has_toggle { 22.0 } else { 0.0 } + 12.0;
+        let well_h = (shown + notices.len()) as f32 * PREVIEW_LINE_H + ACTION_BAR_H + 12.0;
         let well = Rect::new(rect.x + 10.0, y, (rect.w - 20.0).max(40.0), well_h);
         ui::draw_bordered_card(
             frame,
@@ -450,19 +456,29 @@ fn draw_preview_well(
             ui_text_small(frame, app, row.x, row, notice, p.text_dim, clip);
             cy += PREVIEW_LINE_H;
         }
-        if has_toggle {
-            draw_expand_footer(app, frame, p, args.entry_id, full_open, total, well, cy, hover, clip);
-        }
+        draw_tui_fold_bar(
+            app,
+            frame,
+            p,
+            args.entry_id,
+            shown,
+            total,
+            can_view_full,
+            full_file,
+            well,
+            cy,
+            hover,
+            clip,
+        );
         return well.bottom() + 6.0;
     }
 
-    // 非读取类工具（grep / find / ls）：高亮 `path:line` 前缀并支持完整展开
+    // 非读取类工具（grep / find / ls）：高亮 `path:line` 前缀并提供同款三档操作条
     let inner_w = (rect.w - 36.0).max(40.0);
     let lines = wrap_font_lines(frame, args.output.trim(), mono, inner_w);
     let total = lines.len();
-    let shown = total.min(cap);
-    let has_toggle = total > INITIAL_PREVIEW_LINES;
-    let well_h = shown as f32 * PREVIEW_LINE_H + if has_toggle { 22.0 } else { 0.0 } + 12.0;
+    let shown = total.min(limit);
+    let well_h = shown as f32 * PREVIEW_LINE_H + ACTION_BAR_H + 12.0;
     let well = Rect::new(rect.x + 10.0, y, (rect.w - 20.0).max(40.0), well_h);
     ui::draw_bordered_card(
         frame,
@@ -487,55 +503,193 @@ fn draw_preview_well(
         }
         cy += PREVIEW_LINE_H;
     }
-    if has_toggle {
-        draw_expand_footer(app, frame, p, args.entry_id, full_open, total, well, cy, hover, clip);
-    }
+    draw_tui_fold_bar(
+        app,
+        frame,
+        p,
+        args.entry_id,
+        shown,
+        total,
+        false,
+        false,
+        well,
+        cy,
+        hover,
+        clip,
+    );
     well.bottom() + 6.0
 }
 
-/// 绘制预览井底部「展开全部 N 行 / 收起」可点击切换条。
+/// 绘制借鉴 `agy-tui/src/ui/rows/fold.rs` 的多按钮行内操作条：
+/// 支持「展开 +40 行（少量增量）」「全部展开」「少量展开（前 16 行）」「查看完整文件」与「收起」。
 #[allow(clippy::too_many_arguments)]
-fn draw_expand_footer(
+fn draw_tui_fold_bar(
     app: &mut App,
     frame: &mut Frame<'_>,
     p: &Palette,
     entry_id: u64,
-    full_open: bool,
+    shown: usize,
     total: usize,
+    can_view_full: bool,
+    is_full_file: bool,
     well: Rect,
     cy: f32,
     hover: Option<AgentHit>,
     clip: Rect,
 ) {
-    let exp_hit = AgentHit::ToolOutputExpand(entry_id);
-    let exp_hov = hover == Some(exp_hit);
-    let foot = Rect::new(well.x + 6.0, cy + 2.0, (well.w - 12.0).max(24.0), 20.0);
-    if exp_hov {
-        frame.rect_clipped(foot, RADIUS_ROW, p.hover, clip);
-    }
-    let hint = if full_open {
-        format!("收起预览（共 {total} 行）")
-    } else {
-        format!("展开全部 {total} 行（当前仅展示前 {INITIAL_PREVIEW_LINES} 行）")
-    };
-    let hint_w = frame.measure(Font::ui(app.fonts.ui_small), &hint);
-    let ink = if exp_hov { p.accent } else { p.text_muted };
-    let shown = truncate_end(frame, &hint, app.fonts.ui_small, (foot.w - 22.0).max(20.0));
-    ui_text_small(frame, app, foot.x + 4.0, foot, &shown, ink, clip);
-    let chev_x = (foot.x + 4.0 + hint_w + 9.0).min(foot.right() - 8.0);
-    icons::chevron(
-        frame,
-        (chev_x, foot.y + foot.h / 2.0),
-        4.6,
-        if full_open {
-            Direction::Up
+    let style = app.agent.prefs.tool_labels;
+    let is_en = style == ToolLabelStyle::Semantic;
+    let bar = Rect::new(well.x + 6.0, cy + 2.0, (well.w - 12.0).max(24.0), 20.0);
+    let font = Font::ui(app.fonts.ui_small);
+    let mut cx = bar.x + 2.0;
+    let mut has_prev = false;
+
+    // 1. 若仍有省略行：先展示静谧省略计数 + 「展开 +40 行」与「全部展开」
+    let omitted = total.saturating_sub(shown);
+    if omitted > 0 {
+        let prefix = if is_en {
+            format!("{omitted} more lines")
         } else {
-            Direction::Down
-        },
-        ink,
+            format!("已省略 {omitted} 行")
+        };
+        let pw = frame.measure(font, &prefix);
+        if cx + pw <= bar.right() {
+            ui_text_small(frame, app, cx, bar, &prefix, p.text_dim, clip);
+            cx += pw;
+            has_prev = true;
+        }
+        if omitted > READ_REVEAL_STEP {
+            let step_lbl = if is_en {
+                format!("Show +{READ_REVEAL_STEP}")
+            } else {
+                format!("展开 +{READ_REVEAL_STEP} 行")
+            };
+            cx = draw_fold_action_link(
+                app,
+                frame,
+                p,
+                bar,
+                cx,
+                has_prev,
+                &step_lbl,
+                AgentHit::ToolOutputStep(entry_id),
+                hover,
+                clip,
+            );
+            has_prev = true;
+        }
+        let all_lbl = if is_en {
+            format!("Show all ({total})")
+        } else {
+            format!("全部展开（共 {total} 行）")
+        };
+        cx = draw_fold_action_link(
+            app,
+            frame,
+            p,
+            bar,
+            cx,
+            has_prev,
+            &all_lbl,
+            AgentHit::ToolOutputExpand(entry_id),
+            hover,
+            clip,
+        );
+        has_prev = true;
+    } else if total > INITIAL_READ_PREVIEW_LINES || is_full_file {
+        // 2. 已展开较多或全文时，提供一键退回「少量展开（前 16 行）」
+        let compact_lbl = if is_en {
+            format!("Compact ({INITIAL_READ_PREVIEW_LINES} lines)")
+        } else {
+            format!("少量展开（前 {INITIAL_READ_PREVIEW_LINES} 行）")
+        };
+        cx = draw_fold_action_link(
+            app,
+            frame,
+            p,
+            bar,
+            cx,
+            has_prev,
+            &compact_lbl,
+            AgentHit::ToolOutputPreview(entry_id),
+            hover,
+            clip,
+        );
+        has_prev = true;
+    }
+
+    // 3. 局部读取且本地完整文件存在更多行时，提供「查看完整文件」
+    if can_view_full {
+        let full_lbl = if is_en { "Full file" } else { "查看完整文件" };
+        cx = draw_fold_action_link(
+            app,
+            frame,
+            p,
+            bar,
+            cx,
+            has_prev,
+            full_lbl,
+            AgentHit::ToolReadFullFile(entry_id),
+            hover,
+            clip,
+        );
+        has_prev = true;
+    }
+
+    // 4. 末尾固定提供「收起」按钮
+    let collapse_lbl = if is_en { "Collapse" } else { "收起" };
+    let _ = draw_fold_action_link(
+        app,
+        frame,
+        p,
+        bar,
+        cx,
+        has_prev,
+        collapse_lbl,
+        AgentHit::ToolToggle(entry_id),
+        hover,
         clip,
     );
-    app.hits.agent.push(foot.intersect(clip), exp_hit);
+}
+
+/// 在操作条内绘制单个可点击行内文字按钮及前导 ` · ` 分隔符，返回新的右边界横坐标。
+#[allow(clippy::too_many_arguments)]
+fn draw_fold_action_link(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    bar: Rect,
+    mut cx: f32,
+    leading_sep: bool,
+    label: &str,
+    hit: AgentHit,
+    hover: Option<AgentHit>,
+    clip: Rect,
+) -> f32 {
+    let font = Font::ui(app.fonts.ui_small);
+    let sep = if leading_sep { " · " } else { "" };
+    let sep_w = if leading_sep {
+        frame.measure(font, sep)
+    } else {
+        0.0
+    };
+    let lw = frame.measure(font, label);
+    if cx + sep_w + lw > bar.right() + 2.0 {
+        return cx;
+    }
+    if leading_sep {
+        ui_text_small(frame, app, cx, bar, sep, p.text_dim.alpha(0.65), clip);
+        cx += sep_w;
+    }
+    let btn_r = Rect::new(cx - 2.0, bar.y, lw + 4.0, bar.h);
+    let hovered = hover == Some(hit);
+    if hovered {
+        frame.rect_clipped(btn_r, 4.0, p.hover, clip);
+    }
+    let ink = if hovered { p.accent } else { p.text_muted };
+    ui_text_small(frame, app, cx, bar, label, ink, clip);
+    app.hits.agent.push(btn_r.intersect(clip), hit);
+    cx + lw
 }
 
 /// 按细分探索类型绘制对应极简矢量图标。

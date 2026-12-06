@@ -1,7 +1,9 @@
-//! 【宿主桥接】【Winc 桌面 Agent 宿主控制器】
-//! 提供惰性初始化的 Tokio 多线程运行时、非阻塞事件唤醒泵、`builtin` 与外置 ACP 后端的
-//! 零重启切换，以及 `/connect` 供应商模型异步发现通道，确保 Winc 冷启动零额外开销。
+//! 【宿主桥接】【Winc 桌面 Agent 多内核并发宿主控制器】
+//! 提供惰性初始化的 Tokio 多线程运行时、非阻塞事件唤醒泵、内置内核与多外置 ACP 后端的
+//! 并发保活池，以及 `/connect` 供应商模型异步发现通道，确保 Winc 冷启动零额外开销且
+//! 跨内核切换标签页时不销毁既有后端会话。
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, mpsc as std_mpsc};
 
 use anyhow::Result;
@@ -16,10 +18,14 @@ use crate::kernel::discovery::{
     DiscoveredModel, DiscoveredProviderResult, ProtocolChoice, build_manual_model_entry,
     fetch_provider_models,
 };
+use crate::session_discovery::canonical_backend_id;
 
 static SHARED_RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
 
 /// 惰性初始化共享异步运行时（首次启动 Agent 或网络探测时创建，不影响 Winc IDE 冷启动耗时）。
+///
+/// 返回:
+/// - 全局共享 Tokio 多线程运行时引用
 fn runtime() -> Result<&'static Runtime> {
     let res = SHARED_RUNTIME.get_or_init(|| {
         RuntimeBuilder::new_multi_thread()
@@ -63,9 +69,11 @@ pub enum ConnectDiscoveryEvent {
 /// 由 `AgentHost` 投递给 GUI 主线程的非阻塞事件封套。
 #[derive(Debug)]
 pub enum AgentHostEvent {
-    /// 来自某代际（`epoch`）Agent 后端的 ACP 事件
+    /// 来自某后端实例（`backend`, `epoch`）的 ACP 事件
     Acp {
-        /// 后端代际编号，用于丢弃切换前旧后端的迟到事件
+        /// 所属后端规范标识（如 `"builtin"` / `"agy"` / `"codex"` / `"claude"`）
+        backend: String,
+        /// 后端实例代际编号，用于淘汰同后端重启前的迟到事件
         epoch: u64,
         /// 协议事件载荷
         event: AcpEvent,
@@ -74,55 +82,112 @@ pub enum AgentHostEvent {
     Connect(ConnectDiscoveryEvent),
 }
 
-/// 运行期主后端宿主管理器（持有异步通道、后端代际、启动规格与 Winc 唤醒闭包）。
+/// 进程池中托管的单个实时后端实例。
+struct ManagedBackend {
+    spec: ResolvedAcpSpec,
+    epoch: u64,
+    handle: BackendHandle,
+}
+
+/// 运行期多后端并发宿主管理器（维护按规范后端 ID 索引的进程池、当前前台后端与 Winc 唤醒闭包）。
 pub struct AgentHost {
     tx: std_mpsc::Sender<AgentHostEvent>,
     rx: std_mpsc::Receiver<AgentHostEvent>,
     wake: Arc<dyn Fn() + Send + Sync>,
-    epoch: u64,
-    backend: Option<BackendHandle>,
-    current_spec: String,
-    is_builtin: bool,
+    next_epoch: u64,
+    backends: HashMap<String, ManagedBackend>,
+    active_backend: String,
     launch: BuiltinLaunchConfig,
 }
 
 impl AgentHost {
     /// 构建未启动后台运行时的轻量宿主句柄（O(1) 开销，不创建线程池）。
+    ///
+    /// 参数:
+    /// - `wake`: 收到异步事件时唤醒 GUI 事件循环的回调闭包
+    ///
+    /// 返回:
+    /// - 空宿主控制器实例
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         let (tx, rx) = std_mpsc::channel();
         Self {
             tx,
             rx,
             wake,
-            epoch: 0,
-            backend: None,
-            current_spec: "builtin".into(),
-            is_builtin: true,
+            next_epoch: 0,
+            backends: HashMap::new(),
+            active_backend: "builtin".into(),
             launch: BuiltinLaunchConfig::default(),
         }
     }
 
-    /// 返回当前激活的后端代际编号。
+    /// 返回当前激活后端的实例代际编号。
     pub fn epoch(&self) -> u64 {
-        self.epoch
+        self.backends
+            .get(&self.active_backend)
+            .map_or(self.next_epoch, |b| b.epoch)
     }
 
-    /// 返回当前主后端规范命令串（默认 `"builtin"`）。
+    /// 返回当前激活后端的规范短标识（如 `"builtin"` / `"agy"` / `"codex"` / `"claude"`）。
+    pub fn active_backend(&self) -> &str {
+        &self.active_backend
+    }
+
+    /// 返回当前激活后端的规范命令串（默认 `"builtin"`）。
     pub fn current_spec(&self) -> &str {
-        &self.current_spec
+        self.backends
+            .get(&self.active_backend)
+            .map_or(self.active_backend.as_str(), |b| b.spec.raw_cmd.as_str())
     }
 
-    /// 返回当前主后端是否为进程内内置内核。
+    /// 返回当前激活后端是否为进程内内置内核。
     pub fn is_builtin(&self) -> bool {
-        self.is_builtin
+        self.backends
+            .get(&self.active_backend)
+            .map_or(self.active_backend == "builtin", |b| b.spec.is_builtin)
     }
 
-    /// 判断后端句柄是否已就绪。
+    /// 判断宿主池中是否已有任意已启动的后端实例。
     pub fn is_started(&self) -> bool {
-        self.backend.is_some()
+        !self.backends.is_empty()
+    }
+
+    /// 判断指定规范后端 ID 是否已在宿主池中运行。
+    ///
+    /// 参数:
+    /// - `backend_id`: 后端别名或规范标识
+    ///
+    /// 返回:
+    /// - `true` 表示该后端句柄存活于进程池中
+    pub fn is_backend_started(&self, backend_id: &str) -> bool {
+        let key = canonical_backend_id(backend_id);
+        self.backends.contains_key(&key)
+    }
+
+    /// 返回当前宿主池中所有在线后端的规范短标识列表。
+    pub fn running_backends(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.backends.keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    /// 将宿主默认投递目标切换为指定后端（不关闭其他运行中的后端）。
+    ///
+    /// 参数:
+    /// - `backend_id`: 目标后端别名或规范标识
+    ///
+    /// 返回:
+    /// - 目标后端是否已在池中就绪
+    pub fn set_active_backend(&mut self, backend_id: &str) -> bool {
+        let key = canonical_backend_id(backend_id);
+        self.active_backend = key.clone();
+        self.backends.contains_key(&key)
     }
 
     /// 更新启动参数覆盖项（用于 Winc AI 设置变更后生效）。
+    ///
+    /// 参数:
+    /// - `launch`: 内置内核启动覆盖配置
     pub fn set_launch(&mut self, launch: BuiltinLaunchConfig) {
         self.launch = launch;
     }
@@ -132,8 +197,54 @@ impl AgentHost {
         &self.launch
     }
 
-    /// 【宿主桥接】【启动或热切换主后端】按给定工作目录与后端规格启动新后端，
-    /// 并递增 `epoch` 自动淘汰旧后端迟到事件。
+    /// 【宿主桥接】【按需复用或启动目标后端】若目标后端已在池中运行且命令一致则直接复用并设为当前激活后端；
+    /// 否则仅拉起该目标后端实例，保持其他 ACP/内核后端并发存活。
+    ///
+    /// 参数:
+    /// - `cwd`: 目标工作区目录
+    /// - `spec`: 可选后端别名或自定义命令串
+    /// - `launch`: 内置内核启动配置
+    ///
+    /// 返回:
+    /// - `(实例代际编号, 解析后的规格, 是否本次新拉起)`
+    ///
+    /// # Errors
+    ///
+    /// 当 Tokio 运行时或目标后端进程启动失败时返回错误。
+    pub fn ensure_backend(
+        &mut self,
+        cwd: String,
+        spec: Option<&str>,
+        launch: BuiltinLaunchConfig,
+    ) -> Result<(u64, ResolvedAcpSpec, bool)> {
+        // 1. 解析目标后端规格并命中已有同规格实例直接复用
+        let resolved = resolve_acp_spec(spec, self.current_spec());
+        let backend_id = resolved.label.clone();
+        if let Some(existing) = self.backends.get(&backend_id)
+            && existing.spec.raw_cmd == resolved.raw_cmd
+        {
+            let epoch = existing.epoch;
+            let spec_out = existing.spec.clone();
+            self.active_backend = backend_id;
+            self.launch = launch;
+            return Ok((epoch, spec_out, false));
+        }
+
+        // 2. 池中尚无该后端或命令串已变化时，仅拉起该后端并保留池内其他后端
+        let (epoch, started_spec) = self.spawn_backend_entry(cwd, resolved, launch)?;
+        Ok((epoch, started_spec, true))
+    }
+
+    /// 【宿主桥接】【启动或重启指定后端】强制拉起目标规格对应的后端实例并替换同 ID 旧实例，
+    /// 不会影响进程池中其他不同后端的并发运行。
+    ///
+    /// 参数:
+    /// - `cwd`: 目标工作区目录
+    /// - `spec`: 可选后端别名或自定义命令串
+    /// - `launch`: 内置内核启动配置
+    ///
+    /// 返回:
+    /// - `(实例代际编号, 解析后的规格)`
     ///
     /// # Errors
     ///
@@ -144,33 +255,30 @@ impl AgentHost {
         spec: Option<&str>,
         launch: BuiltinLaunchConfig,
     ) -> Result<(u64, ResolvedAcpSpec)> {
+        let resolved = resolve_acp_spec(spec, self.current_spec());
+        self.spawn_backend_entry(cwd, resolved, launch)
+    }
+
+    /// 内部公共启动逻辑：为单个规范后端分配新代际并建立 Tokio -> std 事件桥接泵。
+    fn spawn_backend_entry(
+        &mut self,
+        cwd: String,
+        resolved: ResolvedAcpSpec,
+        launch: BuiltinLaunchConfig,
+    ) -> Result<(u64, ResolvedAcpSpec)> {
         let rt = runtime()?;
         let _guard = rt.enter();
+        let backend_id = resolved.label.clone();
 
-        // 1. 优雅关闭旧后端并递增代际
-        if let Some(prev) = self.backend.take() {
-            rt.spawn(async move {
-                prev.shutdown().await;
-            });
-        }
-        self.epoch = self.epoch.wrapping_add(1).max(1);
-        let epoch = self.epoch;
-
-        // 2. 解析目标后端规格并建立 Tokio -> std 唤醒桥接泵
-        let resolved = resolve_acp_spec(spec, &self.current_spec);
+        // 1. 分配单调代际号并建立异步事件桥接通道
+        self.next_epoch = self.next_epoch.wrapping_add(1).max(1);
+        let epoch = self.next_epoch;
         let (acp_tx, mut acp_rx) = tokio_mpsc::unbounded_channel::<AcpEvent>();
         let out_tx = self.tx.clone();
         let wake = self.wake.clone();
-        rt.spawn(async move {
-            while let Some(ev) = acp_rx.recv().await {
-                if out_tx.send(AgentHostEvent::Acp { epoch, event: ev }).is_err() {
-                    break;
-                }
-                (wake)();
-            }
-        });
+        let pump_backend = backend_id.clone();
 
-        // 3. 拉起内置内核或外部 ACP 子进程
+        // 2. 先拉起目标后端，确保启动失败时不影响同 ID 既有存活实例
         let handle = if resolved.is_builtin {
             BackendHandle::spawn_builtin(cwd, Vec::new(), launch.clone(), acp_tx)?
         } else {
@@ -183,27 +291,101 @@ impl AgentHost {
             )?
         };
 
+        rt.spawn(async move {
+            while let Some(ev) = acp_rx.recv().await {
+                if out_tx
+                    .send(AgentHostEvent::Acp {
+                        backend: pump_backend.clone(),
+                        epoch,
+                        event: ev,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                (wake)();
+            }
+        });
+
+        // 3. 写入进程池并优雅回收同 ID 的旧实例，其余后端保持运行
+        if let Some(prev) = self.backends.insert(
+            backend_id.clone(),
+            ManagedBackend {
+                spec: resolved.clone(),
+                epoch,
+                handle,
+            },
+        ) {
+            rt.spawn(async move {
+                prev.handle.shutdown().await;
+            });
+        }
         self.launch = launch;
-        self.current_spec = resolved.raw_cmd.clone();
-        self.is_builtin = resolved.is_builtin;
-        self.backend = Some(handle);
+        self.active_backend = backend_id;
         Ok((epoch, resolved))
     }
 
     /// 向当前激活后端投递一条协议命令（非阻塞）。
+    ///
+    /// 参数:
+    /// - `cmd`: 待投递的 ACP 协议命令
     pub fn send(&self, cmd: AcpCommand) {
-        if let Some(backend) = &self.backend {
-            backend.send(cmd);
+        if let Some(backend) = self.backends.get(&self.active_backend) {
+            backend.handle.send(cmd);
         }
     }
 
-    /// 非阻塞排出所有待处理宿主事件（仅保留当前 `epoch` 的 ACP 事件及 `/connect` 事件）。
+    /// 向指定规范后端 ID 定向投递一条协议命令（非阻塞），不改动当前激活后端指针。
+    ///
+    /// 参数:
+    /// - `backend_id`: 目标后端别名或规范标识
+    /// - `cmd`: 待投递的 ACP 协议命令
+    ///
+    /// 返回:
+    /// - `true` 表示目标后端存在且已投递
+    pub fn send_to(&self, backend_id: &str, cmd: AcpCommand) -> bool {
+        let key = canonical_backend_id(backend_id);
+        if let Some(backend) = self.backends.get(&key) {
+            backend.handle.send(cmd);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 从进程池中移除并关闭指定后端（用于断连清理，不影响其他并发后端）。
+    ///
+    /// 参数:
+    /// - `backend_id`: 待移除的后端别名或规范标识
+    pub fn remove_backend(&mut self, backend_id: &str) {
+        let key = canonical_backend_id(backend_id);
+        if let Some(prev) = self.backends.remove(&key)
+            && let Ok(rt) = runtime()
+        {
+            rt.spawn(async move {
+                prev.handle.shutdown().await;
+            });
+        }
+    }
+
+    /// 非阻塞排出所有待处理宿主事件（保留池中任意在线后端匹配当前代际的 ACP 事件及 `/connect` 事件）。
+    ///
+    /// 返回:
+    /// - 有效的宿主事件列表
     pub fn drain(&self) -> Vec<AgentHostEvent> {
         let mut events = Vec::new();
         while let Ok(ev) = self.rx.try_recv() {
             match &ev {
-                AgentHostEvent::Acp { epoch, .. } if *epoch != self.epoch => continue,
-                _ => events.push(ev),
+                AgentHostEvent::Acp { backend, epoch, .. } => {
+                    let alive = self
+                        .backends
+                        .get(backend)
+                        .is_some_and(|entry| entry.epoch == *epoch);
+                    if alive {
+                        events.push(ev);
+                    }
+                }
+                AgentHostEvent::Connect(_) => events.push(ev),
             }
         }
         events
@@ -278,13 +460,17 @@ impl AgentHost {
         Ok(())
     }
 
-    /// 优雅关闭当前后端（如存在）。
+    /// 优雅关闭进程池中的所有后端实例。
     pub fn shutdown(&mut self) {
-        if let Some(prev) = self.backend.take()
-            && let Ok(rt) = runtime()
-        {
+        let drained: Vec<ManagedBackend> = self.backends.drain().map(|(_, v)| v).collect();
+        if drained.is_empty() {
+            return;
+        }
+        if let Ok(rt) = runtime() {
             rt.spawn(async move {
-                prev.shutdown().await;
+                for entry in drained {
+                    entry.handle.shutdown().await;
+                }
             });
         }
     }
@@ -325,6 +511,7 @@ mod tests {
         assert_eq!(epoch, 1);
         assert!(resolved.is_builtin);
         assert!(host.is_started());
+        assert!(host.is_backend_started("builtin"));
 
         // 等待 Initialized 事件唤醒
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
@@ -332,9 +519,11 @@ mod tests {
         while std::time::Instant::now() < deadline {
             for ev in host.drain() {
                 if let AgentHostEvent::Acp {
+                    backend,
                     event: AcpEvent::Initialized { .. },
                     ..
                 } = ev
+                    && backend == "builtin"
                 {
                     saw_init = true;
                 }
@@ -349,5 +538,94 @@ mod tests {
 
         host.shutdown();
         let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn host_pool_keeps_multiple_backends_alive_and_routes_concurrent_events() {
+        let mut host = AgentHost::new(Arc::new(|| {}));
+        let (tx_builtin, mut rx_builtin) = tokio_mpsc::unbounded_channel();
+        let (tx_codex, mut rx_codex) = tokio_mpsc::unbounded_channel();
+
+        // 1. 同时注入 builtin 与 codex 两个在线后端实例
+        host.backends.insert(
+            "builtin".into(),
+            ManagedBackend {
+                spec: resolve_acp_spec(Some("builtin"), "builtin"),
+                epoch: 1,
+                handle: BackendHandle::dummy_for_test(tx_builtin),
+            },
+        );
+        host.backends.insert(
+            "codex".into(),
+            ManagedBackend {
+                spec: resolve_acp_spec(Some("codex"), "builtin"),
+                epoch: 2,
+                handle: BackendHandle::dummy_for_test(tx_codex),
+            },
+        );
+        host.next_epoch = 2;
+
+        // 2. 切换前台到 codex 后，builtin 与 codex 均保持在线且命令分别路由到对应句柄
+        assert!(host.set_active_backend("codex"));
+        assert_eq!(host.active_backend(), "codex");
+        assert!(!host.is_builtin());
+        assert!(host.is_backend_started("builtin"));
+        assert!(host.is_backend_started("codex"));
+
+        host.send(AcpCommand::NewSession {
+            cwd: "/tmp/codex".into(),
+        });
+        assert!(host.send_to(
+            "builtin",
+            AcpCommand::NewSession {
+                cwd: "/tmp/builtin".into(),
+            }
+        ));
+        assert!(matches!(
+            rx_codex.try_recv(),
+            Ok(AcpCommand::NewSession { cwd }) if cwd == "/tmp/codex"
+        ));
+        assert!(matches!(
+            rx_builtin.try_recv(),
+            Ok(AcpCommand::NewSession { cwd }) if cwd == "/tmp/builtin"
+        ));
+
+        // 3. 排出事件时保留非当前激活后端（builtin）的有效代际事件，仅淘汰过时代际
+        let _ = host.tx.send(AgentHostEvent::Acp {
+            backend: "builtin".into(),
+            epoch: 1,
+            event: AcpEvent::Error("from builtin".into()),
+        });
+        let _ = host.tx.send(AgentHostEvent::Acp {
+            backend: "codex".into(),
+            epoch: 2,
+            event: AcpEvent::Error("from codex".into()),
+        });
+        let _ = host.tx.send(AgentHostEvent::Acp {
+            backend: "codex".into(),
+            epoch: 99,
+            event: AcpEvent::Error("stale".into()),
+        });
+        let drained = host.drain();
+        assert_eq!(drained.len(), 2, "both builtin and codex active epochs must survive drain");
+        assert!(drained.iter().any(|e| matches!(
+            e,
+            AgentHostEvent::Acp { backend, event: AcpEvent::Error(m), .. }
+                if backend == "builtin" && m == "from builtin"
+        )));
+        assert!(drained.iter().any(|e| matches!(
+            e,
+            AgentHostEvent::Acp { backend, event: AcpEvent::Error(m), .. }
+                if backend == "codex" && m == "from codex"
+        )));
+
+        // 4. ensure_backend 对已在线同规格后端直接复用且返回 newly_started == false
+        let (ep, spec, newly_started) = host
+            .ensure_backend("/tmp".into(), Some("builtin"), BuiltinLaunchConfig::default())
+            .expect("reuse builtin");
+        assert_eq!(ep, 1);
+        assert!(spec.is_builtin);
+        assert!(!newly_started);
+        assert!(host.is_backend_started("codex"));
     }
 }

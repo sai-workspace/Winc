@@ -102,7 +102,10 @@ impl App {
         y: f32,
     ) {
         match target {
-            AgentPointerTarget::Hit(hit) => self.handle_agent_hit_click(hit, x, y),
+            AgentPointerTarget::Hit(hit) => {
+                self.agent.text_selection = None;
+                self.handle_agent_hit_click(hit, x, y);
+            }
             AgentPointerTarget::Divider => {
                 if self.click_count(x, y) == 2 {
                     self.agent.width = super::DEFAULT_AGENT_WIDTH;
@@ -134,8 +137,11 @@ impl App {
             }
             AgentPointerTarget::PanelBody => {
                 self.agent.pinned_hud_tab = None;
-                self.focus = Focus::Agent;
-                self.request_redraw();
+                if !self.press_agent_assistant_text(x, y) {
+                    self.clear_agent_text_selection();
+                    self.focus = Focus::Agent;
+                    self.request_redraw();
+                }
             }
         }
     }
@@ -144,31 +150,10 @@ impl App {
     pub(in crate::app) fn handle_agent_hit_click(&mut self, hit: AgentHit, x: f32, y: f32) {
         match hit {
             AgentHit::AgentTab(idx) => {
-                let tabs = self.agent_open_tabs();
-                if let Some(tab) = tabs.get(idx)
-                    && !tab.session_id.is_empty()
-                {
-                    let sid = tab.session_id.clone();
-                    self.switch_or_resume_agent_thread(&sid);
-                }
+                self.activate_agent_tab_at(idx);
             }
             AgentHit::AgentTabClose(idx) => {
-                let tabs = self.agent_open_tabs();
-                if let Some(tab) = tabs.get(idx) {
-                    if tab.is_active {
-                        if tabs.len() > 1 {
-                            self.close_agent_thread_at_row(0);
-                        } else {
-                            self.new_agent_thread();
-                        }
-                    } else if let Some(row_idx) = self
-                        .agent_thread_rows()
-                        .iter()
-                        .position(|r| r.session_id == tab.session_id)
-                    {
-                        self.close_agent_thread_at_row(row_idx);
-                    }
-                }
+                self.close_agent_tab_at(idx);
             }
             AgentHit::HeaderThreadSwitcher => {
                 self.open_agent_picker(super::AgentPickerKind::Session);
@@ -337,9 +322,30 @@ impl App {
                 self.request_redraw();
             }
             AgentHit::ToolOutputExpand(entry_id) => {
-                if !self.agent.expanded_full_outputs.remove(&entry_id) {
+                if self.agent.expanded_full_outputs.remove(&entry_id) {
+                    self.agent.fold_state.reset_to_preview(entry_id);
+                } else {
                     self.agent.expanded_full_outputs.insert(entry_id);
+                    self.agent.fold_state.reveal_all(entry_id);
                 }
+                self.request_redraw();
+            }
+            AgentHit::ToolOutputStep(entry_id) => {
+                self.agent.fold_state.reveal_step(entry_id);
+                self.request_redraw();
+            }
+            AgentHit::ToolOutputPreview(entry_id) => {
+                self.agent.expanded_full_outputs.remove(&entry_id);
+                self.agent.fold_state.reset_to_preview(entry_id);
+                self.request_redraw();
+            }
+            AgentHit::ToolReadFullFile(entry_id) => {
+                self.agent.expanded_full_outputs.insert(entry_id);
+                self.agent.fold_state.enable_full_file(entry_id);
+                self.request_redraw();
+            }
+            AgentHit::TurnChangesToggle(turn_id) => {
+                self.agent.fold_state.toggle_turn_changes(turn_id);
                 self.request_redraw();
             }
             AgentHit::PlanEntryToggle(entry_id) => {
@@ -374,7 +380,7 @@ impl App {
                     self.insert_code_into_active_editor(&code);
                 }
             }
-            AgentHit::AssistantCopy(eid) | AgentHit::NoticeCopy(eid) => {
+            AgentHit::NoticeCopy(eid) => {
                 if let Some(text) = self.hits.agent.assistant_text(eid) {
                     self.copy_agent_text(&text);
                 }

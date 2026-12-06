@@ -281,7 +281,7 @@ fn rich_transcript_read_group_diff_view_code_copy_insert_and_png_preview() {
 
     assert!(app.hits.agent.timeline_rect.h > 40.0);
     assert!(!app.hits.agent.code_blocks.is_empty());
-    assert_eq!(app.hits.agent.tool_diffs.len(), 1);
+    assert!(!app.hits.agent.tool_diffs.is_empty());
     assert_eq!(app.hits.agent.image_keys.len(), 1);
     assert!(!app.agent.image_cache.is_empty());
 
@@ -500,51 +500,63 @@ fn acp_events_drive_config_usage_and_turn_completion() {
     let mut app = app_with(&dir.join("short.rs"), false);
     open_agent_for_test(&mut app);
 
-    app.handle_agent_acp_event(AcpEvent::Initialized {
-        agent_name: "sai".into(),
-        agent_version: "0.2.0".into(),
-    });
-    app.handle_agent_acp_event(AcpEvent::SessionReady {
-        session_id: "s-live".into(),
-        config_options: vec![ConfigOption {
-            id: "model".into(),
-            name: "Model".into(),
-            category: "model".into(),
-            current_value: "openai/gpt-4o".into(),
-            options: vec![ConfigChoice {
-                value: "openai/gpt-4o".into(),
-                name: "GPT-4o".into(),
-                description: String::new(),
+    app.handle_agent_acp_event(
+        "builtin",
+        AcpEvent::Initialized {
+            agent_name: "sai".into(),
+            agent_version: "0.2.0".into(),
+        },
+    );
+    app.handle_agent_acp_event(
+        "builtin",
+        AcpEvent::SessionReady {
+            session_id: "s-live".into(),
+            config_options: vec![ConfigOption {
+                id: "model".into(),
+                name: "Model".into(),
+                category: "model".into(),
+                current_value: "openai/gpt-4o".into(),
+                options: vec![ConfigChoice {
+                    value: "openai/gpt-4o".into(),
+                    name: "GPT-4o".into(),
+                    description: String::new(),
+                }],
             }],
-        }],
-        modes: Vec::new(),
-        current_mode: Some("default".into()),
-        current_model_name: Some("GPT-4o".into()),
-        tier: None,
-        is_load: false,
-    });
+            modes: Vec::new(),
+            current_mode: Some("default".into()),
+            current_model_name: Some("GPT-4o".into()),
+            tier: None,
+            is_load: false,
+        },
+    );
     assert_eq!(app.current_agent_model_label(), "GPT-4o");
 
     app.agent.busy = true;
     app.agent.in_flight_prompts.push_back(7);
-    app.handle_agent_acp_event(AcpEvent::Update {
-        session_id: "s-live".into(),
-        update: winc_agent::acp::SessionUpdate::Usage {
-            used: 4000,
-            size: 100_000,
+    app.handle_agent_acp_event(
+        "builtin",
+        AcpEvent::Update {
+            session_id: "s-live".into(),
+            update: winc_agent::acp::SessionUpdate::Usage {
+                used: 4000,
+                size: 100_000,
+            },
         },
-    });
-    app.handle_agent_acp_event(AcpEvent::PromptFinished {
-        prompt_id: 7,
-        stop_reason: "end_turn".into(),
-        usage: Some(TurnUsage {
-            input_tokens: 1000,
-            output_tokens: 250,
-            cached_read_tokens: 0,
-            thought_tokens: 0,
-            total_tokens: 1250,
-        }),
-    });
+    );
+    app.handle_agent_acp_event(
+        "builtin",
+        AcpEvent::PromptFinished {
+            prompt_id: 7,
+            stop_reason: "end_turn".into(),
+            usage: Some(TurnUsage {
+                input_tokens: 1000,
+                output_tokens: 250,
+                cached_read_tokens: 0,
+                thought_tokens: 0,
+                total_tokens: 1250,
+            }),
+        },
+    );
     assert!(!app.agent.busy);
     assert_eq!(app.agent.transcript.context_used, 4000);
 

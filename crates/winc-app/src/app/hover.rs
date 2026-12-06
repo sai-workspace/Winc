@@ -333,7 +333,6 @@ impl Hover {
                         | crate::app::agent::AgentHit::PlanEntryToggle(_)
                         | crate::app::agent::AgentHit::TreeToggleAllTools
                         | crate::app::agent::AgentHit::ThreadClose(_)
-                        | crate::app::agent::AgentHit::AssistantCopy(_)
                         | crate::app::agent::AgentHit::NoticeCopy(_)
                         | crate::app::agent::AgentHit::CodeCopy(_)
                         | crate::app::agent::AgentHit::CodeInsert(_)

@@ -12,8 +12,10 @@ mod read_group;
 mod read_parse;
 mod shell_fmt;
 mod specialty;
+pub(in crate::view::agent) mod turn_changes;
 
 pub(in crate::view::agent) use read_group::{draw_read_group, measure_read_group_height};
+pub(in crate::view::agent) use read_parse::is_explore_or_read_tool;
 
 use cpui_render::{Frame, Rect};
 use serde_json::Value;

@@ -3,14 +3,17 @@
 
 use std::sync::Arc;
 
-use cpui_render::{Font, Frame, Rect, Stroke};
+use cpui_render::{Color, Font, Frame, Rect, Stroke};
 use unicode_segmentation::UnicodeSegmentation;
 use winc_agent::transcript::Entry;
 use winc_typeset::{Item, LaidBlock};
 
+use super::icons as agent_icons;
 use super::ui;
 use crate::app::agent::AgentHit;
+use crate::app::agent::hits::AssistantTextBox;
 use crate::app::agent::typeset_cache::CODE_BLOCK_HEADER_H;
+use crate::app::preview::markdown::laid::line_box;
 use crate::app::{App, Hover};
 use crate::icons;
 use crate::view::{draw_button, truncate_end, ui_text, ui_text_small};
@@ -38,7 +41,10 @@ pub(super) fn draw_assistant_entry(
         Hover::Agent(h) => Some(h),
         _ => None,
     };
-    let blocks_drawn = if let Some(cached) = app.agent.markdown_cache.entries.get(&entry.id) {
+    let has_text = !entry.text.trim().is_empty();
+    let blocks_drawn = if !has_text {
+        rect.y
+    } else if let Some(cached) = app.agent.markdown_cache.entries.get(&entry.id) {
         // 1. 为每个代码块绘制统一 12px 圆角描边外框与轻柔顶栏（语言在左，复制/插入在右）
         for (idx, meta) in cached.code_blocks.iter().enumerate() {
             let cid = (entry.id << 16) ^ (idx as u64);
@@ -129,9 +135,25 @@ pub(super) fn draw_assistant_entry(
             app.hits.agent.push(ins_r.intersect(clip), insert_hit);
         }
 
-        // 2. 按缓存精确纵横偏移绘制全部 Markdown 排版块
-        for (top_y, left_x, block) in &cached.blocks {
-            draw_laid_block(frame, block, rect.x + *left_x, rect.y + *top_y, clip);
+        // 2. 记录本条助手正文的可拖选外框并按字符选区绘制原生选中高亮与全部排版块
+        let body_box = Rect::new(rect.x, rect.y, rect.w, cached.total_height);
+        let sel_range = app.agent_text_selection_for_entry(entry.id, cached.total_chars);
+        app.hits.agent.assistant_boxes.push(AssistantTextBox {
+            entry_id: entry.id,
+            rect: body_box,
+        });
+        for (idx, (top_y, left_x, block)) in cached.blocks.iter().enumerate() {
+            let block_start = cached.block_starts.get(idx).copied().unwrap_or(0);
+            draw_laid_block(
+                frame,
+                block,
+                rect.x + *left_x,
+                rect.y + *top_y,
+                block_start,
+                sel_range,
+                p.selection,
+                clip,
+            );
         }
         rect.y + cached.total_height
     } else {
@@ -145,44 +167,48 @@ pub(super) fn draw_assistant_entry(
         y
     };
 
-    // 3. Synara 静谧操作与元信息尾栏（轻柔复制回复图标 + 纯淡灰元信息）
-    let has_text = !entry.text.trim().is_empty();
-    if has_text || done_line.is_some() {
-        let foot = Rect::new(rect.x, blocks_drawn + 4.0, rect.w, 20.0);
-        let mut x = foot.x;
-        if has_text {
-            app.hits
-                .agent
-                .assistant_texts
-                .push((entry.id, Arc::from(entry.text.as_str())));
-            let copy_hit = AgentHit::AssistantCopy(entry.id);
-            let copy_r = Rect::new(x, foot.y, 22.0, 20.0);
-            let copy_hov = hover == Some(copy_hit);
-            draw_button(frame, p, copy_r, clip, copy_hov, false);
-            icons::copy(
+    // 3. 静谧轮次完成元信息尾栏（仅展示 ▣ 完整指标行，已移除冗余复制图标，正文支持直接拖选复制）
+    if has_text {
+        app.hits
+            .agent
+            .assistant_texts
+            .push((entry.id, Arc::from(entry.text.as_str())));
+    }
+    if let Some(done) = done_line {
+        let foot_y = if has_text { blocks_drawn + 4.0 } else { rect.y + 2.0 };
+        let foot = Rect::new(rect.x, foot_y, rect.w, 20.0);
+        let trimmed = done.trim();
+        let clean_done = trimmed
+            .strip_prefix("▣ ")
+            .or_else(|| trimmed.strip_prefix('▣'))
+            .map(str::trim_start)
+            .unwrap_or(trimmed);
+        if foot.w > 28.0 && !clean_done.is_empty() {
+            agent_icons::turn_done_box(
                 frame,
-                (copy_r.x + 11.0, copy_r.y + 10.0),
-                if copy_hov { p.text } else { p.text_dim },
+                (foot.x + 4.5, foot.y + foot.h / 2.0),
+                p.text_dim.alpha(0.9),
                 clip,
             );
-            app.hits.agent.push(copy_r.intersect(clip), copy_hit);
-            x = copy_r.right() + 6.0;
-        }
-        if let Some(done) = done_line {
-            let max_w = (foot.right() - x).max(0.0);
+            let tx = foot.x + 13.0;
+            let max_w = (foot.right() - tx).max(0.0);
             if max_w > 16.0 {
-                let msg = truncate_end(frame, done, app.fonts.ui_small, max_w);
-                ui_text_small(frame, app, x, foot, &msg, p.text_dim, clip);
+                let msg = truncate_end(frame, clean_done, app.fonts.ui_small, max_w);
+                ui_text_small(frame, app, tx, foot, &msg, p.text_dim, clip);
             }
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_laid_block(
     frame: &mut Frame<'_>,
     block: &Arc<LaidBlock>,
     left: f32,
     top: f32,
+    block_start: usize,
+    selection: Option<(usize, usize)>,
+    selection_color: Color,
     clip: Rect,
 ) {
     if top + block.height < clip.y || top > clip.bottom() {
@@ -197,8 +223,25 @@ fn draw_laid_block(
                 text,
                 font,
                 color,
-                ..
+                span,
             } => {
+                if let (Some((sel_a, sel_b)), Some(span)) = (selection, span)
+                    && sel_a < sel_b
+                {
+                    let from = block_start + span.start;
+                    let to = from + span.advances.len();
+                    let a = sel_a.max(from);
+                    let b = sel_b.min(to);
+                    if a < b {
+                        let lo = a - from;
+                        let hi = b - from;
+                        let x0: f32 = span.advances[..lo].iter().sum();
+                        let x1: f32 = x0 + span.advances[lo..hi].iter().sum::<f32>();
+                        let (y0, h) = line_box(top + baseline, font.size);
+                        let sel_r = Rect::new(left + x + x0, y0, (x1 - x0).max(2.0), h);
+                        frame.rect_clipped(sel_r, 2.0, selection_color, clip);
+                    }
+                }
                 text.draw(frame, *font, (left + x, top + baseline), *color, clip);
             }
             Item::Fill {

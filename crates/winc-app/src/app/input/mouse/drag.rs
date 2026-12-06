@@ -550,6 +550,7 @@ impl App {
                 anchor,
                 start_width,
             } => self.drag_agent_divider(x, anchor, start_width),
+            Drag::AgentText => self.drag_agent_assistant_text(x, y),
             Drag::Scrollbar {
                 bar: Scrollbar::AgentTimeline,
                 grab,

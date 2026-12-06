@@ -125,6 +125,15 @@ impl App {
                     self.copy_shown_picture();
                 }
             }
+            MenuTarget::AgentText => match command {
+                MenuCommand::Copy => {
+                    let _ = self.copy_agent_text_selection();
+                }
+                MenuCommand::SelectAll => {
+                    let _ = self.select_all_agent_assistant_entry();
+                }
+                _ => {}
+            },
             MenuTarget::Markdown(link) => match command {
                 MenuCommand::CopyLinkText => {
                     if let Some(link) = link {

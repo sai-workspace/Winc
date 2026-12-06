@@ -11,7 +11,8 @@ use winc_preview::image::{decode_bytes, load_full};
 
 use super::markdown::{draw_assistant_entry, wrap_text_lines};
 use super::tool_cards::{
-    ToolViewArgs, draw_read_group, draw_tool, measure_read_group_height, measure_tool_height,
+    ToolViewArgs, draw_read_group, draw_tool, is_explore_or_read_tool, measure_read_group_height,
+    measure_tool_height, turn_changes,
 };
 use super::ui;
 use crate::app::agent::{AgentDecodedImage, AgentHit};
@@ -23,7 +24,7 @@ use crate::view::{draw_button, truncate_end, ui_text, ui_text_small};
 /// 用户气泡单行行高（逻辑像素）。
 const USER_LINE_H: f32 = 21.0;
 
-/// 时间线可渲染单元：单条记录、增量计划更新或聚合后的连续只读工具组。
+/// 时间线可渲染单元：单条记录、增量计划更新、连续只读探索组或回合末改动文件汇总卡。
 pub(super) enum RenderUnit<'a> {
     Single(&'a Entry),
     PlanUpdate {
@@ -34,40 +35,130 @@ pub(super) enum RenderUnit<'a> {
         group_id: u64,
         entries: Vec<&'a Entry>,
     },
+    TurnChangedFiles {
+        turn_id: u64,
+        diffs: Vec<winc_agent::acp::ToolDiff>,
+    },
 }
 
-/// 将原始对话流按连续只读探索工具合并为渲染单元序列，并串联相邻计划快照以提炼单条更新项。
+/// 将原始对话流按回合整理：
+/// 1. 连续只读探索/读取工具合并为单行可展开探索组（不被空占位思考/空白回答打断）；
+/// 2. 串联相邻计划快照以提炼单条更新项；
+/// 3. 收集每轮工具改动并在该轮最后一条回答正文末尾挂载「改动文件列表」，避免在前面提前铺开。
 pub(super) fn group_entries(entries: &[Entry]) -> Vec<RenderUnit<'_>> {
     let mut units = Vec::new();
     let mut prev_plan: Option<&[winc_agent::acp::PlanItem]> = None;
-    let mut i = 0;
-    while i < entries.len() {
-        if is_read_group_candidate(&entries[i]) {
-            let start = i;
-            while i < entries.len() && is_read_group_candidate(&entries[i]) {
-                i += 1;
+
+    // 1. 按 User 边界切分回合，计算每轮去重后的改动文件清单及其应挂靠的最终助手回答索引
+    let mut turn_start = 0usize;
+    while turn_start < entries.len() {
+        let mut turn_end = turn_start + 1;
+        while turn_end < entries.len() && !matches!(entries[turn_end].kind, EntryKind::User { .. }) {
+            turn_end += 1;
+        }
+        let slice = &entries[turn_start..turn_end];
+        let (turn_diffs, anchor_rel_idx) = collect_turn_changed_files(slice);
+
+        let mut i = 0usize;
+        while i < slice.len() {
+            if is_read_group_candidate(&slice[i]) {
+                let mut grouped = vec![&slice[i]];
+                let mut j = i + 1;
+                while j < slice.len() {
+                    if is_read_group_candidate(&slice[j]) {
+                        grouped.push(&slice[j]);
+                        j += 1;
+                    } else if is_ignorable_read_gap(&slice[j]) {
+                        // 跳过夹杂在连续读取之间的纯空白占位，防止探索条被意外拆断
+                        let mut k = j + 1;
+                        while k < slice.len() && is_ignorable_read_gap(&slice[k]) {
+                            k += 1;
+                        }
+                        if k < slice.len() && is_read_group_candidate(&slice[k]) {
+                            j = k;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                if grouped.len() >= 2 {
+                    units.push(RenderUnit::ReadGroup {
+                        group_id: grouped[0].id,
+                        entries: grouped,
+                    });
+                } else {
+                    units.push(RenderUnit::Single(&slice[i]));
+                }
+                i = j;
+                continue;
             }
-            if i - start >= 2 {
-                units.push(RenderUnit::ReadGroup {
-                    group_id: entries[start].id,
-                    entries: entries[start..i].iter().collect(),
+
+            if let EntryKind::Plan { items, .. } = &slice[i].kind {
+                units.push(RenderUnit::PlanUpdate {
+                    entry: &slice[i],
+                    prev_items: prev_plan,
                 });
+                prev_plan = Some(items.as_slice());
             } else {
-                units.push(RenderUnit::Single(&entries[start]));
+                units.push(RenderUnit::Single(&slice[i]));
             }
-        } else if let EntryKind::Plan { items, .. } = &entries[i].kind {
-            units.push(RenderUnit::PlanUpdate {
-                entry: &entries[i],
-                prev_items: prev_plan,
-            });
-            prev_plan = Some(items.as_slice());
-            i += 1;
-        } else {
-            units.push(RenderUnit::Single(&entries[i]));
+
+            if anchor_rel_idx == Some(i) && !turn_diffs.is_empty() {
+                units.push(RenderUnit::TurnChangedFiles {
+                    turn_id: slice[i].id,
+                    diffs: turn_diffs.clone(),
+                });
+            }
             i += 1;
         }
+        turn_start = turn_end;
     }
     units
+}
+
+/// 收集单个回合内全部编辑工具产出的去重差异，并定位应挂载改动列表的最终助手回复相对下标。
+fn collect_turn_changed_files(
+    turn_entries: &[Entry],
+) -> (Vec<winc_agent::acp::ToolDiff>, Option<usize>) {
+    let mut diffs: Vec<winc_agent::acp::ToolDiff> = Vec::new();
+    let mut last_edit_idx: Option<usize> = None;
+    let mut last_final_asst_idx: Option<usize> = None;
+
+    for (idx, entry) in turn_entries.iter().enumerate() {
+        match &entry.kind {
+            EntryKind::Tool {
+                diffs: tool_diffs, ..
+            } if !tool_diffs.is_empty() => {
+                last_edit_idx = Some(idx);
+                for d in tool_diffs {
+                    if let Some(existing) = diffs.iter_mut().find(|x| x.path == d.path) {
+                        existing.new_text = d.new_text.clone();
+                    } else {
+                        diffs.push(d.clone());
+                    }
+                }
+            }
+            EntryKind::Assistant { done_line }
+                if (!entry.text.trim().is_empty() || done_line.is_some())
+                    && last_edit_idx.is_some_and(|ei| idx > ei) =>
+            {
+                last_final_asst_idx = Some(idx);
+            }
+            _ => {}
+        }
+    }
+    (diffs, last_final_asst_idx)
+}
+
+/// 判断条目是否为夹在连续读取工具之间的空白占位（空思考或未闭合的纯空白助手片段）。
+fn is_ignorable_read_gap(entry: &Entry) -> bool {
+    match &entry.kind {
+        EntryKind::Thought { elapsed: None, .. } => entry.text.trim().is_empty(),
+        EntryKind::Assistant { done_line: None } => entry.text.trim().is_empty(),
+        _ => false,
+    }
 }
 
 fn is_read_group_candidate(entry: &Entry) -> bool {
@@ -84,32 +175,7 @@ fn is_read_group_candidate(entry: &Entry) -> bool {
     if !diffs.is_empty() || !images.is_empty() {
         return false;
     }
-    let k = kind.to_ascii_lowercase();
-    let n = name.to_ascii_lowercase();
-    if matches!(n.as_str(), "web_search" | "search_web" | "websearch") {
-        return false;
-    }
-    matches!(k.as_str(), "read" | "search" | "explore")
-        || matches!(
-            n.as_str(),
-            "read_file"
-                | "read"
-                | "view_file"
-                | "cat"
-                | "read_resource"
-                | "glob"
-                | "grep"
-                | "grep_search"
-                | "ls"
-                | "list_dir"
-                | "list_directory"
-                | "find"
-                | "find_files"
-                | "find_by_name"
-                | "fast_context"
-                | "search_code"
-                | "semble_search"
-        )
+    is_explore_or_read_tool(name, kind)
 }
 
 /// 计算右对齐用户消息气泡的最大宽度（与 Synara `max-w-[82%]` 一致）。
@@ -201,7 +267,9 @@ pub(super) fn prepare_unit_assets(
             }
             _ => {}
         },
-        RenderUnit::ReadGroup { .. } | RenderUnit::PlanUpdate { .. } => {}
+        RenderUnit::ReadGroup { .. }
+        | RenderUnit::PlanUpdate { .. }
+        | RenderUnit::TurnChangedFiles { .. } => {}
     }
 }
 
@@ -231,6 +299,9 @@ pub(super) fn measure_unit_height(
         }
         RenderUnit::ReadGroup { group_id, entries } => {
             measure_read_group_height(app, frame, *group_id, entries, content_w)
+        }
+        RenderUnit::TurnChangedFiles { turn_id, diffs } => {
+            turn_changes::measure_height(app, *turn_id, diffs)
         }
         RenderUnit::Single(entry) => match &entry.kind {
             EntryKind::User { images } => {
@@ -287,6 +358,9 @@ pub(super) fn measure_unit_height(
                 measure_tool_height(app, frame, &args, content_w)
             }
             EntryKind::Assistant { done_line } => {
+                if entry.text.trim().is_empty() {
+                    return if done_line.is_some() { 24.0 } else { 0.0 };
+                }
                 let md_h = app
                     .agent
                     .markdown_cache
@@ -297,8 +371,7 @@ pub(super) fn measure_unit_height(
                         let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, content_w);
                         lines.len().max(1) as f32 * 21.0
                     });
-                let has_footer = !entry.text.trim().is_empty() || done_line.is_some();
-                let done_h = if has_footer { 24.0 } else { 4.0 };
+                let done_h = if done_line.is_some() { 24.0 } else { 0.0 };
                 md_h + done_h + 4.0
             }
             EntryKind::Plan { items, .. } => {
@@ -345,6 +418,9 @@ pub(super) fn draw_unit(
         }
         RenderUnit::ReadGroup { group_id, entries } => {
             draw_read_group(app, frame, *group_id, entries, box_rect, clip);
+        }
+        RenderUnit::TurnChangedFiles { turn_id, diffs } => {
+            turn_changes::draw(app, frame, *turn_id, diffs, box_rect, clip);
         }
         RenderUnit::Single(entry) => match &entry.kind {
             EntryKind::User { images } => {

@@ -125,6 +125,17 @@ impl App {
             return;
         }
 
+        // Agent 助手回复正文右键：提供原生「复制 / 全选」菜单
+        if self.agent.open
+            && self.agent.modal.is_none()
+            && self.hits.agent.timeline_rect.contains(x, y)
+            && (self.has_agent_text_selection() || self.assistant_text_pos_at(x, y, true).is_some())
+        {
+            self.focus = Focus::Agent;
+            self.open_context_menu(MenuTarget::AgentText, (x, y));
+            return;
+        }
+
         // Git 面板最大化时盖在侧栏、编辑区和终端上面：面板中只有日志的菜单。
         if self.in_git_panel(x, y) {
             let target = if let Some((i, path)) = self.log_file_context_target(x, y) {
@@ -768,6 +779,13 @@ impl App {
                 ]);
                 menu
             }
+            MenuTarget::AgentText => vec![
+                MenuEntry::Item(MenuCommand::Copy, self.has_agent_text_selection()),
+                MenuEntry::Item(
+                    MenuCommand::SelectAll,
+                    !self.hits.agent.assistant_boxes.is_empty(),
+                ),
+            ],
             MenuTarget::Markdown(link) => {
                 let mut menu = markdown_link_menu(link.as_ref());
                 menu.extend([
@@ -1222,6 +1240,7 @@ impl App {
             | MenuTarget::Diff(..)
             | MenuTarget::DiffGutter(..)
             | MenuTarget::Markdown(_)
+            | MenuTarget::AgentText
             | MenuTarget::LogCommit(_)
             | MenuTarget::LogCommits(_) => Context::Editor,
             MenuTarget::Terminal(..) | MenuTarget::TerminalTab(_) => Context::Terminal,

@@ -94,7 +94,7 @@ pub(super) fn classify_explore_kind(name: &str, kind: &str) -> ExploreKind {
 }
 
 /// 判断单条工具调用是否归属探索/读取卡片路由。
-pub(super) fn is_explore_or_read_tool(name: &str, kind: &str) -> bool {
+pub(in crate::view::agent) fn is_explore_or_read_tool(name: &str, kind: &str) -> bool {
     let n = name.trim().to_ascii_lowercase();
     let k = kind.trim().to_ascii_lowercase();
     if matches!(n.as_str(), "web_search" | "search_web" | "websearch") {
@@ -106,6 +106,8 @@ pub(super) fn is_explore_or_read_tool(name: &str, kind: &str) -> bool {
             "read_file"
                 | "read"
                 | "view_file"
+                | "view_file_outline"
+                | "view_code_item"
                 | "cat"
                 | "read_resource"
                 | "view_image"
@@ -113,12 +115,17 @@ pub(super) fn is_explore_or_read_tool(name: &str, kind: &str) -> bool {
                 | "ls"
                 | "list_dir"
                 | "list_directory"
+                | "list_files"
+                | "list_resources"
                 | "glob"
                 | "find"
                 | "find_files"
                 | "find_by_name"
                 | "grep"
                 | "grep_search"
+                | "ripgrep"
+                | "rg"
+                | "search"
                 | "search_code"
                 | "fast_context"
                 | "semble_search"
@@ -405,6 +412,80 @@ pub(super) fn parse_read_preview(output: &str, raw_input: Option<&Value>) -> Opt
         lines,
         notices: Vec::new(),
     })
+}
+
+/// 构建读取预览并按需支持「查看完整本地文件」模式（参考 `agy-tui/src/ui/rows/read_preview.rs`）。
+///
+/// 参数:
+/// - `output`: 工具输出文本
+/// - `raw_path`: 可选本地文件路径
+/// - `raw_input`: 可选结构化入参
+/// - `full_file`: 是否已开启查看本地完整文件模式
+///
+/// 返回:
+/// - `(ReadPreview, 是否可进一步点击查看完整文件)`
+pub(super) fn build_read_preview_with_full_file(
+    output: &str,
+    raw_path: Option<&str>,
+    raw_input: Option<&Value>,
+    full_file: bool,
+) -> Option<(ReadPreview, bool)> {
+    // 1. 已开启「查看完整文件」时优先直接加载本机源文件（上限 256KB 防大文件卡顿）
+    if full_file
+        && let Some(p) = raw_path
+        && let Some(full) = load_local_file_preview(p)
+    {
+        return Some((full, false));
+    }
+    let preview = parse_read_preview(output, raw_input)?;
+    let can_view_full = raw_path.is_some_and(|p| local_file_has_more_lines(p, &preview));
+    Some((preview, can_view_full))
+}
+
+/// 读取本机文本文件构造完整带行号预览（仅限 256KB 以内 UTF-8 源码文件）。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "读取工具预览仅在本机本地路径存在时提供快捷展开，远端路径自动回退工具输出"
+)]
+fn load_local_file_preview(path: &str) -> Option<ReadPreview> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > 256 * 1024 {
+        return None;
+    }
+    let content = std::fs::read_to_string(path).ok()?;
+    let norm = content.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<ReadPreviewLine> = norm
+        .lines()
+        .enumerate()
+        .map(|(i, l)| ReadPreviewLine {
+            line_no: i + 1,
+            text: l.to_owned(),
+        })
+        .collect();
+    (!lines.is_empty()).then_some(ReadPreview {
+        lines,
+        notices: Vec::new(),
+    })
+}
+
+/// 检测本地文件是否比当前工具返回片段拥有更多行或局部起始偏移（用于决定是否展示「查看完整文件」）。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "读取工具预览仅在本机本地路径存在时判断是否可查看完整文件"
+)]
+fn local_file_has_more_lines(path: &str, preview: &ReadPreview) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > 256 * 1024 {
+        return false;
+    }
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let total_lines = content.lines().count();
+    let starts_after_first = preview.lines.first().is_some_and(|l| l.line_no > 1);
+    total_lines > preview.lines.len() || (starts_after_first && total_lines > 0)
 }
 
 /// 生成读取工具顶栏的行号区间微标（如 `L42`、`1–120`、`L10+`）。

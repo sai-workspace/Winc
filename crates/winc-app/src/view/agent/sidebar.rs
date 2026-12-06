@@ -643,7 +643,7 @@ fn draw_compact_thread_row(
         let b_label = winc_agent::backend_display_badge(&row.backend);
         let bw = frame.measure(Font::ui(app.fonts.ui_small), &b_label) + 10.0;
         if right_edge - bw > item.x + 76.0 {
-            let (bg, fg) = backend_badge_colors(p, surface, &row.backend);
+            let (bg, fg) = ui::backend_badge_colors(p, surface, &row.backend);
             ui::draw_pill_badge(app, frame, right_edge - bw, cy, &b_label, bg, None, fg, item);
             right_edge = right_edge - bw - 4.0;
         }
@@ -711,20 +711,6 @@ fn draw_backend_filter_strip(
         cx = r.right() + 3.0;
     }
     strip.bottom() + 8.0
-}
-
-/// 按后端规范标识返回克制的微徽标底色与文字色。
-fn backend_badge_colors(
-    p: &crate::theme::Palette,
-    surface: cpui_render::Color,
-    backend: &str,
-) -> (cpui_render::Color, cpui_render::Color) {
-    match backend {
-        "agy" => (ui::tinted_surface(surface, p.accent, 0.11), p.accent),
-        "codex" => (ui::tinted_surface(surface, p.git_added, 0.12), p.git_added),
-        "claude" => (ui::tinted_surface(surface, p.warning, 0.13), p.warning),
-        _ => (p.group_bg, p.text_dim),
-    }
 }
 
 /// 比较两个工作区目录路径是否指向同一目录（忽略尾斜杠差异）。

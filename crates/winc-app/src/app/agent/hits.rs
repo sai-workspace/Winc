@@ -69,7 +69,8 @@ pub enum AgentHit {
     PinnedHudTab(u8),
     /// 折叠或展开置顶 Plan / Todo 任务清单条。
     TogglePlan,
-    /// 折叠或展开置顶 Changed Files 条。
+    /// 折叠或展开置顶 Changed Files 条（兼容历史交互入口）。
+    #[allow(dead_code)]
     ToggleFilesStrip,
     /// 点击变更文件列表第 `idx` 项打开原生差异视图。
     OpenChangedDiff(usize),
@@ -77,8 +78,16 @@ pub enum AgentHit {
     ThoughtToggle(u64),
     /// 折叠或展开时间线中第 `item_id` 条工具块。
     ToolToggle(u64),
-    /// 展开或收起时间线中第 `item_id` 条工具卡片的完整长输出（突破 14 行默认截断）。
+    /// 展开或收起时间线中第 `item_id` 条工具卡片的完整长输出（突破默认少量预览）。
     ToolOutputExpand(u64),
+    /// 为读取/搜索工具卡片增量多展开一步（如 `+40 行`）。
+    ToolOutputStep(u64),
+    /// 将全量展开的读取/搜索工具卡片退回为少量预览（仅看前 16 行）。
+    ToolOutputPreview(u64),
+    /// 切换局部读取卡片为查看本地完整文件内容。
+    ToolReadFullFile(u64),
+    /// 展开或收起回合末尾「已改动 N 个文件」改动汇总列表卡片。
+    TurnChangesToggle(u64),
     /// 展开或收起时间线中第 `entry_id` 条内联计划更新行的完整步骤清单。
     PlanEntryToggle(u64),
     /// 折叠或展开时间线中第 `group_id` 组批量只读探索摘要。
@@ -91,8 +100,6 @@ pub enum AgentHit {
     CodeCopy(u64),
     /// 将第 `code_id` 个代码块插入当前焦点编辑器。
     CodeInsert(u64),
-    /// 复制时间线内第 `entry_id` 条助手回复全文。
-    AssistantCopy(u64),
     /// 复制时间线内第 `entry_id` 条错误提示正文。
     NoticeCopy(u64),
     /// 点击时间线内第 `image_idx` 张内联图片。
@@ -203,6 +210,15 @@ pub enum AgentHit {
     InlineEditInput,
 }
 
+/// 本帧渲染的助手回复正文几何外框（用于精确像素级文字拖选命中）。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AssistantTextBox {
+    /// 对应 `Transcript` 中的助手条目 ID。
+    pub(crate) entry_id: u64,
+    /// 助手正文内容区外框（不含尾栏，窗口逻辑坐标）。
+    pub(crate) rect: Rect,
+}
+
 /// 每帧收集到的 Agent 界面几何区域与索引表。
 #[derive(Default)]
 pub(crate) struct AgentHits {
@@ -242,8 +258,10 @@ pub(crate) struct AgentHits {
     pub(crate) inline_edit_card: Option<Rect>,
     /// 代码块编号与源码内容映射，供 `CodeCopy` / `CodeInsert` 即时取用。
     pub(crate) code_blocks: Vec<(u64, Arc<str>)>,
-    /// 助手回复编号与 Markdown 原文映射，供 `AssistantCopy` 即时复制。
+    /// 助手回复编号与 Markdown 原文映射。
     pub(crate) assistant_texts: Vec<(u64, Arc<str>)>,
+    /// 本帧可见的助手正文几何外框列表（按时间线由上到下顺序记录）。
+    pub(crate) assistant_boxes: Vec<AssistantTextBox>,
     /// 工具 diffs 与图片 Key 列表，供时间线索引访问。
     pub(crate) image_keys: Vec<String>,
     /// 左侧线程栏/侧栏可滚动列表外框。
@@ -276,6 +294,7 @@ impl AgentHits {
         self.inline_edit_card = None;
         self.code_blocks.clear();
         self.assistant_texts.clear();
+        self.assistant_boxes.clear();
         self.image_keys.clear();
         self.thread_list_rect = Rect::default();
         self.tool_diffs.clear();

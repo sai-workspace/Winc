@@ -37,11 +37,7 @@ impl App {
             }
             self.agent.completion_suppress_offset = None;
         }
-        let is_builtin = self
-            .agent
-            .host
-            .as_ref()
-            .is_some_and(winc_agent::AgentHost::is_builtin);
+        let is_builtin = self.active_agent_is_builtin();
         let cwd = self.agent_cwd();
         self.agent
             .completion

@@ -1277,6 +1277,8 @@ pub enum MenuTarget {
     Picture,
     /// Markdown 预览（分栏右边，或只看预览时整个编辑区），可带有点中的链接。
     Markdown(Option<MarkdownMenuLink>),
+    /// Agent 助手回复正文（拖选复制 / 全选整条回复）。
+    AgentText,
     /// 差异标签里的文字：`true` 是右侧（工作区，可以编辑），`false` 是左侧。
     Diff(DocumentId, bool),
     /// 差异标签中两侧的行号栏、逐行追溯一栏。

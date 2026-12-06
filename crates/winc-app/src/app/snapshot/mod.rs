@@ -23,6 +23,7 @@ mod agent;
 mod agent_polish;
 mod agent_v2;
 mod agent_v3;
+mod agent_v4;
 mod editor;
 #[cfg(unix)]
 mod git;

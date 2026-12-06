@@ -73,28 +73,9 @@ fn v2_full_workspace_tabs_hud_shell_diff_composer_acp_picker_and_inspector() {
         let mut tr = winc_agent::Transcript::new();
         tr.session_id = Some(sid.into());
         tr.title = Some(title.into());
-        app.agent.parallel_sessions.insert(
-            sid.into(),
-            ThreadSlot {
-                transcript: tr,
-                busy,
-                background: Default::default(),
-                subagents: Default::default(),
-                todo_call_ids: Default::default(),
-                config_options: Vec::new(),
-                modes: Vec::new(),
-                current_mode: "default".into(),
-                fallback_model_name: String::new(),
-                tier: None,
-                permission: None,
-                elicitation: None,
-                prompt_queue: Default::default(),
-                pending_prompts: Default::default(),
-                current_goal: None,
-                changed_files: Vec::new(),
-                last_activity: std::time::Instant::now(),
-            },
-        );
+        app.agent
+            .parallel_sessions
+            .insert(sid.into(), ThreadSlot::for_test("builtin", tr, busy));
     }
 
     // 2. 构造当前项目 8 条历史 + 其他项目 2 条历史，验证「项目 -> 文件夹 -> 前 5 条 + 展开更多 + 其他对话 ›」
@@ -277,12 +258,12 @@ fn v2_full_workspace_tabs_hud_shell_diff_composer_acp_picker_and_inspector() {
         "top-right floating HUD should render Plan chip"
     );
 
-    // 6. 展开右上角悬浮状态面板（改动文件视图）
-    app.handle_agent_hit_click(AgentHit::ToggleFilesStrip, 0.0, 0.0);
+    // 6. 展开右上角悬浮状态面板（执行计划视图；改动文件清单已收敛至最终回答正文末尾）
+    app.handle_agent_hit_click(AgentHit::TogglePlan, 0.0, 0.0);
     shoot_v2(&mut app, "agent-v2-hud-popover-light");
     assert!(app.hits.agent.pinned_hud_card.is_some());
     app.agent.pinned_hud_tab = None;
-    app.agent.files_strip_expanded = false;
+    app.agent.plan_expanded = false;
 
     // 7. 打开集成 ACP 后端切换与思考强度滑块的模型锚定浮层
     app.open_agent_picker(AgentPickerKind::Model);
@@ -382,25 +363,7 @@ fn narrow_dock_and_slide_in_with_multi_tabs_and_non_ascii_shell_never_panics() {
         tr.title = Some(title.into());
         app.agent.parallel_sessions.insert(
             sid.into(),
-            crate::app::agent::sessions::ThreadSlot {
-                transcript: tr,
-                busy: sid == "tab-c",
-                background: Default::default(),
-                subagents: Default::default(),
-                todo_call_ids: Default::default(),
-                config_options: Vec::new(),
-                modes: Vec::new(),
-                current_mode: "default".into(),
-                fallback_model_name: String::new(),
-                tier: None,
-                permission: None,
-                elicitation: None,
-                prompt_queue: Default::default(),
-                pending_prompts: Default::default(),
-                current_goal: None,
-                changed_files: Vec::new(),
-                last_activity: std::time::Instant::now(),
-            },
+            crate::app::agent::sessions::ThreadSlot::for_test("builtin", tr, sid == "tab-c"),
         );
     }
 

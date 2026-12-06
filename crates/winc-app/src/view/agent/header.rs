@@ -241,16 +241,31 @@ fn draw_multi_tabs(
     let p = &*palette;
     let font = Font::ui(app.fonts.ui_small);
 
-    // 预留右侧小型历史会话切换下拉键
+    // 预留右侧小型历史会话切换下拉键，支持最多 6 枚跨内核并行标签
     let drop_w = 22.0;
     let min_tab_w = 64.0_f32;
+    let visible_n = tabs.len().clamp(1, 6);
+    let show_backend_badges = tabs.iter().any(|t| t.backend != "builtin")
+        || tabs
+            .first()
+            .is_some_and(|first| tabs.iter().any(|t| t.backend != first.backend));
     let tabs_right = (right_limit - drop_w - 4.0).max(left_x + min_tab_w);
-    let max_tab_w = ((tabs_right - left_x) / tabs.len().clamp(1, 5) as f32 - 4.0)
-        .clamp(min_tab_w, 156.0);
+    let max_tab_w = ((tabs_right - left_x) / visible_n as f32 - 4.0)
+        .clamp(min_tab_w, if show_backend_badges { 196.0 } else { 156.0 });
     let mut cx = left_x;
 
-    for (idx, tab) in tabs.iter().take(5).enumerate() {
-        let desired = frame.measure(font, &tab.title) + 42.0;
+    for (idx, tab) in tabs.iter().take(6).enumerate() {
+        let badge_label = if show_backend_badges {
+            winc_agent::backend_display_badge(&tab.backend)
+        } else {
+            String::new()
+        };
+        let badge_extra = if show_backend_badges && !badge_label.is_empty() {
+            frame.measure(font, &badge_label) + 14.0
+        } else {
+            0.0
+        };
+        let desired = frame.measure(font, &tab.title) + 42.0 + badge_extra;
         let tw = desired.clamp(min_tab_w, max_tab_w);
         if cx + min_tab_w > tabs_right && idx > 0 {
             break;
@@ -265,35 +280,24 @@ fn draw_multi_tabs(
         let close_hit = AgentHit::AgentTabClose(idx);
         let hovered = hover == Some(tab_hit) || hover == Some(close_hit);
 
+        let tab_surface = if tab.is_active {
+            ui::neutral_selected(p, p.editor_bg)
+        } else if hovered {
+            p.hover
+        } else {
+            p.editor_bg
+        };
         if tab.is_active {
             ui::draw_bordered_card(
                 frame,
                 r,
                 RADIUS_ROW + 1.0,
                 ui::soft_divider(p),
-                ui::neutral_selected(p, p.editor_bg),
+                tab_surface,
                 bar,
             );
         } else if hovered {
-            frame.rect_clipped(r, RADIUS_ROW + 1.0, p.hover, bar);
-        }
-
-        let lead = (r.x + 10.0, cy);
-        match tab.status {
-            ThreadStatusKind::WaitingInput => {
-                agent_icons::status_dot(frame, lead, 2.5, p.warning, r);
-            }
-            ThreadStatusKind::Running => {
-                agent_icons::status_dot(frame, lead, 2.5, p.accent, r);
-            }
-            _ => {
-                icons::sparkle(
-                    frame,
-                    lead,
-                    if tab.is_active { p.text } else { p.text_dim },
-                    r,
-                );
-            }
+            frame.rect_clipped(r, RADIUS_ROW + 1.0, tab_surface, bar);
         }
 
         let show_close = (tab.is_active || hovered) && r.w >= 72.0;
@@ -316,7 +320,54 @@ fn draw_multi_tabs(
             r.right() - 6.0
         };
 
-        let tx = r.x + 19.0;
+        let badge_w = if show_backend_badges && !badge_label.is_empty() {
+            (frame.measure(font, &badge_label) + 9.0).max(24.0)
+        } else {
+            0.0
+        };
+        let has_live_dot = matches!(
+            tab.status,
+            ThreadStatusKind::WaitingInput | ThreadStatusKind::Running
+        );
+        let badge_x = if has_live_dot { r.x + 15.0 } else { r.x + 6.0 };
+        let will_draw_badge = badge_w > 0.0 && badge_x + badge_w + 24.0 <= text_right;
+
+        let mut tx = if will_draw_badge {
+            if has_live_dot {
+                let dot_col = if tab.status == ThreadStatusKind::WaitingInput {
+                    p.warning
+                } else {
+                    p.accent
+                };
+                agent_icons::status_dot(frame, (r.x + 8.5, cy), 2.4, dot_col, r);
+            }
+            let bh = 15.0;
+            let br = Rect::new(badge_x, (cy - bh / 2.0).round(), badge_w, bh);
+            let (bg, fg) = ui::backend_badge_colors(p, tab_surface, &tab.backend);
+            frame.rect_clipped(br, 4.0, bg, r);
+            ui_text_small(frame, app, br.x + 4.5, br, &badge_label, fg, r);
+            br.right() + 5.0
+        } else {
+            let lead = (r.x + 10.0, cy);
+            match tab.status {
+                ThreadStatusKind::WaitingInput => {
+                    agent_icons::status_dot(frame, lead, 2.5, p.warning, r);
+                }
+                ThreadStatusKind::Running => {
+                    agent_icons::status_dot(frame, lead, 2.5, p.accent, r);
+                }
+                _ => {
+                    icons::sparkle(
+                        frame,
+                        lead,
+                        if tab.is_active { p.text } else { p.text_dim },
+                        r,
+                    );
+                }
+            }
+            r.x + 19.0
+        };
+        tx = tx.min(text_right - 8.0);
         let max_tw = (text_right - tx).max(12.0);
         let lbl = truncate_end(frame, &tab.title, app.fonts.ui_small, max_tw);
         if tab.status == ThreadStatusKind::Running {
@@ -379,17 +430,35 @@ fn draw_single_title_switcher(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("新对话");
     let waiting = app.agent.permission.is_some() || app.agent.elicitation.is_some();
+    let active_backend = app.active_agent_backend_id();
+    let show_single_badge = active_backend != "builtin";
+    let badge_label = if show_single_badge {
+        winc_agent::backend_display_badge(&active_backend)
+    } else {
+        String::new()
+    };
+    let badge_w = if show_single_badge {
+        (frame.measure(Font::ui(app.fonts.ui_small), &badge_label) + 9.0).max(24.0)
+    } else {
+        0.0
+    };
+    let badge_extra = if show_single_badge { badge_w + 6.0 } else { 0.0 };
     let lead = 22.0;
-    let measured = frame.measure(Font::ui(app.fonts.ui), title_raw) + lead + 22.0;
+    let measured = frame.measure(Font::ui(app.fonts.ui), title_raw) + lead + badge_extra + 22.0;
     let safe_avail = avail_w.max(0.0);
     let min_w = 56.0_f32.min(safe_avail);
     let pill_w = measured.clamp(min_w, safe_avail);
     let pill = Rect::new(left_x - 4.0, btn_y, pill_w, BUTTON_SMALL);
 
-    if session_open {
-        frame.rect_clipped(pill, RADIUS_ROW, ui::neutral_selected(p, p.editor_bg), bar);
+    let pill_surface = if session_open {
+        ui::neutral_selected(p, p.editor_bg)
     } else if hover == Some(AgentHit::HeaderThreadSwitcher) {
-        frame.rect_clipped(pill, RADIUS_ROW, p.hover, bar);
+        p.hover
+    } else {
+        p.editor_bg
+    };
+    if session_open || hover == Some(AgentHit::HeaderThreadSwitcher) {
+        frame.rect_clipped(pill, RADIUS_ROW, pill_surface, bar);
     }
 
     let lead_pos = (pill.x + 11.0, cy);
@@ -401,7 +470,15 @@ fn draw_single_title_switcher(
         icons::sparkle(frame, lead_pos, p.text_dim, pill);
     }
 
-    let text_x = pill.x + lead;
+    let mut text_x = pill.x + lead;
+    if show_single_badge && text_x + badge_w + 32.0 <= pill.right() - 18.0 {
+        let bh = 15.0;
+        let br = Rect::new(text_x, (cy - bh / 2.0).round(), badge_w, bh);
+        let (bg, fg) = ui::backend_badge_colors(p, pill_surface, &active_backend);
+        frame.rect_clipped(br, 4.0, bg, pill);
+        ui_text_small(frame, app, br.x + 4.5, br, &badge_label, fg, pill);
+        text_x = br.right() + 6.0;
+    }
     let max_title_w = (pill.right() - 18.0 - text_x).max(0.0);
     if max_title_w >= 8.0 {
         let title = ellipsize(frame, title_raw, app.fonts.ui, max_title_w);

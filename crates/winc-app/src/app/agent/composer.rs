@@ -64,11 +64,7 @@ impl App {
         // 2. 拼接附件上下文前缀并展开 `#skill` 虚拟路径提示
         let prompt_body = self.build_prompt_with_attachments(&raw_text);
         let cwd = self.agent_cwd();
-        let is_builtin = self
-            .agent
-            .host
-            .as_ref()
-            .is_some_and(winc_agent::AgentHost::is_builtin);
+        let is_builtin = self.active_agent_is_builtin();
         let skills = self.agent.completion.skills_for(&cwd);
         let rewritten = rewrite_skill_mentions_for_backend(
             &prompt_body,
@@ -132,11 +128,7 @@ impl App {
         }
         let body = self.build_prompt_with_attachments(&raw_text);
         let cwd = self.agent_cwd();
-        let is_builtin = self
-            .agent
-            .host
-            .as_ref()
-            .is_some_and(winc_agent::AgentHost::is_builtin);
+        let is_builtin = self.active_agent_is_builtin();
         let skills = self.agent.completion.skills_for(&cwd);
         let rewritten = rewrite_skill_mentions_for_backend(
             &body,
@@ -264,6 +256,12 @@ impl App {
                 Key::Named(NamedKey::Enter) => {
                     self.agent_composer_enter(shift || alt);
                 }
+                _ if cmd && base == "c"
+                    && self.agent.composer.selected_text().is_empty()
+                    && self.has_agent_text_selection() =>
+                {
+                    let _ = self.copy_agent_text_selection();
+                }
                 _ if cmd && base == "v" => {
                     if !self.paste_image_into_agent() {
                         self.on_key_field(event, base, cmd);
@@ -353,9 +351,17 @@ impl App {
             }
             Focus::Agent => match &event.logical_key {
                 Key::Named(NamedKey::Escape) => {
-                    if !self.close_agent_modal() {
+                    if self.has_agent_text_selection() {
+                        self.clear_agent_text_selection();
+                    } else if !self.close_agent_modal() {
                         self.focus = Focus::Editor;
                     }
+                }
+                _ if cmd && base == "c" => {
+                    let _ = self.copy_agent_text_selection();
+                }
+                _ if cmd && base == "a" => {
+                    let _ = self.select_all_agent_assistant_entry();
                 }
                 Key::Named(NamedKey::PageUp) => {
                     self.agent.auto_follow = false;

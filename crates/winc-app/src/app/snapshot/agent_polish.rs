@@ -159,16 +159,18 @@ fn synara_polish_tooltips_reply_copy_read_branches_multi_diff_and_rail_scroll() 
     app.relayout();
     shoot_polish(&mut app, "agent-synara-light-full");
 
-    // 4. 验证助手一键复制命中、上下文环悬停提示与点击 Toast
-    let copy_hit = app
-        .hits
-        .agent
-        .regions
-        .iter()
-        .find_map(|(_, h)| matches!(h, AgentHit::AssistantCopy(_)).then_some(*h))
-        .expect("assistant copy button");
-    app.handle_agent_hit_click(copy_hit, 0.0, 0.0);
-    assert_eq!(app.clipboard.copied.as_deref(), Some(reply_md));
+    // 4. 验证助手正文支持全选/拖选复制、上下文环悬停提示与点击 Toast
+    assert!(app.select_all_agent_assistant_entry());
+    assert!(app.copy_agent_text_selection());
+    assert!(
+        app.clipboard
+            .copied
+            .as_deref()
+            .is_some_and(|s| s.contains("已完成全部细节打磨")),
+        "copying selected assistant reply should copy rendered prose: {:?}",
+        app.clipboard.copied
+    );
+    app.clear_agent_text_selection();
 
     app.pointer.hover = crate::app::Hover::Agent(AgentHit::ComposerContextMeter);
     app.overlays.tooltip.since =

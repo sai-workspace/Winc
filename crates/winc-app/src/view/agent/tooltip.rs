@@ -35,7 +35,18 @@ pub(in crate::view) fn agent_tip(app: &App) -> Option<(Rect, String)> {
 fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
     let text = match hit {
         AgentHit::HeaderThreadSwitcher => "切换历史对话或并行线程 (/sessions)".to_owned(),
-        AgentHit::AgentTab(_) => "切换到此并行 Agent 标签".to_owned(),
+        AgentHit::AgentTab(idx) => {
+            if let Some(tab) = app.agent_open_tabs().get(idx) {
+                let badge = winc_agent::backend_display_badge(&tab.backend);
+                if tab.is_active {
+                    format!("当前标签：{}（{badge}）", tab.title)
+                } else {
+                    format!("切换到标签：{}（{badge}）", tab.title)
+                }
+            } else {
+                "切换到此并行 Agent 标签".to_owned()
+            }
+        }
         AgentHit::AgentTabClose(_) => "关闭此 Agent 会话标签".to_owned(),
         AgentHit::PinnedHudTab(2) => "查看运行中的子代理与后台任务".to_owned(),
         AgentHit::PickerAddProvider => "接入自定义模型供应商 (/connect)".to_owned(),
@@ -74,12 +85,15 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         AgentHit::SidebarBackendFilter(_) => "按内核或外部 ACP 后端筛选历史对话".to_owned(),
         AgentHit::SidebarWorkspaceNewThread(_) => "在此工作区中新建对话".to_owned(),
         AgentHit::ComposerPickWorkspace => "切换或更改当前 Agent 工作区目录".to_owned(),
-        AgentHit::ToolOutputExpand(_) => "展开或收起全部命令输出结果".to_owned(),
+        AgentHit::ToolOutputExpand(_) => "全部展开或收起工具预览内容".to_owned(),
+        AgentHit::ToolOutputStep(_) => "继续增量展开更多行".to_owned(),
+        AgentHit::ToolOutputPreview(_) => "退回少量预览（仅展示前 16 行）".to_owned(),
+        AgentHit::ToolReadFullFile(_) => "加载并查看本地完整文件内容".to_owned(),
+        AgentHit::TurnChangesToggle(_) => "展开或收起本轮改动文件清单".to_owned(),
         AgentHit::ToolOpenFile(_) => "在编辑器中打开该文件".to_owned(),
         AgentHit::PlanEntryToggle(_) => "展开或收起该步骤快照的完整任务列表".to_owned(),
         AgentHit::TreeToggleAllTools => "切换是否显示全部工具调用节点".to_owned(),
         AgentHit::ThreadClose(_) => "关闭此后台并行线程".to_owned(),
-        AgentHit::AssistantCopy(_) => "复制整条回复 (Markdown)".to_owned(),
         AgentHit::NoticeCopy(_) => "复制错误信息".to_owned(),
         AgentHit::CodeCopy(_) => "复制代码到剪贴板".to_owned(),
         AgentHit::CodeInsert(_) => "插入当前焦点编辑器光标处".to_owned(),

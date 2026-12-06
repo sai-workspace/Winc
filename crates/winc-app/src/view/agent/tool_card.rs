@@ -106,10 +106,11 @@ pub(super) fn draw_console_output(
         ui::soft_surface(p),
         clip,
     );
+    let font = Font::ui(app.fonts.ui_small);
     let mut cy_line = console.y + 6.0;
     for line in lines.iter().take(shown) {
         let row = Rect::new(console.x + 8.0, cy_line, inner_w, 16.0);
-        ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+        draw_console_line_with_paths(app, frame, p, font, line, row, hover, clip);
         cy_line += 16.0;
     }
     if has_toggle {
@@ -144,6 +145,232 @@ pub(super) fn draw_console_output(
         app.hits.agent.push(foot.intersect(clip), exp_hit);
     }
     console.bottom() + 6.0
+}
+
+/// 控制台输出行拆分后的普通文本与可点击文件路径片段。
+#[derive(Debug, PartialEq, Eq)]
+enum ConsoleSegment<'a> {
+    Plain(&'a str),
+    FilePath {
+        text: &'a str,
+        path: String,
+        line: Option<usize>,
+    },
+}
+
+/// 绘制单行控制台输出，仅对行内识别出的文件路径片段注册精确宽度的 `ToolOpenFile` 热区。
+#[allow(clippy::too_many_arguments)]
+fn draw_console_line_with_paths(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    p: &crate::theme::Palette,
+    font: Font,
+    line: &str,
+    row: Rect,
+    hover: Option<AgentHit>,
+    clip: Rect,
+) {
+    let segments = split_console_path_segments(line);
+    if segments
+        .iter()
+        .all(|seg| matches!(seg, ConsoleSegment::Plain(_)))
+    {
+        ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+        return;
+    }
+
+    let mut cx = row.x;
+    for seg in segments {
+        match seg {
+            ConsoleSegment::Plain(text) => {
+                if text.is_empty() {
+                    continue;
+                }
+                let w = frame.measure(font, text);
+                ui_text_small(frame, app, cx, row, text, p.text_muted, clip);
+                cx += w;
+            }
+            ConsoleSegment::FilePath { text, path, line } => {
+                let idx = app.hits.agent.file_targets.len();
+                app.hits.agent.file_targets.push((path, line));
+                let open_hit = AgentHit::ToolOpenFile(idx);
+                let path_hov = hover == Some(open_hit);
+                let w = frame.measure(font, text);
+                let ink = if path_hov { p.accent } else { p.text_muted };
+                ui_text_small(frame, app, cx, row, text, ink, clip);
+                if path_hov {
+                    let line_y = (row.y + (row.h + app.fonts.ui_small * 0.72) / 2.0 + 1.5).round();
+                    frame.rect_clipped(
+                        Rect::new(cx, line_y, w, 1.0),
+                        0.0,
+                        p.accent.alpha(0.75),
+                        clip,
+                    );
+                }
+                let link_r = Rect::new(cx, row.y, w.max(12.0), row.h);
+                app.hits.agent.push(link_r.intersect(clip), open_hit);
+                cx += w;
+            }
+        }
+    }
+}
+
+/// 将单行控制台输出按空白词元拆分为普通文本与可点击文件路径片段（严格排除 URL、CLI 参数与纯数字分数）。
+///
+/// 参数:
+/// - `line`: 单行输出文本
+///
+/// 返回:
+/// - 有序片段列表（拼接所有片段文本后与原行完全一致）
+fn split_console_path_segments(line: &str) -> Vec<ConsoleSegment<'_>> {
+    let mut out = Vec::new();
+    let mut plain_start = 0usize;
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        let tok_start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let tok = &line[tok_start..i];
+        if let Some((rel_start, rel_end, path, line_no)) = parse_console_file_path(tok) {
+            let abs_start = tok_start + rel_start;
+            let abs_end = tok_start + rel_end;
+            if abs_start > plain_start {
+                out.push(ConsoleSegment::Plain(&line[plain_start..abs_start]));
+            }
+            out.push(ConsoleSegment::FilePath {
+                text: &line[abs_start..abs_end],
+                path,
+                line: line_no,
+            });
+            plain_start = abs_end;
+        }
+    }
+
+    if plain_start < line.len() {
+        out.push(ConsoleSegment::Plain(&line[plain_start..]));
+    }
+    out
+}
+
+/// 从单个非空白词元中剥离外围引号与标点并识别合法文件路径及可选 `:行号`。
+fn parse_console_file_path(token: &str) -> Option<(usize, usize, String, Option<usize>)> {
+    if token.contains("://") {
+        return None;
+    }
+    let mut start = 0usize;
+    let mut end = token.len();
+
+    // 1. 剥离包裹词元的前导引号/括号
+    while start < end {
+        let ch = token[start..end].chars().next()?;
+        if matches!(ch, '\'' | '"' | '`' | '(' | '[' | '{' | '<') {
+            start += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    // 2. 剥离尾随标点与右括号
+    while start < end {
+        let ch = token[start..end].chars().next_back()?;
+        if matches!(
+            ch,
+            '\'' | '"' | '`' | ')' | ']' | '}' | '>' | ',' | ';' | ':' | '。' | '，' | '、'
+        ) {
+            end -= ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if end > start && token[start..end].ends_with('.') {
+        let without_dot = &token[start..end - 1];
+        if without_dot
+            .rsplit('/')
+            .next()
+            .is_some_and(|seg| seg.contains('.'))
+        {
+            end -= 1;
+        }
+    }
+    if start >= end {
+        return None;
+    }
+
+    let core = &token[start..end];
+    if core.starts_with('-') || (!core.contains('/') && !core.contains('\\')) {
+        return None;
+    }
+
+    // 3. 拆分可选 `:line` 或 `:line:col` 尾缀
+    let (raw_path, line_no) = split_path_and_line(core);
+    if !is_likely_file_path(raw_path) {
+        return None;
+    }
+    let expanded = if let Some(rest) = raw_path.strip_prefix("~/")
+        && let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        format!("{}/{rest}", home.trim_end_matches('/'))
+    } else {
+        raw_path.to_owned()
+    };
+    Some((start, end, expanded, line_no))
+}
+
+/// 拆分路径尾部的 `:line` 或 `:line:col` 后缀，返回 `(纯路径, 可选 1-based 行号)`。
+fn split_path_and_line(core: &str) -> (&str, Option<usize>) {
+    let parts: Vec<&str> = core.rsplitn(3, ':').collect();
+    if parts.len() == 3
+        && parts[0].chars().all(|c| c.is_ascii_digit())
+        && parts[1].chars().all(|c| c.is_ascii_digit())
+        && !parts[0].is_empty()
+        && !parts[1].is_empty()
+        && let Ok(line) = parts[1].parse::<usize>()
+        && line > 0
+    {
+        return (parts[2], Some(line));
+    }
+    if parts.len() >= 2
+        && !parts[0].is_empty()
+        && parts[0].chars().all(|c| c.is_ascii_digit())
+        && let Ok(line) = parts[0].parse::<usize>()
+        && line > 0
+    {
+        let cut = core.len() - parts[0].len() - 1;
+        return (&core[..cut], Some(line));
+    }
+    (core, None)
+}
+
+/// 轻量词法校验候选路径是否为真实文件路径（无磁盘 stat 开销，排除比例数与快捷键文案）。
+fn is_likely_file_path(path: &str) -> bool {
+    if path.len() < 3 || path.ends_with('/') || path.ends_with('\\') {
+        return false;
+    }
+    let last = path.rsplit(['/', '\\']).next().unwrap_or("");
+    if last.is_empty() || last == "." || last == ".." {
+        return false;
+    }
+    if !last.chars().any(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    let has_ext = last
+        .rsplit_once('.')
+        .is_some_and(|(stem, ext)| {
+            !stem.is_empty()
+                && !ext.is_empty()
+                && ext.len() <= 12
+                && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        });
+    let abs_multi_seg = (path.starts_with('/') || path.starts_with("~/"))
+        && path.matches('/').count() >= 2;
+    has_ext || abs_multi_seg
 }
 
 /// 估算工具附带内联图片占用的逻辑高度。

@@ -472,3 +472,22 @@ pub(super) fn editor_pane(frame: &mut Frame<'_>, center: (f32, f32), color: Colo
     ];
     frame.stroke(&strokes, STROKE - 0.15, color, clip);
 }
+
+/// 绘制回合完成统计前缀双层小方标（对应 `▣`，避免系统字体缺失时渲染为占位方框）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条与实心内块颜色
+/// - `clip`: 裁剪区域
+pub(super) fn turn_done_box(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let outer = [
+        Stroke::Line(cx - 4.0, cy - 4.0, cx + 4.0, cy - 4.0),
+        Stroke::Line(cx + 4.0, cy - 4.0, cx + 4.0, cy + 4.0),
+        Stroke::Line(cx + 4.0, cy + 4.0, cx - 4.0, cy + 4.0),
+        Stroke::Line(cx - 4.0, cy + 4.0, cx - 4.0, cy - 4.0),
+    ];
+    frame.stroke(&outer, 1.0, color, clip);
+    frame.rect_clipped(Rect::new(cx - 1.75, cy - 1.75, 3.5, 3.5), 0.5, color, clip);
+}
