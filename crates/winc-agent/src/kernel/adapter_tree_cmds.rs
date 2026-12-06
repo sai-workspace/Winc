@@ -12,13 +12,13 @@ use crate::acp::{
 
 use super::agent::BuiltinSession;
 use super::agent::compaction_driver::current_fixed_prefix_tokens;
-use super::agent::jev_bridge::restore_tool_visibility;
+use super::agent::jev_bridge::{is_internal_jev_preselect, restore_tool_visibility};
 use super::agent::loop_runner::{LoopRuntime, persist_entry_best_effort};
-use super::agent::runtime_context::restore_frozen_system_prompt;
+use super::agent::runtime_context::{is_internal_context_message, restore_frozen_system_prompt};
 use super::ai::{ContentBlock, LlmMessage};
 use super::session::jsonl_store::JsonlSessionStore;
 use super::session::render::is_tree_internal_entry;
-use super::session::{SessionEntry, SessionEntryKind};
+use super::session::{SessionEntry, SessionEntryKind, SessionTree};
 
 /// 【内置内核】【构建会话分支树快照】对 `Leaf`、`SessionInfo` 与内部上下文节点透明穿透父指针，
 /// 返回以虚拟 `root` 为首项、按 DFS 先序排列的完整可导航树快照。
@@ -146,8 +146,9 @@ pub(super) fn navigate_session_tree_in_place(
         return Err("当前回合仍在执行中，请先停止或等待结束后再切换分支".into());
     }
 
-    // 1. 切换叶指针并持久化 `Leaf` 跳转记录
-    let leaf_entry = guard.tree.navigate_to(target)?;
+    // 1. 解析目标节点（支持 `"__before_user_turn__:<idx>"` 自动定位对应用户消息父节点），切换叶指针并持久化 `Leaf`
+    let resolved_target = resolve_navigation_target(&guard.tree, target)?;
+    let leaf_entry = guard.tree.navigate_to(&resolved_target)?;
     persist_entry_best_effort(store, guard.file_path.as_deref(), &leaf_entry);
 
     // 2. 按新分支路径恢复冻结提示词、工具可见性、模型、思考等级、压缩与目标状态
@@ -519,5 +520,166 @@ fn clip_markdown_body(text: &str, max_chars: usize) -> String {
     } else {
         let head: String = text.chars().take(max_chars).collect();
         format!("{head}\n\n*(内容较长，已截断预览)*")
+    }
+}
+
+/// 将虚拟目标 `"__before_user_turn__:<idx>"` 解析为当前分支中第 `idx` 条可见用户消息的真实父节点 ID（首轮返回 `"root"`）；
+/// 其余普通目标字符串原样返回。
+///
+/// 参数:
+/// - `tree`: 当前会话分支树
+/// - `target`: 原始导航目标字符串
+///
+/// 返回:
+/// - 解析后的目标节点 ID 或 `"root"`
+pub(super) fn resolve_navigation_target(tree: &SessionTree, target: &str) -> Result<String, String> {
+    let trimmed = target.trim();
+    let Some(raw_idx) = trimmed.strip_prefix("__before_user_turn__:") else {
+        return Ok(trimmed.to_owned());
+    };
+    let turn_idx: usize = raw_idx
+        .trim()
+        .parse()
+        .map_err(|_| format!("无效的历史用户消息轮次索引：{raw_idx}"))?;
+
+    // 1. 按与 `replay_updates` 一致的可见性规则收集当前激活路径上的全部用户消息位置
+    let path = tree.path_to_leaf();
+    let visible_users: Vec<usize> = path
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| is_visible_user_entry(entry))
+        .map(|(pos, _)| pos)
+        .collect();
+
+    let Some(&user_pos) = visible_users.get(turn_idx) else {
+        return Err(format!(
+            "当前分支中不存在第 {} 条用户消息（共 {} 条）",
+            turn_idx + 1,
+            visible_users.len()
+        ));
+    };
+
+    // 2. 沿激活路径向上跳过内部上下文注入与元数据节点，定位上一轮真实的父节点
+    for prev in path[..user_pos].iter().rev() {
+        if matches!(
+            prev.kind,
+            SessionEntryKind::Leaf { .. } | SessionEntryKind::SessionInfo { .. }
+        ) || is_tree_internal_entry(prev)
+        {
+            continue;
+        }
+        return Ok(prev.id.clone());
+    }
+    Ok("root".to_owned())
+}
+
+/// 判断会话树节点是否对应时间线中可见的一条用户消息（跳过内部上下文注入与 Jev 预选节点）。
+fn is_visible_user_entry(entry: &SessionEntry) -> bool {
+    let SessionEntryKind::Message {
+        message: LlmMessage::User { content, .. },
+    } = &entry.kind
+    else {
+        return false;
+    };
+    let has_image = content
+        .iter()
+        .any(|b| matches!(b, ContentBlock::Image { .. }));
+    if has_image {
+        return true;
+    }
+    let text = content
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    !is_internal_jev_preselect(&text) && !is_internal_context_message(&text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::ai::{AssistantMessage, LlmUsage, StopReason, WireApi};
+
+    fn user_msg(text: &str) -> SessionEntryKind {
+        SessionEntryKind::Message {
+            message: LlmMessage::User {
+                content: vec![ContentBlock::Text {
+                    text: text.to_owned(),
+                }],
+                timestamp: 0,
+            },
+        }
+    }
+
+    fn asst_msg(text: &str) -> SessionEntryKind {
+        SessionEntryKind::Message {
+            message: LlmMessage::Assistant(AssistantMessage {
+                content: vec![ContentBlock::Text {
+                    text: text.to_owned(),
+                }],
+                api: WireApi::OpenAiCompletions,
+                provider: "test".into(),
+                model: "test-model".into(),
+                usage: LlmUsage::default(),
+                stop_reason: StopReason::Stop,
+                error_message: None,
+                timestamp: 0,
+            }),
+        }
+    }
+
+    #[test]
+    fn resolves_before_user_turn_parent_and_forks_sibling_branch_cleanly() {
+        let mut tree = SessionTree::new("/tmp/test-tree".into(), None);
+        let _u0 = tree.append(user_msg("第一轮问题"));
+        let a0 = tree.append(asst_msg("第一轮答复"));
+        // 模拟运行期注入的隐藏上下文消息，父指针解析应透明跳过它
+        let _ctx = tree.append(user_msg(
+            "<runtime-context kind=\"delta\">cwd=/tmp</runtime-context>",
+        ));
+        let u1 = tree.append(user_msg("第二轮旧问题"));
+        let a1 = tree.append(asst_msg("第二轮旧答复"));
+        let _u2 = tree.append(user_msg("第三轮问题"));
+
+        assert_eq!(
+            resolve_navigation_target(&tree, "__before_user_turn__:0").unwrap(),
+            "root"
+        );
+        assert_eq!(
+            resolve_navigation_target(&tree, "__before_user_turn__:1").unwrap(),
+            a0.id
+        );
+        assert_eq!(
+            resolve_navigation_target(&tree, "__before_user_turn__:2").unwrap(),
+            a1.id
+        );
+        assert!(resolve_navigation_target(&tree, "__before_user_turn__:3").is_err());
+
+        // 切换到第 2 轮父节点并发送改写后的新消息，形成与旧分支并列的兄弟分支
+        let parent = resolve_navigation_target(&tree, "__before_user_turn__:1").unwrap();
+        let _leaf = tree.navigate_to(&parent).unwrap();
+        let u1_edited = tree.append(user_msg("第二轮改写后的新问题"));
+        assert_eq!(u1_edited.parent_id.as_deref(), Some(a0.id.as_str()));
+        assert_ne!(u1_edited.id, u1.id);
+        let active_texts: Vec<String> = tree
+            .path_to_leaf()
+            .into_iter()
+            .filter_map(|e| match &e.kind {
+                SessionEntryKind::Message {
+                    message: LlmMessage::User { content, .. },
+                } => content.first().and_then(|b| match b {
+                    ContentBlock::Text { text } => Some(text.clone()),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            active_texts,
+            vec!["第一轮问题".to_owned(), "第二轮改写后的新问题".to_owned()]
+        );
     }
 }
