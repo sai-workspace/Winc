@@ -128,6 +128,7 @@ pub(crate) enum AgentModal {
     Context(super::context_window::ContextWindowModalState),
     Skills(super::skills_panel::SkillsModalState),
     Jev(super::jev_panel::JevModalState),
+    AcpConfig(super::acp_panel::AcpConfigModalState),
     WorkerDetail(super::worker_hud::WorkerDetailModalState),
 }
 
@@ -406,27 +407,7 @@ impl App {
                 ("执行权限模式 (/mode)".into(), list)
             }
             AgentPickerKind::Backend => {
-                let cur_label = self.active_agent_backend_id();
-                let specs = [
-                    ("builtin", "内置内核 (sai-kernel)", "进程内多协议内核 · CodeMode / Goal / Jev"),
-                    ("agy", "Antigravity CLI (agy acp)", "外部原生 ACP v1"),
-                    ("codex", "OpenAI Codex (codex-acp)", "外部 Codex ACP"),
-                    ("claude", "Claude Code (claude-agent-acp)", "外部 Claude ACP"),
-                ];
-                let list = specs
-                    .into_iter()
-                    .map(|(id, label, desc)| AgentPickerItem {
-                        id: id.into(),
-                        label: label.into(),
-                        detail: desc.into(),
-                        badge: if id == cur_label {
-                            "当前".into()
-                        } else {
-                            "".into()
-                        },
-                        active: id == cur_label,
-                    })
-                    .collect();
+                let list = self.build_agent_backend_picker_items();
                 ("切换 Agent 后端 (/acp)".into(), list)
             }
             AgentPickerKind::Session => {
@@ -473,7 +454,13 @@ impl App {
                     self.apply_agent_config_option("thought_level", &item.id);
                 }
                 AgentPickerKind::Mode => self.apply_agent_mode(&item.id),
-                AgentPickerKind::Backend => self.switch_agent_backend(&item.id),
+                AgentPickerKind::Backend => {
+                    if item.id == super::acp_panel::ACP_PICKER_OPEN_CONFIG_ID {
+                        self.open_agent_acp_modal();
+                        return;
+                    }
+                    self.switch_agent_backend(&item.id);
+                }
                 AgentPickerKind::Session => {
                     if let Some(tab_key) = item.id.strip_prefix("tab|") {
                         self.activate_agent_tab_by_key(tab_key);
@@ -702,6 +689,7 @@ impl App {
             },
             Some(AgentModal::Skills(st)) => Some(&mut st.filter),
             Some(AgentModal::Jev(st)) => Some(st.focused_field_mut()),
+            Some(AgentModal::AcpConfig(st)) => st.focused_field_mut(),
             _ => {
                 if let Some(el) = &mut self.agent.elicitation
                     && el.editing_custom

@@ -2,6 +2,7 @@
 //!
 //! 本模块不直接引用任何 `crate::view` 类型，与 Winc 的逻辑/绘制分层严格一致。
 
+pub mod acp_panel;
 pub mod commands;
 pub mod completion;
 pub mod composer;

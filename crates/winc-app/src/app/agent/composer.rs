@@ -381,12 +381,22 @@ impl App {
                                 self.save_agent_jev_modal();
                                 return;
                             }
+                            Some(AgentModal::AcpConfig(_)) => {
+                                self.save_agent_acp_modal(false);
+                                return;
+                            }
                             _ => {}
                         }
                     }
                     Key::Named(NamedKey::Tab) => {
                         if let Some(AgentModal::Jev(st)) = &mut self.agent.modal {
                             st.focused = st.focused.step(shift);
+                            self.reset_blink();
+                            self.request_redraw();
+                            return;
+                        }
+                        if let Some(AgentModal::AcpConfig(st)) = &mut self.agent.modal {
+                            st.step_focus(shift);
                             self.reset_blink();
                             self.request_redraw();
                             return;
@@ -511,6 +521,7 @@ impl App {
                 }
                 AgentModal::Skills(st) => st.filter.view.area.contains(x, y),
                 AgentModal::Jev(st) => st.contains_field_point(x, y),
+                AgentModal::AcpConfig(st) => st.contains_field_point(x, y),
                 _ => false,
             };
             return hit.then_some(Focus::Agent(super::AgentFocus::Modal));

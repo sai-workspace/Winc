@@ -55,6 +55,10 @@ impl App {
                     st.scroll = (st.scroll - dy).max(0.0);
                     self.request_redraw();
                 }
+                AgentModal::AcpConfig(st) => {
+                    st.scroll = (st.scroll - dy).max(0.0);
+                    self.request_redraw();
+                }
                 AgentModal::WorkerDetail(st) => {
                     st.scroll = (st.scroll - dy).max(0.0);
                     self.request_redraw();
@@ -389,6 +393,9 @@ impl App {
                 st.scroll = target_px;
             }
             AgentModal::Jev(st) => {
+                st.scroll = target_px;
+            }
+            AgentModal::AcpConfig(st) => {
                 st.scroll = target_px;
             }
             AgentModal::WorkerDetail(st) => {

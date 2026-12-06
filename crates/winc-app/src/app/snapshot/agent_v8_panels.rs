@@ -244,3 +244,93 @@ fn jev_panel_opens_via_slash_validates_bounds_and_persists_to_models_json() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn acp_config_modal_edits_entry_launch_adds_custom_and_persists_shared_models_json() {
+    use crate::app::agent::acp_panel::{ACP_PICKER_OPEN_CONFIG_ID, AcpConfigHit};
+    use winc_agent::acp::resolve_acp_spec_with_config;
+    use winc_agent::kernel::config_store::load_acp_config;
+
+    let (mut app, dir) = build_v8_app("agent-v8-acp-panel", false);
+    let models_path = dir.join("models.json");
+
+    // 1. `/acp` 后端选择器应包含一键打开共享配置面板的快捷项
+    app.execute_agent_input_text("/acp".into());
+    if let Some(AgentModal::Picker(picker)) = app.agent.modal.as_ref() {
+        assert!(
+            picker
+                .items
+                .iter()
+                .any(|it| it.id == ACP_PICKER_OPEN_CONFIG_ID),
+            "/acp 选择器应提供打开 ACP 配置面板的入口项"
+        );
+    } else {
+        panic!("/acp 应打开后端选择器");
+    }
+
+    // 2. 打开 ACP 配置面板并完整绘制一次，验证入口/启动命令输入盒与操作按钮热区落位
+    app.open_agent_acp_modal_with_path(models_path.clone());
+    assert!(matches!(app.agent.modal, Some(AgentModal::AcpConfig(_))));
+    paint(&mut app);
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::AcpConfig(AcpConfigHit::Field(2)))
+            .is_some(),
+        "ACP 入口命令输入框应生成点击热区"
+    );
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::AcpConfig(AcpConfigHit::Field(3)))
+            .is_some(),
+        "ACP 启动命令输入框应生成点击热区"
+    );
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::AcpConfig(AcpConfigHit::Save))
+            .is_some(),
+        "ACP 保存按钮应生成点击热区"
+    );
+
+    // 3. 切换到 codex（下标 2：0=builtin, 1=agy, 2=codex），填写入口命令与启动命令并保存
+    app.handle_agent_hit_click(AgentHit::AcpConfig(AcpConfigHit::SelectBackend(2)), 0.0, 0.0);
+    if let Some(AgentModal::AcpConfig(st)) = &mut app.agent.modal {
+        assert_eq!(st.current_backend_id(), "codex");
+        st.entry_field.set_text("npx");
+        st.launch_field.set_text("-y @agentclientprotocol/codex-acp");
+    }
+    app.handle_agent_hit_click(AgentHit::AcpConfig(AcpConfigHit::Save), 0.0, 0.0);
+
+    let saved = load_acp_config(Some(&models_path));
+    let resolved = resolve_acp_spec_with_config(Some("codex"), "builtin", &saved);
+    assert_eq!(resolved.program, "npx");
+    assert_eq!(resolved.args, vec!["-y", "@agentclientprotocol/codex-acp"]);
+
+    // 4. 点击「+ 新增自定义」，创建自定义 ACP 后端并设为默认启动后端
+    app.handle_agent_hit_click(AgentHit::AcpConfig(AcpConfigHit::AddCustom), 0.0, 0.0);
+    if let Some(AgentModal::AcpConfig(st)) = &mut app.agent.modal {
+        st.id_field.set_text("kimi");
+        st.label_field.set_text("Kimi ACP");
+        st.entry_field.set_text("/usr/local/bin/kimi");
+        st.launch_field.set_text("acp --stdio");
+    }
+    paint(&mut app);
+    app.handle_agent_hit_click(AgentHit::AcpConfig(AcpConfigHit::SetDefault), 0.0, 0.0);
+
+    let saved2 = load_acp_config(Some(&models_path));
+    assert_eq!(saved2.effective_default_backend(), "kimi");
+    let kimi = resolve_acp_spec_with_config(None, "", &saved2);
+    assert_eq!(kimi.label, "kimi");
+    assert_eq!(kimi.program, "/usr/local/bin/kimi");
+    assert_eq!(kimi.args, vec!["acp", "--stdio"]);
+
+    // 5. 点击「删除后端」移除自定义项并确认默认启动后端安全回退为 builtin
+    app.handle_agent_hit_click(AgentHit::AcpConfig(AcpConfigHit::ResetOrDelete), 0.0, 0.0);
+    let saved3 = load_acp_config(Some(&models_path));
+    assert_eq!(saved3.effective_default_backend(), "builtin");
+    assert!(saved3.find_entry("kimi").is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

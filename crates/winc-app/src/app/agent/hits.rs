@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use cpui_render::Rect;
 
+use super::acp_panel::AcpConfigHit;
 use super::ConnectFormField;
 
 /// Agent 界面中的可点击与可悬停控件标识。
@@ -272,6 +273,8 @@ pub enum AgentHit {
     JevSave,
     /// `/jev` 配置面板：将表单恢复为默认参数。
     JevResetDefaults,
+    /// `/acp config` 共享 ACP 配置面板交互动作。
+    AcpConfig(AcpConfigHit),
     /// `Ctrl/Cmd+K` 内联快速编辑：采纳或执行。
     InlineEditApply,
     /// `Ctrl/Cmd+K` 内联快速编辑：拒绝或关闭。
@@ -347,6 +350,7 @@ impl AgentHit {
                 | Self::JevToggleAudit
                 | Self::JevSave
                 | Self::JevResetDefaults
+                | Self::AcpConfig(_)
                 | Self::WorkerPermAllow(_)
                 | Self::WorkerPermDeny
                 | Self::WorkerMerge(_)

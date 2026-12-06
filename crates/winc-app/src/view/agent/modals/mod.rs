@@ -6,6 +6,7 @@
 //! - `/system-prompt` 系统提示词与工具审查弹窗
 //! - `Ctrl/Cmd+K` 编辑器内联快速编辑悬浮条
 
+pub(super) mod acp_config;
 pub(super) mod connect;
 pub(super) mod context_charts;
 pub(super) mod context_window;
@@ -60,6 +61,7 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         ModalKind::Context => context_window::draw(app, frame, card),
         ModalKind::Skills => skills::draw(app, frame, card),
         ModalKind::Jev => jev::draw(app, frame, card),
+        ModalKind::AcpConfig => acp_config::draw(app, frame, card),
         ModalKind::WorkerDetail => worker_detail::draw(app, frame, card),
         ModalKind::Picker => unreachable!(),
     }
@@ -85,6 +87,7 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
         ModalKind::Inspector => (660.0, 500.0, Some(AgentHit::HeaderInspector)),
         ModalKind::Skills => (620.0, 540.0, None),
         ModalKind::Jev => (560.0, 546.0, None),
+        ModalKind::AcpConfig => (600.0, 520.0, None),
         ModalKind::WorkerDetail => (580.0, 486.0, Some(AgentHit::PinnedHudTab(2))),
         ModalKind::Context | ModalKind::Picker => unreachable!(),
     };
@@ -210,6 +213,7 @@ enum ModalKind {
     Context,
     Skills,
     Jev,
+    AcpConfig,
     WorkerDetail,
 }
 
@@ -223,6 +227,7 @@ fn modal_tag(app: &App) -> Option<ModalKind> {
         AgentModal::Context(_) => Some(ModalKind::Context),
         AgentModal::Skills(_) => Some(ModalKind::Skills),
         AgentModal::Jev(_) => Some(ModalKind::Jev),
+        AgentModal::AcpConfig(_) => Some(ModalKind::AcpConfig),
         AgentModal::WorkerDetail(_) => Some(ModalKind::WorkerDetail),
     }
 }

@@ -84,6 +84,7 @@ impl App {
                 }
                 Some(AgentModal::Skills(st)) => st.scroll = 0.0,
                 Some(AgentModal::Jev(st)) => st.status_note = None,
+                Some(AgentModal::AcpConfig(st)) => st.status_note = None,
                 Some(AgentModal::Connect(wiz)) => {
                     if let ConnectStep::SelectModels { selected_idx, .. } = &mut wiz.step {
                         *selected_idx = 0;

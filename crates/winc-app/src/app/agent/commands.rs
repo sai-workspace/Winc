@@ -54,9 +54,17 @@ impl App {
                 if rest.is_empty() {
                     self.open_agent_picker(AgentPickerKind::Backend);
                 } else {
-                    self.switch_agent_backend(rest);
+                    let mut sub_parts = rest.splitn(2, char::is_whitespace);
+                    let first = sub_parts.next().unwrap_or("").to_ascii_lowercase();
+                    let tail = sub_parts.next().unwrap_or("").trim();
+                    if matches!(first.as_str(), "config" | "cfg" | "setup") {
+                        self.handle_agent_acp_config_subcommand(tail);
+                    } else {
+                        self.switch_agent_backend(rest);
+                    }
                 }
             }
+            "/acp-config" => self.handle_agent_acp_config_subcommand(rest),
             "/sessions" | "/resume" => {
                 self.refresh_agent_sessions();
                 self.open_agent_picker(AgentPickerKind::Session);

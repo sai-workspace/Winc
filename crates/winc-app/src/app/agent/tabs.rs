@@ -44,7 +44,13 @@ impl App {
                 .is_some_and(|h| !h.is_backend_started(&active_backend));
         if need_start {
             let spec = if host_empty {
-                self.config.agent_backend.clone()
+                self.config.agent_backend.clone().or_else(|| {
+                    if cfg!(test) {
+                        None
+                    } else {
+                        winc_agent::kernel::config_store::load_acp_config(None).default_backend
+                    }
+                })
             } else {
                 Some(self.agent.active_backend_spec.clone())
             };

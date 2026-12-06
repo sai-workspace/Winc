@@ -696,6 +696,7 @@ impl App {
             | AgentHit::JevResetDefaults => {
                 self.handle_agent_jev_hit(hit, x, y);
             }
+            AgentHit::AcpConfig(action) => self.handle_agent_acp_hit(action, x, y),
             AgentHit::UserBubble(_)
             | AgentHit::UserEdit(_)
             | AgentHit::HistoryEditInput
@@ -738,6 +739,7 @@ impl App {
                 | AgentHit::GoalField(_)
                 | AgentHit::SkillsSearchField
                 | AgentHit::JevField(_)
+                | AgentHit::AcpConfig(super::acp_panel::AcpConfigHit::Field(_))
                 | AgentHit::PickerSearchField
                 | AgentHit::PickerContextInput
                 | AgentHit::ComposerGitBranch
