@@ -1,0 +1,182 @@
+name: SAI Winc Windows Build
+
+on:
+  push:
+    branches: [feat/winc-agent, dev, main]
+  pull_request:
+    branches: [feat/winc-agent, dev, main]
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: "Windows target architecture (x64, arm64, or both)"
+        required: false
+        type: choice
+        default: x64
+        options:
+          - x64
+          - arm64
+          - both
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+concurrency:
+  group: sai-winc-win-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan Windows Targets
+    if: github.repository == 'sai-workspace/Winc'
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.set.outputs.matrix }}
+    steps:
+      - name: Select target matrix
+        id: set
+        shell: bash
+        run: |
+          arch="${{ inputs.arch || 'x64' }}"
+          if [[ "${{ github.event_name }}" != "workflow_dispatch" ]]; then
+            arch="x64"
+          fi
+          case "$arch" in
+            x64)
+              echo 'matrix={"include":[{"arch":"x64","os":"windows-2022","target":"x86_64-pc-windows-msvc","watch_target":"x86_64-unknown-linux-musl"}]}' >> "$GITHUB_OUTPUT"
+              ;;
+            arm64)
+              echo 'matrix={"include":[{"arch":"arm64","os":"windows-11-arm","target":"aarch64-pc-windows-msvc","watch_target":"aarch64-unknown-linux-musl"}]}' >> "$GITHUB_OUTPUT"
+              ;;
+            both)
+              echo 'matrix={"include":[{"arch":"x64","os":"windows-2022","target":"x86_64-pc-windows-msvc","watch_target":"x86_64-unknown-linux-musl"},{"arch":"arm64","os":"windows-11-arm","target":"aarch64-pc-windows-msvc","watch_target":"aarch64-unknown-linux-musl"}]}' >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+  build-windows:
+    name: Windows (${{ matrix.arch }}) Build & Package
+    needs: [plan]
+    if: github.repository == 'sai-workspace/Winc'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain and targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustup target add "${{ matrix.target }}" "${{ matrix.watch_target }}"
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: sai-winc-win-release-${{ matrix.target }}
+          cache-on-failure: true
+
+      - name: Build Windows binaries and generate icons
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target "${{ matrix.target }}" -p winc -p winc-pty
+          cargo xtask icons "target/${{ matrix.target }}/release/bundle/icons"
+
+      - name: Build WSL file watcher (winc-watch)
+        shell: bash
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target "${{ matrix.watch_target }}" -p winc-watch
+
+      - name: Fetch bundled ConPTY and OpenConsole
+        shell: pwsh
+        run: ./release/windows/conpty.ps1 -Destination "target/${{ matrix.target }}/release" -Target "${{ matrix.target }}"
+
+      - name: Prepare unsigned Windows build config
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            import { join } from "node:path";
+            import { workspaceVersion } from "./release/common/version.mjs";
+            import { msiVersion } from "./release/common/config.mjs";
+            const version = workspaceVersion();
+            const cfg = {
+              version,
+              msiVersion: msiVersion(version),
+              productName: "winc",
+              certificateThumbprint: "",
+            };
+            writeFileSync(join(process.env.RUNNER_TEMP, "build-config.json"), JSON.stringify(cfg, null, 2) + "\n");
+          '
+
+      - name: Install NSIS and WiX Toolset
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install nsis --version=3.11 --allow-downgrade --yes --no-progress
+          choco install wixtoolset --version=3.14.1 --allow-downgrade --yes --no-progress
+
+      - name: Build NSIS and MSI installers
+        shell: pwsh
+        run: ./release/windows/package.ps1 -Phase installers -Target "${{ matrix.target }}"
+
+      - name: Package portable archive
+        shell: pwsh
+        run: ./release/windows/package.ps1 -Phase portable -Target "${{ matrix.target }}"
+
+      - name: Collect build and package outputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rel = "target/${{ matrix.target }}/release"
+          $outPkg = "dist/packages"
+          $outBin = "dist/binaries"
+          New-Item -ItemType Directory -Force $outPkg, $outBin | Out-Null
+
+          Copy-Item "$rel/bundle/nsis/*-setup.exe" $outPkg -Force
+          Copy-Item "$rel/bundle/msi/*.msi" $outPkg -Force
+          Copy-Item "$rel/bundle/portable/*-portable.zip" $outPkg -Force
+
+          Copy-Item "$rel/winc.exe", "$rel/winc-pty.exe", "$rel/conpty.dll", "$rel/OpenConsole.exe" $outBin -Force
+          Copy-Item "target/${{ matrix.watch_target }}/release/winc-watch" $outBin -Force
+
+          foreach ($dir in @($outPkg, $outBin)) {
+            $lines = Get-ChildItem -File $dir | Sort-Object Name | ForEach-Object {
+              $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$h  $($_.Name)"
+            }
+            Set-Content -Path (Join-Path $dir "SHA256SUMS.txt") -Value $lines -Encoding utf8NoBOM
+            Write-Host "=== $dir ==="
+            Get-ChildItem -File $dir | Format-Table Name, Length -AutoSize
+          }
+
+      - name: Upload Windows installer and portable packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: winc-windows-${{ matrix.arch }}-packages
+          path: dist/packages/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Windows release binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: winc-windows-${{ matrix.arch }}-binaries
+          path: dist/binaries/*
+          if-no-files-found: error
+          retention-days: 14
