@@ -425,7 +425,15 @@ pub struct Config {
     ///
     /// 没写的语言自动选择工具。
     pub fix_commands: BTreeMap<String, String>,
-    /// 是否启用语言服务器模块（为打开的文件提供语言服务器），默认为否。
+    /// 是否启用智能 Agent 侧栏与工作区集成，默认为否。
+    pub agent_enabled: Option<bool>,
+    /// Agent 输入框是否用 Enter 直接发送（Shift+Enter 换行），默认为是。
+    pub agent_submit_with_enter: Option<bool>,
+    /// 是否将 `ai.*` 配置自动桥接为 Agent 的默认供应商，默认为是。
+    pub agent_bridge_winc_ai: Option<bool>,
+    /// Agent 默认后端（如 `builtin` / `agy` / `codex` / `claude`）。
+    pub agent_backend: Option<String>,
+    /// 语言服务器的代码操作、悬停提示等。
     pub lsp_enabled: Option<bool>,
     /// 是否为所有项目直接启动找到的语言服务器，不再询问，默认为否；为否时只直接启动用户为该
     /// 项目启用过的服务器。

@@ -127,6 +127,12 @@ pub struct State {
     pub recent_languages: Vec<String>,
     /// 侧栏宽度（逻辑像素）；`None` 表示没有调整过。所有视图、窗口和仓库共用，下次启动沿用。
     pub panel_width: Option<f32>,
+    /// Agent 右侧停靠栏是否打开。所有窗口共用，下次启动沿用。
+    pub agent_open: bool,
+    /// Agent 右侧停靠栏是否最大化占满编辑区一栏。所有窗口共用，下次启动沿用。
+    pub agent_maximized: bool,
+    /// Agent 右侧停靠栏宽度（逻辑像素）；`None` 表示使用默认宽度。所有窗口共用，下次启动沿用。
+    pub agent_width: Option<f32>,
     /// 各类能预览的文件打开时的显示方式：键为种类（`markdown`、`svg`、`table`），值为
     /// `"split"`（分栏）或 `"preview"`（只看预览），没有记录的种类显示源代码。记录用户最近一次
     /// 在标签栏右端为该类文件选择的方式，下次启动沿用。
@@ -548,6 +554,12 @@ impl State {
             .get("panelWidth")
             .and_then(Json::as_number)
             .map(|width| width as f32);
+        state.agent_open = root.get("agentOpen").and_then(Json::as_bool) == Some(true);
+        state.agent_maximized = root.get("agentMaximized").and_then(Json::as_bool) == Some(true);
+        state.agent_width = root
+            .get("agentWidth")
+            .and_then(Json::as_number)
+            .map(|width| width as f32);
         state.window = root
             .get("window")
             .and_then(Json::as_object)
@@ -751,6 +763,15 @@ impl State {
         }
         if let Some(width) = self.panel_width {
             fields.push(("panelWidth", Json::Number(f64::from(width))));
+        }
+        if self.agent_open {
+            fields.push(("agentOpen", Json::Bool(true)));
+        }
+        if self.agent_maximized {
+            fields.push(("agentMaximized", Json::Bool(true)));
+        }
+        if let Some(width) = self.agent_width {
+            fields.push(("agentWidth", Json::Number(f64::from(width))));
         }
         if !self.preview_modes.is_empty() {
             let modes = self.preview_modes.iter();

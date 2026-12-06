@@ -256,6 +256,9 @@ fn sample() -> State {
         vim_keys_noticed: true,
         stay_outside_applications: true,
         panel_width: Some(360.0),
+        agent_open: true,
+        agent_maximized: false,
+        agent_width: Some(460.0),
         preview_modes: [
             ("markdown".into(), "preview".into()),
             ("svg".into(), "split".into()),

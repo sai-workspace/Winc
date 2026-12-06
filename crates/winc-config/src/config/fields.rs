@@ -120,6 +120,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
     ("vim", VIM),
     ("git", GIT),
     ("ai", AI),
+    ("agent", AGENT),
     ("network", NETWORK),
     ("remote", REMOTE),
     ("keyboard", KEYBOARD),
@@ -1024,6 +1025,8 @@ const GIT: &[Field] = &[
     },
 ];
 
+mod agent;
+use agent::AGENT;
 mod ai;
 use ai::AI;
 mod commands;
