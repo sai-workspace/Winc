@@ -11,7 +11,7 @@ use cpui_render::Snapshot;
 use winc_agent::completion::{CompletionItem, CompletionKind, CompletionMenu};
 
 use super::*;
-use crate::app::agent::AgentHit;
+use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::workspace::files::Pick;
 
 /// 构造离屏最大化 Agent 应用实例。
@@ -110,13 +110,17 @@ fn plus_picker_attaches_image_and_file_with_placeholder_and_atomic_deletion() {
         .hit_at(remove_r.x + remove_r.w / 2.0, remove_r.y + remove_r.h / 2.0);
     assert_eq!(close_hit, Some(AgentHit::ComposerRemoveImage(0)));
 
-    // 点击缩略图查看原图：图片不消失且生成正常提示
+    // 点击缩略图查看原图：图片不消失且打开内置图片查看器浮层
     app.handle_agent_hit_click(AgentHit::ComposerPreviewImage(0), 0.0, 0.0);
     assert_eq!(app.agent.attached_images.len(), 1);
     assert!(
-        app.agent.toast.as_ref().is_some_and(|(m, err, _)| !err && m.contains("[图片 #1]")),
-        "点击缩略图应触发查看原图流程"
+        matches!(
+            app.agent.modal.as_ref(),
+            Some(AgentModal::ImageViewer(st)) if st.label.contains("[图片 #1]")
+        ),
+        "点击输入台缩略图应打开内置图片查看器"
     );
+    assert!(app.close_agent_modal());
 
     // 点击右上角 `×`：同时移除缩略图与输入框中的 `[图片 #1]` 占位文本
     app.handle_agent_hit_click(AgentHit::ComposerRemoveImage(0), 0.0, 0.0);
@@ -290,15 +294,16 @@ fn user_bubble_renders_attached_images_and_supports_click_to_view() {
         .expect("多图用户气泡第 2 张图应注册点击热区");
     assert!(r2_1.x > r2_0.x, "多图用户气泡应横向整齐并排");
 
-    // 点击用户气泡图片：成功解析原图路径并给出非错误反馈
+    // 点击用户气泡图片：打开内置图片查看器浮层并展示正确标题
     app.handle_agent_hit_click(AgentHit::UserImageOpen(first_user_id, 0), 0.0, 0.0);
     assert!(
-        app.agent
-            .toast
-            .as_ref()
-            .is_some_and(|(m, err, _)| !err && m.contains("[图片 #1]")),
-        "点击用户气泡图片应能正常触发看图器打开"
+        matches!(
+            app.agent.modal.as_ref(),
+            Some(AgentModal::ImageViewer(st)) if st.label.contains("[图片 #1]")
+        ),
+        "点击用户气泡图片应打开内置图片查看器"
     );
+    assert!(app.close_agent_modal());
 
     // 5. 暗色主题用户气泡附图快照
     app.palette = std::sync::Arc::new(crate::theme::DARK.clone());

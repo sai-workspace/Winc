@@ -408,7 +408,11 @@ impl App {
                     Key::Named(NamedKey::ArrowDown) if self.step_agent_modal_cursor(1) => {
                         return;
                     }
-                    _ => {}
+                    _ => {
+                        if self.handle_agent_image_viewer_key(&event.logical_key, base, shift) {
+                            return;
+                        }
+                    }
                 }
                 if self.agent_modal_focused_field_mut().is_some() {
                     self.on_key_field(event, base, cmd);

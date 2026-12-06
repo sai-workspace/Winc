@@ -697,6 +697,7 @@ impl App {
                 self.handle_agent_jev_hit(hit, x, y);
             }
             AgentHit::AcpConfig(action) => self.handle_agent_acp_hit(action, x, y),
+            AgentHit::ImageViewer(action) => self.handle_agent_image_viewer_hit(action, x, y),
             AgentHit::UserBubble(_)
             | AgentHit::UserEdit(_)
             | AgentHit::HistoryEditInput
@@ -723,27 +724,5 @@ impl App {
                 self.handle_agent_worker_hit(hit);
             }
         }
-    }
-
-    /// 判断悬停的 Agent 控件是否应切换为手形可点击指针样式。
-    pub(in crate::app) fn agent_hit_is_pointer(hit: AgentHit) -> bool {
-        !matches!(
-            hit,
-            AgentHit::ComposerInput
-                | AgentHit::HistoryEditInput
-                | AgentHit::UserBubble(_)
-                | AgentHit::SidebarFilterInput
-                | AgentHit::InlineEditInput
-                | AgentHit::ElicitationCustomInput
-                | AgentHit::ConnectField(_)
-                | AgentHit::GoalField(_)
-                | AgentHit::SkillsSearchField
-                | AgentHit::JevField(_)
-                | AgentHit::AcpConfig(super::acp_panel::AcpConfigHit::Field(_))
-                | AgentHit::PickerSearchField
-                | AgentHit::PickerContextInput
-                | AgentHit::ComposerGitBranch
-                | AgentHit::ModalBackdrop
-        )
     }
 }

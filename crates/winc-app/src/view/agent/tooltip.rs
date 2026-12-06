@@ -159,7 +159,27 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 "移除此图片".to_owned()
             }
         }
-        AgentHit::UserImageOpen(_, _) => "点击使用系统看图器查看原图".to_owned(),
+        AgentHit::UserImageOpen(_, _) => "点击查看大图（支持拖动、缩放与旋转）".to_owned(),
+        AgentHit::ImageViewer(act) => match act {
+            crate::app::agent::image_viewer::ImageViewerHit::RotateLeft => {
+                "逆时针旋转 90° (Shift+R)".to_owned()
+            }
+            crate::app::agent::image_viewer::ImageViewerHit::RotateRight => {
+                "顺时针旋转 90° (R)".to_owned()
+            }
+            crate::app::agent::image_viewer::ImageViewerHit::ZoomOut => "缩小 (-)".to_owned(),
+            crate::app::agent::image_viewer::ImageViewerHit::ZoomIn => "放大 (+)".to_owned(),
+            crate::app::agent::image_viewer::ImageViewerHit::ResetFit => {
+                "恢复适配窗口 (0)".to_owned()
+            }
+            crate::app::agent::image_viewer::ImageViewerHit::ActualSize => {
+                "1:1 原始像素尺寸 (1)".to_owned()
+            }
+            crate::app::agent::image_viewer::ImageViewerHit::OpenExternal => {
+                "使用系统默认看图器打开".to_owned()
+            }
+            crate::app::agent::image_viewer::ImageViewerHit::Stage => String::new(),
+        },
         AgentHit::ComposerToggleAutoAttach => {
             if app.agent.auto_attach_active {
                 "已开启：自动附带当前编辑器文件与诊断（点击关闭）".to_owned()

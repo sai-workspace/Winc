@@ -33,6 +33,7 @@ mod agent_v9_overview_rail;
 mod agent_v10_model_context;
 mod agent_v11_history_edit;
 mod agent_v12_worker_hud;
+mod agent_v13_image_viewer;
 mod editor;
 #[cfg(unix)]
 mod git;

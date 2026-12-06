@@ -738,6 +738,11 @@ enum Drag {
     AgentDivider { anchor: f32, start_width: f32 },
     /// 在 Agent 助手回复正文中拖选文本。
     AgentText,
+    /// 在 Agent 内置图片查看器画布中按住左键拖拽平移图片。
+    AgentImagePan {
+        anchor: (f32, f32),
+        start_pan: (f32, f32),
+    },
 }
 
 impl Drag {

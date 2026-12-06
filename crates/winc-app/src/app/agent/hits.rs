@@ -7,6 +7,7 @@ use std::sync::Arc;
 use cpui_render::Rect;
 
 use super::acp_panel::AcpConfigHit;
+use super::image_viewer::ImageViewerHit;
 use super::ConnectFormField;
 
 /// Agent 界面中的可点击与可悬停控件标识。
@@ -275,6 +276,8 @@ pub enum AgentHit {
     JevResetDefaults,
     /// `/acp config` 共享 ACP 配置面板交互动作。
     AcpConfig(AcpConfigHit),
+    /// 内置图片查看器浮层交互控件。
+    ImageViewer(ImageViewerHit),
     /// `Ctrl/Cmd+K` 内联快速编辑：采纳或执行。
     InlineEditApply,
     /// `Ctrl/Cmd+K` 内联快速编辑：拒绝或关闭。
@@ -351,6 +354,7 @@ impl AgentHit {
                 | Self::JevSave
                 | Self::JevResetDefaults
                 | Self::AcpConfig(_)
+                | Self::ImageViewer(_)
                 | Self::WorkerPermAllow(_)
                 | Self::WorkerPermDeny
                 | Self::WorkerMerge(_)
@@ -418,6 +422,38 @@ impl AgentHit {
                 | Self::ContextViewMode(_)
                 | Self::ComposerSubmit
                 | Self::ComposerStop
+                | Self::ImageViewer(
+                    ImageViewerHit::RotateLeft
+                        | ImageViewerHit::RotateRight
+                        | ImageViewerHit::ZoomOut
+                        | ImageViewerHit::ZoomIn
+                        | ImageViewerHit::ResetFit
+                        | ImageViewerHit::ActualSize
+                        | ImageViewerHit::OpenExternal
+                )
+        )
+    }
+
+    /// 判断悬停该 Agent 控件时是否应切换为手形可点击指针样式。
+    pub(in crate::app) fn is_pointer(self) -> bool {
+        !matches!(
+            self,
+            Self::ComposerInput
+                | Self::HistoryEditInput
+                | Self::UserBubble(_)
+                | Self::SidebarFilterInput
+                | Self::InlineEditInput
+                | Self::ElicitationCustomInput
+                | Self::ConnectField(_)
+                | Self::GoalField(_)
+                | Self::SkillsSearchField
+                | Self::JevField(_)
+                | Self::AcpConfig(AcpConfigHit::Field(_))
+                | Self::ImageViewer(ImageViewerHit::Stage)
+                | Self::PickerSearchField
+                | Self::PickerContextInput
+                | Self::ComposerGitBranch
+                | Self::ModalBackdrop
         )
     }
 }

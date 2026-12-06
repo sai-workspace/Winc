@@ -19,6 +19,7 @@ pub mod git_branch;
 pub mod history_edit;
 pub mod hits;
 pub mod ide_bridge;
+pub mod image_viewer;
 pub mod jev_panel;
 pub mod modals;
 pub mod model_context;

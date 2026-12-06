@@ -11,6 +11,7 @@ pub(super) mod connect;
 pub(super) mod context_charts;
 pub(super) mod context_window;
 pub(super) mod goal;
+pub(super) mod image_viewer;
 pub(super) mod inline_edit;
 pub(super) mod inspector;
 pub(super) mod jev;
@@ -49,6 +50,11 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     let p = &*app.palette;
+    if matches!(modal_kind, ModalKind::ImageViewer) {
+        let win = app.layout.window;
+        let scrim = cpui_render::Color::hex(0x000000).alpha(if p.dark { 0.48 } else { 0.28 });
+        frame.rect(win, scrim);
+    }
     let card = compute_scoped_modal_rect(app, modal_kind);
     draw_card(frame, p, card, ui::RADIUS_PANEL, p.popup_bg);
     app.hits.agent.modal_card = Some(card);
@@ -62,6 +68,7 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         ModalKind::Skills => skills::draw(app, frame, card),
         ModalKind::Jev => jev::draw(app, frame, card),
         ModalKind::AcpConfig => acp_config::draw(app, frame, card),
+        ModalKind::ImageViewer => image_viewer::draw(app, frame, card),
         ModalKind::WorkerDetail => worker_detail::draw(app, frame, card),
         ModalKind::Picker => unreachable!(),
     }
@@ -79,6 +86,16 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
     if matches!(kind, ModalKind::Context) {
         return compute_context_anchored_rect(app, scope, win);
     }
+    if matches!(kind, ModalKind::ImageViewer) {
+        let card_w = (win.w - 72.0).clamp(320.0_f32.min(win.w), 940.0).min(win.w - 16.0).max(240.0);
+        let card_h = (win.h - 72.0).clamp(260.0_f32.min(win.h), 680.0).min(win.h - 16.0).max(200.0);
+        return Rect::new(
+            (win.x + (win.w - card_w) / 2.0).round(),
+            (win.y + (win.h - card_h) / 2.0).round(),
+            card_w.round(),
+            card_h.round(),
+        );
+    }
 
     let (target_w, target_h, anchor_hit): (f32, f32, Option<AgentHit>) = match kind {
         ModalKind::Connect => (520.0, 456.0, Some(AgentHit::HeaderConnect)),
@@ -89,7 +106,7 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
         ModalKind::Jev => (560.0, 546.0, None),
         ModalKind::AcpConfig => (600.0, 520.0, None),
         ModalKind::WorkerDetail => (580.0, 486.0, Some(AgentHit::PinnedHudTab(2))),
-        ModalKind::Context | ModalKind::Picker => unreachable!(),
+        ModalKind::Context | ModalKind::Picker | ModalKind::ImageViewer => unreachable!(),
     };
     let card_w = target_w.min((scope.w - 24.0).max(260.0)).min((win.w - 24.0).max(260.0));
     let card_h = target_h
@@ -214,6 +231,7 @@ enum ModalKind {
     Skills,
     Jev,
     AcpConfig,
+    ImageViewer,
     WorkerDetail,
 }
 
@@ -228,6 +246,7 @@ fn modal_tag(app: &App) -> Option<ModalKind> {
         AgentModal::Skills(_) => Some(ModalKind::Skills),
         AgentModal::Jev(_) => Some(ModalKind::Jev),
         AgentModal::AcpConfig(_) => Some(ModalKind::AcpConfig),
+        AgentModal::ImageViewer(_) => Some(ModalKind::ImageViewer),
         AgentModal::WorkerDetail(_) => Some(ModalKind::WorkerDetail),
     }
 }

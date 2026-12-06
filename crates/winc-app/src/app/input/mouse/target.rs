@@ -1293,7 +1293,7 @@ impl App {
                     crate::app::preview::markdown::TocTarget::Heading(_)
                         | crate::app::preview::markdown::TocTarget::Pin
                 )
-        ) || matches!(self.pointer.hover, Hover::Agent(hit) if Self::agent_hit_is_pointer(hit))
+        ) || matches!(self.pointer.hover, Hover::Agent(hit) if hit.is_pointer())
             || self.terminal.link.is_some()
             || self.pointer.link.is_some()
             || matches!(target, Target::Panel(Hover::Panel(PanelButton::OpenFolder)))
@@ -1304,8 +1304,18 @@ impl App {
             CursorIcon::Grabbing
         } else if self.markdown_handle_at(x, y).is_some() {
             CursorIcon::Grab
-        } else if matches!(self.pointer.drag, Drag::Picture { .. }) {
+        } else if matches!(
+            self.pointer.drag,
+            Drag::Picture { .. } | Drag::AgentImagePan { .. }
+        ) {
             CursorIcon::Grabbing
+        } else if matches!(
+            self.pointer.hover,
+            Hover::Agent(crate::app::agent::AgentHit::ImageViewer(
+                crate::app::agent::image_viewer::ImageViewerHit::Stage
+            ))
+        ) {
+            CursorIcon::Grab
         } else if self.picture_pannable() && matches!(target, Target::Picture) {
             // 图片超出预览区域时可以按住拖动。
             CursorIcon::Grab

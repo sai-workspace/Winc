@@ -551,6 +551,9 @@ impl App {
                 start_width,
             } => self.drag_agent_divider(x, anchor, start_width),
             Drag::AgentText => self.drag_agent_assistant_text(x, y),
+            Drag::AgentImagePan { anchor, start_pan } => {
+                self.drag_agent_image_pan(x, y, anchor, start_pan);
+            }
             Drag::Scrollbar {
                 bar: Scrollbar::AgentTimeline,
                 grab,

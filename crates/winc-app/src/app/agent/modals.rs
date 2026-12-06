@@ -129,6 +129,7 @@ pub(crate) enum AgentModal {
     Skills(super::skills_panel::SkillsModalState),
     Jev(super::jev_panel::JevModalState),
     AcpConfig(super::acp_panel::AcpConfigModalState),
+    ImageViewer(super::image_viewer::ImageViewerState),
     WorkerDetail(super::worker_hud::WorkerDetailModalState),
 }
 

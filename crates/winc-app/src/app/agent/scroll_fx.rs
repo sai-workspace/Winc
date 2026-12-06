@@ -34,7 +34,13 @@ impl App {
             return false;
         }
 
-        // 1. 浮层/模态窗内部滚动（Inspector 连续像素滚动；Picker / Tree / Connect 按阈值步进）
+        // 1. 浮层/模态窗内部滚动（ImageViewer 滚轮锚点缩放；Inspector 连续像素滚动；Picker/Tree/Connect 按阈值步进）
+        if matches!(self.agent.modal, Some(AgentModal::ImageViewer(_)))
+            && self.hits.agent.modal_card.is_some_and(|r| r.contains(x, y))
+        {
+            self.wheel_agent_image_viewer(origin, dy);
+            return true;
+        }
         if let Some(modal) = &mut self.agent.modal
             && self.hits.agent.modal_card.is_some_and(|r| r.contains(x, y))
         {

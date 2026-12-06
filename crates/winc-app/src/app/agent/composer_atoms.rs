@@ -599,7 +599,7 @@ impl App {
         self.on_agent_composer_changed();
     }
 
-    /// 点击输入台第 `idx` 张图片缩略图：调用系统默认看图器打开原图查看。
+    /// 点击输入台第 `idx` 张图片缩略图：在内置图片查看器中打开原图（支持拖动、缩放与旋转）。
     pub(crate) fn open_composer_image(&mut self, idx: usize) {
         let Some(img) = self.agent.attached_images.get(idx).cloned() else {
             return;
@@ -616,7 +616,7 @@ impl App {
         );
     }
 
-    /// 点击时间线用户气泡内 `entry_id` 的第 `image_idx` 张图片：调用系统默认看图器打开原图查看。
+    /// 点击时间线用户气泡内 `entry_id` 的第 `image_idx` 张图片：在内置图片查看器中打开原图。
     pub(crate) fn open_user_bubble_image(&mut self, entry_id: u64, image_idx: usize) {
         let chip = self
             .agent
@@ -639,7 +639,7 @@ impl App {
         );
     }
 
-    /// 将图片落盘（若仅有 Base64）并交由系统默认看图器打开。
+    /// 在 Winc 内置图片查看器浮层中打开指定图片（支持拖动、缩放、旋转及外部回退）。
     pub(super) fn open_agent_image_viewer(
         &mut self,
         label: &str,
@@ -647,25 +647,6 @@ impl App {
         mime_type: Option<&str>,
         base64_data: Option<&str>,
     ) {
-        match materialize_image_for_view(path, mime_type, base64_data) {
-            Ok(resolved) => {
-                #[cfg(not(test))]
-                if let Err(err) = crate::system::open_with_default_app(&resolved) {
-                    self.agent
-                        .push_toast(format!("无法启动系统看图器：{err}"), true);
-                    self.request_redraw();
-                    return;
-                }
-                self.agent.push_toast(
-                    format!("已打开 {label}（{}）", resolved.display()),
-                    false,
-                );
-                self.request_redraw();
-            }
-            Err(err) => {
-                self.agent.push_toast(err, true);
-                self.request_redraw();
-            }
-        }
+        self.open_builtin_image_viewer(label, path, mime_type, base64_data);
     }
 }
