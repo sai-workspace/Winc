@@ -16,7 +16,7 @@ use crate::view::{
 };
 
 /// 粘贴图片缩略图卡片边长（逻辑像素）。
-const THUMB_CARD_SIZE: f32 = 52.0;
+pub(super) const THUMB_CARD_SIZE: f32 = 52.0;
 /// 外层环境顶条高度（逻辑像素）。
 const ENV_TRAY_TOP_H: f32 = 28.0;
 
@@ -554,21 +554,64 @@ fn draw_attached_image_thumbs(
     y: f32,
     hover: Option<AgentHit>,
 ) -> f32 {
+    let images = std::mem::take(&mut app.agent.attached_images);
+    let next_y = draw_image_thumbs_strip(
+        app,
+        frame,
+        &images,
+        card,
+        outer_clip,
+        y,
+        hover,
+        AgentHit::ComposerPreviewImage,
+        AgentHit::ComposerRemoveImage,
+    );
+    app.agent.attached_images = images;
+    next_y
+}
+
+/// 可复用的圆角图片缩略图条渲染器（供底部输入台与历史消息就地编辑卡片共享）。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `images`: 待渲染的图片附件列表
+/// - `card`: 所属编辑卡片矩形
+/// - `outer_clip`: 外层可视区裁剪框
+/// - `y`: 缩略图行顶边纵坐标
+/// - `hover`: 当前悬停控件
+/// - `preview_hit`: 点击缩略图查看原图对应的命中构造器
+/// - `remove_hit`: 点击右上角 `×` 移除图片对应的命中构造器
+///
+/// 返回:
+/// - 缩略图行下方的下一块内容起始纵坐标
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_image_thumbs_strip(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    images: &[crate::app::agent::AttachedImage],
+    card: Rect,
+    outer_clip: Rect,
+    y: f32,
+    hover: Option<AgentHit>,
+    preview_hit: impl Fn(usize) -> AgentHit,
+    remove_hit: impl Fn(usize) -> AgentHit,
+) -> f32 {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let scale = frame.scale().max(1.0);
     let mut cx = card.x + 12.0;
     let max_x = card.right() - 12.0;
 
-    for (idx, img) in app.agent.attached_images.iter().enumerate() {
+    for (idx, img) in images.iter().enumerate() {
         if cx + THUMB_CARD_SIZE > max_x {
             break;
         }
         let tile = Rect::new(cx, y, THUMB_CARD_SIZE, THUMB_CARD_SIZE);
-        let preview_hit = AgentHit::ComposerPreviewImage(idx);
-        let remove_hit = AgentHit::ComposerRemoveImage(idx);
-        let preview_hov = hover == Some(preview_hit);
-        let remove_hov = hover == Some(remove_hit);
+        let p_hit = preview_hit(idx);
+        let r_hit = remove_hit(idx);
+        let preview_hov = hover == Some(p_hit);
+        let remove_hov = hover == Some(r_hit);
         let border_col = if remove_hov {
             p.error.alpha(0.55)
         } else if preview_hov {
@@ -582,7 +625,7 @@ fn draw_attached_image_thumbs(
             10.0,
             border_col,
             ui::soft_surface(p),
-            card,
+            card.intersect(outer_clip),
         );
         if let Some(px) = &img.thumb {
             let inner = tile.inset(3.0, 3.0);
@@ -606,34 +649,42 @@ fn draw_attached_image_thumbs(
                 scaled.width,
                 scaled.height,
                 &scaled.rgba,
-                inner,
+                inner.intersect(outer_clip),
             );
         } else {
             let lbl = truncate_end(frame, &img.label, app.fonts.ui_small, tile.w - 8.0);
-            ui_text_small(frame, app, tile.x + 4.0, tile, &lbl, p.text_dim, tile);
+            ui_text_small(
+                frame,
+                app,
+                tile.x + 4.0,
+                tile,
+                &lbl,
+                p.text_dim,
+                tile.intersect(outer_clip),
+            );
         }
 
         // 先登记缩略图本体热区（点击查看原图），再登记右上角关闭钮热区（后入栈优先命中）
-        app.hits.agent.push(tile.intersect(outer_clip), preview_hit);
+        app.hits.agent.push(tile.intersect(outer_clip), p_hit);
 
         let close_r = Rect::new(tile.right() - 16.0, tile.y + 2.0, 14.0, 14.0);
         frame.rect_clipped(
             close_r,
             7.0,
             if remove_hov { p.error } else { p.popup_bg.alpha(0.92) },
-            card,
+            card.intersect(outer_clip),
         );
         icons::close(
             frame,
             center(close_r),
             4.6,
             if remove_hov { p.text_on_accent } else { p.text_muted },
-            card,
+            card.intersect(outer_clip),
         );
         let close_hit_r = Rect::new(tile.right() - 18.0, tile.y, 18.0, 18.0);
         app.hits
             .agent
-            .push(close_hit_r.intersect(outer_clip), remove_hit);
+            .push(close_hit_r.intersect(outer_clip), r_hit);
         cx += THUMB_CARD_SIZE + 8.0;
     }
 

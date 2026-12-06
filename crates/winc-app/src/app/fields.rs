@@ -43,6 +43,7 @@ impl App {
             Focus::AgentComposer => Some(&mut self.agent.composer),
             Focus::AgentSidebarFilter => Some(&mut self.agent.sidebar_filter),
             Focus::AgentInlineEdit => self.agent.inline_edit.as_mut().map(|s| &mut s.input),
+            Focus::AgentHistoryEdit => self.agent.history_edit.as_mut().map(|s| &mut s.field),
             Focus::AgentModal => self.agent_modal_focused_field_mut(),
             Focus::Editor
             | Focus::GitPanel
@@ -125,6 +126,7 @@ impl App {
                     _ => {}
                 },
                 Focus::AgentInlineEdit => {}
+                Focus::AgentHistoryEdit => self.sync_history_edit_atoms_and_images(),
                 _ => {}
             }
         }

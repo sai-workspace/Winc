@@ -16,9 +16,9 @@ use crate::app::{Focus, Pick};
 use crate::field::Unit;
 
 /// 允许通过系统文件选择器附加的单个图片最大原始字节数（25 MiB）。
-const MAX_UPLOAD_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+pub(super) const MAX_UPLOAD_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 /// 单条消息允许附加的最大图片数量。
-const MAX_ATTACHED_IMAGES: usize = 8;
+pub(super) const MAX_ATTACHED_IMAGES: usize = 8;
 
 /// 输入框中的原子元素类别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +54,7 @@ pub(crate) fn is_supported_image_path(path: &Path) -> bool {
 }
 
 /// 根据文件扩展名推断标准图片 MIME 类型。
-fn mime_for_image_path(path: &Path) -> &'static str {
+pub(super) fn mime_for_image_path(path: &Path) -> &'static str {
     match path
         .extension()
         .and_then(|e| e.to_str())
@@ -304,6 +304,15 @@ impl App {
         reason = "只访问本机：读取用户从系统文件选择器选中的本机文件或图片"
     )]
     pub(crate) fn attach_agent_file_or_image(&mut self, path: &Path) {
+        if self
+            .agent
+            .history_edit
+            .as_ref()
+            .is_some_and(|st| st.picking_attachment)
+        {
+            self.attach_history_edit_file_or_image(path);
+            return;
+        }
         if !path.is_file() {
             self.agent
                 .push_toast(format!("无法读取所选文件：{}", path.display()), true);
@@ -631,7 +640,7 @@ impl App {
     }
 
     /// 将图片落盘（若仅有 Base64）并交由系统默认看图器打开。
-    fn open_agent_image_viewer(
+    pub(super) fn open_agent_image_viewer(
         &mut self,
         label: &str,
         path: Option<&str>,

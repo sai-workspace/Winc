@@ -57,6 +57,7 @@ impl App {
                 | Focus::AgentComposer
                 | Focus::AgentModal
                 | Focus::AgentInlineEdit
+                | Focus::AgentHistoryEdit
                 | Focus::AgentSidebarFilter
         ) && matches!(
             action,
@@ -65,6 +66,12 @@ impl App {
             if action == Paste
                 && self.focus == Focus::AgentComposer
                 && self.paste_image_into_agent()
+            {
+                return true;
+            }
+            if action == Paste
+                && self.focus == Focus::AgentHistoryEdit
+                && self.paste_image_into_history_edit()
             {
                 return true;
             }

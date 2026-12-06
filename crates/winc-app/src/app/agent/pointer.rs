@@ -29,7 +29,7 @@ impl App {
         // 1. 浮层（Connect / Picker / Tree / Goal / Inspector）置顶阻断全部底层区域
         if self.agent.modal.is_some() {
             if let Some(hit) = self.hits.agent.hit_at(x, y)
-                && is_modal_hit(hit)
+                && hit.is_modal_hit()
             {
                 return Some(AgentPointerTarget::Hit(hit));
             }
@@ -665,6 +665,16 @@ impl App {
             | AgentHit::JevResetDefaults => {
                 self.handle_agent_jev_hit(hit, x, y);
             }
+            AgentHit::UserBubble(_)
+            | AgentHit::UserEdit(_)
+            | AgentHit::HistoryEditInput
+            | AgentHit::HistoryEditAttach
+            | AgentHit::HistoryEditPreviewImage(_)
+            | AgentHit::HistoryEditRemoveImage(_)
+            | AgentHit::HistoryEditCancel
+            | AgentHit::HistoryEditSubmit => {
+                self.handle_agent_history_edit_hit(hit, x, y);
+            }
             AgentHit::InlineEditApply => self.submit_agent_inline_edit(),
             AgentHit::InlineEditCancel => self.close_agent_inline_edit(),
             AgentHit::InlineEditInput => {
@@ -680,6 +690,8 @@ impl App {
         !matches!(
             hit,
             AgentHit::ComposerInput
+                | AgentHit::HistoryEditInput
+                | AgentHit::UserBubble(_)
                 | AgentHit::SidebarFilterInput
                 | AgentHit::InlineEditInput
                 | AgentHit::ElicitationCustomInput
@@ -693,57 +705,4 @@ impl App {
                 | AgentHit::ModalBackdrop
         )
     }
-}
-
-/// 判断命中的控件是否归属浮层本身（模态框打开期间只有此类控件响应）。
-fn is_modal_hit(hit: AgentHit) -> bool {
-    matches!(
-        hit,
-        AgentHit::ModalBackdrop
-            | AgentHit::ModalClose
-            | AgentHit::ConnectPreset(_)
-            | AgentHit::ConnectField(_)
-            | AgentHit::ConnectProtocolToggle
-            | AgentHit::ConnectBack
-            | AgentHit::ConnectNext
-            | AgentHit::ConnectSave
-            | AgentHit::ConnectModel(_)
-            | AgentHit::PickerItem(_)
-            | AgentHit::PickerSearchField
-            | AgentHit::PickerBackendTab(_)
-            | AgentHit::PickerAddProvider
-            | AgentHit::PickerEffortOption(_)
-            | AgentHit::PickerContextOption(_)
-            | AgentHit::PickerContextCustomToggle
-            | AgentHit::PickerContextInput
-            | AgentHit::PickerContextApply
-            | AgentHit::TreeItem(_)
-            | AgentHit::TreeToggleAllTools
-            | AgentHit::TreeSummarizeToggle
-            | AgentHit::TreeConfirm
-            | AgentHit::GoalField(_)
-            | AgentHit::GoalAutoToggle
-            | AgentHit::GoalStart
-            | AgentHit::GoalPause
-            | AgentHit::GoalResume
-            | AgentHit::GoalStop
-            | AgentHit::InspectorTab(_)
-            | AgentHit::InspectorCopy
-            | AgentHit::ContextViewMode(_)
-            | AgentHit::ContextFilter(_)
-            | AgentHit::ContextTile(_)
-            | AgentHit::ContextExpandAll
-            | AgentHit::SkillsSearchField
-            | AgentHit::SkillsSourceFilter(_)
-            | AgentHit::SkillsDefaultExposure(..)
-            | AgentHit::SkillsItemExposure(..)
-            | AgentHit::SkillsItemReset(_)
-            | AgentHit::SkillsResetAll
-            | AgentHit::SkillsReload
-            | AgentHit::JevField(_)
-            | AgentHit::JevToggleRouting
-            | AgentHit::JevToggleAudit
-            | AgentHit::JevSave
-            | AgentHit::JevResetDefaults
-    )
 }

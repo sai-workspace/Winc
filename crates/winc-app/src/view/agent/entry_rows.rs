@@ -6,13 +6,15 @@ use std::sync::Arc;
 use cpui_render::{Font, Frame, Rect};
 use winc_agent::transcript::{Entry, ThoughtDisplay};
 
+use super::history_edit_card::{draw_history_edit_card, measure_history_edit_height};
+use super::icons as agent_icons;
 use super::markdown::wrap_text_lines;
 use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
 use crate::theme::RADIUS_ROW;
-use crate::view::{draw_button, truncate_end, ui_text, ui_text_small};
+use crate::view::{center, draw_button, truncate_end, ui_text, ui_text_small};
 
 /// 用户气泡单行行高（逻辑像素）。
 pub(super) const USER_LINE_H: f32 = 21.0;
@@ -77,6 +79,14 @@ pub(super) fn measure_user_entry(
     images: &[winc_agent::transcript::ImageChip],
     content_w: f32,
 ) -> f32 {
+    if app
+        .agent
+        .history_edit
+        .as_ref()
+        .is_some_and(|st| st.entry_id == entry.id)
+    {
+        return measure_history_edit_height(app, frame, content_w);
+    }
     let max_bw = user_bubble_max_w(content_w);
     let inner_w = (max_bw - 28.0).max(40.0);
     let has_text = !entry.text.trim().is_empty();
@@ -110,6 +120,15 @@ pub(super) fn draw_user_entry(
     rect: Rect,
     clip: Rect,
 ) {
+    if app
+        .agent
+        .history_edit
+        .as_ref()
+        .is_some_and(|st| st.entry_id == entry.id)
+    {
+        draw_history_edit_card(app, frame, rect, clip);
+        return;
+    }
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let hover = match app.pointer.hover {
@@ -152,6 +171,36 @@ pub(super) fn draw_user_entry(
         ui::user_bubble_surface(p),
         clip,
     );
+
+    // 1.5 内置内核空闲态支持编辑历史用户消息：在气泡左侧绘制克制的编辑铅笔入口
+    if app.can_edit_agent_history() {
+        app.hits
+            .agent
+            .push(bubble.intersect(clip), AgentHit::UserBubble(entry.id));
+        let edit_r = Rect::new(
+            (bubble.x - 30.0).max(rect.x),
+            (bubble.bottom() - 31.0).max(bubble.y + (bubble.h - 24.0) / 2.0),
+            24.0,
+            24.0,
+        );
+        let edit_hit = AgentHit::UserEdit(entry.id);
+        let edit_hov = hover == Some(edit_hit);
+        let group_hov = edit_hov || hover == Some(AgentHit::UserBubble(entry.id));
+        if edit_hov {
+            frame.rect_clipped(edit_r, 12.0, p.hover, clip);
+        } else if group_hov {
+            frame.rect_clipped(edit_r, 12.0, ui::soft_surface(p), clip);
+        }
+        let icon_col = if edit_hov {
+            p.text
+        } else if group_hov {
+            p.text_muted
+        } else {
+            p.text_dim.alpha(0.48)
+        };
+        agent_icons::pencil_edit(frame, center(edit_r), icon_col, edit_r.intersect(clip));
+        app.hits.agent.push(edit_r.intersect(clip), edit_hit);
+    }
 
     // 2. 绘制多行用户正文
     let text_w = (bubble.w - 28.0).max(24.0);

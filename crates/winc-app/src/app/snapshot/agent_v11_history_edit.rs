@@ -1,0 +1,312 @@
+//! 【Winc Agent】【历史用户消息就地编辑与分支重发回归及视觉快照测试】覆盖：
+//! 1. 内置内核空闲态在历史用户消息气泡旁展示编辑入口，忙碌态或外部 ACP 后端自动隐藏；
+//! 2. 点击编辑图标原地展开复用底部输入台壳体的编辑卡片，完整保留原正文与图片缩略图；
+//! 3. 支持编辑卡片内删除图片联动清理占位文本、经 `+` 附加文件引用与点击 `×` 取消编辑；
+//! 4. 提交后暂存待发分支消息，收到内核 `SessionTreeNavigated` 回放后自动在目标父节点下发送新消息；
+//! 5. 亮/暗双主题离屏快照核验。
+
+use std::path::PathBuf;
+
+use winc_agent::acp::{AcpEvent, SessionTreeNavigated, SessionUpdate};
+use winc_agent::transcript::{Entry, EntryKind, ImageChip};
+
+use super::*;
+use crate::app::Focus;
+use crate::app::agent::AgentHit;
+
+/// 构造一张最小的 2x2 RGBA PNG 字节流并编码为 Base64，供测试历史消息附图还原与缩略图绘制。
+fn sample_png_base64() -> String {
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, 2, 2);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().unwrap();
+    let rgba = [
+        48, 128, 224, 255, 86, 172, 240, 255, 64, 150, 232, 255, 36, 108, 206, 255,
+    ];
+    writer.write_image_data(&rgba).unwrap();
+    drop(writer);
+    winc_agent::encode_base64(&out)
+}
+
+/// 构造包含 3 轮对话（含第 2 轮附图）的内置内核测试界面，返回 `(App, 目录, [第1/2/3轮用户条目ID])`。
+fn build_v11_history_app(name: &str, dark: bool) -> (App, PathBuf, [u64; 3]) {
+    let dir = sample_folder(name);
+    let mut app = app_with(&dir, dark);
+    app.agent.open = true;
+    app.agent.activated = true;
+    app.agent.maximized = true;
+    app.agent.motion = None;
+    app.agent.grow = None;
+    app.agent.active_backend = "builtin".into();
+    app.agent.transcript.session_id = Some("sess-v11-history-edit".into());
+    app.agent.transcript.title = Some("历史消息编辑与分支重发".into());
+
+    let t = &mut app.agent.transcript;
+
+    // 1. 第 1 轮：纯文本问答
+    t.push_user("先帮我梳理一下 Winc 的会话分支树结构".into(), Vec::new());
+    let u0 = t.entries.last().unwrap().id;
+    t.entries.push(Entry {
+        id: 101,
+        text: "会话树以 SessionTree 为核心，通过 parent_id 与 Leaf 节点支持无损分叉。".into(),
+        kind: EntryKind::Assistant {
+            done_line: Some("00:12 · DeepSeek-V4.1 · 2.4s".into()),
+        },
+    });
+    t.completed_turns.insert(101);
+
+    // 2. 第 2 轮：带真实 PNG 图片的用户消息
+    let img_b64 = sample_png_base64();
+    let chip = ImageChip {
+        label: "[图片 #1]".into(),
+        path: None,
+        mime_type: Some("image/png".into()),
+        base64_data: Some(img_b64),
+        expanded: true,
+    };
+    t.push_user("[图片 #1] 帮我检查这个布局有没有遮挡".into(), vec![chip]);
+    let u1 = t.entries.last().unwrap().id;
+    t.entries.push(Entry {
+        id: 201,
+        text: "右侧对齐正常，建议历史消息就地编辑直接复用下方输入台壳体。".into(),
+        kind: EntryKind::Assistant {
+            done_line: Some("00:13 · DeepSeek-V4.1 · 3.1s".into()),
+        },
+    });
+    t.completed_turns.insert(201);
+
+    // 3. 第 3 轮：后续追问
+    t.push_user("最后帮我补齐单元测试".into(), Vec::new());
+    let u2 = t.entries.last().unwrap().id;
+    t.entries.push(Entry {
+        id: 301,
+        text: "已补充内核父节点解析单测与 GUI 离屏快照回归。".into(),
+        kind: EntryKind::Assistant {
+            done_line: Some("00:14 · DeepSeek-V4.1 · 1.9s".into()),
+        },
+    });
+    t.completed_turns.insert(301);
+
+    app.relayout();
+    (app, dir, [u0, u1, u2])
+}
+
+fn shoot_v11(app: &mut App, name: &str) {
+    if std::env::var_os("WINC_SNAPSHOT_DIR").is_some() {
+        shoot(app, name);
+    } else {
+        paint(app);
+    }
+}
+
+#[test]
+fn history_user_message_inline_edit_reuses_composer_and_forks_branch_in_light_and_dark() {
+    let (mut app, dir, [u0, u1, u2]) = build_v11_history_app("agent-v11-history-light", false);
+    paint(&mut app);
+
+    // 1. 内置内核空闲态：所有可见历史用户气泡左侧均渲染编辑图标
+    let edit_u1 = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::UserEdit(u1))
+        .expect("内置内核空闲态应在历史用户气泡旁显示编辑入口");
+    assert!(app.hits.agent.hit_rect(AgentHit::UserEdit(u0)).is_some());
+    assert!(app.hits.agent.hit_rect(AgentHit::UserEdit(u2)).is_some());
+
+    // 2. 忙碌态与外部 ACP 后端均应隐藏历史编辑入口
+    app.agent.busy = true;
+    paint(&mut app);
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).is_none(),
+        "执行忙碌态不应暴露历史消息编辑按钮"
+    );
+    app.agent.busy = false;
+    app.agent.active_backend = "codex".into();
+    paint(&mut app);
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).is_none(),
+        "外部 ACP 后端不支持内置树分支导航，不应暴露编辑按钮"
+    );
+    app.agent.active_backend = "builtin".into();
+    paint(&mut app);
+
+    // 3. 点击第 2 轮历史消息编辑图标，原地展开复用输入台壳体的编辑卡片并完整还原图片缩略图
+    click(
+        &mut app,
+        (edit_u1.x + edit_u1.w / 2.0, edit_u1.y + edit_u1.h / 2.0),
+    );
+    paint(&mut app);
+    assert_eq!(app.focus, Focus::AgentHistoryEdit);
+    {
+        let st = app
+            .agent
+            .history_edit
+            .as_ref()
+            .expect("点击编辑图标后应进入就地编辑态");
+        assert_eq!(st.entry_id, u1);
+        assert_eq!(st.user_turn_idx, 1);
+        assert_eq!(st.field.text(), "[图片 #1] 帮我检查这个布局有没有遮挡");
+        assert_eq!(st.images.len(), 1);
+        assert!(st.images[0].thumb.is_some(), "原消息附图应还原出真实缩略图");
+    }
+    assert!(app.hits.agent.hit_rect(AgentHit::HistoryEditInput).is_some());
+    assert!(app.hits.agent.hit_rect(AgentHit::HistoryEditAttach).is_some());
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::HistoryEditPreviewImage(0))
+            .is_some()
+    );
+    let rm_img = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::HistoryEditRemoveImage(0))
+        .expect("编辑卡片缩略图应提供右上角移除按钮");
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::HistoryEditCancel)
+            .is_some(),
+        "编辑卡片应提供取消按钮"
+    );
+    assert!(app.hits.agent.hit_rect(AgentHit::HistoryEditSubmit).is_some());
+
+    // 采集亮色主题下就地编辑卡片（含真实缩略图与上下文气泡）视觉快照
+    shoot_v11(&mut app, "agent-v11-history-edit-light");
+
+    // 4. 测试删图联动移除占位文本、经 `+` 附加文件引用至编辑框以及点击 `×` 取消编辑
+    click(
+        &mut app,
+        (rm_img.x + rm_img.w / 2.0, rm_img.y + rm_img.h / 2.0),
+    );
+    paint(&mut app);
+    {
+        let st = app.agent.history_edit.as_ref().unwrap();
+        assert!(st.images.is_empty(), "点击缩略图关闭按钮后应移除图片");
+        assert_eq!(st.field.text(), "帮我检查这个布局有没有遮挡");
+    }
+    if let Some(st) = &mut app.agent.history_edit {
+        st.picking_attachment = true;
+    }
+    app.attach_agent_file_or_image(&dir.join("short.rs"));
+    assert!(
+        app.agent
+            .history_edit
+            .as_ref()
+            .unwrap()
+            .field
+            .text()
+            .contains("@short.rs"),
+        "编辑卡片内触发的附件选择应写入历史编辑框而非底部主输入台"
+    );
+    assert!(
+        app.agent.composer.text().is_empty(),
+        "底部主输入台不应被历史编辑附件污染"
+    );
+
+    paint(&mut app);
+    let cancel_btn = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::HistoryEditCancel)
+        .expect("移除图片并附加文件后编辑卡片仍应提供取消按钮");
+    click(
+        &mut app,
+        (cancel_btn.x + cancel_btn.w / 2.0, cancel_btn.y + cancel_btn.h / 2.0),
+    );
+    paint(&mut app);
+    assert!(app.agent.history_edit.is_none());
+    assert_eq!(app.focus, Focus::AgentComposer);
+
+    // 5. 重新打开第 2 轮编辑，改写文案并点击发送，再喂入内核 `SessionTreeNavigated` 回放验证自动分支重发
+    let edit_u1_again = app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).unwrap();
+    click(
+        &mut app,
+        (
+            edit_u1_again.x + edit_u1_again.w / 2.0,
+            edit_u1_again.y + edit_u1_again.h / 2.0,
+        ),
+    );
+    if let Some(st) = &mut app.agent.history_edit {
+        st.images.clear();
+        st.field.set_text("改写后的第二轮问题：请改成紧凑两列布局");
+    }
+    paint(&mut app);
+    let submit_btn = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::HistoryEditSubmit)
+        .expect("非空编辑内容应激活发送按钮");
+    click(
+        &mut app,
+        (submit_btn.x + submit_btn.w / 2.0, submit_btn.y + submit_btn.h / 2.0),
+    );
+    assert!(app.agent.history_edit.is_none());
+    assert_eq!(
+        app.agent
+            .pending_branch_prompt
+            .as_ref()
+            .map(|p| p.display_text.as_str()),
+        Some("改写后的第二轮问题：请改成紧凑两列布局")
+    );
+
+    // 模拟内置内核完成 `__before_user_turn__:1` 节点切换并回放第 1 轮历史
+    app.handle_agent_acp_event(
+        "builtin",
+        AcpEvent::SessionTreeNavigated(SessionTreeNavigated {
+            session_id: "sess-v11-history-edit".into(),
+            target_leaf_id: Some("node-a0-parent".into()),
+            updates: vec![
+                SessionUpdate::UserMessageChunk {
+                    text: "先帮我梳理一下 Winc 的会话分支树结构".into(),
+                    images: Vec::new(),
+                },
+                SessionUpdate::AgentMessageChunk(
+                    "会话树以 SessionTree 为核心，通过 parent_id 与 Leaf 节点支持无损分叉。".into(),
+                ),
+            ],
+            used_tokens: 1_200,
+            context_window: 128_000,
+            current_mode: "agent".into(),
+            model_name: Some("DeepSeek-V4.1".into()),
+            config_options: Vec::new(),
+        }),
+    );
+
+    assert!(
+        app.agent.pending_branch_prompt.is_none(),
+        "分支切换回放完成后应自动消费并发送待发新分支消息"
+    );
+    assert!(app.agent.busy, "发送改写后的新分支消息后应进入执行态");
+    let user_texts: Vec<&str> = app
+        .agent
+        .transcript
+        .entries
+        .iter()
+        .filter(|e| matches!(e.kind, EntryKind::User { .. }))
+        .map(|e| e.text.as_str())
+        .collect();
+    assert_eq!(
+        user_texts,
+        vec![
+            "先帮我梳理一下 Winc 的会话分支树结构",
+            "改写后的第二轮问题：请改成紧凑两列布局",
+        ],
+        "时间线应回退至第 1 轮后直接接续改写后的第 2 轮新分支消息"
+    );
+
+    // 6. 暗色主题下采集历史用户消息就地编辑卡片视觉快照
+    let (mut dark_app, dark_dir, [_du0, du1, _du2]) =
+        build_v11_history_app("agent-v11-history-dark", true);
+    paint(&mut dark_app);
+    let dark_edit = dark_app.hits.agent.hit_rect(AgentHit::UserEdit(du1)).unwrap();
+    click(
+        &mut dark_app,
+        (dark_edit.x + dark_edit.w / 2.0, dark_edit.y + dark_edit.h / 2.0),
+    );
+    shoot_v11(&mut dark_app, "agent-v11-history-edit-dark");
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dark_dir);
+}

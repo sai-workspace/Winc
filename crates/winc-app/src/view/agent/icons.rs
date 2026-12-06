@@ -53,6 +53,28 @@ pub(super) fn stop_square(frame: &mut Frame<'_>, center: (f32, f32), color: Colo
     frame.rect_clipped(rect, 2.0, color, clip);
 }
 
+/// 绘制轻量化斜向铅笔编辑图标（用于历史用户消息气泡旁编辑入口）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn pencil_edit(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        // 笔身斜向主框与尖端
+        Stroke::Line(cx - 4.2, cy + 4.2, cx - 3.6, cy + 1.2),
+        Stroke::Line(cx - 3.6, cy + 1.2, cx + 1.8, cy - 4.2),
+        Stroke::Line(cx + 1.8, cy - 4.2, cx + 4.2, cy - 1.8),
+        Stroke::Line(cx + 4.2, cy - 1.8, cx - 1.2, cy + 3.6),
+        Stroke::Line(cx - 1.2, cy + 3.6, cx - 4.2, cy + 4.2),
+        // 笔帽细横杠
+        Stroke::Line(cx + 0.4, cy - 2.8, cx + 2.8, cy - 0.4),
+    ];
+    frame.stroke(&strokes, 1.15, color, clip);
+}
+
 /// 绘制新建对话编辑框图标（参考 Synara 侧栏顶部 New thread 图标）。
 ///
 /// 参数:

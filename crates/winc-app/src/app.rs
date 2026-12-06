@@ -520,6 +520,8 @@ pub enum Focus {
     AgentModal,
     /// 编辑器 `Ctrl/Cmd+K` 内联快速编辑浮条输入框。
     AgentInlineEdit,
+    /// Agent 历史用户消息就地编辑卡片输入框。
+    AgentHistoryEdit,
     /// 左侧边栏/最大化双栏中的 Agent 会话筛选输入框。
     AgentSidebarFilter,
 }

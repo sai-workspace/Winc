@@ -485,6 +485,7 @@ impl App {
                     }
                     self.agent.auto_follow = true;
                     self.agent.timeline_scroll_target = None;
+                    self.agent.history_edit = None;
                     if matches!(self.agent.modal, Some(AgentModal::Tree(_))) {
                         self.agent.modal = None;
                         if self.focus == Focus::AgentModal {
@@ -492,16 +493,39 @@ impl App {
                         }
                     }
 
-                    let toast_msg = match nav.target_leaf_id.as_deref() {
-                        Some(leaf) => format!("已切换至分支节点 #{}", short_id(leaf)),
-                        None => "已切换至会话起点（空根）".to_owned(),
-                    };
-                    self.agent.push_toast(toast_msg, false);
+                    // 4. 若本次切换由「历史用户消息编辑重发」触发，回放完成后立即在目标父节点下发送新消息
+                    if let Some(pending) = self.agent.pending_branch_prompt.take() {
+                        if pending.session_id == nav.session_id {
+                            self.send_or_queue_agent_prompt_with_chips(
+                                pending.prompt_text,
+                                pending.display_text,
+                                pending.images,
+                                pending.image_chips,
+                            );
+                            self.agent.push_toast(
+                                "已切换分支并发送新消息（原分支保留在 /tree）",
+                                false,
+                            );
+                        } else {
+                            let toast_msg = match nav.target_leaf_id.as_deref() {
+                                Some(leaf) => format!("已切换至分支节点 #{}", short_id(leaf)),
+                                None => "已切换至会话起点（空根）".to_owned(),
+                            };
+                            self.agent.push_toast(toast_msg, false);
+                        }
+                    } else {
+                        let toast_msg = match nav.target_leaf_id.as_deref() {
+                            Some(leaf) => format!("已切换至分支节点 #{}", short_id(leaf)),
+                            None => "已切换至会话起点（空根）".to_owned(),
+                        };
+                        self.agent.push_toast(toast_msg, false);
+                    }
                 }
             }
             AcpEvent::Error(msg) => {
                 if is_active_backend {
                     self.agent.connecting = false;
+                    self.agent.pending_branch_prompt = None;
                     self.agent.transcript.push_notice(msg.clone(), true);
                     self.agent.push_toast(msg, true);
                 } else {

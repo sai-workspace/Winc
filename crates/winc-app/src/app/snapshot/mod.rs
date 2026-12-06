@@ -31,6 +31,7 @@ mod agent_v7_media_atoms;
 mod agent_v8_panels;
 mod agent_v9_overview_rail;
 mod agent_v10_model_context;
+mod agent_v11_history_edit;
 mod editor;
 #[cfg(unix)]
 mod git;

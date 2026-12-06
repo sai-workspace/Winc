@@ -345,6 +345,12 @@ impl Hover {
                         | crate::app::agent::AgentHit::ComposerPreviewImage(_)
                         | crate::app::agent::AgentHit::ComposerRemoveImage(_)
                         | crate::app::agent::AgentHit::UserImageOpen(_, _)
+                        | crate::app::agent::AgentHit::UserEdit(_)
+                        | crate::app::agent::AgentHit::HistoryEditAttach
+                        | crate::app::agent::AgentHit::HistoryEditPreviewImage(_)
+                        | crate::app::agent::AgentHit::HistoryEditRemoveImage(_)
+                        | crate::app::agent::AgentHit::HistoryEditCancel
+                        | crate::app::agent::AgentHit::HistoryEditSubmit
                         | crate::app::agent::AgentHit::ComposerToggleAutoAttach
                         | crate::app::agent::AgentHit::ComposerPickMode
                         | crate::app::agent::AgentHit::ComposerPickModel

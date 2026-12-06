@@ -217,6 +217,12 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             }
         }
         AgentHit::ComposerStop => "中断当前模型执行 (Esc)".to_owned(),
+        AgentHit::UserEdit(_) => "编辑此历史消息并切换分支重发".to_owned(),
+        AgentHit::HistoryEditAttach => "上传文件或图片到本条消息".to_owned(),
+        AgentHit::HistoryEditPreviewImage(_) => "点击查看原图".to_owned(),
+        AgentHit::HistoryEditRemoveImage(_) => "移除该图片及其占位文本".to_owned(),
+        AgentHit::HistoryEditCancel => "取消编辑 (Esc)".to_owned(),
+        AgentHit::HistoryEditSubmit => "切换分支节点并发送新消息 (Enter)".to_owned(),
         _ => return None,
     };
     Some(text)

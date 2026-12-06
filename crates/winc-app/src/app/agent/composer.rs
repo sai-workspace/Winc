@@ -222,6 +222,7 @@ impl App {
                 Key::Named(NamedKey::Enter) => self.submit_agent_inline_edit(),
                 _ => self.on_key_field(event, base, cmd),
             },
+            Focus::AgentHistoryEdit => self.on_key_agent_history_edit(event, base, cmd),
             Focus::AgentSidebarFilter => match &event.logical_key {
                 Key::Named(NamedKey::Escape) => {
                     if !self.agent.sidebar_filter.text().is_empty() {
@@ -522,6 +523,11 @@ impl App {
             && inline.input.view.area.contains(x, y)
         {
             return Some(Focus::AgentInlineEdit);
+        }
+        if let Some(edit) = &self.agent.history_edit
+            && edit.field.view.area.contains(x, y)
+        {
+            return Some(Focus::AgentHistoryEdit);
         }
         if self.agent.open
             && self.layout.agent.w > 0.0

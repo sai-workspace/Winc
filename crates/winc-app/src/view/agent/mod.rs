@@ -6,6 +6,7 @@ pub(crate) mod composer_popup;
 pub(crate) mod drawers;
 pub(crate) mod entry_rows;
 pub(crate) mod header;
+pub(crate) mod history_edit_card;
 pub(crate) mod icons;
 pub(crate) mod markdown;
 pub(crate) mod modals;

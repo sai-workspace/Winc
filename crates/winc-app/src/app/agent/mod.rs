@@ -14,6 +14,7 @@ pub mod event_updates;
 pub mod events;
 pub mod fold_state;
 pub mod git_branch;
+pub mod history_edit;
 pub mod hits;
 pub mod ide_bridge;
 pub mod jev_panel;
@@ -297,6 +298,10 @@ pub struct AgentState {
     pub(crate) toast: Option<(String, bool, Instant)>,
     /// 自增 Connect 探测请求号。
     pub(crate) next_connect_request_id: u64,
+    /// 正在就地编辑的历史用户消息状态（提交后切换分支节点并发送新消息）。
+    pub(crate) history_edit: Option<history_edit::HistoryMessageEditState>,
+    /// 等待 `/tree` 分支回放完成后立即发送的新分支提示词载荷。
+    pub(crate) pending_branch_prompt: Option<history_edit::PendingBranchPrompt>,
     /// 左侧线程栏当前选中的筛选关键字（空表示显示全部）。
     pub(crate) sidebar_filter: TextField,
     /// 左侧线程栏当前选中的后端筛选标识（`None` 表示展示全部内核/ACP 会话）。
@@ -373,6 +378,8 @@ impl Default for AgentState {
             elicitation: None,
             modal: None,
             inline_edit: None,
+            history_edit: None,
+            pending_branch_prompt: None,
             background: BackgroundTracker::default(),
             subagents: SubagentTracker::default(),
             todo_call_ids: HashSet::new(),

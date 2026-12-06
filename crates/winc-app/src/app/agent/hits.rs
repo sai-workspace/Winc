@@ -144,6 +144,22 @@ pub enum AgentHit {
     ComposerRemoveImage(usize),
     /// 点击用户消息气泡中 `entry_id` 的第 `idx` 张图片打开查看原图。
     UserImageOpen(u64, usize),
+    /// 悬停在历史用户消息气泡主体区域（用于点亮左侧编辑图标）。
+    UserBubble(u64),
+    /// 点击历史用户消息旁的编辑图标，原地展开复用输入台样式的编辑卡片。
+    UserEdit(u64),
+    /// 点击历史用户消息就地编辑卡片的多行输入区。
+    HistoryEditInput,
+    /// 点击历史用户消息编辑卡片左下角 `+` 打开系统文件选择器附加文件或图片。
+    HistoryEditAttach,
+    /// 点击历史用户消息编辑卡片中第 `idx` 张图片缩略图查看原图。
+    HistoryEditPreviewImage(usize),
+    /// 点击历史用户消息编辑卡片中第 `idx` 张图片右上角 `×` 移除图片与占位文本。
+    HistoryEditRemoveImage(usize),
+    /// 取消历史用户消息就地编辑。
+    HistoryEditCancel,
+    /// 提交历史用户消息编辑：切换分支节点至该轮父节点并发送新消息。
+    HistoryEditSubmit,
     /// 打开输入台顶部工作区切换器。
     ComposerPickWorkspace,
     /// 输入台顶条 Git 当前分支信息展示项（悬停查看完整分支名）。
@@ -260,6 +276,64 @@ pub enum AgentHit {
     InlineEditCancel,
     /// 点击 `Ctrl/Cmd+K` 内联输入框区域。
     InlineEditInput,
+}
+
+impl AgentHit {
+    /// 判断命中的控件是否归属浮层本身（模态框打开期间只有此类控件响应）。
+    ///
+    /// 返回:
+    /// - `true` 表示属于模态框自身交互控件；`false` 表示属于底层主界面控件
+    pub(crate) fn is_modal_hit(self) -> bool {
+        matches!(
+            self,
+            Self::ModalBackdrop
+                | Self::ModalClose
+                | Self::ConnectPreset(_)
+                | Self::ConnectField(_)
+                | Self::ConnectProtocolToggle
+                | Self::ConnectBack
+                | Self::ConnectNext
+                | Self::ConnectSave
+                | Self::ConnectModel(_)
+                | Self::PickerItem(_)
+                | Self::PickerSearchField
+                | Self::PickerBackendTab(_)
+                | Self::PickerAddProvider
+                | Self::PickerEffortOption(_)
+                | Self::PickerContextOption(_)
+                | Self::PickerContextCustomToggle
+                | Self::PickerContextInput
+                | Self::PickerContextApply
+                | Self::TreeItem(_)
+                | Self::TreeToggleAllTools
+                | Self::TreeSummarizeToggle
+                | Self::TreeConfirm
+                | Self::GoalField(_)
+                | Self::GoalAutoToggle
+                | Self::GoalStart
+                | Self::GoalPause
+                | Self::GoalResume
+                | Self::GoalStop
+                | Self::InspectorTab(_)
+                | Self::InspectorCopy
+                | Self::ContextViewMode(_)
+                | Self::ContextFilter(_)
+                | Self::ContextTile(_)
+                | Self::ContextExpandAll
+                | Self::SkillsSearchField
+                | Self::SkillsSourceFilter(_)
+                | Self::SkillsDefaultExposure(..)
+                | Self::SkillsItemExposure(..)
+                | Self::SkillsItemReset(_)
+                | Self::SkillsResetAll
+                | Self::SkillsReload
+                | Self::JevField(_)
+                | Self::JevToggleRouting
+                | Self::JevToggleAudit
+                | Self::JevSave
+                | Self::JevResetDefaults
+        )
+    }
 }
 
 /// 本帧渲染的助手回复正文几何外框（用于精确像素级文字拖选命中）。

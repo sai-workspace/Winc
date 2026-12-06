@@ -165,6 +165,8 @@ impl App {
         self.agent.connecting = false;
         self.agent.pinned_hud_tab = None;
         self.agent.text_selection = None;
+        self.agent.history_edit = None;
+        self.agent.pending_branch_prompt = None;
         true
     }
 
@@ -235,6 +237,8 @@ impl App {
         self.agent.auto_follow = true;
         self.agent.markdown_cache.clear();
         self.agent.text_selection = None;
+        self.agent.history_edit = None;
+        self.agent.pending_branch_prompt = None;
         self.focus = Focus::AgentComposer;
         self.request_redraw();
     }
@@ -625,5 +629,7 @@ impl App {
         self.agent.auto_follow = true;
         self.agent.markdown_cache.clear();
         self.agent.text_selection = None;
+        self.agent.history_edit = None;
+        self.agent.pending_branch_prompt = None;
     }
 }

@@ -233,6 +233,7 @@ impl App {
             | Focus::AgentComposer
             | Focus::AgentModal
             | Focus::AgentInlineEdit
+            | Focus::AgentHistoryEdit
             | Focus::AgentSidebarFilter => self.on_key_agent_focus(event, &base, cmd),
         }
     }
