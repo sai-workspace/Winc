@@ -7,6 +7,7 @@ use crate::acp::ToolImage;
 use crate::completion::{is_sai_builtin_uri, read_builtin_skill_by_uri};
 use crate::kernel::ai::ContentBlock;
 
+use super::image_norm::normalize_image_for_llm;
 use super::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, format_size, truncate_head};
 use super::{BoxFuture, KernelTool, ToolContext, ToolOutput, ToolRisk, resolve_tool_path};
 
@@ -94,7 +95,7 @@ impl KernelTool for ReadTool {
                 ));
             }
 
-            // 1. 若为常见栅格图片文件，按 Base64 多模态块返回并附带 TUI 预览附件
+            // 1. 若为常见栅格图片文件，先执行安全尺寸与体积降采样再按 Base64 多模态块返回
             if let Some(mime) = detect_image_mime(&abs) {
                 if meta.len() > 20 * 1024 * 1024 {
                     return ToolOutput::err_text(format!(
@@ -104,18 +105,34 @@ impl KernelTool for ReadTool {
                 }
                 match tokio::fs::read(&abs).await {
                     Ok(bytes) => {
-                        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                        let summary = format!(
-                            "Read image file `{raw_path}` ({mime}, {})",
-                            format_size(bytes.len())
-                        );
+                        let orig_len = bytes.len();
+                        let norm = normalize_image_for_llm(&bytes, mime);
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(&norm.bytes);
+                        let summary = match (norm.resized, norm.orig_dims, norm.final_dims) {
+                            (true, Some((ow, oh)), Some((fw, fh))) => format!(
+                                "Read image file `{raw_path}` ({}, {ow}×{oh} -> resized to {fw}×{fh}, {}; original {})",
+                                norm.mime_type,
+                                format_size(norm.bytes.len()),
+                                format_size(orig_len),
+                            ),
+                            (_, Some((ow, oh)), _) => format!(
+                                "Read image file `{raw_path}` ({}, {ow}×{oh}, {})",
+                                norm.mime_type,
+                                format_size(norm.bytes.len()),
+                            ),
+                            _ => format!(
+                                "Read image file `{raw_path}` ({}, {})",
+                                norm.mime_type,
+                                format_size(norm.bytes.len()),
+                            ),
+                        };
                         return ToolOutput {
                             content: vec![
                                 ContentBlock::Text {
                                     text: summary.clone(),
                                 },
                                 ContentBlock::Image {
-                                    mime_type: mime.to_string(),
+                                    mime_type: norm.mime_type.clone(),
                                     data: b64.clone(),
                                 },
                             ],
@@ -124,7 +141,7 @@ impl KernelTool for ReadTool {
                             diffs: Vec::new(),
                             images: vec![ToolImage {
                                 path: Some(abs.to_string_lossy().into_owned()),
-                                mime_type: Some(mime.to_string()),
+                                mime_type: Some(norm.mime_type),
                                 base64_data: Some(b64),
                             }],
                             terminate: false,

@@ -16,7 +16,8 @@ use crate::kernel::session::compaction::{
 };
 use crate::kernel::session::microcompact::{
     DEFAULT_IDLE_MICROCOMPACT_MINUTES, LONG_CACHE_IDLE_MICROCOMPACT_MINUTES, MicroCompactMode,
-    MicroCompactPlan, build_emergency_snip_compaction, plan_image_only_offload, plan_microcompact,
+    MicroCompactPlan, build_emergency_snip_compaction, plan_all_images_offload,
+    plan_image_only_offload, plan_microcompact,
 };
 use crate::kernel::session::{SessionEntryKind, estimate_fixed_prefix_tokens};
 
@@ -314,6 +315,31 @@ pub async fn force_compact_now(
     }
 
     compacted_anything
+}
+
+/// 遭遇疑似图片超限/不支持触发的 HTTP 400 报错时，将活跃上下文中所有历史图片卸载为文本指针以便重试恢复。
+///
+/// 参数:
+/// - `runtime`: 内核共享运行时
+/// - `session`: 当前会话互斥句柄
+/// - `session_id`: 会话 ID
+///
+/// 返回:
+/// - 实际卸载了至少一个图片节点时返回 `true`
+pub async fn offload_images_for_error_recovery(
+    runtime: &LoopRuntime,
+    session: &Arc<AsyncMutex<BuiltinSession>>,
+    session_id: &str,
+) -> bool {
+    let plan = {
+        let guard = session.lock().await;
+        plan_all_images_offload(&guard.tree)
+    };
+    let Some(p) = plan else {
+        return false;
+    };
+    commit_microcompact(runtime, session, session_id, p).await;
+    true
 }
 
 /// 持久化微压缩叠加层并向前端上报包含固定前缀开销的上下文占用。

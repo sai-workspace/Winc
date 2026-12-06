@@ -11,6 +11,7 @@ pub mod exposure;
 pub mod file_lock;
 pub mod history;
 mod history_bm25;
+pub mod image_norm;
 pub mod interactive;
 pub mod manage_task;
 pub mod memory;

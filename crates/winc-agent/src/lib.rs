@@ -20,6 +20,7 @@ pub mod todo;
 pub mod transcript;
 
 pub use host::{AgentHost, AgentHostEvent, ConnectDiscoveryEvent};
+pub use kernel::tools::image_norm::{NormalizedImage, normalize_image_for_llm};
 pub use kernel::{BuiltinBackend, BuiltinLaunchConfig, WincAiBridge};
 pub use prefs::{AgentPrefs, QueuedMode, UserPrefs};
 pub use transcript::{ToolLabelStyle, Transcript};

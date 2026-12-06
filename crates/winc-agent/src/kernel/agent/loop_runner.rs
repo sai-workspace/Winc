@@ -17,6 +17,7 @@ use crate::kernel::goal::accounting::{
 use crate::kernel::jev::{HttpJevClient, JevConfig, JevEvaluator};
 use crate::kernel::session::compaction::{CompactionSettings, is_context_overflow_error};
 use crate::kernel::session::jsonl_store::JsonlSessionStore;
+use crate::kernel::session::microcompact::is_image_request_error;
 use crate::kernel::session::{
     SessionEntry, SessionEntryKind, estimate_fixed_prefix_tokens, generate_entry_id,
 };
@@ -28,7 +29,7 @@ use crate::kernel::tools::{InteractiveHost, ToolRegistry, UserSteerSignal};
 
 use super::compaction_driver::{
     ensure_frozen_system_prompt, force_compact_now, idle_microcompact_threshold,
-    maybe_auto_compact, maybe_idle_microcompact,
+    maybe_auto_compact, maybe_idle_microcompact, offload_images_for_error_recovery,
 };
 use super::jev_bridge::run_turn_jev_preselect;
 use super::runtime_config::SharedRuntimeConfig;
@@ -258,6 +259,7 @@ pub async fn run_agent_turn_with_options(
     'outer: loop {
         let mut has_more_tool_calls = true;
         let mut overflow_compacted = false;
+        let mut image_recovery_attempted = false;
 
         // 4. 内层循环：持续推进工具调用与中途 steer 插话
         while has_more_tool_calls || !pending_messages.is_empty() {
@@ -473,6 +475,14 @@ pub async fn run_agent_turn_with_options(
                     has_more_tool_calls = true;
                     continue;
                 }
+                if !image_recovery_attempted
+                    && is_image_request_error(&err_text)
+                    && offload_images_for_error_recovery(&runtime, &session, &session_id).await
+                {
+                    image_recovery_attempted = true;
+                    has_more_tool_calls = true;
+                    continue;
+                }
                 final_stop_reason = "error".into();
                 if let Some(gr) = &goal_runtime {
                     let stop_reason = if is_usage_limit_error(&err_text) {
@@ -486,6 +496,7 @@ pub async fn run_agent_turn_with_options(
                 break 'outer;
             }
             overflow_compacted = false;
+            image_recovery_attempted = false;
 
             // 4.7 执行工具调用批次（若截断则立刻丢弃预执行缓存并中止未完成任务）
             let tool_calls = assistant_msg.tool_calls();

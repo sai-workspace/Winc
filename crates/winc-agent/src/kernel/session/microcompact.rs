@@ -374,6 +374,67 @@ pub fn plan_image_only_offload(tree: &SessionTree) -> Option<MicroCompactPlan> {
     })
 }
 
+/// 规划一次性卸载活跃上下文中全部未卸载的图片节点（用于 HTTP 400 图片尺寸/参数报错后的会话自愈）。
+///
+/// 参数:
+/// - `tree`: 当前会话树
+///
+/// 返回:
+/// - 若存在可卸载的图片节点则返回对应的 `MicroCompactPlan`，否则返回 `None`
+pub fn plan_all_images_offload(tree: &SessionTree) -> Option<MicroCompactPlan> {
+    let path = tree.path_to_leaf();
+    let active_start = active_span_start_after_compaction(&path);
+    let active_slice = &path[active_start..];
+    let mut already_offloaded: HashSet<String> = HashSet::new();
+    for entry in active_slice {
+        if let SessionEntryKind::MicroCompact {
+            offloaded_image_entries,
+            ..
+        } = &entry.kind
+        {
+            for id in offloaded_image_entries {
+                already_offloaded.insert(id.clone());
+            }
+        }
+    }
+    let mut to_offload: Vec<String> = Vec::new();
+    let mut image_count = 0u64;
+    for entry in active_slice {
+        if already_offloaded.contains(&entry.id) {
+            continue;
+        }
+        let SessionEntryKind::Message { message } = &entry.kind else {
+            continue;
+        };
+        let blocks = match message {
+            LlmMessage::User { content, .. } | LlmMessage::ToolResult { content, .. } => {
+                content.as_slice()
+            }
+            LlmMessage::Assistant(_) => &[],
+        };
+        let cnt = blocks
+            .iter()
+            .filter(|b| matches!(b, ContentBlock::Image { .. }))
+            .count();
+        if cnt > 0 {
+            to_offload.push(entry.id.clone());
+            image_count += cnt as u64;
+        }
+    }
+    if to_offload.is_empty() {
+        return None;
+    }
+    Some(MicroCompactPlan {
+        folded_tool_results: HashMap::new(),
+        offloaded_image_entries: to_offload,
+        estimated_tokens_saved: image_count.saturating_mul(1_150),
+        deduped_count: 0,
+        card_folded_count: 0,
+        working_set_pinned: Vec::new(),
+        reason: "image_error_recovery",
+    })
+}
+
 /// 计算活跃区段起点（从最后一条 `Compaction` 检查点的 `first_kept_entry_id` 算起；无则从其后首节点算起）。
 pub fn active_span_start_after_compaction(path: &[&SessionEntry]) -> usize {
     let Some(comp_idx) = path
@@ -543,5 +604,82 @@ pub fn normalize_tool_path(cwd: &str, raw: &str) -> String {
         normalized.to_ascii_lowercase()
     } else {
         normalized
+    }
+}
+
+/// 【Winc Agent】【图片报错自愈】判断模型返回的错误是否可能由超限或不被接受的历史图片负载导致。
+///
+/// 参数:
+/// - `message`: 上游模型返回的错误文案
+///
+/// 返回:
+/// - 命中 HTTP 400 参数拒绝或视觉尺寸限制特征时返回 `true`
+pub fn is_image_request_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    let is_http_400 = lower.contains("http 400") || lower.contains("invalid_request_error");
+    let mentions_image = lower.contains("image")
+        || lower.contains("dimension")
+        || lower.contains("pixel")
+        || lower.contains("base64")
+        || lower.contains("11133")
+        || lower.contains("invalid request parameters");
+    is_http_400 && mentions_image
+}
+
+#[cfg(test)]
+mod image_recovery_tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_workbuddy_and_vision_400_errors() {
+        assert!(is_image_request_error(
+            "HTTP 400: WorkBuddy: Invalid request parameters: the request parameters were rejected by the model provider (model provider's code invalid_request_error) (HTTP 400, 11133, request id f20dd2df)"
+        ));
+        assert!(is_image_request_error(
+            "HTTP 400: invalid_request_error: At least one of the image dimensions exceed max allowed size: 3000 pixels"
+        ));
+        assert!(!is_image_request_error("HTTP 502: Bad Gateway"));
+        assert!(!is_image_request_error("HTTP 429: rate_limit_exceeded"));
+    }
+
+    #[test]
+    fn plan_all_images_offload_clears_active_images_and_is_idempotent() {
+        let mut tree = SessionTree::new("/tmp/demo".into(), None);
+        let img_entry = tree.append(SessionEntryKind::Message {
+            message: LlmMessage::ToolResult {
+                tool_call_id: "c1".into(),
+                tool_name: "read".into(),
+                content: vec![
+                    ContentBlock::Text {
+                        text: "Read mobile.png".into(),
+                    },
+                    ContentBlock::Image {
+                        mime_type: "image/png".into(),
+                        data: "AAAA".into(),
+                    },
+                ],
+                is_error: false,
+                timestamp: 1,
+            },
+        });
+        let plan = plan_all_images_offload(&tree).expect("should plan offload");
+        assert_eq!(plan.offloaded_image_entries, vec![img_entry.id.clone()]);
+
+        tree.append(SessionEntryKind::MicroCompact {
+            folded_tool_results: Default::default(),
+            offloaded_image_entries: plan.offloaded_image_entries,
+            tokens_saved: plan.estimated_tokens_saved,
+            reason: "image_error_recovery".into(),
+        });
+        assert!(plan_all_images_offload(&tree).is_none());
+        let built = tree.build_context();
+        assert!(built.messages.iter().all(|m| match m {
+            LlmMessage::ToolResult { content, .. } => {
+                !content
+                    .iter()
+                    .any(|b| matches!(b, ContentBlock::Image { .. }))
+            }
+            _ => true,
+        }));
     }
 }

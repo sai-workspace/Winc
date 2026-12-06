@@ -15,6 +15,7 @@ chrono.workspace = true
 hex.workspace = true
 md5.workspace = true
 mime_guess.workspace = true
+png.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 rquickjs.workspace = true
@@ -23,6 +24,7 @@ serde_json.workspace = true
 similar.workspace = true
 tokio.workspace = true
 urlencoding.workspace = true
+winc-preview.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

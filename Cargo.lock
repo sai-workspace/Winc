@@ -4086,6 +4086,7 @@ dependencies = [
  "libc",
  "md5",
  "mime_guess",
+ "png",
  "rand 0.8.8",
  "reqwest",
  "rquickjs",
@@ -4094,6 +4095,7 @@ dependencies = [
  "similar",
  "tokio",
  "urlencoding",
+ "winc-preview",
  "windows-sys 0.59.0",
 ]
 
