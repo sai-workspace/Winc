@@ -44,7 +44,14 @@ pub(super) fn draw_assistant_entry(
             if card_r.bottom() < clip.y || card_r.y > clip.bottom() {
                 continue;
             }
-            ui::draw_bordered_card(frame, card_r, RADIUS_ROW + 1.0, p.separator, p.group_bg, clip);
+            ui::draw_bordered_card(
+                frame,
+                card_r,
+                RADIUS_ROW + 2.0,
+                ui::hairline(p),
+                ui::soft_surface(p),
+                clip,
+            );
 
             let hdr = Rect::new(
                 card_r.x + 1.0,
@@ -52,20 +59,18 @@ pub(super) fn draw_assistant_entry(
                 (card_r.w - 2.0).max(0.0),
                 CODE_BLOCK_HEADER_H - 1.0,
             );
-            let hdr_bg = ui::tinted_surface(p.group_bg, p.text, 0.025);
-            frame.rect_corners(hdr, [RADIUS_ROW, RADIUS_ROW, 0.0, 0.0], hdr_bg, clip);
             frame.rect_clipped(
                 Rect::new(hdr.x, hdr.bottom() - 1.0, hdr.w, 1.0),
                 0.0,
-                p.separator,
+                ui::hairline(p),
                 clip,
             );
 
             let copy_hit = AgentHit::CodeCopy(cid);
             let insert_hit = AgentHit::CodeInsert(cid);
             let btn_y = hdr.y + (hdr.h - 20.0) / 2.0;
-            let ins_r = Rect::new(hdr.right() - 56.0, btn_y, 50.0, 20.0);
-            let copy_r = Rect::new(ins_r.x - 54.0, btn_y, 50.0, 20.0);
+            let ins_r = Rect::new(hdr.right() - 54.0, btn_y, 48.0, 20.0);
+            let copy_r = Rect::new(ins_r.x - 52.0, btn_y, 48.0, 20.0);
 
             let lang_lbl = if meta.lang.is_empty() {
                 "code"
@@ -76,30 +81,15 @@ pub(super) fn draw_assistant_entry(
             let lang_txt = truncate_end(frame, lang_lbl, app.fonts.ui_small, max_lang_w);
             ui_text_small(frame, app, hdr.x + 10.0, hdr, &lang_txt, p.text_dim, clip);
 
-            ui::draw_bordered_card(
-                frame,
-                copy_r,
-                5.0,
-                p.separator,
-                ui::elevated_surface(p),
-                clip,
-            );
+            // 无重描边幽灵操作键（悬停才浮现柔色圆角背景，避免卡片内套框）
             draw_button(frame, p, copy_r, clip, hover == Some(copy_hit), false);
-            icons::copy(frame, (copy_r.x + 10.0, copy_r.y + 10.0), p.text_muted, clip);
-            ui_text_small(frame, app, copy_r.x + 19.0, copy_r, "复制", p.text_muted, clip);
+            icons::copy(frame, (copy_r.x + 9.0, copy_r.y + 10.0), p.text_dim, clip);
+            ui_text_small(frame, app, copy_r.x + 18.0, copy_r, "复制", p.text_muted, clip);
             app.hits.agent.push(copy_r.intersect(clip), copy_hit);
 
-            ui::draw_bordered_card(
-                frame,
-                ins_r,
-                5.0,
-                p.accent.alpha(0.35),
-                ui::tinted_surface(ui::elevated_surface(p), p.accent, 0.08),
-                clip,
-            );
             draw_button(frame, p, ins_r, clip, hover == Some(insert_hit), false);
-            icons::plus(frame, (ins_r.x + 10.0, ins_r.y + 10.0), 8.0, p.accent, clip);
-            ui_text_small(frame, app, ins_r.x + 18.0, ins_r, "插入", p.accent, clip);
+            icons::plus(frame, (ins_r.x + 9.0, ins_r.y + 10.0), 7.5, p.accent, clip);
+            ui_text_small(frame, app, ins_r.x + 17.0, ins_r, "插入", p.accent, clip);
             app.hits.agent.push(ins_r.intersect(clip), insert_hit);
         }
 

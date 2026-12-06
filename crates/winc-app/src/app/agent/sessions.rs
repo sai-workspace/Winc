@@ -9,7 +9,6 @@ use winc_agent::acp::{
 };
 use winc_agent::background::BackgroundTracker;
 use winc_agent::subagent::Tracker as SubagentTracker;
-use winc_agent::transcript::short_id;
 
 use super::modals::{ElicitationModalState, PermissionModalState};
 use super::{App, QueuedPrompt};
@@ -191,7 +190,7 @@ impl App {
                 .as_deref()
                 .filter(|t| !t.trim().is_empty())
                 .map(ToOwned::to_owned)
-                .unwrap_or_else(|| format!("线程 #{}", short_id(sid)));
+                .unwrap_or_else(|| "新对话".to_owned());
             let subtitle = self
                 .agent
                 .current_goal
@@ -227,7 +226,7 @@ impl App {
                 .as_deref()
                 .filter(|t| !t.trim().is_empty())
                 .map(ToOwned::to_owned)
-                .unwrap_or_else(|| format!("线程 #{}", short_id(sid)));
+                .unwrap_or_else(|| format!("未命名对话 · {}", tail_tag(sid)));
             let subtitle = slot
                 .current_goal
                 .as_ref()
@@ -250,7 +249,7 @@ impl App {
                 continue;
             }
             let title = if summary.title.trim().is_empty() {
-                format!("会话 #{}", short_id(&summary.session_id))
+                format!("未命名对话 · {}", tail_tag(&summary.session_id))
             } else {
                 summary.title.clone()
             };
@@ -403,5 +402,16 @@ impl App {
             }
         }
         self.request_redraw();
+    }
+}
+
+/// 抽取会话 ID 尾部 4 位特征短码，避免同一前缀的未命名历史会话在列表中全部同名。
+fn tail_tag(sid: &str) -> String {
+    let clean: String = sid.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let len = clean.len();
+    if len <= 4 {
+        clean
+    } else {
+        clean[len - 4..].to_owned()
     }
 }

@@ -72,14 +72,24 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
 
         // 2. 右侧主工作区垂直排布：顶栏 -> 置顶状态条 -> 对话时间线 -> 交互抽屉 -> 悬浮输入区
         let header_bottom = header::draw_header(app, frame, main_area);
-        let pinned_bottom = pinned::draw_pinned_strips(app, frame, main_area, header_bottom);
+        let pinned_h = pinned::measure_pinned_height(app);
+        let pinned_rect = Rect::new(
+            main_area.x,
+            header_bottom,
+            main_area.w,
+            pinned_h.min((main_area.bottom() - header_bottom).max(0.0)),
+        );
+        pinned::draw_pinned_strips(app, frame, pinned_rect);
+        let pinned_bottom = pinned_rect.bottom();
 
         let composer_h = composer::measure_composer_height(app, frame, main_area.w);
+        let queue_h = timeline::measure_queue_height(app);
         let drawer_h = drawers::measure_drawer_height(app, frame, main_area.w);
         let min_timeline = 48.0;
         let avail_below = (main_area.bottom() - pinned_bottom - min_timeline).max(0.0);
         let comp_h = composer_h.min((main_area.bottom() - pinned_bottom).max(0.0));
-        let draw_h = drawer_h.min((avail_below - comp_h).max(0.0));
+        let q_h = queue_h.min((avail_below - comp_h).max(0.0));
+        let draw_h = drawer_h.min((avail_below - comp_h - q_h).max(0.0));
 
         let composer_rect = Rect::new(
             main_area.x,
@@ -87,15 +97,23 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
             main_area.w,
             comp_h,
         );
+        let queue_rect = Rect::new(
+            main_area.x,
+            (composer_rect.y - q_h).max(pinned_bottom),
+            main_area.w,
+            q_h,
+        );
         let drawer_rect = Rect::new(
             main_area.x,
-            (composer_rect.y - draw_h).max(pinned_bottom),
+            (queue_rect.y - draw_h).max(pinned_bottom),
             main_area.w,
             draw_h,
         );
 
         let timeline_bottom = if drawer_rect.h > 1.0 {
             drawer_rect.y
+        } else if queue_rect.h > 1.0 {
+            queue_rect.y
         } else {
             composer_rect.y
         };
@@ -108,6 +126,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
 
         timeline::draw_timeline(app, frame, timeline_rect);
         drawers::draw_drawer(app, frame, drawer_rect);
+        timeline::draw_queue_strip(app, frame, queue_rect);
         composer::draw_composer(app, frame, composer_rect);
         composer::draw_completion_popup(app, frame, main_area, composer_rect);
 
@@ -140,9 +159,9 @@ fn draw_panel_toast(
         28.0,
     );
     let (border, bg, ink) = if is_error {
-        (p.error, ui::tinted_surface(p.popup_bg, p.error, 0.16), p.error)
+        (p.error.alpha(0.45), ui::tinted_surface(p.popup_bg, p.error, 0.10), p.error)
     } else {
-        (p.popup_border, p.popup_bg, p.text)
+        (ui::hairline(p), p.popup_bg, p.text)
     };
     ui::draw_elevated_card(frame, r, RADIUS_BAR, border, bg, p.shadow, area);
     let dot_col = if is_error { p.error } else { p.git_added };

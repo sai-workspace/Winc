@@ -23,8 +23,13 @@ pub(super) fn measure_drawer_height(app: &App, frame: &mut Frame<'_>, panel_w: f
         let title_lines = wrap_text_lines(frame, &perm.req.title, app.fonts.ui_small, inner_w)
             .len()
             .min(3);
-        let btn_rows = perm.req.options.len().clamp(1, 4);
-        return (64.0 + title_lines as f32 * 17.0 + btn_rows as f32 * 30.0).min(256.0);
+        let inline_btns = perm.req.options.len() <= 3 && panel_w >= 280.0;
+        let btn_rows = if inline_btns {
+            1
+        } else {
+            perm.req.options.len().clamp(1, 4)
+        };
+        return (66.0 + title_lines as f32 * 17.0 + btn_rows as f32 * 30.0).min(240.0);
     }
     if let Some(el) = &app.agent.elicitation {
         let opt_count = el
@@ -60,18 +65,17 @@ fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         _ => None,
     };
     let card = Rect::new(
-        rect.x + 12.0,
+        rect.x + 14.0,
         rect.y + 4.0,
-        (rect.w - 24.0).max(40.0),
+        (rect.w - 28.0).max(40.0),
         rect.h - 8.0,
     );
-    let bg = ui::tinted_surface(ui::elevated_surface(p), p.warning, 0.06);
     ui::draw_elevated_card(
         frame,
         card,
         RADIUS_BAR,
-        p.warning.alpha(0.5),
-        bg,
+        ui::hairline(p),
+        ui::elevated_surface(p),
         p.shadow,
         rect,
     );
@@ -121,33 +125,63 @@ fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     }
     y += 8.0;
 
-    for (idx, opt) in perm.req.options.iter().take(4).enumerate() {
-        if y + 26.0 > card.bottom() - 4.0 {
-            break;
+    let opt_count = perm.req.options.len().min(4);
+    let inline_btns = opt_count <= 3 && rect.w >= 280.0 && opt_count > 0;
+    if inline_btns {
+        let gap = 8.0;
+        let btn_w = ((inner_w - gap * (opt_count as f32 - 1.0)) / opt_count as f32).max(48.0);
+        for (idx, opt) in perm.req.options.iter().take(opt_count).enumerate() {
+            let btn = Rect::new(card.x + 12.0 + idx as f32 * (btn_w + gap), y, btn_w, 26.0);
+            let hit = AgentHit::PermissionOption(idx);
+            let selected = perm.selected_idx == idx;
+            let kind_low = opt.kind.to_ascii_lowercase();
+            let role = if kind_low.contains("allow") || idx == 0 {
+                ButtonRole::Primary
+            } else if kind_low.contains("reject") || kind_low.contains("deny") {
+                ButtonRole::Destructive
+            } else {
+                ButtonRole::Normal
+            };
+            draw_action_button(
+                app,
+                frame,
+                btn,
+                &opt.name,
+                role,
+                true,
+                hover == Some(hit) || selected,
+            );
+            app.hits.agent.push(btn.intersect(rect), hit);
         }
-        let btn = Rect::new(card.x + 12.0, y, inner_w, 26.0);
-        let hit = AgentHit::PermissionOption(idx);
-        let selected = perm.selected_idx == idx;
-        let kind_low = opt.kind.to_ascii_lowercase();
-        let role = if kind_low.contains("allow") || idx == 0 {
-            ButtonRole::Primary
-        } else if kind_low.contains("reject") || kind_low.contains("deny") {
-            ButtonRole::Destructive
-        } else {
-            ButtonRole::Normal
-        };
-        let label = format!("{}. {}", idx + 1, opt.name);
-        draw_action_button(
-            app,
-            frame,
-            btn,
-            &label,
-            role,
-            true,
-            hover == Some(hit) || selected,
-        );
-        app.hits.agent.push(btn.intersect(rect), hit);
-        y += 30.0;
+    } else {
+        for (idx, opt) in perm.req.options.iter().take(4).enumerate() {
+            if y + 26.0 > card.bottom() - 4.0 {
+                break;
+            }
+            let btn = Rect::new(card.x + 12.0, y, inner_w, 26.0);
+            let hit = AgentHit::PermissionOption(idx);
+            let selected = perm.selected_idx == idx;
+            let kind_low = opt.kind.to_ascii_lowercase();
+            let role = if kind_low.contains("allow") || idx == 0 {
+                ButtonRole::Primary
+            } else if kind_low.contains("reject") || kind_low.contains("deny") {
+                ButtonRole::Destructive
+            } else {
+                ButtonRole::Normal
+            };
+            let label = format!("{}. {}", idx + 1, opt.name);
+            draw_action_button(
+                app,
+                frame,
+                btn,
+                &label,
+                role,
+                true,
+                hover == Some(hit) || selected,
+            );
+            app.hits.agent.push(btn.intersect(rect), hit);
+            y += 30.0;
+        }
     }
 }
 
@@ -159,16 +193,16 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         _ => None,
     };
     let card = Rect::new(
-        rect.x + 12.0,
+        rect.x + 14.0,
         rect.y + 4.0,
-        (rect.w - 24.0).max(40.0),
+        (rect.w - 28.0).max(40.0),
         rect.h - 8.0,
     );
     ui::draw_elevated_card(
         frame,
         card,
         RADIUS_BAR,
-        p.accent.alpha(0.45),
+        ui::hairline(p),
         ui::elevated_surface(p),
         p.shadow,
         rect,

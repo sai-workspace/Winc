@@ -31,25 +31,20 @@ pub(super) fn draw_read_group(
     };
     let hit = AgentHit::ReadGroupToggle(group_id);
     let expanded = app.agent.expanded_read_groups.contains(&group_id);
-    ui::draw_bordered_card(
-        frame,
-        rect,
-        RADIUS_ROW + 2.0,
-        p.separator,
-        ui::elevated_surface(p),
-        clip,
-    );
 
-    let head = Rect::new(rect.x, rect.y, rect.w, 30.0);
-    draw_button(frame, p, head, clip, hover == Some(hit), false);
+    // 去盒化只读探索行：无外框直接落在画布上，悬停显现轻柔行底
+    let head = Rect::new(rect.x, rect.y, rect.w, 26.0);
+    if hover == Some(hit) {
+        frame.rect_clipped(head, RADIUS_ROW, p.hover, clip);
+    }
     let cy = head.y + head.h / 2.0;
-    icons::search(frame, (head.x + 14.0, cy), 0.85, p.accent, clip);
-    let summary = format!("探索工作区 · {} 项检索与读取", entries.len());
-    ui_text_small(frame, app, head.x + 26.0, head, &summary, p.text, clip);
+    icons::search(frame, (head.x + 10.0, cy), 0.8, p.text_dim, clip);
+    let summary = format!("已查阅工作区 · {} 项检索与读取", entries.len());
+    ui_text_small(frame, app, head.x + 22.0, head, &summary, p.text_dim, clip);
     icons::chevron(
         frame,
-        (head.right() - 14.0, cy),
-        6.5,
+        (head.right() - 10.0, cy),
+        5.5,
         if expanded {
             Direction::Down
         } else {
@@ -61,9 +56,11 @@ pub(super) fn draw_read_group(
     app.hits.agent.push(head.intersect(clip), hit);
 
     if expanded {
-        let sep = Rect::new(rect.x + 10.0, head.bottom(), rect.w - 20.0, 1.0);
-        frame.rect_clipped(sep, 0.0, p.separator, clip);
-        let mut y = head.bottom() + 4.0;
+        let body_top = head.bottom() + 2.0;
+        let body_h = (entries.len() as f32 * 21.0).max(8.0);
+        let guide = Rect::new(rect.x + 10.0, body_top + 2.0, 1.5, body_h - 4.0);
+        frame.rect_clipped(guide, 1.0, ui::hairline(p), clip);
+        let mut y = body_top;
         for e in entries {
             let title = match &e.kind {
                 EntryKind::Tool { title, name, .. } => {
@@ -75,12 +72,10 @@ pub(super) fn draw_read_group(
                 }
                 _ => &e.text,
             };
-            let row = Rect::new(rect.x + 14.0, y, (rect.w - 28.0).max(20.0), 21.0);
-            let dot = Rect::new(row.x + 2.0, row.y + 8.5, 4.0, 4.0);
-            frame.rect_clipped(dot, 2.0, p.text_dim, clip);
-            let txt = truncate_end(frame, title, app.fonts.ui_small, row.w - 14.0);
-            ui_text_small(frame, app, row.x + 12.0, row, &txt, p.text_muted, clip);
-            y += 22.0;
+            let row = Rect::new(rect.x + 20.0, y, (rect.w - 28.0).max(20.0), 20.0);
+            let txt = truncate_end(frame, title, app.fonts.ui_small, row.w);
+            ui_text_small(frame, app, row.x, row, &txt, p.text_dim, clip);
+            y += 21.0;
         }
     }
 }
@@ -110,51 +105,53 @@ pub(super) fn draw_tool_entry(
         _ => None,
     };
     let hit = AgentHit::ToolToggle(entry_id);
-    ui::draw_bordered_card(
-        frame,
-        rect,
-        RADIUS_ROW + 2.0,
-        p.separator,
-        ui::elevated_surface(p),
-        clip,
-    );
+    let is_open = expanded || app.agent.expanded_tools.contains(&entry_id);
+    let has_body = (is_open && !output.trim().is_empty())
+        || !diffs.is_empty()
+        || (!images.is_empty() && !image_collapsed);
+    // 仅在包含展开输出、Diff 或图片内容时使用柔色底面；纯折叠行直接去盒化融入时间线
+    if has_body {
+        frame.rect_clipped(rect, RADIUS_ROW + 2.0, ui::soft_surface(p), clip);
+    }
 
-    let head = Rect::new(rect.x, rect.y, rect.w, 30.0);
-    draw_button(frame, p, head, clip, hover == Some(hit), false);
+    let head = Rect::new(rect.x, rect.y, rect.w, 28.0);
+    if hover == Some(hit) {
+        frame.rect_clipped(head, RADIUS_ROW, p.hover, clip);
+    }
     let cy = head.y + head.h / 2.0;
 
     // 1. 语义类型图标（命令 / 搜索 / 差异 / 智能体）
     let k_low = kind.to_ascii_lowercase();
+    let ix = if has_body { head.x + 12.0 } else { head.x + 10.0 };
     match k_low.as_str() {
         "execute" | "command" | "bash" => {
-            icons::terminal(frame, (head.x + 14.0, cy), p.accent, clip);
+            icons::terminal(frame, (ix, cy), p.text_muted, clip);
         }
         "read" | "search" | "explore" => {
-            icons::search(frame, (head.x + 14.0, cy), 0.85, p.accent, clip);
+            icons::search(frame, (ix, cy), 0.8, p.text_dim, clip);
         }
         "edit" | "write" => {
-            icons::compare(frame, (head.x + 14.0, cy), p.git_modified, clip);
+            icons::compare(frame, (ix, cy), p.git_modified, clip);
         }
         _ => {
-            icons::sparkle(frame, (head.x + 14.0, cy), p.accent, clip);
+            icons::sparkle(frame, (ix, cy), p.text_dim, clip);
         }
     }
 
     // 2. 右侧状态矢量图标与折叠指示箭头
     let s_low = status.to_ascii_lowercase();
-    let status_x = head.right() - 28.0;
+    let status_x = head.right() - 26.0;
     if matches!(s_low.as_str(), "failed" | "error") {
         icons::error(frame, (status_x, cy), p.error, clip);
     } else if matches!(s_low.as_str(), "in_progress" | "running" | "pending") {
-        icons::spinner(frame, (status_x, cy), 4.2, icons::spin_turn(), p.accent, clip);
+        icons::spinner(frame, (status_x, cy), 4.0, icons::spin_turn(), p.accent, clip);
     } else {
         icons::done(frame, (status_x, cy), p.git_added, clip);
     }
-    let is_open = expanded || app.agent.expanded_tools.contains(&entry_id);
     icons::chevron(
         frame,
-        (head.right() - 12.0, cy),
-        6.0,
+        (head.right() - 10.0, cy),
+        5.5,
         if is_open {
             Direction::Down
         } else {
@@ -164,30 +161,13 @@ pub(super) fn draw_tool_entry(
         clip,
     );
 
-    // 3. 类别胶囊徽标 + 工具标题
-    let kind_badge = match k_low.as_str() {
-        "execute" | "command" | "bash" => "命令",
-        "edit" | "write" => "编辑",
-        "read" => "读取",
-        "search" | "explore" => "检索",
-        "" => "工具",
-        _ => kind,
-    };
-    let badge_end = ui::draw_pill_badge(
-        app,
-        frame,
-        head.x + 25.0,
-        cy,
-        kind_badge,
-        p.selected_inactive,
-        None,
-        p.text_muted,
-        clip,
-    );
+    // 3. 简洁单行标题（去掉与动词重复的灰底胶囊前缀）
     let verb = if title.trim().is_empty() { name } else { title };
-    let max_title_w = (status_x - 10.0 - (badge_end + 6.0)).max(20.0);
+    let text_x = ix + 13.0;
+    let max_title_w = (status_x - 10.0 - text_x).max(20.0);
     let txt = truncate_end(frame, verb, app.fonts.ui_small, max_title_w);
-    ui_text_small(frame, app, badge_end + 6.0, head, &txt, p.text, clip);
+    let title_col = if has_body { p.text } else { p.text_muted };
+    ui_text_small(frame, app, text_x, head, &txt, title_col, clip);
     app.hits.agent.push(head.intersect(clip), hit);
 
     // 4. 展开后的控制台输出内凹卡片
@@ -221,20 +201,10 @@ pub(super) fn draw_tool_entry(
             frame,
             &diff.path,
             app.fonts.ui_small,
-            (row.right() - 56.0 - fx).max(16.0),
+            (row.right() - 42.0 - fx).max(16.0),
         );
-        ui_text_small(frame, app, fx, row, &path, p.text, clip);
-        ui::draw_pill_badge(
-            app,
-            frame,
-            row.right() - 48.0,
-            rcy,
-            "Diff",
-            p.selected_inactive,
-            Some(p.separator),
-            p.accent,
-            clip,
-        );
+        ui_text_small(frame, app, fx, row, &path, p.text_muted, clip);
+        ui_text_small(frame, app, row.right() - 32.0, row, "Diff", p.accent, clip);
         app.hits.agent.push(row.intersect(clip), diff_hit);
         y += 25.0;
     }

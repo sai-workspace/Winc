@@ -337,8 +337,8 @@ fn draw_user_entry(
     clip: Rect,
 ) {
     let p = &*app.palette;
-    let fill = ui::tinted_surface(ui::elevated_surface(p), p.accent, 0.06);
-    ui::draw_bordered_card(frame, rect, RADIUS_CARD - 2.0, p.tab_edge, fill, clip);
+    // 无重描边柔色气泡：仅靠色调层次与助手正文区分，彻底消除蓝框压迫感
+    frame.rect_clipped(rect, RADIUS_CARD - 2.0, ui::soft_surface(p), clip);
 
     let inner_w = (rect.w - 28.0).max(40.0);
     let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, inner_w);
@@ -361,9 +361,9 @@ fn draw_user_entry(
                 cx,
                 cy,
                 &img.label,
-                p.selected_inactive,
-                Some(p.separator),
-                p.accent,
+                ui::elevated_surface(p),
+                None,
+                p.text_muted,
                 clip,
             );
             cx = right + 6.0;
@@ -406,21 +406,11 @@ fn draw_thought_entry(
         p.text_dim,
         clip,
     );
-    let tx = ui_text_small(frame, app, head.x + 20.0, head, "思考过程", p.text_muted, clip);
-    if let Some(d) = elapsed {
-        let dur = format!("{:.1}s", d.as_secs_f32());
-        ui::draw_pill_badge(
-            app,
-            frame,
-            tx + 8.0,
-            cy,
-            &dur,
-            p.group_bg,
-            Some(p.separator),
-            p.text_dim,
-            clip,
-        );
-    }
+    let label = match elapsed {
+        Some(d) if d.as_secs_f32() >= 0.05 => format!("已思考 {:.1}s", d.as_secs_f32()),
+        _ => "思考过程".to_owned(),
+    };
+    ui_text_small(frame, app, head.x + 20.0, head, &label, p.text_dim, clip);
     app.hits.agent.push(head.intersect(clip), hit);
 
     if collapsed {
@@ -454,21 +444,14 @@ fn draw_inline_plan(
     clip: Rect,
 ) {
     let p = &*app.palette;
-    ui::draw_bordered_card(
-        frame,
-        rect,
-        RADIUS_ROW + 2.0,
-        p.separator,
-        ui::elevated_surface(p),
-        clip,
-    );
+    frame.rect_clipped(rect, RADIUS_ROW + 2.0, ui::soft_surface(p), clip);
     ui_text_small(
         frame,
         app,
         rect.x + 12.0,
         Rect::new(rect.x, rect.y + 4.0, rect.w, 22.0),
-        "任务步骤更新",
-        p.accent,
+        "任务步骤",
+        p.text_muted,
         clip,
     );
     let mut y = rect.y + 26.0;
@@ -478,7 +461,15 @@ fn draw_inline_plan(
         if item.status.eq_ignore_ascii_case("completed") {
             icons::done(frame, (row.x + 6.0, cy), p.git_added, clip);
         } else {
-            icons::checkbox(frame, (row.x + 6.0, cy), None, p.accent, p.text_dim, p.text_on_accent, clip);
+            icons::checkbox(
+                frame,
+                (row.x + 6.0, cy),
+                None,
+                p.accent,
+                p.text_dim,
+                p.text_on_accent,
+                clip,
+            );
         }
         let txt = truncate_end(frame, &item.content, app.fonts.ui_small, (row.w - 20.0).max(20.0));
         ui_text_small(frame, app, row.x + 18.0, row, &txt, p.text_muted, clip);
@@ -495,25 +486,17 @@ fn draw_notice_entry(
     clip: Rect,
 ) {
     let p = &*app.palette;
-    let (border, bg, ink) = if is_error {
-        (
-            p.error.alpha(0.45),
-            ui::tinted_surface(ui::elevated_surface(p), p.error, 0.12),
-            p.error,
-        )
+    let (bg, ink) = if is_error {
+        (ui::tinted_surface(ui::soft_surface(p), p.error, 0.10), p.error)
     } else {
-        (
-            p.separator,
-            ui::elevated_surface(p),
-            p.text_muted,
-        )
+        (ui::soft_surface(p), p.text_muted)
     };
-    ui::draw_bordered_card(frame, rect, RADIUS_ROW + 2.0, border, bg, clip);
+    frame.rect_clipped(rect, RADIUS_ROW + 2.0, bg, clip);
     let cy = rect.y + 15.0;
     if is_error {
         icons::error(frame, (rect.x + 14.0, cy), p.error, clip);
     } else {
-        icons::info(frame, (rect.x + 14.0, cy), p.accent, clip);
+        icons::info(frame, (rect.x + 14.0, cy), p.text_dim, clip);
     }
     let inner_w = (rect.w - 38.0).max(40.0);
     let lines = wrap_text_lines(frame, text, app.fonts.ui_small, inner_w);

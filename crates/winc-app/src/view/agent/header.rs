@@ -1,8 +1,9 @@
-//! Agent 面板顶部控制栏绘制（与 Winc 顶栏/终端栏 `BAR_HEIGHT` 高度一致）：
-//! - 严格避让左上角收起状态下的侧栏开关按钮与右上角 Windows/Linux 窗口控制按钮；
-//! - 胶囊型会话切换器配真实矢量下拉箭头，右侧分组图标按钮配统一分隔细线与校准图标尺寸。
+//! Agent 面板极简顶栏（对齐 Winc 原生 `BAR_HEIGHT` 与 Cursor / Codex 克制顶栏设计）：
+//! - 左侧无重边框会话标题（悬停才显现柔色背景），窄停靠下也保留充足标题阅读空间；
+//! - 右侧收敛为「新建 / 宽屏双栏 / 关闭」3 枚静谧主动作，仅在宽屏双栏下按需展开高阶工具图标；
+//! - 严格避让左上角收起侧栏按钮与右上角 Windows / Linux 系统窗口按钮，滑入动画窄帧零越界。
 
-use cpui_render::{Frame, Rect};
+use cpui_render::{Font, Frame, Rect};
 
 use super::icons as agent_icons;
 use super::ui;
@@ -26,7 +27,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         _ => None,
     };
 
-    // 1. 避让左侧悬停侧栏开关与右侧系统窗口按钮
+    // 1. 避让左侧悬停侧栏开关与右侧系统窗口控制按钮
     let mut left_x = bar.x + 12.0;
     if app.layout.sidebar_button.w > 0.0
         && app.layout.sidebar_button.y < bar.bottom()
@@ -49,9 +50,9 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     let step = BUTTON_SMALL + 3.0;
     let mut cursor_right = right_edge;
 
-    // 2. 面板级视口动作组（关闭 / 最大化 / 自动跟随）
+    // 2. 右侧 3 枚静谧核心按钮：关闭 / 宽屏双栏切换 / 新建对话
     let close_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
-    if close_rect.x > left_x + 74.0 {
+    if close_rect.x > left_x + 48.0 {
         draw_button(
             frame,
             p,
@@ -66,7 +67,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     }
 
     let max_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
-    if max_rect.x > left_x + 74.0 {
+    if max_rect.x > left_x + 76.0 {
         draw_toggle(
             frame,
             p,
@@ -85,56 +86,8 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         cursor_right = max_rect.x - 3.0;
     }
 
-    let follow_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
-    if follow_rect.x > left_x + 96.0 {
-        draw_toggle(
-            frame,
-            p,
-            follow_rect,
-            bar,
-            hover == Some(AgentHit::HeaderAutoFollow),
-            app.agent.auto_follow,
-        );
-        let fc = if app.agent.auto_follow { p.accent } else { p.text_muted };
-        agent_icons::follow_bottom(frame, center(follow_rect), fc, bar);
-        app.hits.agent.push(follow_rect, AgentHit::HeaderAutoFollow);
-        cursor_right = follow_rect.x - 6.0;
-    }
-
-    // 工具组分隔细线
-    if cursor_right - step > left_x + 118.0 {
-        let sep = Rect::new(cursor_right, bar.y + 10.0, 1.0, h - 20.0);
-        frame.rect(sep, p.separator);
-        cursor_right -= 6.0;
-    }
-
-    // 3. 高阶会话工具组（审查 / 目标 / 分支树 / 连接向导 / 新建）
-    let optional_tools = [
-        (AgentHit::HeaderInspector, false),
-        (AgentHit::HeaderGoal, app.agent.current_goal.is_some()),
-        (AgentHit::HeaderTree, false),
-        (AgentHit::HeaderConnect, false),
-    ];
-    for (hit, active) in optional_tools {
-        if cursor_right - step < left_x + 114.0 {
-            break;
-        }
-        let r = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
-        draw_toggle(frame, p, r, bar, hover == Some(hit), active);
-        let color = if active { p.accent } else { p.text_muted };
-        match hit {
-            AgentHit::HeaderInspector => agent_icons::inspector_eye(frame, center(r), color, bar),
-            AgentHit::HeaderGoal => agent_icons::goal_target(frame, center(r), color, bar),
-            AgentHit::HeaderTree => agent_icons::branch_tree(frame, center(r), color, bar),
-            AgentHit::HeaderConnect => agent_icons::plug_connect(frame, center(r), color, bar),
-            _ => {}
-        }
-        app.hits.agent.push(r, hit);
-        cursor_right -= step;
-    }
-
-    if cursor_right - step >= left_x + 70.0 {
-        let new_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
+    let new_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
+    if new_rect.x > left_x + 104.0 {
         draw_button(
             frame,
             p,
@@ -148,43 +101,80 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         cursor_right = new_rect.x - 6.0;
     }
 
-    // 4. 左侧会话切换胶囊按钮（柔色圆角描边 + 状态光点 + 矢量下拉箭头；滑入动画窄帧安全避让）
-    let avail_pill_w = cursor_right - left_x;
-    if avail_pill_w >= 36.0 {
+    // 3. 仅在宽屏工作区（剩余宽度充裕时）静默展开高阶工具图标，窄侧栏保持极致干净
+    if cursor_right - left_x >= 480.0 {
+        let sep = Rect::new(cursor_right, bar.y + 11.0, 1.0, h - 22.0);
+        frame.rect(sep, ui::hairline(p));
+        cursor_right -= 6.0;
+
+        let wide_tools = [
+            (AgentHit::HeaderInspector, false),
+            (AgentHit::HeaderGoal, app.agent.current_goal.is_some()),
+            (AgentHit::HeaderTree, false),
+            (AgentHit::HeaderConnect, false),
+        ];
+        for (hit, active) in wide_tools {
+            if cursor_right - step < left_x + 180.0 {
+                break;
+            }
+            let r = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
+            draw_toggle(frame, p, r, bar, hover == Some(hit), active);
+            let color = if active { p.accent } else { p.text_dim };
+            match hit {
+                AgentHit::HeaderInspector => agent_icons::inspector_eye(frame, center(r), color, bar),
+                AgentHit::HeaderGoal => agent_icons::goal_target(frame, center(r), color, bar),
+                AgentHit::HeaderTree => agent_icons::branch_tree(frame, center(r), color, bar),
+                AgentHit::HeaderConnect => agent_icons::plug_connect(frame, center(r), color, bar),
+                _ => {}
+            }
+            app.hits.agent.push(r, hit);
+            cursor_right -= step;
+        }
+        cursor_right -= 4.0;
+    }
+
+    // 4. 左侧无框静谧会话标题切换器（悬停才浮现柔色圆角背景，绝不把标题挤成「新…程」）
+    let avail_w = cursor_right - left_x;
+    if avail_w >= 44.0 {
         let title_raw = app
             .agent
             .transcript
             .title
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or("新对话线程");
-        let text_measured = cpui_render::Font::ui(app.fonts.ui);
-        let min_pill_w = 86.0_f32.min(avail_pill_w);
-        let pill_w = (frame.measure(text_measured, title_raw) + 42.0).clamp(min_pill_w, avail_pill_w);
-        let pill = Rect::new(left_x, btn_y, pill_w, BUTTON_SMALL);
-        let pill_hovered = hover == Some(AgentHit::HeaderThreadSwitcher);
-        let pill_fill = if pill_hovered { p.hover } else { p.group_bg };
-        ui::draw_bordered_card(frame, pill, RADIUS_ROW, p.separator, pill_fill, bar);
+            .unwrap_or("新对话");
+        let show_status_dot = app.agent.busy
+            || app.agent.permission.is_some()
+            || app.agent.elicitation.is_some();
+        let lead = if show_status_dot { 18.0 } else { 6.0 };
+        let measured = frame.measure(Font::ui(app.fonts.ui), title_raw) + lead + 22.0;
+        let min_w = 56.0_f32.min(avail_w);
+        let pill_w = measured.clamp(min_w, avail_w);
+        let pill = Rect::new(left_x - 4.0, btn_y, pill_w, BUTTON_SMALL);
 
-        let dot_color = if app.agent.permission.is_some() || app.agent.elicitation.is_some() {
-            p.warning
-        } else if app.agent.busy {
-            p.accent
-        } else {
-            p.git_added
-        };
-        agent_icons::status_dot(frame, (pill.x + 12.0, cy), 3.0, dot_color, pill);
+        if hover == Some(AgentHit::HeaderThreadSwitcher) {
+            frame.rect_clipped(pill, RADIUS_ROW, p.hover, bar);
+        }
 
-        let text_x = pill.x + 21.0;
-        let max_title_w = (pill.right() - 20.0 - text_x).max(0.0);
+        if show_status_dot {
+            let dot_color = if app.agent.permission.is_some() || app.agent.elicitation.is_some() {
+                p.warning
+            } else {
+                p.accent
+            };
+            agent_icons::status_dot(frame, (pill.x + 10.0, cy), 2.8, dot_color, pill);
+        }
+
+        let text_x = pill.x + lead;
+        let max_title_w = (pill.right() - 18.0 - text_x).max(0.0);
         if max_title_w >= 8.0 {
             let title = ellipsize(frame, title_raw, app.fonts.ui, max_title_w);
             ui_text(frame, app, text_x, pill, &title, p.text, pill);
         }
         icons::chevron(
             frame,
-            (pill.right() - 10.0, cy + 0.5),
-            6.5,
+            (pill.right() - 9.0, cy + 0.5),
+            6.0,
             Direction::Down,
             p.text_dim,
             pill,
@@ -193,6 +183,6 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     }
 
     let line = Rect::new(panel.x, bar.bottom() - 1.0, panel.w, 1.0);
-    frame.rect(line, p.separator);
+    frame.rect(line, ui::hairline(p));
     bar.bottom()
 }

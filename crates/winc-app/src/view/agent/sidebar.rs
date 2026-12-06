@@ -16,8 +16,8 @@ use crate::view::{
     center, draw_bar_field, draw_button, field_box, truncate_end, ui_text, ui_text_small,
 };
 
-/// 线程单行条目步进高度（逻辑像素）。
-const THREAD_CARD_H: f32 = 52.0;
+/// 线程单行条目步进高度（逻辑像素，对齐 Winc 侧栏紧凑留白）。
+const THREAD_CARD_H: f32 = 44.0;
 
 /// 左侧栏 `SidebarView::Agent` 入口绘制。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
@@ -154,35 +154,27 @@ pub(super) fn draw_thread_rail(
     app.hits.agent.thread_list_rect = list_rect;
     let rows = app.agent_thread_rows();
     if rows.is_empty() {
-        let box_w = (list_rect.w - 24.0).max(80.0);
-        let empty_r = Rect::new(list_rect.x + 12.0, list_rect.y + 18.0, box_w, 72.0);
-        let fill = ui::elevated_surface(p);
-        ui::draw_bordered_card(frame, empty_r, RADIUS_ROW + 2.0, p.separator, fill, list_rect);
-        let cx = empty_r.x + empty_r.w / 2.0;
-        icons::sparkle(frame, (cx, empty_r.y + 18.0), p.text_dim, list_rect);
+        let empty_y = list_rect.y + 28.0;
         let empty_title = if app.agent.sidebar_filter.text().trim().is_empty() {
             "暂无历史会话"
         } else {
-            "暂无匹配对话线程"
+            "暂无匹配对话"
         };
-        let tw = frame.measure(Font::ui(app.fonts.ui_small), empty_title);
         ui_text_small(
             frame,
             app,
-            (cx - tw / 2.0).max(empty_r.x + 8.0),
-            Rect::new(empty_r.x + 8.0, empty_r.y + 28.0, empty_r.w - 16.0, 18.0),
+            list_rect.x + 14.0,
+            Rect::new(list_rect.x + 14.0, empty_y, (list_rect.w - 28.0).max(20.0), 18.0),
             empty_title,
             p.text_muted,
             list_rect,
         );
-        let hint = "点击右上角 + 开启新线程";
-        let hw = frame.measure(Font::ui(app.fonts.ui_small), hint);
         ui_text_small(
             frame,
             app,
-            (cx - hw / 2.0).max(empty_r.x + 8.0),
-            Rect::new(empty_r.x + 8.0, empty_r.y + 46.0, empty_r.w - 16.0, 18.0),
-            hint,
+            list_rect.x + 14.0,
+            Rect::new(list_rect.x + 14.0, empty_y + 19.0, (list_rect.w - 28.0).max(20.0), 18.0),
+            "点击右上角 + 开启新对话",
             p.text_dim,
             list_rect,
         );
@@ -203,21 +195,21 @@ pub(super) fn draw_thread_rail(
                 ui::draw_section_label(
                     app,
                     frame,
-                    Rect::new(list_rect.x + 12.0, y, list_rect.w - 24.0, 18.0),
-                    "活跃线程",
+                    Rect::new(list_rect.x + 14.0, y, list_rect.w - 28.0, 18.0),
+                    "当前",
                     list_rect,
                 );
                 y += 20.0;
             } else if row.status == ThreadStatusKind::Inactive && !drew_history_hdr {
                 drew_history_hdr = true;
                 if drew_active_hdr {
-                    y += 4.0;
+                    y += 8.0;
                 }
                 ui::draw_section_label(
                     app,
                     frame,
-                    Rect::new(list_rect.x + 12.0, y, list_rect.w - 24.0, 18.0),
-                    "历史会话",
+                    Rect::new(list_rect.x + 14.0, y, list_rect.w - 28.0, 18.0),
+                    "历史",
                     list_rect,
                 );
                 y += 20.0;
@@ -230,7 +222,7 @@ pub(super) fn draw_thread_rail(
                 list_rect.x + 8.0,
                 y,
                 (list_rect.w - 16.0).max(16.0),
-                THREAD_CARD_H - 4.0,
+                THREAD_CARD_H - 2.0,
             );
             let select_hit = if row.status == ThreadStatusKind::Inactive {
                 AgentHit::RecentResume(idx)
@@ -238,23 +230,28 @@ pub(super) fn draw_thread_rail(
                 AgentHit::ThreadSelect(idx)
             };
             let hovered = hover == Some(select_hit) || hover == Some(AgentHit::ThreadClose(idx));
+            // 对齐 Winc 侧栏无框选中态：柔和纯色圆角高亮，不套边框
             if row.is_active {
-                let border = if app.focus == Focus::Agent {
-                    p.accent.alpha(0.65)
-                } else {
-                    p.border
-                };
-                ui::draw_bordered_card(frame, item, RADIUS_ROW + 2.0, border, p.selected, list_rect);
+                frame.rect_clipped(item, RADIUS_ROW, p.selected, list_rect);
             } else if hovered {
-                frame.rect_clipped(item, RADIUS_ROW + 2.0, p.hover, list_rect);
+                frame.rect_clipped(item, RADIUS_ROW, p.hover, list_rect);
             }
 
-            let dot_color = status_color(p, row.status);
-            agent_icons::status_dot(frame, (item.x + 13.0, item.y + 15.0), 3.0, dot_color, item);
+            let show_dot = matches!(
+                row.status,
+                ThreadStatusKind::Running | ThreadStatusKind::WaitingInput
+            );
+            let content_left = if show_dot {
+                let dot_color = status_color(p, row.status);
+                agent_icons::status_dot(frame, (item.x + 11.0, item.y + 13.0), 2.8, dot_color, item);
+                item.x + 20.0
+            } else {
+                item.x + 10.0
+            };
 
             let mut title_right = item.right() - 8.0;
             if row.status != ThreadStatusKind::Inactive && (hovered || row.is_active) {
-                let close_r = Rect::new(title_right - 18.0, item.y + 6.0, 18.0, 18.0);
+                let close_r = Rect::new(title_right - 18.0, item.y + 4.0, 18.0, 18.0);
                 draw_button(
                     frame,
                     p,
@@ -263,22 +260,22 @@ pub(super) fn draw_thread_rail(
                     hover == Some(AgentHit::ThreadClose(idx)),
                     false,
                 );
-                icons::close(frame, center(close_r), 6.5, p.text_dim, item);
+                icons::close(frame, center(close_r), 6.0, p.text_dim, item);
                 app.hits.agent.push(close_r, AgentHit::ThreadClose(idx));
                 title_right = close_r.x - 4.0;
             }
             if row.changed_count > 0 {
                 let badge = format!("{} 文件", row.changed_count);
                 let bw = frame.measure(Font::ui(ui_small), &badge) + 10.0;
-                if title_right - bw > item.x + 56.0 {
+                if title_right - bw > content_left + 44.0 {
                     ui::draw_pill_badge(
                         app,
                         frame,
                         title_right - bw,
-                        item.y + 15.0,
+                        item.y + 13.0,
                         &badge,
-                        p.selected_inactive,
-                        Some(p.separator),
+                        p.group_bg,
+                        None,
                         p.text_muted,
                         item,
                     );
@@ -287,22 +284,24 @@ pub(super) fn draw_thread_rail(
             }
 
             let title_row = Rect::new(
-                item.x + 23.0,
-                item.y + 5.0,
-                (title_right - (item.x + 23.0)).max(12.0),
-                20.0,
+                content_left,
+                item.y + 4.0,
+                (title_right - content_left).max(12.0),
+                18.0,
             );
             let title = truncate_end(frame, &row.title, app.fonts.ui, title_row.w);
             let title_color = if row.unread_activity { p.accent } else { p.text };
             ui_text(frame, app, title_row.x, title_row, &title, title_color, title_row);
 
             let sub_row = Rect::new(
-                item.x + 23.0,
-                item.y + 25.0,
-                (item.w - 31.0).max(12.0),
-                16.0,
+                content_left,
+                item.y + 22.0,
+                (item.right() - 8.0 - content_left).max(12.0),
+                15.0,
             );
-            let sub_text = if row.status == ThreadStatusKind::Running
+            let sub_text = if row.status == ThreadStatusKind::Inactive {
+                ui::format_short_timestamp(&row.subtitle)
+            } else if row.status == ThreadStatusKind::Running
                 && !row.subtitle.contains("运行中")
             {
                 format!("运行中 · {}", row.subtitle)
@@ -318,7 +317,7 @@ pub(super) fn draw_thread_rail(
                 row.status,
                 ThreadStatusKind::Running | ThreadStatusKind::WaitingInput
             ) {
-                dot_color
+                status_color(p, row.status)
             } else {
                 p.text_dim
             };
