@@ -18,6 +18,7 @@ pub mod hits;
 pub mod ide_bridge;
 pub mod jev_panel;
 pub mod modals;
+pub mod model_context;
 pub mod pointer;
 pub mod scroll_fx;
 pub mod sessions;

@@ -105,7 +105,13 @@ impl App {
                     self.agent.thread_list_scroll = 0.0;
                 }
                 Focus::AgentModal => match self.agent.modal.as_mut() {
-                    Some(crate::app::agent::AgentModal::Picker(p)) => p.selected = 0,
+                    Some(crate::app::agent::AgentModal::Picker(p)) => {
+                        if p.context_custom_open && p.context_focus {
+                            p.context_error = None;
+                        } else {
+                            p.selected = 0;
+                        }
+                    }
                     Some(crate::app::agent::AgentModal::Skills(st)) => st.scroll = 0.0,
                     Some(crate::app::agent::AgentModal::Jev(st)) => st.status_note = None,
                     Some(crate::app::agent::AgentModal::Connect(wiz)) => {

@@ -298,6 +298,15 @@ impl App {
             Focus::AgentModal => {
                 match &event.logical_key {
                     Key::Named(NamedKey::Escape) => {
+                        if let Some(AgentModal::Picker(p)) = &mut self.agent.modal
+                            && p.context_custom_open
+                        {
+                            p.context_custom_open = false;
+                            p.context_focus = false;
+                            p.context_error = None;
+                            self.request_redraw();
+                            return;
+                        }
                         let _ = self.close_agent_modal();
                         return;
                     }
@@ -319,6 +328,10 @@ impl App {
                                 }
                                 _ => {}
                             },
+                            Some(AgentModal::Picker(p)) if p.context_custom_open && p.context_focus => {
+                                self.submit_agent_picker_custom_context();
+                                return;
+                            }
                             Some(AgentModal::Picker(_)) => {
                                 self.commit_agent_picker_selection(None);
                                 return;
@@ -484,7 +497,10 @@ impl App {
                     }
                     _ => false,
                 },
-                AgentModal::Picker(p) => p.shows_search() && p.filter.view.area.contains(x, y),
+                AgentModal::Picker(p) => {
+                    (p.shows_search() && p.filter.view.area.contains(x, y))
+                        || (p.context_custom_open && p.context_input.view.area.contains(x, y))
+                }
                 AgentModal::Goal(g) => {
                     g.objective.view.area.contains(x, y)
                         || g.token_budget.view.area.contains(x, y)

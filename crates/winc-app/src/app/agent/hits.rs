@@ -182,12 +182,22 @@ pub enum AgentHit {
     ConnectModel(usize),
     /// 通用选择器第 `idx` 行。
     PickerItem(usize),
+    /// 选择器顶部内联搜索输入框（点击将输入焦点切回搜索栏）。
+    PickerSearchField,
     /// 模型选择器顶部栏：切换第 `idx` 个 ACP / 内核后端。
     PickerBackendTab(usize),
     /// 模型选择器顶部栏：打开 `/connect` 新增供应商。
     PickerAddProvider,
     /// 模型选择器底部栏：点击切换第 `idx` 个思考强度档位。
     PickerEffortOption(usize),
+    /// 模型选择器底部栏：点击切换内置内核第 `idx` 个上下文上限预设档位。
+    PickerContextOption(usize),
+    /// 模型选择器底部栏：展开或收起自定义上下文上限输入框。
+    PickerContextCustomToggle,
+    /// 模型选择器底部栏：聚焦自定义上下文上限输入框。
+    PickerContextInput,
+    /// 模型选择器底部栏：校验并应用自定义上下文上限。
+    PickerContextApply,
     /// `/tree` 节点列表第 `idx` 行（普通节点选中或折叠工具分组展开切换）。
     TreeItem(usize),
     /// `/tree` 顶栏一键切换「显示/隐藏全部工具节点」。

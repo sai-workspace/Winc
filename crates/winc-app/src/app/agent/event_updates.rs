@@ -149,6 +149,31 @@ impl App {
             SessionUpdate::ConfigOptions(opts) => {
                 if !opts.is_empty() {
                     self.agent.config_options = opts;
+                    // 若模型配置浮层正处于打开状态，实时刷新列表中的当前模型与上下文容量标注
+                    if let Some(super::AgentModal::Picker(pk)) = &mut self.agent.modal
+                        && pk.kind == super::AgentPickerKind::Model
+                        && let Some(model_opt) = self
+                            .agent
+                            .config_options
+                            .iter()
+                            .find(|c| c.id == "model" || c.category == "model")
+                    {
+                        pk.items = model_opt
+                            .options
+                            .iter()
+                            .map(|o| super::modals::AgentPickerItem {
+                                id: o.value.clone(),
+                                label: o.name.clone(),
+                                detail: o.description.clone(),
+                                badge: if o.value == model_opt.current_value {
+                                    "当前".into()
+                                } else {
+                                    String::new()
+                                },
+                                active: o.value == model_opt.current_value,
+                            })
+                            .collect();
+                    }
                 }
             }
             SessionUpdate::CurrentMode(mode) => {

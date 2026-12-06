@@ -8,7 +8,6 @@ use super::modals::{AgentModal, AgentPickerItem, AgentPickerKind, AgentPickerSta
 use super::App;
 use crate::app::Focus;
 use crate::app::workspace::files::Pick;
-use crate::field::TextField;
 
 /// 选择器中触发「浏览本机新文件夹」的保留项 ID。
 pub(crate) const WORKSPACE_PICK_NEW_ID: &str = "__winc_agent_pick_workspace__";
@@ -237,13 +236,12 @@ impl App {
         });
 
         let selected = items.iter().position(|i| i.active).unwrap_or(0);
-        self.agent.modal = Some(AgentModal::Picker(AgentPickerState {
-            kind: AgentPickerKind::Workspace,
-            title: "切换工作区".into(),
+        self.agent.modal = Some(AgentModal::Picker(AgentPickerState::new(
+            AgentPickerKind::Workspace,
+            "切换工作区".into(),
             items,
-            filter: TextField::default(),
             selected,
-        }));
+        )));
         self.focus = Focus::AgentModal;
         self.reset_blink();
         self.request_redraw();

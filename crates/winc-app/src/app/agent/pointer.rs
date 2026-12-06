@@ -526,17 +526,13 @@ impl App {
                 let _ = self.close_agent_modal();
                 self.open_agent_connect_wizard();
             }
-            AgentHit::PickerEffortOption(idx) => {
-                let chosen = self
-                    .agent
-                    .config_options
-                    .iter()
-                    .find(|c| c.id == "thought_level" || c.category == "thought_level")
-                    .and_then(|opt| opt.options.get(idx).map(|c| (opt.id.clone(), c.value.clone())));
-                if let Some((cid, val)) = chosen {
-                    self.apply_agent_config_option(&cid, &val);
-                    self.request_redraw();
-                }
+            AgentHit::PickerSearchField
+            | AgentHit::PickerEffortOption(_)
+            | AgentHit::PickerContextOption(_)
+            | AgentHit::PickerContextCustomToggle
+            | AgentHit::PickerContextInput
+            | AgentHit::PickerContextApply => {
+                self.handle_agent_picker_control_hit(hit, x, y);
             }
             AgentHit::TreeItem(row_idx) => {
                 let double = self.click_count(x, y) >= 2;
@@ -691,6 +687,8 @@ impl App {
                 | AgentHit::GoalField(_)
                 | AgentHit::SkillsSearchField
                 | AgentHit::JevField(_)
+                | AgentHit::PickerSearchField
+                | AgentHit::PickerContextInput
                 | AgentHit::ComposerGitBranch
                 | AgentHit::ModalBackdrop
         )
@@ -711,9 +709,14 @@ fn is_modal_hit(hit: AgentHit) -> bool {
             | AgentHit::ConnectSave
             | AgentHit::ConnectModel(_)
             | AgentHit::PickerItem(_)
+            | AgentHit::PickerSearchField
             | AgentHit::PickerBackendTab(_)
             | AgentHit::PickerAddProvider
             | AgentHit::PickerEffortOption(_)
+            | AgentHit::PickerContextOption(_)
+            | AgentHit::PickerContextCustomToggle
+            | AgentHit::PickerContextInput
+            | AgentHit::PickerContextApply
             | AgentHit::TreeItem(_)
             | AgentHit::TreeToggleAllTools
             | AgentHit::TreeSummarizeToggle

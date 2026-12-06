@@ -14,6 +14,7 @@ pub(super) mod inline_edit;
 pub(super) mod inspector;
 pub(super) mod jev;
 pub(super) mod picker;
+pub(super) mod picker_context;
 pub(super) mod skills;
 pub(super) mod tree;
 

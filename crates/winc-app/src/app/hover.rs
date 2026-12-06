@@ -314,6 +314,8 @@ impl Hover {
                         | crate::app::agent::AgentHit::AgentTabClose(_)
                         | crate::app::agent::AgentHit::PinnedHudTab(_)
                         | crate::app::agent::AgentHit::PickerAddProvider
+                        | crate::app::agent::AgentHit::PickerContextOption(_)
+                        | crate::app::agent::AgentHit::PickerContextCustomToggle
                         | crate::app::agent::AgentHit::InspectorCopy
                         | crate::app::agent::AgentHit::HeaderNewThread
                         | crate::app::agent::AgentHit::HeaderTree

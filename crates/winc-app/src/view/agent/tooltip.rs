@@ -57,6 +57,20 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             }
         }
         AgentHit::PickerAddProvider => "接入自定义模型供应商 (/connect)".to_owned(),
+        AgentHit::PickerContextOption(opt_idx) => {
+            let opt = crate::app::agent::model_context::find_context_limit_option(
+                &app.agent.config_options,
+            )?;
+            let choice = opt.options.get(opt_idx)?;
+            if !choice.description.trim().is_empty() {
+                format!("上下文上限 {}：{}", choice.name, choice.description)
+            } else {
+                format!("设置上下文上限为 {}", choice.name)
+            }
+        }
+        AgentHit::PickerContextCustomToggle => {
+            "输入自定义上下文上限（支持 128k、256k、1m 或 max）".to_owned()
+        }
         AgentHit::InspectorCopy => "复制当前审查页全文".to_owned(),
         AgentHit::HeaderNewThread => with_key("新建对话线程", Some(Action::NewAgentThread)),
         AgentHit::HeaderTree => "查看与分叉会话历史树 (/tree)".to_owned(),

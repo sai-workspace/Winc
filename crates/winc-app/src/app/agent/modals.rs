@@ -98,63 +98,7 @@ impl ElicitationModalState {
     }
 }
 
-/// 统一 Agent 高级选择器分类。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AgentPickerKind {
-    Model,
-    Effort,
-    Mode,
-    Backend,
-    Session,
-    Workspace,
-}
-
-/// 选择器列表单行数据。
-#[derive(Debug, Clone)]
-pub(crate) struct AgentPickerItem {
-    pub(crate) id: String,
-    pub(crate) label: String,
-    pub(crate) detail: String,
-    pub(crate) badge: String,
-    pub(crate) active: bool,
-}
-
-/// 可搜索统一选择器浮层状态。
-pub(crate) struct AgentPickerState {
-    pub(crate) kind: AgentPickerKind,
-    pub(crate) title: String,
-    pub(crate) items: Vec<AgentPickerItem>,
-    pub(crate) filter: TextField,
-    pub(crate) selected: usize,
-}
-
-impl AgentPickerState {
-    /// 判断当前选择器是否需要显示内联搜索框（模型/会话列表或超过 6 项时启用，短列表直接紧凑展示）。
-    pub(crate) fn shows_search(&self) -> bool {
-        matches!(self.kind, AgentPickerKind::Model | AgentPickerKind::Session)
-            || self.items.len() > 6
-    }
-
-    /// 按当前筛选词返回匹配条目在 `items` 中的下标列表。
-    pub(crate) fn filtered_indices(&self) -> Vec<usize> {
-        if !self.shows_search() {
-            return (0..self.items.len()).collect();
-        }
-        let q = self.filter.text().trim().to_ascii_lowercase();
-        self.items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| {
-                q.is_empty()
-                    || item.label.to_ascii_lowercase().contains(&q)
-                    || item.id.to_ascii_lowercase().contains(&q)
-                    || item.detail.to_ascii_lowercase().contains(&q)
-                    || item.badge.to_ascii_lowercase().contains(&q)
-            })
-            .map(|(i, _)| i)
-            .collect()
-    }
-}
+pub(crate) use super::model_context::{AgentPickerItem, AgentPickerKind, AgentPickerState};
 
 /// `/goal` 长程自治目标设置弹窗状态。
 pub(crate) struct GoalModalState {
@@ -513,13 +457,9 @@ impl App {
         };
 
         let selected = items.iter().position(|i| i.active).unwrap_or(0);
-        self.agent.modal = Some(AgentModal::Picker(AgentPickerState {
-            kind,
-            title,
-            items,
-            filter: TextField::default(),
-            selected,
-        }));
+        self.agent.modal = Some(AgentModal::Picker(AgentPickerState::new(
+            kind, title, items, selected,
+        )));
         self.focus = Focus::AgentModal;
         self.reset_blink();
         self.request_redraw();
@@ -701,8 +641,15 @@ impl App {
             return self.connect_focused_field_mut();
         }
         match &mut self.agent.modal {
-            Some(AgentModal::Picker(p)) if p.shows_search() => Some(&mut p.filter),
-            Some(AgentModal::Picker(_)) => None,
+            Some(AgentModal::Picker(p)) => {
+                if p.context_custom_open && p.context_focus {
+                    Some(&mut p.context_input)
+                } else if p.shows_search() {
+                    Some(&mut p.filter)
+                } else {
+                    None
+                }
+            }
             Some(AgentModal::Goal(g)) => match g.focused_field {
                 1 => Some(&mut g.token_budget),
                 2 => Some(&mut g.max_turns),

@@ -12,7 +12,6 @@ use super::*;
 use crate::app::Focus;
 use crate::app::agent::modals::{AgentPickerItem, AgentPickerState};
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
-use crate::field::TextField;
 
 /// 辅助函数：打开并稳定展开 Agent 面板（不启动后台真实内核进程）。
 fn open_agent_static(app: &mut App) {
@@ -349,13 +348,12 @@ fn synara_narrow_dock_busy_error_copy_and_dark_picker_bounds() {
             active: i == 0,
         })
         .collect();
-    app.agent.modal = Some(AgentModal::Picker(AgentPickerState {
-        kind: AgentPickerKind::Model,
-        title: "选择模型 (/model)".into(),
+    app.agent.modal = Some(AgentModal::Picker(AgentPickerState::new(
+        AgentPickerKind::Model,
+        "选择模型 (/model)".into(),
         items,
-        filter: TextField::default(),
-        selected: 2,
-    }));
+        2,
+    )));
     app.focus = Focus::AgentModal;
     shoot_polish(&mut app, "agent-synara-dark-picker");
 

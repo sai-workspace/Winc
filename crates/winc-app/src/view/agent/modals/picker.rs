@@ -6,6 +6,7 @@
 use cpui_render::{Font, Frame, Rect};
 
 use super::draw_modal_scrollbar;
+use super::picker_context::{draw_context_limit_section, measure_context_section_height};
 use crate::app::agent::modals::AgentPickerState;
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::app::{App, Focus, Hover};
@@ -53,6 +54,12 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             Vec::new()
         };
         let has_effort_bar = effort_choices.len() >= 2;
+        let context_view = if is_model_hub {
+            app.agent_model_context_limit_view()
+        } else {
+            None
+        };
+        let context_h = measure_context_section_height(context_view.as_ref(), picker);
 
         // 1. 按候选数与扩展区计算自适应紧凑浮层高宽
         let filtered = picker.filtered_indices();
@@ -60,7 +67,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         let has_detail = picker.items.iter().any(|it| !it.detail.trim().is_empty());
         let row_h: f32 = if has_detail { 38.0 } else { 30.0 };
         let max_rows = if is_model_hub {
-            6
+            if context_h > 0.0 && has_effort_bar { 5 } else { 6 }
         } else if has_search {
             7
         } else {
@@ -76,6 +83,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             visible_rows as f32 * row_h
         };
         let effort_h = if has_effort_bar { 56.0 } else { 0.0 };
+        let footer_h = context_h + effort_h;
 
         let win = app.layout.window;
         let main = app.hits.agent.main_area;
@@ -86,7 +94,8 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             win.w - 20.0
         };
         let card_w = target_w.min(panel_cap.min(win.w - 20.0).max(180.0));
-        let card_h = (top_bar_h + search_h + list_h + effort_h + 12.0).min((win.h - 24.0).max(120.0));
+        let card_h =
+            (top_bar_h + search_h + list_h + footer_h + 12.0).min((win.h - 24.0).max(120.0));
 
         // 2. 计算锚定坐标并绘制无全屏黑幕的浮起卡片
         let card = compute_popover_rect(app, picker.kind, card_w, card_h);
@@ -117,7 +126,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         // 4. 内联搜索栏（模型 / 会话 / 超 6 项列表显示）
         if has_search {
             let filter_r = Rect::new(card.x + 10.0, cursor_y, (card.w - 20.0).max(60.0), 27.0);
-            let focused = app.focus == Focus::AgentModal;
+            let focused = app.focus == Focus::AgentModal && !picker.context_focus;
             field_box(app, frame, filter_r, p.popup_bg, focused, false);
             icons::search(
                 frame,
@@ -143,11 +152,12 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             if focused {
                 app.ime.cursor = caret;
             }
+            app.hits.agent.push(filter_r, AgentHit::PickerSearchField);
             cursor_y = filter_r.bottom() + 6.0;
         }
 
         // 5. 候选项列表（中性 10px 选中胶囊 + 当前勾标 + 极细滚动条）
-        let list_bottom = card.bottom() - effort_h - 6.0;
+        let list_bottom = card.bottom() - footer_h - 6.0;
         let list = Rect::new(
             card.x + 6.0,
             cursor_y,
@@ -260,7 +270,18 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             }
         }
 
-        // 6. 模型浮层底部集成推理思考深度滑块（参考 Synara 图 6 底部滑条）
+        // 6. 模型浮层底部集成内置内核上下文上限快捷调节区（位于思考强度上方）
+        if let Some(ctx_view) = context_view.as_ref() {
+            let ctx_rect = Rect::new(
+                card.x,
+                card.bottom() - effort_h - context_h,
+                card.w,
+                context_h,
+            );
+            draw_context_limit_section(app, frame, ctx_rect, ctx_view, picker, hover);
+        }
+
+        // 7. 模型浮层底部集成推理思考深度滑块（参考 Synara 图 6 底部滑条）
         if has_effort_bar {
             let foot = Rect::new(card.x, card.bottom() - effort_h, card.w, effort_h);
             draw_effort_slider_footer(app, frame, foot, &effort_choices, hover);
