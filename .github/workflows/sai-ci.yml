@@ -1,0 +1,67 @@
+name: SAI Winc CI
+
+on:
+  push:
+    branches: [feat/winc-agent, dev, main]
+  pull_request:
+    branches: [feat/winc-agent, dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: 0
+
+concurrency:
+  group: sai-winc-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-and-test:
+    name: ${{ matrix.name }}
+    if: github.repository == 'sai-workspace/Winc'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (x86_64)
+            os: ubuntu-24.04
+          - name: Windows (x86_64)
+            os: windows-2022
+          - name: macOS (arm64)
+            os: macos-latest
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: sai-winc-ci-${{ matrix.os }}
+          cache-on-failure: true
+
+      - name: Install Linux test fonts
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fonts-noto-cjk
+
+      - name: Clippy Agent & App
+        run: cargo clippy -p winc-config -p winc-agent -p winc-app --lib --tests --locked -- -D warnings
+
+      - name: Test winc-agent
+        run: cargo test -p winc-agent --locked
+
+      - name: Test winc-app Agent snapshots
+        run: cargo test -p winc-app --lib --locked -- snapshot::agent

@@ -1,0 +1,186 @@
+name: SAI Winc Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to publish (e.g. v0.1.0-sai.1). Leave empty to use current ref."
+        required: false
+        type: string
+        default: ""
+      publish:
+        description: "Create or update GitHub Release when running on a tag (tag pushes always publish)."
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+concurrency:
+  group: sai-winc-release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.asset }}
+    if: github.repository == 'sai-workspace/Winc'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            asset: winc-linux-x86_64
+            ext: ""
+            archive: tar.gz
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: winc-linux-aarch64
+            ext: ""
+            archive: tar.gz
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+            asset: winc-windows-x86_64
+            ext: .exe
+            archive: zip
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: winc-macos-arm64
+            ext: ""
+            archive: tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: winc-macos-x86_64
+            ext: ""
+            archive: tar.gz
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install Rust toolchain and target
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustup target add "${{ matrix.target }}"
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: sai-winc-release-${{ matrix.target }}
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev
+
+      - name: Build winc and winc-pty
+        run: cargo build --release --locked --target ${{ matrix.target }} -p winc -p winc-pty
+
+      - name: Fetch bundled ConPTY for Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./release/windows/conpty.ps1 -Destination "target/${{ matrix.target }}/release" -Target "${{ matrix.target }}"
+
+      - name: Package release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="dist/${{ matrix.asset }}"
+          mkdir -p "$stage"
+          cp "target/${{ matrix.target }}/release/winc${{ matrix.ext }}" "$stage/winc${{ matrix.ext }}"
+          cp "target/${{ matrix.target }}/release/winc-pty${{ matrix.ext }}" "$stage/winc-pty${{ matrix.ext }}"
+          if [[ "${{ matrix.archive }}" == "zip" ]]; then
+            cp "target/${{ matrix.target }}/release/conpty.dll" "$stage/conpty.dll"
+            cp "target/${{ matrix.target }}/release/OpenConsole.exe" "$stage/OpenConsole.exe"
+          fi
+          cp README.md LICENSE NOTICE VERSION "$stage/"
+          if [[ "${{ matrix.archive }}" == "zip" ]]; then
+            pwsh -NoProfile -Command "Compress-Archive -Path '$stage/*' -DestinationPath 'dist/${{ matrix.asset }}.zip' -Force"
+            out_file="${{ matrix.asset }}.zip"
+          else
+            chmod +x "$stage/winc" "$stage/winc-pty"
+            tar -C "$stage" -czf "dist/${{ matrix.asset }}.tar.gz" .
+            out_file="${{ matrix.asset }}.tar.gz"
+          fi
+          rm -rf "$stage"
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd dist && sha256sum "$out_file" > "$out_file.sha256")
+          else
+            (cd dist && shasum -a 256 "$out_file" > "$out_file.sha256")
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: |
+            dist/${{ matrix.asset }}.${{ matrix.archive }}
+            dist/${{ matrix.asset }}.${{ matrix.archive }}.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build]
+    if: >-
+      github.repository == 'sai-workspace/Winc'
+      && (github.event_name == 'push'
+          || (inputs.publish && (inputs.tag != '' || github.ref_type == 'tag')))
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+          pattern: winc-*
+
+      - name: Generate combined SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          cat *.sha256 | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Resolve tag name
+        id: tag
+        shell: bash
+        run: |
+          if [[ -n "${{ inputs.tag }}" ]]; then
+            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: Winc ${{ steps.tag.outputs.name }}
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(steps.tag.outputs.name, '-') }}
+          files: dist/*
