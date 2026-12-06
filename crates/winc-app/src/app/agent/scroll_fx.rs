@@ -407,6 +407,11 @@ impl App {
             .any(|a| !a.phase.finished())
             || !self.agent.background.running_tasks().is_empty()
             || self.agent.parallel_sessions.values().any(|s| s.busy)
+            || self
+                .agent
+                .current_goal
+                .as_ref()
+                .is_some_and(|g| g.status.is_active())
         {
             return true;
         }

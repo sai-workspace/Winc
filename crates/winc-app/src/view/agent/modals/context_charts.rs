@@ -1,11 +1,13 @@
-//! 【Winc Agent】【上下文窗口图表组件】负责六大语义分类配色、双层 Squarified Treemap
-//! 占比地图、45 度斜线纹理「剩余空间」区块、20×6 单元网格模式以及底行分类图例与视图切换器。
+//! 【Winc Agent】【上下文窗口图表组件】负责七大语义分类配色（对齐 Magpie `PARTS`）、
+//! 双层 Squarified Treemap 占比地图、45 度斜线纹理「剩余空间」区块、400 格单元网格模式
+//! 以及底行分类图例与视图切换器。
 
 use cpui_render::{Color, Font, Frame, Rect, Stroke};
 
+use crate::app::agent::context_treemap::magpie_used_width_fraction;
 use crate::app::agent::context_window::{
     ContextCategory, ContextViewMode, ContextWindowModalState, build_treemap_tiles,
-    format_ctx_tokens,
+    build_waffle_cells, format_ctx_tokens,
 };
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
@@ -53,6 +55,10 @@ pub(super) fn category_style(p: &Palette, surface: Color, cat: ContextCategory) 
         ContextCategory::Skills => (
             if p.dark { Color::hex(0x94A3B8) } else { Color::hex(0x64748B) },
             Color::hex(0x475569),
+        ),
+        ContextCategory::Memory => (
+            if p.dark { Color::hex(0xFBBF24) } else { Color::hex(0xD97706) },
+            Color::hex(0xB45309),
         ),
         ContextCategory::Files => (
             if p.dark { Color::hex(0x4ADE80) } else { Color::hex(0x16A34A) },
@@ -144,13 +150,13 @@ fn draw_treemap_body(
     let free_tokens = snap.free_tokens();
     let gap = 5.0_f32;
 
-    // 1. 对低占比已用区域做视觉非线性托底，避免 4% 缩成不可读细丝（与参考页 34% 宽度一致）
+    // 1. 对齐 Magpie `tilesOf` 非线性宽度映射 `share^0.35`，低占比时保留清晰可读区域
     let used_frac = if snap.used_tokens == 0 || snap.items.is_empty() {
         0.0
     } else if free_tokens == 0 {
         1.0
     } else {
-        raw_ratio.powf(0.55).clamp(0.33, 0.90)
+        magpie_used_width_fraction(snap.used_tokens, snap.window_tokens, inner.w - gap)
     };
 
     let (used_rect, free_rect) = if used_frac <= 0.001 {
@@ -158,8 +164,9 @@ fn draw_treemap_body(
     } else if used_frac >= 0.999 {
         (inner, Rect::new(inner.right(), inner.y, 0.0, inner.h))
     } else {
-        let uw = ((inner.w - gap) * used_frac).round().max(40.0);
-        let fw = (inner.w - gap - uw).max(40.0);
+        let max_uw = (inner.w - gap - 36.0).max(36.0);
+        let uw = ((inner.w - gap) * used_frac).round().clamp(36.0, max_uw);
+        let fw = (inner.w - gap - uw).max(0.0);
         (
             Rect::new(inner.x, inner.y, uw, inner.h),
             Rect::new(inner.x + uw + gap, inner.y, fw, inner.h),
@@ -304,7 +311,7 @@ fn draw_treemap_body(
     }
 }
 
-/// 在可视化容器内绘制 20×6 单元网格（120 格点阵占比视图）。
+/// 在可视化容器内绘制 Magpie 400 格单元网格（宽屏 50×8、紧凑 40×10 / 25×16，每格代表 1/400 窗口）。
 fn draw_waffle_grid_body(
     frame: &mut Frame<'_>,
     p: &Palette,
@@ -313,68 +320,59 @@ fn draw_waffle_grid_body(
     surface: Color,
     clip: Rect,
 ) {
-    let cols = 20usize;
-    let rows = 6usize;
-    let total_cells = cols * rows;
-    let snap = &ctx.snapshot;
-    let win = snap.window_tokens.max(1);
+    // 1. 调用 Magpie 最大余数法生成精确 400 格语义分类归属
+    let cell_cats = build_waffle_cells(&ctx.snapshot);
+    let (cols, rows) = if inner.w > 480.0 {
+        (50usize, 8usize)
+    } else if inner.h >= inner.w * 0.48 {
+        (25usize, 16usize)
+    } else {
+        (40usize, 10usize)
+    };
 
-    // 1. 按分类占总窗口比例分配格子数，每个非零分类至少保留 1 格
-    let mut cell_cats: Vec<Option<ContextCategory>> = Vec::with_capacity(total_cells);
-    for cat in ContextCategory::ALL {
-        let tok = snap.category_tokens(cat);
-        if tok == 0 {
-            continue;
-        }
-        let share = ((tok as f64 / win as f64) * total_cells as f64).round() as usize;
-        let count = share.max(1).min(total_cells.saturating_sub(cell_cats.len()));
-        for _ in 0..count {
-            cell_cats.push(Some(cat));
-        }
-    }
-    while cell_cats.len() < total_cells {
-        cell_cats.push(None);
-    }
-
-    // 2. 均匀居中排布 20×6 圆角方格
-    let gap = 4.0_f32;
-    let pad = 6.0_f32;
+    // 2. 均匀居中排布 400 枚圆角方格，严格对齐 Magpie `gap: 2px; border-radius: 2px`
+    let gap = 2.0_f32;
+    let pad = 4.0_f32;
     let avail_w = (inner.w - pad * 2.0).max(20.0);
     let avail_h = (inner.h - pad * 2.0).max(20.0);
-    let cell_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).max(4.0);
-    let cell_h = ((avail_h - gap * (rows as f32 - 1.0)) / rows as f32).max(4.0);
-    let cell_s = cell_w.min(cell_h).min(24.0);
+    let cell_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32).max(2.0);
+    let cell_h = ((avail_h - gap * (rows as f32 - 1.0)) / rows as f32).max(2.0);
+    let cell_s = cell_w.min(cell_h).min(18.0);
     let grid_w = cell_s * cols as f32 + gap * (cols as f32 - 1.0);
     let grid_h = cell_s * rows as f32 + gap * (rows as f32 - 1.0);
     let start_x = inner.x + (inner.w - grid_w) / 2.0;
     let start_y = inner.y + (inner.h - grid_h) / 2.0;
     let free_col = if p.dark {
-        p.text.alpha(0.08)
+        p.text.alpha(0.09)
     } else {
-        p.text.alpha(0.07)
+        p.text.alpha(0.08)
     };
+    let radius = (cell_s * 0.22).clamp(1.2, 2.5);
 
     for row in 0..rows {
         for col in 0..cols {
             let idx = row * cols + col;
+            let Some(&cell_cat) = cell_cats.get(idx) else {
+                continue;
+            };
             let r = Rect::new(
                 start_x + col as f32 * (cell_s + gap),
                 start_y + row as f32 * (cell_s + gap),
                 cell_s,
                 cell_s,
             );
-            let col_fill = match cell_cats[idx] {
+            let col_fill = match cell_cat {
                 Some(cat) => {
                     let st = category_style(p, surface, cat);
                     if ctx.filter.is_some_and(|want| want != cat) {
-                        st.accent.alpha(0.22)
+                        st.accent.alpha(0.18)
                     } else {
                         st.accent
                     }
                 }
                 None => free_col,
             };
-            frame.rect_clipped(r, 3.0, col_fill, clip);
+            frame.rect_clipped(r, radius, col_fill, clip);
         }
     }
 }
@@ -440,39 +438,42 @@ pub(super) fn draw_legend_and_view_toggle(
         app.hits.agent.push(r.intersect(clip), hit);
     }
 
-    // 2. 左侧六大分类图例 + 剩余空间（点击任一分类直接按该分类筛选）
-    let font = Font::ui(11.0);
+    // 2. 左侧非零分类图例 + 剩余空间（对齐 Magpie 省略零 Token 分类，紧凑间距确保七分类与剩余空间同行可见）
+    let font = Font::ui(10.5);
     let m = frame.metrics(font);
     let baseline = row.y + (row.h - m.ascent - m.descent) / 2.0 + m.ascent;
     let cy = row.y + row.h / 2.0;
-    let max_x = seg_r.x - 10.0;
+    let max_x = seg_r.x - 8.0;
     let mut cx = row.x;
 
     for cat in ContextCategory::ALL {
         let tok = ctx.snapshot.category_tokens(cat);
+        if tok == 0 {
+            continue;
+        }
         let tok_s = format_ctx_tokens(tok);
         let lbl = cat.label();
         let lbl_w = frame.measure(font, lbl);
         let tok_w = frame.measure(font, &tok_s);
-        let item_w = 7.0 + 5.0 + lbl_w + 4.0 + tok_w;
+        let item_w = 6.5 + 4.0 + lbl_w + 3.0 + tok_w;
         if cx + item_w > max_x {
             break;
         }
         let hit = AgentHit::ContextFilter(cat.filter_slot());
         let active = ctx.filter == Some(cat);
         let hov = hover == Some(hit);
-        let hit_r = Rect::new(cx - 3.0, row.y + 3.0, item_w + 6.0, row.h - 6.0);
+        let hit_r = Rect::new(cx - 2.5, row.y + 3.0, item_w + 5.0, row.h - 6.0);
         if active || hov {
             frame.rect_clipped(hit_r, 4.0, p.hover, clip);
         }
 
         let st = category_style(p, surface, cat);
-        frame.rect_clipped(Rect::new(cx, cy - 3.5, 7.0, 7.0), 1.8, st.accent, clip);
+        frame.rect_clipped(Rect::new(cx, cy - 3.25, 6.5, 6.5), 1.6, st.accent, clip);
         let l_col = if active { p.text } else { p.text_muted };
-        frame.text(font, (cx + 12.0, baseline), lbl, l_col, clip);
-        frame.text(font, (cx + 12.0 + lbl_w + 4.0, baseline), &tok_s, p.text_dim, clip);
+        frame.text(font, (cx + 10.5, baseline), lbl, l_col, clip);
+        frame.text(font, (cx + 10.5 + lbl_w + 3.0, baseline), &tok_s, p.text_dim, clip);
         app.hits.agent.push(hit_r.intersect(clip), hit);
-        cx += item_w + 13.0;
+        cx += item_w + 9.0;
     }
 
     // 末尾追加「剩余空间」图例
@@ -480,14 +481,14 @@ pub(super) fn draw_legend_and_view_toggle(
     let free_lbl = "剩余空间";
     let free_lbl_w = frame.measure(font, free_lbl);
     let free_tok_w = frame.measure(font, &free_s);
-    let free_item_w = 7.0 + 5.0 + free_lbl_w + 4.0 + free_tok_w;
+    let free_item_w = 6.5 + 4.0 + free_lbl_w + 3.0 + free_tok_w;
     if cx + free_item_w <= max_x {
-        let sw = Rect::new(cx, cy - 3.5, 7.0, 7.0);
-        ui::draw_bordered_card(frame, sw, 1.8, ui::hairline(p), ui::soft_surface(p), clip);
-        frame.text(font, (cx + 12.0, baseline), free_lbl, p.text_muted, clip);
+        let sw = Rect::new(cx, cy - 3.25, 6.5, 6.5);
+        ui::draw_bordered_card(frame, sw, 1.6, ui::hairline(p), ui::soft_surface(p), clip);
+        frame.text(font, (cx + 10.5, baseline), free_lbl, p.text_muted, clip);
         frame.text(
             font,
-            (cx + 12.0 + free_lbl_w + 4.0, baseline),
+            (cx + 10.5 + free_lbl_w + 3.0, baseline),
             &free_s,
             p.text_dim,
             clip,

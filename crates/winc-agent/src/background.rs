@@ -298,6 +298,7 @@ fn is_backgroundable_tool(kind: &str, name: &str) -> bool {
         || lower.contains("terminal")
         || lower.contains("schedule")
         || lower.contains("task")
+        || lower.contains("worker")
 }
 
 /// 提取单行紧凑任务标题（优先取 `toolSummary` / 标题 / 命令行，并折叠换行与多余空白）。

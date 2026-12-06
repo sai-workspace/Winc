@@ -1,12 +1,24 @@
-//! 【Winc Agent】【上下文 Treemap 布局与数值格式化】实现按六大语义分类聚合的双层
-//! Squarified Treemap 切分引擎（确保同色系区块自然聚簇、微小非零分类保持可见条带）、
-//! 上下文紧凑 Token 格式化以及离线快照测试样本构造。
+//! 【Winc Agent】【Magpie 对齐 Treemap 与 400 格单元网格布局引擎】
+//! 完整复刻 `magpie/internal/gui/assets/context.js` 中的：
+//! - `share.powf(0.35)` 柔和非线性已用面积映射；
+//! - `TILE_FLOOR = 700` + `TILE_SIDE = 16` 多轮反窄条松弛迭代 + `TILE_MIN = 1500` 尾项聚合成「另外 N 项」；
+//! - `CELLS = 400` 最大余数法点阵单元格分配算法；
+//! - 上下文紧凑 Token 格式化与离线回归测试样本。
 
 use cpui_render::Rect;
 
-use super::context_window::{ContextBreakdownItem, ContextCategory};
-#[cfg(test)]
-use super::context_window::ContextWindowSnapshot;
+use super::context_window::{ContextBreakdownItem, ContextCategory, ContextWindowSnapshot};
+
+/// Magpie `CELLS = 400`（25×16 单元网格）。
+pub(crate) const WAFFLE_CELLS: usize = 400;
+/// 单项独立成块的最小面积阈值（逻辑平方像素，对应 Magpie `TILE_MIN = 1500`）。
+const TILE_MIN_AREA: f64 = 1500.0;
+/// 单个分类最大独立子块数（对应 Magpie `TILE_MAX = 12`）。
+const TILE_MAX_PER_PART: usize = 12;
+/// 任意分类区块最小视觉面积下限（对应 Magpie `TILE_FLOOR = 700`）。
+const TILE_FLOOR_AREA: f64 = 700.0;
+/// 任意分类区块最小边长下限（对应 Magpie `TILE_SIDE = 16`）。
+const TILE_MIN_SIDE: f32 = 16.0;
 
 /// Treemap 布局输出的单个圆角矩形区块。
 #[derive(Debug, Clone)]
@@ -17,104 +29,147 @@ pub(crate) struct TreemapTile {
     pub(crate) tokens: u64,
 }
 
-/// 将上下文明细项按六大分类先分区、再在各分类内运行 Squarified Treemap 切分，
-/// 使同色系区块紧邻成组且所有非零分类均可清晰辨识。
+/// 按 Magpie `tilesOf` 算法计算已用占比宽度曲线 `share.powf(0.35)`。
+pub(crate) fn magpie_used_width_fraction(used_tokens: u64, window_tokens: u64, total_w: f32) -> f32 {
+    let scale = window_tokens.max(used_tokens).max(1);
+    if used_tokens == 0 || total_w <= 1.0 {
+        return 0.0;
+    }
+    if used_tokens >= scale {
+        return 1.0;
+    }
+    let share = (used_tokens as f64 / scale as f64).clamp(0.0, 1.0);
+    let len = (total_w as f64 * share.powf(0.35)).max((total_w as f64).min(36.0));
+    (len as f32 / total_w).clamp(0.0, 1.0)
+}
+
+/// 按 Magpie `tilesOf` 实现双层 Squarified Treemap（带反窄条迭代与 `TILE_MIN` 尾项合并）。
 ///
 /// 参数:
 /// - `items`: 上下文明细列表
 /// - `area`: 已用上下文在图表中的绘制矩形
 ///
 /// 返回:
-/// - 所有非零面积区块的精确矩形与元信息
+/// - 所有可见区块的精确矩形与元信息
 pub(crate) fn build_treemap_tiles(items: &[ContextBreakdownItem], area: Rect) -> Vec<TreemapTile> {
     if area.w < 8.0 || area.h < 8.0 || items.is_empty() {
         return Vec::new();
     }
 
-    // 1. 按固定语义展示顺序聚合六大分类，并给极小非零分类（如文件/工具结果）保留可读视觉下限权重
-    struct CatGroup {
+    struct PartBucket<'a> {
         category: ContextCategory,
-        actual_tokens: u64,
-        visual_weight: f64,
-        entries: Vec<(String, u64)>,
+        tokens: u64,
+        items: Vec<&'a ContextBreakdownItem>,
     }
 
-    let raw_total: u64 = items.iter().map(|i| i.tokens).sum();
-    if raw_total == 0 {
-        return Vec::new();
-    }
-    let min_cat_weight = (raw_total as f64) * 0.022;
-    let mut groups: Vec<CatGroup> = Vec::new();
-
+    // 1. 按 Magpie 固定 `PARTS` 顺序汇总非零分类（确保同色系始终处于稳定区域）
+    let mut parts: Vec<PartBucket<'_>> = Vec::new();
     for cat in ContextCategory::ALL {
-        let mut cat_items: Vec<&ContextBreakdownItem> = items
+        let mut list: Vec<&ContextBreakdownItem> = items
             .iter()
             .filter(|i| i.category == cat && i.tokens > 0)
             .collect();
-        cat_items.sort_by_key(|i| std::cmp::Reverse(i.tokens));
-        if cat_items.is_empty() {
+        if list.is_empty() {
             continue;
         }
-        let cat_sum: u64 = cat_items.iter().map(|i| i.tokens).sum();
-        let max_direct = match cat {
-            ContextCategory::Conversation | ContextCategory::Tools => 3,
-            ContextCategory::SystemPrompt => 2,
-            _ => 1,
-        };
-        let mut entries: Vec<(String, u64)> = Vec::new();
-        for item in cat_items.iter().take(max_direct) {
-            let title = if item.count > 1 {
-                format!("{} ×{}", item.name, item.count)
-            } else {
-                item.name.clone()
-            };
-            entries.push((title, item.tokens));
-        }
-        if cat_items.len() > max_direct {
-            let tail = &cat_items[max_direct..];
-            let tail_tokens: u64 = tail.iter().map(|i| i.tokens).sum();
-            if tail_tokens > 0 {
-                entries.push((format!("另外 {} 项", tail.len()), tail_tokens));
-            }
-        }
-        groups.push(CatGroup {
+        list.sort_by_key(|i| std::cmp::Reverse(i.tokens));
+        let tok: u64 = list.iter().map(|i| i.tokens).sum();
+        parts.push(PartBucket {
             category: cat,
-            actual_tokens: cat_sum,
-            visual_weight: (cat_sum as f64).max(min_cat_weight),
-            entries,
+            tokens: tok,
+            items: list,
         });
     }
-    if groups.is_empty() {
+    if parts.is_empty() {
         return Vec::new();
     }
 
-    // 2. 外层按分类视觉权重执行 Squarified 切分（较大分类优先靠左，极小分类自然收束在右缘）
-    groups.sort_by(|a, b| {
-        b.actual_tokens
-            .cmp(&a.actual_tokens)
-            .then_with(|| a.category.filter_slot().cmp(&b.category.filter_slot()))
-    });
-    let cat_weights: Vec<f64> = groups.iter().map(|g| g.visual_weight).collect();
-    let cat_rects = squarify_weights(&cat_weights, area);
+    // 2. 外层分类先施加 `TILE_FLOOR_AREA` 面积下限，再最多迭代 8 轮消除窄于 `TILE_MIN_SIDE` 的细条
+    let total_area = (area.w as f64) * (area.h as f64);
+    let mut part_weights: Vec<f64> = floored_weights(
+        &parts.iter().map(|p| p.tokens as f64).collect::<Vec<_>>(),
+        total_area,
+    );
+    let mut part_rects = squarify_weights(&part_weights, area);
+    for _ in 0..8 {
+        let mut any_thin = false;
+        for (idx, r) in part_rects.iter().enumerate() {
+            let min_s = r.w.min(r.h);
+            if min_s < TILE_MIN_SIDE {
+                any_thin = true;
+                part_weights[idx] *= (TILE_MIN_SIDE as f64 / (min_s.max(1.0) as f64)) * 1.05;
+            }
+        }
+        if !any_thin {
+            break;
+        }
+        part_rects = squarify_weights(&part_weights, area);
+    }
 
-    // 3. 内层在每个分类的独立区域内再执行 Squarified 切分，使同色区块紧致聚簇
+    // 3. 内层在各分类矩形内按 `TILE_MIN_AREA` 筛选独立块并将长尾合并为「另外 N 项」
     let mut out = Vec::new();
-    for (group, cat_rect) in groups.into_iter().zip(cat_rects) {
-        if cat_rect.w < 3.0 || cat_rect.h < 3.0 {
+    for (part, prect) in parts.into_iter().zip(part_rects) {
+        let p_area = (prect.w as f64) * (prect.h as f64);
+        if prect.w < 3.0 || prect.h < 3.0 {
             continue;
         }
-        let min_entry_w = (group.actual_tokens as f64) * 0.06;
-        let entry_weights: Vec<f64> = group
-            .entries
+        if part.items.is_empty() || p_area < TILE_MIN_AREA * 2.0 {
+            out.push(TreemapTile {
+                rect: prect,
+                category: part.category,
+                label: if part.items.len() == 1 {
+                    format_tile_item_name(part.items[0])
+                } else {
+                    part.category.label().to_owned()
+                },
+                tokens: part.tokens,
+            });
+            continue;
+        }
+
+        let isum = part.tokens.max(1) as f64;
+        let mut kept: Vec<&ContextBreakdownItem> = Vec::new();
+        let mut rest: Vec<&ContextBreakdownItem> = Vec::new();
+        for it in &part.items {
+            if kept.len() < TILE_MAX_PER_PART
+                && ((it.tokens as f64 / isum) * p_area) >= TILE_MIN_AREA
+            {
+                kept.push(*it);
+            } else {
+                rest.push(*it);
+            }
+        }
+
+        let mut sub_labels: Vec<(String, u64)> = kept
             .iter()
-            .map(|(_, tok)| (*tok as f64).max(min_entry_w))
+            .map(|it| (format_tile_item_name(it), it.tokens))
             .collect();
-        let sub_rects = squarify_weights(&entry_weights, cat_rect);
-        for ((label, tokens), rect) in group.entries.into_iter().zip(sub_rects) {
+        if rest.len() == 1 && kept.is_empty() {
+            sub_labels.push((format_tile_item_name(rest[0]), rest[0].tokens));
+        } else if !rest.is_empty() {
+            let rest_tok: u64 = rest.iter().map(|i| i.tokens).sum();
+            sub_labels.push((format!("另外 {} 项", rest.len()), rest_tok));
+        }
+
+        let sub_w = floored_weights(
+            &sub_labels.iter().map(|(_, t)| *t as f64).collect::<Vec<_>>(),
+            p_area,
+        );
+        let laid = squarify_weights(&sub_w, prect);
+        if laid.iter().any(|q| q.w.min(q.h) < 14.0) {
+            out.push(TreemapTile {
+                rect: prect,
+                category: part.category,
+                label: part.category.label().to_owned(),
+                tokens: part.tokens,
+            });
+            continue;
+        }
+        for ((label, tokens), rect) in sub_labels.into_iter().zip(laid) {
             if rect.w >= 2.0 && rect.h >= 2.0 {
                 out.push(TreemapTile {
                     rect,
-                    category: group.category,
+                    category: part.category,
                     label,
                     tokens,
                 });
@@ -124,14 +179,104 @@ pub(crate) fn build_treemap_tiles(items: &[ContextBreakdownItem], area: Rect) ->
     out
 }
 
-/// 标准 Squarified Treemap 核心数值切分器：按权重切片将矩形 `area` 切分为等长矩形数组。
+/// 按 Magpie `cellsOf` 最大余数法将上下文窗口映射为 400 个等权网格单元（每个非零分类至少占 1 格）。
 ///
 /// 参数:
-/// - `weights`: 按降序或分组序排列的正权重切片
-/// - `area`: 待切分的父矩形
+/// - `snap`: 当前上下文窗口快照
 ///
 /// 返回:
-/// - 与 `weights` 一一对应的子矩形列表
+/// - 长度为 `400` 的分类选项数组（`None` 表示剩余空间）
+pub(crate) fn build_waffle_cells(snap: &ContextWindowSnapshot) -> Vec<Option<ContextCategory>> {
+    let scale = snap.window_tokens.max(snap.used_tokens).max(1);
+    let used_cells = ((snap.used_tokens as f64 / scale as f64) * WAFFLE_CELLS as f64)
+        .round()
+        .clamp(0.0, WAFFLE_CELLS as f64) as usize;
+
+    let active: Vec<(ContextCategory, u64)> = ContextCategory::ALL
+        .iter()
+        .filter_map(|&cat| {
+            let tok = snap.category_tokens(cat);
+            (tok > 0).then_some((cat, tok))
+        })
+        .collect();
+
+    if active.is_empty() || used_cells == 0 {
+        return vec![None; WAFFLE_CELLS];
+    }
+
+    let target_used = used_cells.max(active.len()).min(WAFFLE_CELLS);
+    let sum: f64 = active.iter().map(|(_, t)| *t as f64).sum::<f64>().max(1.0);
+    let want: Vec<f64> = active
+        .iter()
+        .map(|(_, t)| (*t as f64 / sum) * target_used as f64)
+        .collect();
+    let mut got: Vec<usize> = want.iter().map(|w| (w.floor() as usize).max(1)).collect();
+
+    let mut cur_sum: usize = got.iter().sum();
+    if cur_sum < target_used {
+        let mut remainders: Vec<(f64, usize)> = want
+            .iter()
+            .enumerate()
+            .map(|(i, w)| (w - w.floor(), i))
+            .collect();
+        remainders.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut j = 0usize;
+        while cur_sum < target_used && !remainders.is_empty() {
+            got[remainders[j % remainders.len()].1] += 1;
+            cur_sum += 1;
+            j += 1;
+        }
+    } else if cur_sum > target_used {
+        for g in got.iter_mut().rev() {
+            while cur_sum > target_used && *g > 1 {
+                *g -= 1;
+                cur_sum -= 1;
+            }
+        }
+    }
+
+    let mut cells = Vec::with_capacity(WAFFLE_CELLS);
+    for ((cat, _), count) in active.into_iter().zip(got) {
+        for _ in 0..count {
+            if cells.len() < WAFFLE_CELLS {
+                cells.push(Some(cat));
+            }
+        }
+    }
+    while cells.len() < WAFFLE_CELLS {
+        cells.push(None);
+    }
+    cells
+}
+
+/// 格式化 Treemap 区块标题（文件/记忆路径仅取文件名，聚合项附加 `×N`）。
+fn format_tile_item_name(it: &ContextBreakdownItem) -> String {
+    let base = if matches!(it.category, ContextCategory::Files | ContextCategory::Memory)
+        && let Some(pos) = it.name.rfind('/')
+        && pos + 1 < it.name.len()
+    {
+        &it.name[pos + 1..]
+    } else {
+        it.name.as_str()
+    };
+    if it.count > 1 {
+        format!("{base} ×{}", it.count)
+    } else {
+        base.to_owned()
+    }
+}
+
+/// 为权重切片施加最小面积下限（对应 Magpie `floored(vals, area)`）。
+fn floored_weights(vals: &[f64], area: f64) -> Vec<f64> {
+    let sum: f64 = vals.iter().copied().sum();
+    if sum <= 0.0 {
+        return vals.to_vec();
+    }
+    let lo = (sum * TILE_FLOOR_AREA) / area.max(1.0);
+    vals.iter().map(|v| v.max(lo)).collect()
+}
+
+/// 标准 Squarified Treemap 核心数值切分器（对齐 Magpie `squarify`）。
 fn squarify_weights(weights: &[f64], area: Rect) -> Vec<Rect> {
     let total: f64 = weights.iter().copied().filter(|w| *w > 0.0).sum();
     if weights.is_empty() || total <= 0.0 || area.w <= 0.5 || area.h <= 0.5 {
@@ -150,7 +295,8 @@ fn squarify_weights(weights: &[f64], area: Rect) -> Vec<Rect> {
 
         let mut row_end = idx + 1;
         let mut row_sum = weights[idx].max(0.0);
-        let mut best_worst = worst_aspect(&weights[idx..row_end], row_sum, rem_total, rem_area, side);
+        let mut best_worst =
+            worst_aspect(&weights[idx..row_end], row_sum, rem_total, rem_area, side);
 
         while row_end < weights.len() {
             let next_sum = row_sum + weights[row_end].max(0.0);
@@ -204,7 +350,7 @@ fn squarify_weights(weights: &[f64], area: Rect) -> Vec<Rect> {
     out
 }
 
-/// 计算候选行在当前剩余矩形中的最差长宽比（越小越接近正方形）。
+/// 计算候选行在当前剩余矩形中的最差长宽比。
 fn worst_aspect(row: &[f64], row_sum: f64, rem_total: f64, rem_area: f64, side: f64) -> f64 {
     if row.is_empty() || row_sum <= 0.0 || rem_total <= 0.0 || side <= 0.0 {
         return f64::INFINITY;
@@ -223,34 +369,36 @@ fn worst_aspect(row: &[f64], row_sum: f64, rem_total: f64, rem_area: f64, side: 
     ((s2 * max_a) / r2).max(r2 / (s2 * min_a))
 }
 
-/// 将 Token 数格式化为大写紧凑字符串（如 `38.9K`、`960K`、`2K`、`1.3M`、`461`）。
-///
-/// 参数:
-/// - `tokens`: 原始 Token 计数
-///
-/// 返回:
-/// - 格式化后的短字符串
+/// 对齐 Magpie `fmtK`：将 Token 数格式化为大写紧凑字符串（如 `38.9K`、`960K`、`2K`、`1.3M`、`461`）。
 pub(crate) fn format_ctx_tokens(tokens: u64) -> String {
     if tokens >= 1_000_000 {
         let m = tokens as f64 / 1_000_000.0;
-        if (m - m.round()).abs() < 0.05 {
-            format!("{}M", m.round() as u64)
+        if tokens >= 10_000_000 {
+            trim_trailing_zero(format!("{m:.1}")) + "M"
         } else {
-            format!("{m:.1}M")
+            trim_trailing_zero(format!("{m:.2}")) + "M"
         }
     } else if tokens >= 1_000 {
         let k = tokens as f64 / 1_000.0;
-        if k >= 100.0 || (k - k.round()).abs() < 0.05 {
+        if tokens >= 100_000 {
             format!("{}K", k.round() as u64)
         } else {
-            format!("{k:.1}K")
+            trim_trailing_zero(format!("{k:.1}")) + "K"
         }
     } else {
         tokens.to_string()
     }
 }
 
-/// 生成供视觉与交互回归测试使用的标准上下文窗口快照样本。
+fn trim_trailing_zero(s: String) -> String {
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        s
+    }
+}
+
+/// 生成供视觉与交互回归测试使用的标准上下文窗口快照样本（合计严格等于 `38_900`）。
 #[cfg(test)]
 pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
     let items = vec![
@@ -369,16 +517,16 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
         ContextBreakdownItem {
             name: "工具输出摘要".into(),
             category: ContextCategory::ToolResults,
-            tokens: 461,
+            tokens: 499,
             count: 4,
-            tag: None,
+            tag: Some("result".into()),
         },
         ContextBreakdownItem {
-            name: "文件引用".into(),
+            name: "src/app/mod.rs".into(),
             category: ContextCategory::Files,
             tokens: 1,
             count: 1,
-            tag: None,
+            tag: Some("read".into()),
         },
     ];
     ContextWindowSnapshot {
@@ -388,6 +536,7 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
         session_title: "Greeting".into(),
         session_short_id: "1796417339271".into(),
         counted: true,
+        cache_known: true,
         used_tokens: 38_900,
         window_tokens: 960_000,
         cached_tokens: 38_700,

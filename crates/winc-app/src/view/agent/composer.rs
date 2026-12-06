@@ -102,7 +102,8 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         ui::draw_elevated_card(frame, tray, ui::RADIUS_COMPOSER, border, fill, p.shadow, rect);
         tray
     };
-    app.hits.agent.composer_card = Some(card);
+    // 记录完整外层输入台矩形（含顶部「本机 | 工作区」条），确保上方锚定浮层绝不遮挡输入台顶栏
+    app.hits.agent.composer_card = Some(tray);
 
     let open_picker = match app.agent.modal.as_ref() {
         Some(AgentModal::Picker(pk)) => Some(pk.kind),

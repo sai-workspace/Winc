@@ -1,6 +1,7 @@
-//! 【Winc Agent】【会话分支树过滤与折叠模型】为 `/tree` 分支视图构建高信噪比树形展示行：
-//! - 默认将高频 `ToolResult`、`MicroCompact` 及纯工具派发中间跳折叠为可点击展开的「工具调用」分组行；
-//! - 仅在真实分支分叉点（`child_count > 1`）与展开的工具子节点处递进视觉缩进，消除线性链路多余竖线；
+//! 【Winc Agent】【会话分支树拓扑与折叠模型】为 `/tree` 分支视图构建真实树形拓扑展示行：
+//! - 默认将高频 `ToolResult`、`MicroCompact` 及纯工具派发中间跳折叠为可点击展开的「工具」分组行；
+//! - 为每一行精确计算父子贯通主干与分叉肘线拓扑（`ancestor_continues`、`connects_from_parent`、
+//!   `is_last_child`、`has_continuation_below`），让单线主干贯通、真实分叉与展开工具组呈现标准树形结构；
 //! - 统一承接键盘上下选择、回车展开/跳转以及滚轮/滚动条游标钳位。
 
 use std::collections::{HashMap, HashSet};
@@ -23,6 +24,27 @@ pub(crate) struct TreeViewerState {
     pub(crate) expanded_tool_groups: HashSet<String>,
 }
 
+/// 单行树形连线拓扑元数据（驱动 `│`、`├─`、`└─` 与激活路径着色的精确绘制）。
+#[derive(Debug, Clone)]
+pub(crate) struct TreeRowTopology {
+    /// 当前行缩进层级（`0..=6`）
+    pub(crate) depth: usize,
+    /// 每一祖先列 `0..depth` 是否在当前行之后仍有未闭合的同级分支（绘制贯通竖线 `│`）
+    pub(crate) ancestor_continues: Vec<bool>,
+    /// 本行是否与父节点处于同一列（线性直连主干 `│`）而非分叉右移新列（`├─` / `└─`）
+    pub(crate) same_column_as_parent: bool,
+    /// 当 `same_column_as_parent == false` 时，是否为父节点下最后一个展示子分支（`└─` vs `├─`）
+    pub(crate) is_last_child: bool,
+    /// 当前行圆点顶部是否承接父连线（根节点为 `false`）
+    pub(crate) has_parent: bool,
+    /// 当前行圆点下方是否引出同列直系子节点或分叉支干（向下绘制半段竖线）
+    pub(crate) has_child_below: bool,
+    /// 当前行是否处于激活路径上（连线高亮）
+    pub(crate) on_active_path: bool,
+    /// 当前节点自身是否为多分叉父节点（展示分支数徽标）
+    pub(crate) branch_children: usize,
+}
+
 /// 分支树列表单行展示项：可导航实体节点或折叠的工具调用分组行。
 #[derive(Debug, Clone)]
 pub(crate) enum TreeDisplayRow {
@@ -30,24 +52,33 @@ pub(crate) enum TreeDisplayRow {
     Node {
         /// 在 `snapshot.nodes` 中的原始下标。
         node_idx: usize,
-        /// 压缩后的视觉缩进层级（0..=6）。
-        visual_depth: usize,
         /// 是否为已展开工具分组内的子节点。
         is_tool_child: bool,
+        /// 真实树形连线拓扑元数据。
+        topo: TreeRowTopology,
     },
     /// 可点击展开/收起的隐藏工具节点分组摘要行。
     ToolGroup {
         /// 分组唯一标识（首个隐藏节点 ID）。
         group_id: String,
-        /// 视觉缩进层级（0..=6）。
-        visual_depth: usize,
         /// 当前是否已展开显示组内明细。
         expanded: bool,
-        /// 组内是否存在处于当前激活路径上的节点。
-        on_active_path: bool,
+        /// 组内节点总数。
+        count: usize,
         /// 简短工具名预览摘要。
         summary: String,
+        /// 真实树形连线拓扑元数据。
+        topo: TreeRowTopology,
     },
+}
+
+impl TreeDisplayRow {
+    /// 返回该展示行的树形拓扑元数据引用。
+    pub(crate) fn topo(&self) -> &TreeRowTopology {
+        match self {
+            Self::Node { topo, .. } | Self::ToolGroup { topo, .. } => topo,
+        }
+    }
 }
 
 impl TreeViewerState {
@@ -68,7 +99,6 @@ impl TreeViewerState {
             expanded_tool_groups: HashSet::new(),
         };
         let rows = state.display_rows();
-        // 1. 优先将初始选中项定位至当前激活叶节点所在行
         if let Some(active_pos) = rows.iter().rposition(|row| match row {
             TreeDisplayRow::Node { node_idx, .. } => {
                 state.snapshot.nodes.get(*node_idx).is_some_and(|n| n.is_active_leaf)
@@ -79,81 +109,255 @@ impl TreeViewerState {
         } else {
             state.selected = rows.len().saturating_sub(1);
         }
-        state.scroll = state.selected.saturating_sub(8);
+        state.scroll = state.selected.saturating_sub(6);
         state
     }
 
-    /// 构建当前过滤与折叠态下可见的树形展示行序列。
+    /// 构建当前过滤与折叠态下带有完整父子拓扑连线的树形展示行序列。
     ///
     /// 返回:
-    /// - 按先序排列的展示行列表
+    /// - 按 DFS 先序排列、含精准连线元数据的展示行列表
     pub(crate) fn display_rows(&self) -> Vec<TreeDisplayRow> {
         let nodes = &self.snapshot.nodes;
         if nodes.is_empty() {
             return Vec::new();
         }
-        // 1. 计算真实分支缩进层级：仅在父节点存在多分支分叉时缩进 +1，避免线性长对话堆叠无意义竖线
-        let branch_depths = compute_branch_depths(nodes);
 
-        if self.show_all_tools {
-            return nodes
-                .iter()
-                .enumerate()
-                .map(|(node_idx, node)| TreeDisplayRow::Node {
-                    node_idx,
-                    visual_depth: branch_depths[node_idx].min(6),
-                    is_tool_child: is_collapsible_tool_node(node),
-                })
-                .collect();
+        // 1. 先按当前展开策略构建原始逻辑展示行及其对应的逻辑父节点 ID
+        enum RawRow {
+            Node {
+                node_idx: usize,
+                is_tool_child: bool,
+                logical_parent_row: Option<usize>,
+                depth: usize,
+                on_active: bool,
+                branch_children: usize,
+            },
+            ToolGroup {
+                group_id: String,
+                expanded: bool,
+                count: usize,
+                summary: String,
+                logical_parent_row: Option<usize>,
+                depth: usize,
+                on_active: bool,
+            },
         }
 
-        // 2. 将连续的工具调用与结果节点折叠为可点击展开的分组行
-        let mut out = Vec::with_capacity(nodes.len());
-        let mut i = 0;
-        while i < nodes.len() {
-            if is_collapsible_tool_node(&nodes[i]) {
-                let start = i;
-                while i < nodes.len() && is_collapsible_tool_node(&nodes[i]) {
+        let mut node_id_to_idx: HashMap<&str, usize> = HashMap::with_capacity(nodes.len());
+        for (idx, n) in nodes.iter().enumerate() {
+            node_id_to_idx.insert(n.id.as_str(), idx);
+        }
+        let branch_depths = compute_branch_depths(nodes, &node_id_to_idx);
+
+        // 记录每个原始节点 ID 映射到的展示行下标（用于为后续子节点定位逻辑父行）
+        let mut node_id_to_row: HashMap<&str, usize> = HashMap::with_capacity(nodes.len());
+        let mut raw_rows: Vec<RawRow> = Vec::with_capacity(nodes.len());
+
+        let resolve_parent_row = |node: &SessionTreeNode,
+                                  node_id_to_row: &HashMap<&str, usize>,
+                                  node_id_to_idx: &HashMap<&str, usize>|
+         -> Option<usize> {
+            let mut cur = node.parent_id.as_deref();
+            let mut hops = 0usize;
+            while let Some(pid) = cur {
+                if let Some(&r_idx) = node_id_to_row.get(pid) {
+                    return Some(r_idx);
+                }
+                if hops > nodes.len() {
+                    break;
+                }
+                hops += 1;
+                cur = node_id_to_idx
+                    .get(pid)
+                    .and_then(|&idx| nodes[idx].parent_id.as_deref());
+            }
+            None
+        };
+
+        if self.show_all_tools {
+            for (idx, node) in nodes.iter().enumerate() {
+                let parent_row = resolve_parent_row(node, &node_id_to_row, &node_id_to_idx);
+                let row_idx = raw_rows.len();
+                node_id_to_row.insert(node.id.as_str(), row_idx);
+                raw_rows.push(RawRow::Node {
+                    node_idx: idx,
+                    is_tool_child: is_collapsible_tool_node(node),
+                    logical_parent_row: parent_row,
+                    depth: branch_depths[idx].min(6),
+                    on_active: node.on_active_path,
+                    branch_children: if node.child_count > 1 { node.child_count } else { 0 },
+                });
+            }
+        } else {
+            let mut i = 0;
+            while i < nodes.len() {
+                if is_collapsible_tool_node(&nodes[i]) {
+                    let start = i;
+                    let base_depth = branch_depths[start].min(5);
+                    while i < nodes.len()
+                        && is_collapsible_tool_node(&nodes[i])
+                        && branch_depths[i].min(5) == base_depth
+                    {
+                        i += 1;
+                    }
+                    let group_slice = &nodes[start..i];
+                    let group_id = group_slice[0].id.clone();
+                    let expanded = self.expanded_tool_groups.contains(&group_id);
+                    let on_active = group_slice.iter().any(|n| n.on_active_path);
+                    let summary = summarize_tool_group(group_slice);
+                    let parent_row =
+                        resolve_parent_row(&group_slice[0], &node_id_to_row, &node_id_to_idx);
+                    let group_row_idx = raw_rows.len();
+                    for n in group_slice {
+                        node_id_to_row.insert(n.id.as_str(), group_row_idx);
+                    }
+                    raw_rows.push(RawRow::ToolGroup {
+                        group_id,
+                        expanded,
+                        count: group_slice.len(),
+                        summary,
+                        logical_parent_row: parent_row,
+                        depth: base_depth,
+                        on_active,
+                    });
+                    if expanded {
+                        for (idx, child_node) in nodes.iter().enumerate().take(i).skip(start) {
+                            let child_row_idx = raw_rows.len();
+                            node_id_to_row.insert(child_node.id.as_str(), child_row_idx);
+                            raw_rows.push(RawRow::Node {
+                                node_idx: idx,
+                                is_tool_child: true,
+                                logical_parent_row: Some(group_row_idx),
+                                depth: (base_depth + 1).min(6),
+                                on_active: child_node.on_active_path,
+                                branch_children: 0,
+                            });
+                        }
+                    }
+                } else {
+                    let node = &nodes[i];
+                    let parent_row = resolve_parent_row(node, &node_id_to_row, &node_id_to_idx);
+                    let row_idx = raw_rows.len();
+                    node_id_to_row.insert(node.id.as_str(), row_idx);
+                    raw_rows.push(RawRow::Node {
+                        node_idx: i,
+                        is_tool_child: false,
+                        logical_parent_row: parent_row,
+                        depth: branch_depths[i].min(6),
+                        on_active: node.on_active_path,
+                        branch_children: if node.child_count > 1 { node.child_count } else { 0 },
+                    });
                     i += 1;
                 }
-                let group_slice = &nodes[start..i];
-                let group_id = group_slice[0].id.clone();
-                let expanded = self.expanded_tool_groups.contains(&group_id);
-                let base_depth = branch_depths[start].min(5);
-                let on_active = group_slice.iter().any(|n| n.on_active_path);
-                let summary = summarize_tool_group(group_slice);
-                out.push(TreeDisplayRow::ToolGroup {
-                    group_id,
-                    visual_depth: base_depth,
-                    expanded,
-                    on_active_path: on_active,
-                    summary,
-                });
-                if expanded {
-                    for idx in start..i {
-                        out.push(TreeDisplayRow::Node {
-                            node_idx: idx,
-                            visual_depth: (base_depth + 1).min(6),
-                            is_tool_child: true,
-                        });
+            }
+        }
+
+        // 2. 基于展示行父子关系计算每行的精确树形连线（同父最后子项、祖先持续竖线、下方延续干线）
+        let n_rows = raw_rows.len();
+        let parent_of: Vec<Option<usize>> = raw_rows
+            .iter()
+            .map(|r| match r {
+                RawRow::Node { logical_parent_row, .. }
+                | RawRow::ToolGroup { logical_parent_row, .. } => *logical_parent_row,
+            })
+            .collect();
+        let depth_of: Vec<usize> = raw_rows
+            .iter()
+            .map(|r| match r {
+                RawRow::Node { depth, .. } | RawRow::ToolGroup { depth, .. } => *depth,
+            })
+            .collect();
+
+        let mut children_of: Vec<Vec<usize>> = vec![Vec::new(); n_rows];
+        for (idx, p) in parent_of.iter().enumerate() {
+            if let Some(pidx) = p {
+                children_of[*pidx].push(idx);
+            }
+        }
+
+        // 某祖先列 `col` 在行 `r` 处是否继续向下：检查 r 之后是否存在某个节点的父行在 col 且处于 r 之前
+        let mut out = Vec::with_capacity(n_rows);
+        for (idx, raw) in raw_rows.into_iter().enumerate() {
+            let depth = depth_of[idx];
+            let p_row = parent_of[idx];
+            let same_col = p_row.is_some_and(|pr| depth_of[pr] == depth);
+            let is_last_child = p_row.is_none_or(|pr| {
+                children_of[pr]
+                    .iter()
+                    .rev()
+                    .find(|&&c| depth_of[c] == depth)
+                    .copied()
+                    == Some(idx)
+            });
+            let has_child_below = !children_of[idx].is_empty();
+
+            // 为每个祖先层级 `d in 0..depth` 判断该分支通道在当前行后是否还有未结束的兄弟节点
+            let mut ancestor_continues = vec![false; depth];
+            let mut walk = p_row;
+            let mut hops = 0usize;
+            while let Some(anc) = walk {
+                let anc_d = depth_of[anc];
+                if anc_d < depth {
+                    let has_later_child = children_of[anc].iter().any(|&c| c > idx);
+                    if has_later_child {
+                        ancestor_continues[anc_d] = true;
                     }
                 }
-            } else {
-                out.push(TreeDisplayRow::Node {
-                    node_idx: i,
-                    visual_depth: branch_depths[i].min(6),
-                    is_tool_child: false,
-                });
-                i += 1;
+                if hops > n_rows {
+                    break;
+                }
+                hops += 1;
+                walk = parent_of[anc];
+            }
+
+            let (on_active, branch_children) = match &raw {
+                RawRow::Node {
+                    on_active,
+                    branch_children,
+                    ..
+                } => (*on_active, *branch_children),
+                RawRow::ToolGroup { on_active, .. } => (*on_active, 0),
+            };
+            let topo = TreeRowTopology {
+                depth,
+                ancestor_continues,
+                same_column_as_parent: same_col,
+                is_last_child,
+                has_parent: p_row.is_some(),
+                has_child_below,
+                on_active_path: on_active,
+                branch_children,
+            };
+            match raw {
+                RawRow::Node {
+                    node_idx,
+                    is_tool_child,
+                    ..
+                } => out.push(TreeDisplayRow::Node {
+                    node_idx,
+                    is_tool_child,
+                    topo,
+                }),
+                RawRow::ToolGroup {
+                    group_id,
+                    expanded,
+                    count,
+                    summary,
+                    ..
+                } => out.push(TreeDisplayRow::ToolGroup {
+                    group_id,
+                    expanded,
+                    count,
+                    summary,
+                    topo,
+                }),
             }
         }
         out
     }
 
     /// 切换指定工具分组的展开或折叠状态，并确保选中游标与滚动偏移保持在有效范围内。
-    ///
-    /// 参数:
-    /// - `group_id`: 工具分组标识
     pub(crate) fn toggle_tool_group(&mut self, group_id: &str) {
         if !self.expanded_tool_groups.remove(group_id) {
             self.expanded_tool_groups.insert(group_id.to_owned());
@@ -179,9 +383,6 @@ impl TreeViewerState {
     }
 
     /// 返回当前选中行对应的真实节点 ID（若选中行是工具折叠分组则返回 `None`）。
-    ///
-    /// 返回:
-    /// - 可导航节点 ID，或 `None`
     pub(crate) fn selected_node_id(&self) -> Option<String> {
         let rows = self.display_rows();
         match rows.get(self.selected) {
@@ -193,9 +394,6 @@ impl TreeViewerState {
     }
 
     /// 沿当前可见展示行列表移动选中游标（支持上下键循环与自动滚入视口）。
-    ///
-    /// 参数:
-    /// - `delta`: 移动步数（正数向下，负数向上）
     pub(crate) fn step_selection(&mut self, delta: isize) {
         let count = self.display_rows().len();
         if count == 0 {
@@ -204,17 +402,13 @@ impl TreeViewerState {
         self.selected = (self.selected as isize + delta).rem_euclid(count as isize) as usize;
         if self.selected < self.scroll {
             self.scroll = self.selected;
-        } else if self.selected >= self.scroll + 10 {
-            self.scroll = self.selected.saturating_sub(9);
+        } else if self.selected >= self.scroll + 9 {
+            self.scroll = self.selected.saturating_sub(8);
         }
     }
 }
 
 /// 判定节点是否属于默认应折叠隐藏的工具调用/结果节点。
-///
-/// 规则:
-/// - `ToolResult` 与 `MicroCompact` 始终归类为工具噪声节点（除非为当前激活叶节点或分叉点）；
-/// - 摘要以「调用工具:」开头的纯派发 `Assistant` 中间跳且非激活叶/分叉点时一并归入折叠组。
 fn is_collapsible_tool_node(node: &SessionTreeNode) -> bool {
     if node.is_active_leaf || node.child_count > 1 {
         return false;
@@ -229,12 +423,11 @@ fn is_collapsible_tool_node(node: &SessionTreeNode) -> bool {
     }
 }
 
-/// 计算每个节点基于「真实分支分叉次数」的紧凑视觉层级。
-fn compute_branch_depths(nodes: &[SessionTreeNode]) -> Vec<usize> {
-    let mut id_to_idx: HashMap<&str, usize> = HashMap::with_capacity(nodes.len());
-    for (i, n) in nodes.iter().enumerate() {
-        id_to_idx.insert(n.id.as_str(), i);
-    }
+/// 计算每个节点基于「真实分支分叉次数」的紧凑树层级（根为 0；分叉点子节点深度 +1）。
+fn compute_branch_depths(
+    nodes: &[SessionTreeNode],
+    id_to_idx: &HashMap<&str, usize>,
+) -> Vec<usize> {
     let mut depths = vec![0usize; nodes.len()];
     for (i, node) in nodes.iter().enumerate() {
         if let Some(pid) = node.parent_id.as_deref()
@@ -260,22 +453,25 @@ fn summarize_tool_group(nodes: &[SessionTreeNode]) -> String {
                 .next()
                 .map(str::trim)
                 .unwrap_or("")
+        } else if raw.starts_with('[')
+            && let Some(end) = raw.find(']')
+        {
+            raw[1..end].trim()
         } else {
-            raw.split([' ', '(', '（', ':'])
-                .next()
-                .map(str::trim)
-                .unwrap_or("")
+            ""
         };
         if !extracted.is_empty() && !names.iter().any(|x| x == extracted) {
             names.push(extracted.to_owned());
-            if names.len() >= 3 {
-                break;
-            }
+        }
+        if names.len() >= 3 {
+            break;
         }
     }
     if names.is_empty() {
-        format!("工具节点 · {} 项（点击展开）", nodes.len())
+        format!("{} 个工具节点", nodes.len())
+    } else if nodes.len() > names.len() {
+        format!("{} 等 {} 项", names.join("、"), nodes.len())
     } else {
-        format!("工具节点 · {} 项（{}）", nodes.len(), names.join("、"))
+        names.join("、")
     }
 }

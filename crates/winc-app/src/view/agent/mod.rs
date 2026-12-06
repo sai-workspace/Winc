@@ -10,6 +10,7 @@ pub(crate) mod icons;
 pub(crate) mod markdown;
 pub(crate) mod modals;
 pub(crate) mod pinned;
+pub(crate) mod pinned_popovers;
 pub(crate) mod rows;
 pub(crate) mod sidebar;
 pub(crate) mod timeline;

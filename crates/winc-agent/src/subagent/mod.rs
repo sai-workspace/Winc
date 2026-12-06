@@ -16,11 +16,17 @@ use log::Cursor;
 use metadata::{Launch, child_ids, field};
 use parent::ParentLog;
 
-/// 根据 `name` 判断该工具是否启动子代理，消息发送和管理操作不新建记录。
+/// 根据 `name` 判断该工具是否启动子代理或内置 Worker，消息发送和管理操作不新建记录。
 pub fn is_subagent_family_tool(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
-        "invoke_subagent" | "swarm" | "run_workflow"
+        "invoke_subagent"
+            | "subagent"
+            | "swarm"
+            | "run_workflow"
+            | "worker"
+            | "spawn_worker"
+            | "agy_worker"
     )
 }
 

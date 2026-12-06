@@ -159,20 +159,20 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         cursor_right = new_rect.x - 8.0;
     }
 
-    // 3. 宽屏工作区剩余空间充裕时展开高阶工作流入口（提示词审查 / 长程目标 / 分支树 / 接入供应商）
-    if cursor_right - left_x >= 460.0 {
+    // 3. 剩余空间允许时展示高阶工作流入口（优先保留长程目标 Goal 与分支树 Tree，其次提示词审查与供应商接入）
+    if cursor_right - left_x >= 240.0 {
         let sep = Rect::new(cursor_right, bar.y + 11.0, 1.0, h - 22.0);
         frame.rect(sep, ui::soft_divider(p));
         cursor_right -= 8.0;
 
         let wide_tools = [
-            (AgentHit::HeaderInspector, false),
             (AgentHit::HeaderGoal, app.agent.current_goal.is_some()),
             (AgentHit::HeaderTree, false),
+            (AgentHit::HeaderInspector, false),
             (AgentHit::HeaderConnect, false),
         ];
         for (hit, active) in wide_tools {
-            if cursor_right - step < left_x + 180.0 {
+            if cursor_right - step < left_x + 110.0 {
                 break;
             }
             let r = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
@@ -182,8 +182,14 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
             } else {
                 draw_button(frame, p, r, bar, hovered, false);
             }
+            let goal_col = app
+                .agent
+                .current_goal
+                .as_ref()
+                .map(|g| super::pinned_popovers::goal_status_meta(p, g.status).1)
+                .unwrap_or(p.accent);
             let color = if active {
-                p.accent
+                goal_col
             } else if hovered {
                 p.text
             } else {
@@ -193,7 +199,17 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
                 AgentHit::HeaderInspector => {
                     agent_icons::inspector_eye(frame, center(r), color, bar);
                 }
-                AgentHit::HeaderGoal => agent_icons::goal_target(frame, center(r), color, bar),
+                AgentHit::HeaderGoal => {
+                    agent_icons::goal_target(frame, center(r), color, bar);
+                    if active {
+                        frame.rect_clipped(
+                            Rect::new(r.right() - 6.0, r.y + 3.0, 4.5, 4.5),
+                            2.25,
+                            goal_col,
+                            bar,
+                        );
+                    }
+                }
                 AgentHit::HeaderTree => agent_icons::branch_tree(frame, center(r), color, bar),
                 AgentHit::HeaderConnect => agent_icons::plug_connect(frame, center(r), color, bar),
                 _ => {}

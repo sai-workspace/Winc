@@ -4,12 +4,13 @@
 use cpui_render::{Font, Frame, Rect};
 
 use super::icons as agent_icons;
+use super::pinned_popovers::{draw_hud_popover, goal_status_meta};
 use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
 use crate::theme::RADIUS_ROW;
-use crate::view::{draw_file_icon, ellipsize, truncate_end, ui_text_small};
+use crate::view::{truncate_end, ui_text_small};
 
 /// 悬浮胶囊条目描述。
 struct HudChip {
@@ -17,25 +18,39 @@ struct HudChip {
     hit: AgentHit,
     width: f32,
     label: String,
-    extra: Option<(usize, usize)>,
 }
 
-/// 判断当前时间线右上角是否需要展示悬浮状态胶囊栏（供时间线预留安全顶部留白，避免遮挡首条消息气泡）。
+/// 统计当前运行中的全部 Worker 数量（子代理 + 内置后台命令 + 后台并行运行标签）。
+fn count_live_workers(app: &App) -> (usize, usize, usize) {
+    let active_sub = app
+        .agent
+        .subagents
+        .agents
+        .iter()
+        .filter(|a| !a.phase.finished())
+        .count();
+    let active_bg = app.agent.background.running_tasks().len();
+    let active_tabs = app
+        .agent
+        .parallel_sessions
+        .values()
+        .filter(|s| s.busy || s.permission.is_some() || s.elicitation.is_some())
+        .count();
+    (active_sub, active_bg, active_tabs)
+}
+
+/// 判断当前时间线右上角是否需要展示悬浮状态胶囊栏（覆盖长程目标 Goal、执行计划与运行中 Worker/后台任务）。
 ///
 /// 参数:
 /// - `app`: 应用状态
 ///
 /// 返回:
-/// - 存在执行计划、本轮改动文件或运行中子代理/后台任务时返回 `true`
+/// - 存在长程目标、执行计划或运行中 Worker/子代理/后台任务时返回 `true`
 pub(super) fn has_floating_hud(app: &App) -> bool {
-    !app.agent.transcript.latest_plan.is_empty()
-        || app
-            .agent
-            .subagents
-            .agents
-            .iter()
-            .any(|a| !a.phase.finished())
-        || !app.agent.background.running_tasks().is_empty()
+    let (sub, bg, tabs) = count_live_workers(app);
+    app.agent.current_goal.is_some()
+        || !app.agent.transcript.latest_plan.is_empty()
+        || (sub + bg + tabs) > 0
 }
 
 /// 在时间线 `timeline_rect` 右上角绘制紧凑悬浮状态胶囊条及可展开详情浮窗。
@@ -50,6 +65,7 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         return;
     }
 
+    let has_goal = app.agent.current_goal.is_some();
     let plan_total = app.agent.transcript.latest_plan.len();
     let plan_done = app
         .agent
@@ -58,27 +74,20 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         .iter()
         .filter(|it| it.status == "completed")
         .count();
-    // 改动文件列表收敛在每轮最终回答正文末尾展示，右上角悬浮栏仅保留进行中的计划与子代理/后台任务
-    let active_sub = app
-        .agent
-        .subagents
-        .agents
-        .iter()
-        .filter(|a| !a.phase.finished())
-        .count();
-    let active_bg = app.agent.background.running_tasks().len();
-    let live_count = active_sub + active_bg;
+    let (active_sub, active_bg, active_tabs) = count_live_workers(app);
+    let live_count = active_sub + active_bg + active_tabs;
 
-    if plan_total == 0 && live_count == 0 {
+    if !has_goal && plan_total == 0 && live_count == 0 {
         app.agent.pinned_hud_tab = None;
         return;
     }
 
-    // 同步历史字段 `plan_expanded` 到统一激活标签
     let active_tab = app
         .agent
         .pinned_hud_tab
-        .filter(|&t| (t == 0 && plan_total > 0) || (t == 2 && live_count > 0))
+        .filter(|&t| {
+            (t == 0 && plan_total > 0) || (t == 2 && live_count > 0) || (t == 3 && has_goal)
+        })
         .or(if app.agent.plan_expanded && plan_total > 0 {
             Some(0)
         } else {
@@ -93,8 +102,26 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
     };
     let font = Font::ui(app.fonts.ui_small);
 
-    // 1. 组装右上角胶囊栏各项宽度
-    let mut chips: Vec<HudChip> = Vec::with_capacity(2);
+    // 1. 组装右上角胶囊栏各项宽度（Goal / 执行计划 / 内置 Worker 与后台任务）
+    let mut chips: Vec<HudChip> = Vec::with_capacity(3);
+    if let Some(goal) = &app.agent.current_goal {
+        let (st_lbl, _) = goal_status_meta(p, goal.status);
+        let lbl = if let Some(budget) = goal.token_budget.filter(|&b| b > 0) {
+            let pct = ((goal.tokens_used as f64 / budget as f64) * 100.0)
+                .clamp(0.0, 100.0)
+                .round() as u32;
+            format!("目标 · {st_lbl} {pct}%")
+        } else {
+            format!("目标 · {st_lbl}")
+        };
+        let w = frame.measure(font, &lbl) + 28.0;
+        chips.push(HudChip {
+            tab: 3,
+            hit: AgentHit::PinnedHudTab(3),
+            width: w,
+            label: lbl,
+        });
+    }
     if plan_total > 0 {
         let lbl = format!("计划 {plan_done}/{plan_total}");
         let w = frame.measure(font, &lbl) + 28.0;
@@ -103,16 +130,15 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
             hit: AgentHit::TogglePlan,
             width: w,
             label: lbl,
-            extra: None,
         });
     }
     if live_count > 0 {
-        let lbl = if active_sub > 0 && active_bg > 0 {
-            format!("{active_sub} 子代理 · {active_bg} 后台")
-        } else if active_sub > 0 {
+        let lbl = if active_sub > 0 && active_bg == 0 && active_tabs == 0 {
             format!("{active_sub} 子代理")
+        } else if active_bg > 0 && active_sub == 0 && active_tabs == 0 {
+            format!("{active_bg} 后台 Worker")
         } else {
-            format!("{active_bg} 后台任务")
+            format!("{live_count} Worker 运行中")
         };
         let w = frame.measure(font, &lbl) + 26.0;
         chips.push(HudChip {
@@ -120,7 +146,6 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
             hit: AgentHit::PinnedHudTab(2),
             width: w,
             label: lbl,
-            extra: None,
         });
     }
 
@@ -179,32 +204,38 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         }
         let rcy = r.y + r.h / 2.0;
         match chip.tab {
+            3 => {
+                let goal_col = app
+                    .agent
+                    .current_goal
+                    .as_ref()
+                    .map(|g| goal_status_meta(p, g.status).1)
+                    .unwrap_or(p.accent);
+                agent_icons::goal_target(frame, (r.x + 11.0, rcy), goal_col, r);
+                let txt = truncate_end(frame, &chip.label, app.fonts.ui_small, (r.w - 22.0).max(12.0));
+                if app
+                    .agent
+                    .current_goal
+                    .as_ref()
+                    .is_some_and(|g| g.status.is_active())
+                {
+                    ui::draw_shimmer_text(app, frame, r.x + 21.0, r, &txt, p.text_dim, p.text, r);
+                } else {
+                    ui_text_small(
+                        frame,
+                        app,
+                        r.x + 21.0,
+                        r,
+                        &txt,
+                        if is_open || hovered { p.text } else { p.text_muted },
+                        r,
+                    );
+                }
+            }
             0 => {
                 let frac = (plan_done as f32 / plan_total.max(1) as f32).clamp(0.05, 1.0);
                 icons::progress_ring(frame, (r.x + 11.0, rcy), frac, p.accent, ui::hairline(p), r);
                 let txt = truncate_end(frame, &chip.label, app.fonts.ui_small, (r.w - 22.0).max(12.0));
-                ui_text_small(
-                    frame,
-                    app,
-                    r.x + 21.0,
-                    r,
-                    &txt,
-                    if is_open || hovered { p.text } else { p.text_muted },
-                    r,
-                );
-            }
-            1 => {
-                agent_icons::file_diff_mark(frame, (r.x + 11.0, rcy), p.text_muted, r);
-                let mut right_edge = r.right() - 6.0;
-                if let Some((add, rem)) = chip.extra {
-                    right_edge = ui::draw_diff_counts_right(app, frame, right_edge, r, add, rem, r);
-                }
-                let txt = truncate_end(
-                    frame,
-                    &chip.label,
-                    app.fonts.ui_small,
-                    (right_edge - (r.x + 21.0) - 4.0).max(12.0),
-                );
                 ui_text_small(
                     frame,
                     app,
@@ -230,195 +261,6 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         return;
     };
     draw_hud_popover(app, frame, timeline_rect, bar, tab);
-}
-
-/// 在右上角胶囊栏正下方绘制展开的悬浮详情卡片（计划步骤 / 改动文件清单 / 运行中子代理）。
-fn draw_hud_popover(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    timeline_rect: Rect,
-    bar: Rect,
-    tab: u8,
-) {
-    let palette = std::sync::Arc::clone(&app.palette);
-    let p = &*palette;
-    let hover = match app.pointer.hover {
-        Hover::Agent(h) => Some(h),
-        _ => None,
-    };
-
-    let row_count = match tab {
-        0 => app.agent.transcript.latest_plan.len().min(8),
-        1 => app.agent.changed_files.len().min(8),
-        _ => (app
-            .agent
-            .subagents
-            .agents
-            .iter()
-            .filter(|a| !a.phase.finished())
-            .count()
-            + app.agent.background.running_tasks().len())
-        .min(6),
-    };
-    if row_count == 0 {
-        return;
-    }
-
-    let card_w = 324.0_f32.min((timeline_rect.w - 24.0).max(180.0));
-    let row_h = if tab == 1 { 28.0 } else { 24.0 };
-    let card_h = (32.0 + row_count as f32 * row_h + 8.0).min((timeline_rect.h - 52.0).max(80.0));
-    let card_x = (bar.right() - card_w).max(timeline_rect.x + 10.0).round();
-    let card_y = (bar.bottom() + 6.0).round();
-    let card = Rect::new(card_x, card_y, card_w, card_h);
-
-    ui::draw_elevated_card(
-        frame,
-        card,
-        ui::RADIUS_PANEL,
-        ui::hairline(p),
-        p.popup_bg,
-        p.shadow,
-        timeline_rect,
-    );
-    app.hits.agent.pinned_hud_card = Some(card);
-
-    let title = match tab {
-        0 => format!("执行计划 · {} 项", app.agent.transcript.latest_plan.len()),
-        1 => format!("本轮改动文件 · {} 个", app.agent.changed_files.len()),
-        _ => "运行中的子代理与后台任务".to_owned(),
-    };
-    let head = Rect::new(card.x + 12.0, card.y + 6.0, card.w - 24.0, 20.0);
-    ui_text_small(frame, app, head.x, head, &title, p.text_dim, card);
-    frame.rect_clipped(
-        Rect::new(card.x + 1.0, card.y + 29.0, card.w - 2.0, 1.0),
-        0.0,
-        ui::soft_divider(p),
-        card,
-    );
-
-    let mut y = card.y + 34.0;
-    match tab {
-        0 => {
-            let items: Vec<(String, String)> = app
-                .agent
-                .transcript
-                .latest_plan
-                .iter()
-                .take(8)
-                .map(|i| (i.content.clone(), i.status.clone()))
-                .collect();
-            for (content, status) in &items {
-                if y + row_h > card.bottom() - 4.0 {
-                    break;
-                }
-                let row = Rect::new(card.x + 10.0, y, card.w - 20.0, row_h);
-                let cy = row.y + row.h / 2.0;
-                let txt = truncate_end(frame, content, app.fonts.ui_small, (row.w - 22.0).max(20.0));
-                match status.as_str() {
-                    "completed" => {
-                        icons::done(frame, (row.x + 7.0, cy), p.git_added, card);
-                        ui_text_small(frame, app, row.x + 20.0, row, &txt, p.text_dim, card);
-                    }
-                    "in_progress" => {
-                        agent_icons::status_dot(frame, (row.x + 7.0, cy), 2.5, p.accent, card);
-                        ui::draw_shimmer_text(app, frame, row.x + 20.0, row, &txt, p.text_dim, p.text, card);
-                    }
-                    _ => {
-                        icons::checkbox(
-                            frame,
-                            (row.x + 7.0, cy),
-                            None,
-                            p.accent,
-                            p.text_dim,
-                            p.text_on_accent,
-                            card,
-                        );
-                        ui_text_small(frame, app, row.x + 20.0, row, &txt, p.text_muted, card);
-                    }
-                }
-                y += row_h;
-            }
-        }
-        1 => {
-            let files: Vec<(usize, String, usize, usize)> = app
-                .agent
-                .changed_files
-                .iter()
-                .take(8)
-                .enumerate()
-                .map(|(idx, d)| {
-                    let (a, r) = ui::diff_line_stats(d);
-                    (idx, d.path.clone(), a, r)
-                })
-                .collect();
-            for (idx, path, a, r) in &files {
-                if y + row_h > card.bottom() - 4.0 {
-                    break;
-                }
-                let row = Rect::new(card.x + 6.0, y, card.w - 12.0, row_h - 2.0);
-                let hit = AgentHit::OpenChangedDiff(*idx);
-                let hov = hover == Some(hit);
-                if hov {
-                    frame.rect_clipped(row, RADIUS_ROW, p.hover, card);
-                }
-                let cy = row.y + row.h / 2.0;
-                let fx = draw_file_icon(frame, p, (row.x + 10.0, cy), path, row) + 6.0;
-                icons::chevron(
-                    frame,
-                    (row.right() - 8.0, cy),
-                    4.8,
-                    Direction::Right,
-                    if hov { p.text_muted } else { p.text_dim },
-                    row,
-                );
-                let counts_x =
-                    ui::draw_diff_counts_right(app, frame, row.right() - 18.0, row, *a, *r, row);
-                let rel = ui::display_rel_path(app, path);
-                let name = ellipsize(frame, &rel, app.fonts.ui_small, (counts_x - 8.0 - fx).max(16.0));
-                ui_text_small(
-                    frame,
-                    app,
-                    fx,
-                    row,
-                    &name,
-                    if hov { p.text } else { p.text_muted },
-                    row,
-                );
-                app.hits.agent.push(row.intersect(timeline_rect), hit);
-                y += row_h;
-            }
-        }
-        _ => {
-            let subs: Vec<String> = app
-                .agent
-                .subagents
-                .agents
-                .iter()
-                .filter(|a| !a.phase.finished())
-                .take(4)
-                .map(|a| a.headline_styled(winc_agent::transcript::ToolLabelStyle::Zh))
-                .collect();
-            let bgs: Vec<String> = app
-                .agent
-                .background
-                .running_tasks()
-                .into_iter()
-                .take(4)
-                .map(|t| t.label.clone())
-                .collect();
-            for label in subs.iter().chain(bgs.iter()) {
-                if y + row_h > card.bottom() - 4.0 {
-                    break;
-                }
-                let row = Rect::new(card.x + 10.0, y, card.w - 20.0, row_h);
-                let cy = row.y + row.h / 2.0;
-                agent_icons::subagent_nodes(frame, (row.x + 7.0, cy), p.accent, card);
-                let txt = truncate_end(frame, label, app.fonts.ui_small, (row.w - 22.0).max(20.0));
-                ui::draw_shimmer_text(app, frame, row.x + 20.0, row, &txt, p.text_dim, p.text, card);
-                y += row_h;
-            }
-        }
-    }
 }
 
 /// 估算时间线内联计划更新行的逻辑高度（默认单行 28px，点击展开后显示全量步骤清单）。

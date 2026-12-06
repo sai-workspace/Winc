@@ -67,13 +67,16 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
     } else {
         win
     };
+    if matches!(kind, ModalKind::Context) {
+        return compute_context_anchored_rect(app, scope, win);
+    }
+
     let (target_w, target_h, anchor_hit): (f32, f32, Option<AgentHit>) = match kind {
         ModalKind::Connect => (520.0, 456.0, Some(AgentHit::HeaderConnect)),
-        ModalKind::Tree => (520.0, 448.0, Some(AgentHit::HeaderTree)),
+        ModalKind::Tree => (540.0, 484.0, Some(AgentHit::HeaderTree)),
         ModalKind::Goal => (480.0, 384.0, Some(AgentHit::HeaderGoal)),
         ModalKind::Inspector => (660.0, 500.0, Some(AgentHit::HeaderInspector)),
-        ModalKind::Context => (820.0, 672.0, None),
-        ModalKind::Picker => unreachable!(),
+        ModalKind::Context | ModalKind::Picker => unreachable!(),
     };
     let card_w = target_w.min((scope.w - 24.0).max(260.0)).min((win.w - 24.0).max(260.0));
     let card_h = target_h
@@ -99,6 +102,46 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
     let max_y = (scope.bottom() - card_h - 12.0)
         .min(win.bottom() - card_h - 12.0)
         .max(min_y);
+    Rect::new(
+        raw_x.clamp(min_x, max_x).round(),
+        raw_y.clamp(min_y, max_y).round(),
+        card_w,
+        card_h,
+    )
+}
+
+/// 将上下文窗口紧贴锚定在输入台正上方（跟随输入框水平与垂直位置，不垂直居中且绝不遮挡输入区）。
+fn compute_context_anchored_rect(app: &App, scope: Rect, win: Rect) -> Rect {
+    let composer = app.hits.agent.composer_card;
+    let meter = app.hits.agent.hit_rect(AgentHit::ComposerContextMeter);
+    let anchor_bottom = composer
+        .map(|c| c.y - 8.0)
+        .or_else(|| meter.map(|m| m.y - 10.0))
+        .unwrap_or(scope.bottom() - 96.0);
+
+    let min_y = (scope.y + 42.0).max(win.y + 12.0);
+    let avail_h = (anchor_bottom - min_y).max(260.0);
+    let target_w = composer.map_or(780.0, |c| c.w.clamp(660.0, 800.0));
+    let card_w = target_w
+        .min((scope.w - 24.0).max(260.0))
+        .min((win.w - 24.0).max(260.0));
+    let card_h = 588.0_f32.min(avail_h).min((win.h - 48.0).max(240.0));
+
+    let raw_x = if let Some(c) = composer {
+        c.x + (c.w - card_w) / 2.0
+    } else if let Some(m) = meter {
+        m.right() - card_w
+    } else {
+        scope.x + (scope.w - card_w) / 2.0
+    };
+    let raw_y = anchor_bottom - card_h;
+
+    let min_x = (scope.x + 12.0).max(win.x + 10.0);
+    let max_x = (scope.right() - card_w - 12.0)
+        .min(win.right() - card_w - 10.0)
+        .max(min_x);
+    let max_y = (anchor_bottom - card_h).max(min_y);
+
     Rect::new(
         raw_x.clamp(min_x, max_x).round(),
         raw_y.clamp(min_y, max_y).round(),

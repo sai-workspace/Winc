@@ -72,8 +72,6 @@ pub enum AgentHit {
     /// 折叠或展开置顶 Changed Files 条（兼容历史交互入口）。
     #[allow(dead_code)]
     ToggleFilesStrip,
-    /// 点击变更文件列表第 `idx` 项打开原生差异视图。
-    OpenChangedDiff(usize),
     /// 折叠或展开时间线中第 `item_id` 条思考块。
     ThoughtToggle(u64),
     /// 折叠或展开时间线中第 `item_id` 条工具块。

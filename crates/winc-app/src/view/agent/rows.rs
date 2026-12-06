@@ -63,9 +63,11 @@ pub(super) fn group_entries<'a>(
             turn_end += 1;
         }
         let slice = &entries[turn_start..turn_end];
-        let (turn_diffs, anchor_rel_idx) = collect_turn_changed_files(slice);
+        let has_next_turn = turn_end < entries.len();
+        let (turn_diffs, anchor_rel_idx) =
+            collect_turn_changed_files(slice, has_next_turn, transcript);
 
-        if let Some(fold) = inspect_turn_work(slice, turn_end < entries.len(), transcript) {
+        if let Some(fold) = inspect_turn_work(slice, has_next_turn, transcript) {
             let body_start = usize::from(matches!(slice[0].kind, EntryKind::User { .. }));
             if body_start == 1 {
                 units.push(RenderUnit::Single(&slice[0]));
@@ -164,20 +166,24 @@ fn emit_slice_units<'a>(
     }
 }
 
-/// 收集单个回合内全部编辑工具产出的去重差异，并定位应挂载改动列表的最终助手回复相对下标。
+/// 收集单个已完成回合内全部编辑工具产出的去重差异，仅在回合最终答复完成后
+/// 挂载至最后一条最终助手正文末尾，绝不在中途叙述或进行中回合里提前出现。
 fn collect_turn_changed_files(
     turn_entries: &[Entry],
+    has_next_turn: bool,
+    transcript: &winc_agent::Transcript,
 ) -> (Vec<winc_agent::acp::ToolDiff>, Option<usize>) {
     let mut diffs: Vec<winc_agent::acp::ToolDiff> = Vec::new();
-    let mut last_edit_idx: Option<usize> = None;
-    let mut last_final_asst_idx: Option<usize> = None;
+    let mut last_tool_idx: Option<usize> = None;
+    let mut last_asst_idx: Option<usize> = None;
+    let mut has_done_line = false;
 
     for (idx, entry) in turn_entries.iter().enumerate() {
         match &entry.kind {
             EntryKind::Tool {
                 diffs: tool_diffs, ..
-            } if !tool_diffs.is_empty() => {
-                last_edit_idx = Some(idx);
+            } => {
+                last_tool_idx = Some(idx);
                 for d in tool_diffs {
                     if let Some(existing) = diffs.iter_mut().find(|x| x.path == d.path) {
                         existing.new_text = d.new_text.clone();
@@ -186,16 +192,33 @@ fn collect_turn_changed_files(
                     }
                 }
             }
-            EntryKind::Assistant { done_line }
-                if (!entry.text.trim().is_empty() || done_line.is_some())
-                    && last_edit_idx.is_some_and(|ei| idx > ei) =>
-            {
-                last_final_asst_idx = Some(idx);
+            EntryKind::Assistant { done_line } => {
+                if done_line.is_some() {
+                    has_done_line = true;
+                }
+                if !entry.text.trim().is_empty() || done_line.is_some() {
+                    last_asst_idx = Some(idx);
+                }
             }
             _ => {}
         }
     }
-    (diffs, last_final_asst_idx)
+    if diffs.is_empty() {
+        return (diffs, None);
+    }
+    let Some(final_idx) = last_asst_idx else {
+        return (diffs, None);
+    };
+    let final_id = turn_entries[final_idx].id;
+    let turn_finished =
+        has_done_line || has_next_turn || transcript.completed_turns.contains(&final_id);
+    // 仅当回合已完成且最终助手正文位于所有工具调用之后时，才在最终正文末尾挂靠改动汇总卡
+    let anchor = if turn_finished && last_tool_idx.is_none_or(|ti| final_idx > ti) {
+        Some(final_idx)
+    } else {
+        None
+    };
+    (diffs, anchor)
 }
 
 /// 判断条目是否为夹在连续读取工具之间的空白占位（空思考或未闭合的纯空白助手片段）。

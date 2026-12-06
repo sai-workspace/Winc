@@ -48,7 +48,14 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             }
         }
         AgentHit::AgentTabClose(_) => "关闭此 Agent 会话标签".to_owned(),
-        AgentHit::PinnedHudTab(2) => "查看运行中的子代理与后台任务".to_owned(),
+        AgentHit::PinnedHudTab(2) => "查看运行中的内置 Worker、子代理与后台任务".to_owned(),
+        AgentHit::PinnedHudTab(3) => {
+            if let Some(goal) = &app.agent.current_goal {
+                format!("长程目标：{}（点击展开控制）", goal.objective)
+            } else {
+                "查看长程目标状态 (/goal)".to_owned()
+            }
+        }
         AgentHit::PickerAddProvider => "接入自定义模型供应商 (/connect)".to_owned(),
         AgentHit::InspectorCopy => "复制当前审查页全文".to_owned(),
         AgentHit::HeaderNewThread => with_key("新建对话线程", Some(Action::NewAgentThread)),
@@ -151,7 +158,7 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         }
         AgentHit::ContextViewMode(is_grid) => {
             if is_grid {
-                "切换为 20×6 单元网格占比视图".to_owned()
+                "切换为 400 格单元网格占比视图".to_owned()
             } else {
                 "切换为 Treemap 分类区块视图".to_owned()
             }

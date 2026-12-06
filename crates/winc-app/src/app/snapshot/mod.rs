@@ -26,6 +26,7 @@ mod agent_v3;
 mod agent_v4;
 mod agent_v5_context;
 mod agent_v5_turn_work;
+mod agent_v6_fixes;
 mod editor;
 #[cfg(unix)]
 mod git;

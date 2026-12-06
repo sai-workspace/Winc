@@ -121,28 +121,19 @@ pub(super) fn draw_turn_work_toggle(
     let text_w = frame.measure(font, label);
     let cy = rect.y + rect.h / 2.0;
 
-    // 1. 居中计算交互胶囊几何（标签 + 尾部箭头 + 舒适左右留白）
+    // 1. 左对齐计算交互胶囊几何（贴齐正文列左缘，与思考/探索/编辑行保持同一视觉起始轴线）
     let chevron_gap = 6.0;
     let chevron_w = 6.0;
-    let pad_x = 10.0;
-    let pill_w = (pad_x * 2.0 + text_w + chevron_gap + chevron_w).min(rect.w);
+    let pad_l = 4.0;
+    let pad_r = 8.0;
+    let pill_w = (pad_l + text_w + chevron_gap + chevron_w + pad_r).min(rect.w);
     let pill_h = 22.0;
-    let pill_x = (rect.x + (rect.w - pill_w) / 2.0).round();
+    let pill_x = rect.x.round();
     let pill_r = Rect::new(pill_x, (cy - pill_h / 2.0).round(), pill_w, pill_h);
 
-    // 2. 绘制左右对称 1px 柔和细分隔线，向中间折叠标签收束
+    // 2. 在折叠标签右侧绘制柔和 1px 细分隔线，向阅读列右缘延伸
     let line_col = ui::soft_divider(p);
-    let line_gap = 8.0;
-    let left_end = pill_r.x - line_gap;
-    if left_end > rect.x + 4.0 {
-        frame.rect_clipped(
-            Rect::new(rect.x, cy.round(), left_end - rect.x, 1.0),
-            0.0,
-            line_col,
-            clip,
-        );
-    }
-    let right_start = pill_r.right() + line_gap;
+    let right_start = pill_r.right() + 8.0;
     if rect.right() > right_start + 4.0 {
         frame.rect_clipped(
             Rect::new(right_start, cy.round(), rect.right() - right_start, 1.0),
@@ -152,7 +143,7 @@ pub(super) fn draw_turn_work_toggle(
         );
     }
 
-    // 3. 悬停时浮现克制圆角底色；绘制文字与展开/收起箭头
+    // 3. 悬停时浮现克制圆角底色；左对齐绘制文字与展开/收起箭头
     if hovered {
         frame.rect_clipped(pill_r, pill_h / 2.0, p.hover, clip);
     }
@@ -164,7 +155,7 @@ pub(super) fn draw_turn_work_toggle(
         p.text_dim
     };
     let baseline = cy + (m.ascent - m.descent) / 2.0;
-    let text_x = pill_r.x + pad_x;
+    let text_x = pill_r.x + pad_l;
     frame.text(font, (text_x, baseline), label, fg, clip);
 
     let dir = if expanded {

@@ -304,11 +304,6 @@ impl App {
                 }
                 self.request_redraw();
             }
-            AgentHit::OpenChangedDiff(idx) => {
-                if let Some(diff) = self.agent.changed_files.get(idx).cloned() {
-                    self.open_agent_diff(&diff);
-                }
-            }
             AgentHit::ThoughtToggle(entry_id) => {
                 if !self.agent.expanded_thoughts.remove(&entry_id) {
                     self.agent.expanded_thoughts.insert(entry_id);

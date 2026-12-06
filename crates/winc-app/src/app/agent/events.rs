@@ -8,8 +8,9 @@ use winc_agent::AgentHostEvent;
 use winc_agent::acp::{AcpCommand, AcpEvent};
 use winc_agent::transcript::{QuestionRecord, short_id};
 
-use super::modals::{ElicitationModalState, PermissionModalState};
+use super::modals::{AgentModal, ElicitationModalState, PermissionModalState};
 use super::App;
+use crate::app::Focus;
 
 impl App {
     /// 非阻塞排空来自 `AgentHost` 多后端池的异步事件并按所属后端分发更新 UI 状态。
@@ -434,16 +435,68 @@ impl App {
                 if is_active_backend
                     && self.agent.transcript.session_id.as_deref() == Some(nav.session_id.as_str())
                 {
-                    self.agent.transcript.entries.clear();
+                    // 1. 清空旧分支状态（保留当前 session_id）并准备回放目标分支
+                    let sid = self.agent.transcript.session_id.clone();
+                    self.agent.transcript.clear();
+                    self.agent.transcript.session_id = sid;
                     self.agent.changed_files.clear();
                     self.agent.markdown_cache.clear();
-                    self.agent.push_toast(
-                        format!(
-                            "已切换至分支节点 #{}",
-                            short_id(nav.target_leaf_id.as_deref().unwrap_or("root"))
-                        ),
-                        false,
-                    );
+                    self.agent.background.clear();
+                    self.agent.todo_call_ids.clear();
+                    self.agent.context_history.clear();
+                    self.agent.context_requests = 0;
+                    self.agent.last_turn_usage = None;
+                    self.agent.last_system_prompt = None;
+                    self.agent.current_goal = None;
+                    self.agent.pinned_hud_tab = None;
+                    self.agent.fold_state = super::fold_state::TimelineFoldState::default();
+                    self.agent.expanded_thoughts.clear();
+                    self.agent.expanded_tools.clear();
+                    self.agent.expanded_read_groups.clear();
+                    self.agent.expanded_plans.clear();
+
+                    // 2. 完整回放目标分支从根到目标叶节点的全部消息、工具、计划与目标事件
+                    let prev_connecting = self.agent.connecting;
+                    self.agent.connecting = true;
+                    for update in nav.updates {
+                        self.handle_foreground_agent_update(update);
+                    }
+                    self.agent.connecting = prev_connecting;
+                    self.agent.transcript.mark_loaded_turns_finished();
+
+                    // 3. 同步目标分支的上下文容量、模型与执行模式
+                    self.agent.transcript.context_used = nav.used_tokens;
+                    if nav.context_window > 0 {
+                        self.agent.transcript.context_window = nav.context_window;
+                    }
+                    if nav.used_tokens > 0 {
+                        self.agent.context_history.push(nav.used_tokens);
+                    }
+                    if !nav.current_mode.is_empty() {
+                        self.agent.current_mode = nav.current_mode;
+                    }
+                    if let Some(model_name) = nav.model_name
+                        && !model_name.trim().is_empty()
+                    {
+                        self.agent.fallback_model_name = model_name;
+                    }
+                    if !nav.config_options.is_empty() {
+                        self.agent.config_options = nav.config_options;
+                    }
+                    self.agent.auto_follow = true;
+                    self.agent.timeline_scroll_target = None;
+                    if matches!(self.agent.modal, Some(AgentModal::Tree(_))) {
+                        self.agent.modal = None;
+                        if self.focus == Focus::AgentModal {
+                            self.focus = Focus::AgentComposer;
+                        }
+                    }
+
+                    let toast_msg = match nav.target_leaf_id.as_deref() {
+                        Some(leaf) => format!("已切换至分支节点 #{}", short_id(leaf)),
+                        None => "已切换至会话起点（空根）".to_owned(),
+                    };
+                    self.agent.push_toast(toast_msg, false);
                 }
             }
             AcpEvent::Error(msg) => {

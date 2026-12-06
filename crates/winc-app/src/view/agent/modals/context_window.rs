@@ -49,8 +49,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         let kpi_r = Rect::new(inner_x, header_r.bottom() + 8.0, inner_w, 80.0);
         draw_kpi_row(frame, p, ctx, kpi_r, surface, card);
 
-        // 3. 中部上下文分布图（Treemap / Grid）与下方分类图例 + 视图切换器
-        let chart_h = (card.h * 0.255).clamp(128.0, 166.0).round();
+        // 3. 中部上下文分布图（Treemap / 400 格单元网格）与下方分类图例 + 视图切换器
+        let chart_h = (card.h * 0.245).clamp(96.0, 158.0).round();
         let chart_r = Rect::new(inner_x, kpi_r.bottom() + 8.0, inner_w, chart_h);
         draw_context_visualization(app, frame, ctx, chart_r, surface, card);
 
@@ -238,11 +238,11 @@ fn draw_kpi_row(
     let bm = frame.metrics(big_font);
     let sm = frame.metrics(sub_font);
 
-    // 1. 左栏：已用上下文 + 健康状态胶囊
+    // 1. 左栏：已用上下文 + 健康状态胶囊（对齐 Magpie `<75% / <90%` 阈值与余量步长估算）
     let l_base1 = rect.y + 3.0 + lm.ascent;
     frame.text(label_font, (rect.x, l_base1), "已用上下文", p.text_muted, clip);
     let lbl_w = frame.measure(label_font, "已用上下文");
-    let (health_lbl, health_hint, level) = snap.health_status();
+    let (health_lbl, level) = snap.health_status();
     let health_col = match level {
         2 => p.error,
         1 => p.warning,
@@ -273,42 +273,46 @@ fn draw_kpi_row(
     let used_w = frame.measure(big_font, &used_str);
     frame.text(unit_font, (rect.x + used_w + 2.0, l_base2), &win_str, p.text_dim, clip);
 
-    let used_pct = (snap.used_ratio() * 100.0).round() as u32;
-    let left_sub = format!("已用 {used_pct}% · {health_hint}");
+    let left_sub = snap.used_subtitle();
     let l_base3 = rect.y + 53.0 + sm.ascent;
     frame.text(sub_font, (rect.x, l_base3), &left_sub, p.text_dim, clip);
 
-    // 2. 右栏：提示词缓存命中率 + 4px 绿色胶囊条 + 缓存/新增明细（明确留出垂直间距防止重叠）
+    // 2. 右栏：提示词缓存命中率（无模型缓存统计时按 Magpie 规范显示 `—` 并隐藏进度条占位）
     frame.text(label_font, (right_x, l_base1), "提示词缓存", p.text_muted, clip);
-
-    let hit_pct = snap.cache_hit_percent();
-    let pct_str = if hit_pct > 0.0 {
-        format!("{hit_pct:.2}%")
-    } else {
-        "0%".to_owned()
-    };
-    frame.text(big_font, (right_x, l_base2), &pct_str, p.text, clip);
-    let pct_w = frame.measure(big_font, &pct_str);
-    frame.text(unit_font, (right_x + pct_w + 5.0, l_base2), "命中", p.text_dim, clip);
-
     let bar_r = Rect::new(right_x, rect.y + 53.0, right_w, 4.5);
-    let green = if p.dark { Color::hex(0x22C55E) } else { Color::hex(0x16A34A) };
-    ui::draw_progress_bar(
-        frame,
-        bar_r,
-        (hit_pct / 100.0) as f32,
-        ui::soft_surface(p),
-        green,
-        clip,
-    );
-
-    let right_sub = format!(
-        "{} 来自缓存 · {} 新增",
-        format_ctx_tokens(snap.cached_tokens),
-        format_ctx_tokens(snap.fresh_tokens)
-    );
     let r_base3 = bar_r.bottom() + 6.0 + sm.ascent;
-    frame.text(sub_font, (right_x, r_base3), &right_sub, p.text_dim, clip);
+
+    if snap.cache_known {
+        let hit_pct = snap.cache_hit_percent();
+        let pct_str = if hit_pct > 0.0 {
+            format!("{hit_pct:.2}%")
+        } else {
+            "0%".to_owned()
+        };
+        frame.text(big_font, (right_x, l_base2), &pct_str, p.text, clip);
+        let pct_w = frame.measure(big_font, &pct_str);
+        frame.text(unit_font, (right_x + pct_w + 5.0, l_base2), "命中", p.text_dim, clip);
+
+        let green = if p.dark { Color::hex(0x22C55E) } else { Color::hex(0x16A34A) };
+        ui::draw_progress_bar(
+            frame,
+            bar_r,
+            (hit_pct / 100.0) as f32,
+            ui::soft_surface(p),
+            green,
+            clip,
+        );
+
+        let right_sub = format!(
+            "{} 来自缓存 · {} 新增",
+            format_ctx_tokens(snap.cached_tokens),
+            format_ctx_tokens(snap.fresh_tokens)
+        );
+        frame.text(sub_font, (right_x, r_base3), &right_sub, p.text_dim, clip);
+    } else {
+        frame.text(big_font, (right_x, l_base2), "—", p.text_dim, clip);
+        frame.text(sub_font, (right_x, r_base3), "等待模型返回缓存统计", p.text_dim, clip);
+    }
 }
 
 /// 绘制「内容」分类筛选条与可滚动上下文明细列表（支持默认前 8 项折叠与完整展开滚动）。
@@ -342,9 +346,12 @@ fn draw_breakdown_section(
     let filter_font = Font::ui(11.0);
     let fm = frame.metrics(filter_font);
     let pad_each = if bar_r.w < 500.0 { 10.0 } else { 14.0 };
-    let mut tabs: Vec<(u8, &'static str, f32)> = Vec::with_capacity(7);
+    let mut tabs: Vec<(u8, &'static str, f32)> = Vec::with_capacity(8);
     tabs.push((0, "全部", frame.measure(filter_font, "全部") + pad_each));
     for cat in ContextCategory::ALL {
+        if ctx.snapshot.category_tokens(cat) == 0 && ctx.filter != Some(cat) {
+            continue;
+        }
         let lbl = cat.label();
         tabs.push((cat.filter_slot(), lbl, frame.measure(filter_font, lbl) + pad_each));
     }
@@ -485,12 +492,32 @@ fn draw_breakdown_section(
             meta_right -= cw + 8.0;
         }
 
-        // 左侧条目名称（安全截断至右侧元信息左沿）
+        // 左侧条目名称：对齐 Magpie `itemLabel`，文件与记忆路径拆分「文件名(主色) + 父目录(柔灰)」
         let name_x = row_r.x + 14.0;
         let name_max = (meta_right - name_x - 6.0).max(40.0);
-        let shown_name = truncate_end(frame, &item.name, 12.0, name_max);
         let name_base = cy + (nm.ascent - nm.descent) / 2.0;
-        frame.text(name_font, (name_x, name_base), &shown_name, p.text, list_clip);
+        let split_path = matches!(item.category, ContextCategory::Files | ContextCategory::Memory)
+            .then(|| item.name.rfind('/'))
+            .flatten()
+            .filter(|&at| at > 0 && at + 1 < item.name.len());
+        if let Some(at) = split_path {
+            let dir_part = &item.name[..=at];
+            let base_part = &item.name[at + 1..];
+            let shown_base = truncate_end(frame, base_part, 12.0, name_max);
+            frame.text(name_font, (name_x, name_base), &shown_base, p.text, list_clip);
+            let bw = frame.measure(name_font, &shown_base);
+            let dir_avail = name_max - bw - 6.0;
+            if dir_avail > 24.0 {
+                let shown_dir = truncate_end(frame, dir_part, 11.0, dir_avail);
+                let dir_font = Font::ui(11.0);
+                let dm = frame.metrics(dir_font);
+                let dir_base = cy + (dm.ascent - dm.descent) / 2.0;
+                frame.text(dir_font, (name_x + bw + 6.0, dir_base), &shown_dir, p.text_dim, list_clip);
+            }
+        } else {
+            let shown_name = truncate_end(frame, &item.name, 12.0, name_max);
+            frame.text(name_font, (name_x, name_base), &shown_name, p.text, list_clip);
+        }
     }
 
     // 4. 底部「显示全部 N 项 / 收起部分项」交互链接行
