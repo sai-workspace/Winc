@@ -24,14 +24,11 @@ pub(crate) struct AgentWorkspaceItem {
 }
 
 impl App {
-    /// 解析当前 Agent 绑定的工作区目录路径字符串（优先使用用户显式切换的工作区）。
+    /// 解析窗口或编辑器的默认工作区目录（不受当前标签页 `workspace_override` 影响）。
     ///
     /// 返回:
-    /// - 当前工作区目录路径字符串
-    pub(crate) fn agent_cwd(&self) -> String {
-        if let Some(ov) = &self.agent.workspace_override {
-            return ov.to_string_lossy().into_owned();
-        }
+    /// - 编辑器打开目录、当前文档父目录或进程当前目录的路径字符串
+    pub(crate) fn default_agent_cwd(&self) -> String {
         if let Some(root) = self.editor.root() {
             return root.to_string_lossy().into_owned();
         }
@@ -49,6 +46,19 @@ impl App {
             .into_owned()
     }
 
+    /// 解析当前活跃标签页独立绑定的工作区目录路径字符串（优先使用该标签自身工作区）。
+    ///
+    /// 返回:
+    /// - 当前活跃标签页的工作区目录路径字符串
+    pub(crate) fn agent_cwd(&self) -> String {
+        if let Some(ov) = &self.agent.workspace_override
+            && !ov.as_os_str().is_empty()
+        {
+            return ov.to_string_lossy().into_owned();
+        }
+        self.default_agent_cwd()
+    }
+
     /// 返回当前 Agent 工作区所在的 Git 分支信息（非 Git 目录返回 `None`）。
     ///
     /// 返回:
@@ -61,14 +71,17 @@ impl App {
         cached_git_branch_for_dir(Path::new(&cwd))
     }
 
-    /// 返回去重有序的 Agent 工作区列表（含当前激活工作区、编辑器根目录与用户手动添加的工作区）。
+    /// 返回去重有序的 Agent 工作区列表（含当前激活标签、后台已打开标签、编辑器根目录与手动添加的工作区）。
     ///
     /// 返回:
     /// - 工作区条目列表（至少在存在编辑器目录或当前目录时包含 1 项）
     pub(crate) fn agent_workspace_items(&self) -> Vec<AgentWorkspaceItem> {
         let active_cwd = self.agent_cwd();
+        let fallback_cwd = self.default_agent_cwd();
         let mut raw: Vec<PathBuf> = Vec::new();
-        if let Some(ov) = &self.agent.workspace_override {
+        if let Some(ov) = &self.agent.workspace_override
+            && !ov.as_os_str().is_empty()
+        {
             push_unique_path(&mut raw, ov.clone());
         }
         if let Some(root) = self.editor.root() {
@@ -76,6 +89,18 @@ impl App {
         }
         for p in &self.agent.workspaces {
             push_unique_path(&mut raw, p.clone());
+        }
+        // 收录后台已打开标签各自绑定的工作区，确保多标签侧栏分组与切换列表完整不串组
+        for key in self.ordered_open_tab_keys() {
+            if key == self.agent.active_tab_key {
+                continue;
+            }
+            if let Some(slot) = self.agent.parallel_sessions.get(&key) {
+                let slot_cwd = slot.effective_cwd(&fallback_cwd);
+                if !slot_cwd.trim().is_empty() {
+                    push_unique_path(&mut raw, PathBuf::from(slot_cwd));
+                }
+            }
         }
         if raw.is_empty() && !active_cwd.is_empty() {
             raw.push(PathBuf::from(&active_cwd));
@@ -133,7 +158,7 @@ impl App {
         }
     }
 
-    /// 切换 Agent 当前绑定的工作区目录（同时记录至工作区列表并在空闲空会话时自动对齐新目录）。
+    /// 仅切换当前活跃标签页绑定的工作区目录，不影响其他已打开或后台驻留标签页。
     ///
     /// 参数:
     /// - `path`: 目标工作区目录
@@ -142,35 +167,41 @@ impl App {
         let name = workspace_basename(&canonical);
         push_unique_path(&mut self.agent.workspaces, canonical.clone());
         push_unique_path(&mut self.state.agent_workspaces, canonical.clone());
-        self.agent.workspace_override = Some(canonical.clone());
-        invalidate_git_branch_cache();
 
         let cwd_str = canonical.to_string_lossy().into_owned();
-        let is_same_as_last = self
-            .agent
-            .last_cwd
-            .as_deref()
-            .is_some_and(|last| workspace_paths_match(last, &cwd_str));
-        self.agent.last_cwd = Some(cwd_str.clone());
+        let prev_cwd = self.agent_cwd();
+        let is_same = workspace_paths_match(&prev_cwd, &cwd_str);
 
-        // 1. 若当前会话尚未发送消息且未处于运行中，直接在新工作区下初始化会话以立即生效
-        if !is_same_as_last
+        // 1. 仅更新当前活跃标签页独立绑定的工作区，不改动其他后台驻留标签槽位
+        self.agent.workspace_override = Some(canonical);
+        self.agent.last_cwd = Some(cwd_str.clone());
+        invalidate_git_branch_cache();
+
+        // 2. 若当前标签页尚未发送消息且处于空闲，仅在当前标签所属后端重建新工作区会话
+        let backend = self.active_agent_backend_id();
+        if !is_same
             && self.agent.host.is_some()
             && !self.agent.busy
             && self.agent.transcript.entries.is_empty()
         {
+            self.agent.transcript.session_id = None;
             self.agent.connecting = true;
-            if let Some(host) = &self.agent.host {
-                host.send(winc_agent::acp::AcpCommand::NewSession { cwd: cwd_str });
+            if self.agent.initialized_backends.contains(&backend)
+                && let Some(host) = &self.agent.host
+            {
+                let _ = host.send_to(
+                    &backend,
+                    winc_agent::acp::AcpCommand::NewSession { cwd: cwd_str },
+                );
             }
         }
         self.refresh_agent_sessions();
         self.agent
-            .push_toast(format!("已切换工作区：{name}"), false);
+            .push_toast(format!("已切换当前标签工作区：{name}"), false);
         self.request_redraw();
     }
 
-    /// 在指定工作区下直接新建一条独立对话线程。
+    /// 在指定工作区下直接新建一条独立对话标签页，原前台标签页保留自身既有工作区。
     ///
     /// 参数:
     /// - `path`: 目标工作区路径
@@ -178,9 +209,8 @@ impl App {
         let canonical = winc_config::files::canonicalize(&path).unwrap_or(path);
         push_unique_path(&mut self.agent.workspaces, canonical.clone());
         push_unique_path(&mut self.state.agent_workspaces, canonical.clone());
-        self.agent.workspace_override = Some(canonical);
         invalidate_git_branch_cache();
-        self.new_agent_thread();
+        self.new_agent_thread_with_workspace(Some(canonical));
     }
 
     /// 打开输入台顶部工作区胶囊对应的锚定工作区切换浮层。
@@ -248,9 +278,33 @@ impl App {
     }
 }
 
-/// 标准化路径键字符串，屏蔽末尾分隔符与大小写差异。
+/// 标准化路径键字符串，屏蔽 Windows 长路径前缀、分隔符、末尾斜杠与盘符大小写差异。
+///
+/// 参数:
+/// - `raw`: 原始路径字符串
+///
+/// 返回:
+/// - 用于工作区去重与匹配的归一化路径键
 pub(crate) fn normalize_ws_key(raw: &str) -> String {
-    raw.trim().trim_end_matches(['/', '\\']).to_owned()
+    let mut s = raw.trim();
+    if let Some(stripped) = s.strip_prefix(r"\\?\").or_else(|| s.strip_prefix("//?/")) {
+        s = stripped;
+    }
+    let normalized = s.replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    let key = if trimmed.is_empty() && !normalized.is_empty() {
+        "/"
+    } else {
+        trimmed
+    };
+    let is_win_drive = key.len() >= 2
+        && key.as_bytes()[0].is_ascii_alphabetic()
+        && key.as_bytes()[1] == b':';
+    if cfg!(windows) || is_win_drive {
+        key.to_ascii_lowercase()
+    } else {
+        key.to_owned()
+    }
 }
 
 /// 判断两个工作区路径字符串是否指向同一目录。

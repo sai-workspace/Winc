@@ -700,5 +700,5 @@ fn draw_backend_filter_strip(
 
 /// 比较两个工作区目录路径是否指向同一目录（忽略尾斜杠差异）。
 fn paths_match(a: &str, b: &str) -> bool {
-    a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\'])
+    crate::app::agent::workspaces::workspace_paths_match(a, b)
 }

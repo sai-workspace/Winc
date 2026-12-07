@@ -71,6 +71,25 @@ pub(crate) struct ThreadSlot {
 }
 
 impl ThreadSlot {
+    /// 返回该后台标签槽位独立绑定的工作区目录；仅在槽位自身未记录目录时回退至默认目录 `fallback`。
+    ///
+    /// 参数:
+    /// - `fallback`: 编辑器默认工作区目录（不得使用其他前台标签的覆盖目录）
+    ///
+    /// 返回:
+    /// - 该标签槽位的有效工作区路径字符串
+    pub(crate) fn effective_cwd(&self, fallback: &str) -> String {
+        if let Some(ov) = &self.workspace_override
+            && !ov.as_os_str().is_empty()
+        {
+            return ov.to_string_lossy().into_owned();
+        }
+        if !self.cwd.trim().is_empty() {
+            return self.cwd.clone();
+        }
+        fallback.to_owned()
+    }
+
     /// 组装该槽位自身模型与思考深度的展示名称（用于后台回合结束底栏与标签副标题）。
     pub(crate) fn turn_done_model_label(&self) -> String {
         let mut label = model_label_from_options(&self.config_options, &self.fallback_model_name);
@@ -305,7 +324,7 @@ impl App {
                 .cmp(&a.1.last_activity)
                 .then_with(|| a.0.cmp(b.0))
         });
-        let cur_cwd = self.agent_cwd();
+        let fallback_cwd = self.default_agent_cwd();
         for (tab_key, slot) in slots {
             let slot_backend = winc_agent::canonical_backend_id(&slot.backend);
             let sid = slot.transcript.session_id.clone().unwrap_or_default();
@@ -343,11 +362,7 @@ impl App {
                     lbl
                 }
             };
-            let cwd = if slot.cwd.trim().is_empty() {
-                cur_cwd.clone()
-            } else {
-                slot.cwd.clone()
-            };
+            let cwd = slot.effective_cwd(&fallback_cwd);
             rows.push(ThreadListRow {
                 tab_key: Some(tab_key.clone()),
                 session_id: sid,

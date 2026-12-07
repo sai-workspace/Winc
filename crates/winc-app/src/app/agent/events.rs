@@ -71,8 +71,9 @@ impl App {
                     self.agent.agent_banner = banner;
                 }
 
-                // 2. 汇总该后端下全部等待建连的前台与后台标签并统一下发会话请求
-                let default_cwd = self.agent_cwd();
+                // 2. 汇总该后端下全部等待建连的前台与后台标签并统一下发会话请求（各槽位独立解析工作区）
+                let fg_cwd = self.agent_cwd();
+                let fallback_cwd = self.default_agent_cwd();
                 let mut requests: Vec<(Option<String>, String)> = Vec::new();
                 if is_active_backend
                     && self.agent.connecting
@@ -85,7 +86,7 @@ impl App {
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(ToOwned::to_owned)
-                        .unwrap_or_else(|| default_cwd.clone());
+                        .unwrap_or_else(|| fg_cwd.clone());
                     requests.push((self.agent.pending_resume.clone(), load_cwd));
                 }
                 for slot in self.agent.parallel_sessions.values() {
@@ -98,9 +99,8 @@ impl App {
                             .as_deref()
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
-                            .or_else(|| (!slot.cwd.trim().is_empty()).then_some(slot.cwd.as_str()))
                             .map(ToOwned::to_owned)
-                            .unwrap_or_else(|| default_cwd.clone());
+                            .unwrap_or_else(|| slot.effective_cwd(&fallback_cwd));
                         requests.push((slot.pending_resume.clone(), slot_cwd));
                     }
                 }
@@ -108,7 +108,7 @@ impl App {
                     && is_active_backend
                     && self.agent.transcript.session_id.is_none()
                 {
-                    requests.push((self.agent.pending_resume.clone(), default_cwd));
+                    requests.push((self.agent.pending_resume.clone(), fg_cwd));
                 }
 
                 if let Some(host) = &self.agent.host {

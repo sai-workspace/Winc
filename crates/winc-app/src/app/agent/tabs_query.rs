@@ -31,6 +31,7 @@ impl App {
     /// 返回当前全部已打开的前台与后台多内核会话标签摘要（供顶栏标签条渲染与点击切换）。
     pub(crate) fn agent_open_tabs(&self) -> Vec<ThreadListRow> {
         let cur_cwd = self.agent_cwd();
+        let fallback_cwd = self.default_agent_cwd();
         let active_backend = self.active_agent_backend_id();
         let mut tabs = Vec::new();
 
@@ -103,11 +104,7 @@ impl App {
                             "新对话".to_owned()
                         }
                     });
-                let cwd = if slot.cwd.trim().is_empty() {
-                    cur_cwd.clone()
-                } else {
-                    slot.cwd.clone()
-                };
+                let cwd = slot.effective_cwd(&fallback_cwd);
                 tabs.push(ThreadListRow {
                     tab_key: Some(key),
                     session_id: sid,

@@ -4,7 +4,7 @@
 //! - 每个标签独立保存所属后端、工作区、模型/模式配置、对话流、改动差异与待审批状态；
 //! - 支持按稳定 `tab_key` 切换与关闭标签（含仍在建连尚未分配 `session_id` 的标签）。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -34,6 +34,9 @@ impl App {
     pub(crate) fn ensure_agent_started(&mut self) {
         self.ensure_agent_host_only();
         let cwd = self.agent_cwd();
+        if self.agent.workspace_override.is_none() && !cwd.trim().is_empty() {
+            self.agent.workspace_override = Some(PathBuf::from(&cwd));
+        }
         let host_empty = self.agent.host.as_ref().is_none_or(|h| !h.is_started());
         let active_backend = self.active_agent_backend_id();
         let need_start = host_empty
@@ -131,12 +134,18 @@ impl App {
             self.agent.active_backend_spec.clone()
         };
         let cwd = self.agent_cwd();
+        let workspace_override = self
+            .agent
+            .workspace_override
+            .clone()
+            .filter(|p| !p.as_os_str().is_empty())
+            .or_else(|| (!cwd.trim().is_empty()).then(|| PathBuf::from(&cwd)));
         let slot = ThreadSlot {
             backend,
             backend_spec,
             backend_banner: self.agent.agent_banner.clone(),
             cwd,
-            workspace_override: self.agent.workspace_override.clone(),
+            workspace_override,
             transcript: std::mem::take(&mut self.agent.transcript),
             busy: self.agent.busy,
             connecting: self.agent.connecting,
@@ -204,8 +213,14 @@ impl App {
         self.agent.active_backend = backend.clone();
         self.agent.active_backend_spec = backend_spec;
         self.agent.agent_banner = banner;
-        self.agent.workspace_override = slot.workspace_override;
-        if !slot.cwd.trim().is_empty() {
+        let restored_override = slot
+            .workspace_override
+            .filter(|p| !p.as_os_str().is_empty())
+            .or_else(|| (!slot.cwd.trim().is_empty()).then(|| PathBuf::from(&slot.cwd)));
+        self.agent.workspace_override = restored_override.clone();
+        if let Some(ov) = &restored_override {
+            self.agent.last_cwd = Some(ov.to_string_lossy().into_owned());
+        } else if !slot.cwd.trim().is_empty() {
             self.agent.last_cwd = Some(slot.cwd);
         }
         if let Some(host) = &mut self.agent.host {
@@ -249,12 +264,23 @@ impl App {
         self.request_redraw();
     }
 
-    /// 在当前活跃内核上新建一条独立对话标签页（完整保留其他全部内核与同内核标签页）。
+    /// 在当前活跃内核上新建一条独立对话标签页（默认绑定编辑器默认工作区，原标签工作区完整保留）。
     pub(crate) fn new_agent_thread(&mut self) {
+        self.new_agent_thread_with_workspace(None);
+    }
+
+    /// 在当前活跃内核上新建一条独立对话标签页，并仅为新标签绑定目标工作区（先驻留原前台标签，避免串改旧标签工作区）。
+    ///
+    /// 参数:
+    /// - `target_workspace`: 可选指定工作区路径；为 `None` 时使用编辑器默认工作区
+    pub(crate) fn new_agent_thread_with_workspace(&mut self, target_workspace: Option<PathBuf>) {
         self.ensure_agent_started();
         let backend = self.active_agent_backend_id();
         let spec = self.agent.active_backend_spec.clone();
-        let cwd = self.agent_cwd();
+        let cwd = target_workspace
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.default_agent_cwd());
 
         // 1. 若当前活跃后端曾断连，先重新确保其进程存活于池中
         let mut newly_started = false;
@@ -283,13 +309,17 @@ impl App {
             }
         }
 
-        // 2. 驻留原前台标签并分配新标签键，重置前台对话流但沿用同内核配置选项
+        // 2. 先驻留原前台标签（完整保留其既有工作区），再为新标签绑定独立工作区并重置前台对话流
         if self.park_foreground_thread() {
             self.agent.active_tab_key = self.alloc_agent_tab_key();
         } else {
             let cur_key = self.agent.active_tab_key.clone();
             self.ensure_tab_in_order(&cur_key);
         }
+        let trimmed_cwd = cwd.trim();
+        self.agent.workspace_override =
+            (!trimmed_cwd.is_empty()).then(|| PathBuf::from(trimmed_cwd));
+        self.agent.last_cwd = (!trimmed_cwd.is_empty()).then(|| trimmed_cwd.to_owned());
         self.reset_foreground_transcript_for_new_session(None, None);
 
         // 3. 若该后端已完成握手立即下发 NewSession，否则等待 Initialized 事件统一派发
@@ -358,7 +388,7 @@ impl App {
             .map(str::trim)
             .filter(|s| !s.is_empty() && Path::new(s).is_dir())
             .map(ToOwned::to_owned)
-            .unwrap_or_else(|| self.agent_cwd());
+            .unwrap_or_else(|| self.default_agent_cwd());
 
         self.ensure_agent_host_only();
         let prev_backend = self.active_agent_backend_id();
@@ -448,7 +478,10 @@ impl App {
             .get(&spec.label)
             .cloned()
             .unwrap_or_else(|| spec.label.clone());
-        self.agent.last_cwd = Some(cwd.to_owned());
+        let trimmed_cwd = cwd.trim();
+        self.agent.workspace_override =
+            (!trimmed_cwd.is_empty()).then(|| PathBuf::from(trimmed_cwd));
+        self.agent.last_cwd = (!trimmed_cwd.is_empty()).then(|| trimmed_cwd.to_owned());
         self.agent.modes.clear();
         self.agent.current_mode.clear();
         self.agent.config_options.clear();
@@ -481,7 +514,12 @@ impl App {
             self.activate_agent_tab_by_key(&existing_key);
             return;
         }
-        let cwd = resume_cwd.clone().unwrap_or_else(|| self.agent_cwd());
+        let cwd = resume_cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| self.default_agent_cwd());
         self.open_new_backend_tab_state(&resolved, resume_session_id, resume_cwd, &cwd);
     }
 
@@ -616,21 +654,20 @@ impl App {
             return;
         }
 
-        // 3. 已无其他标签时，在当前内核重置为一条干净的新对话标签
+        // 3. 已无其他标签时，在当前内核重置为一条干净的新对话标签并回归编辑器默认工作区
         let fresh_key = self.alloc_agent_tab_key();
         self.agent.active_tab_key = fresh_key;
+        let default_cwd = self.default_agent_cwd();
+        self.agent.workspace_override =
+            (!default_cwd.trim().is_empty()).then(|| PathBuf::from(&default_cwd));
+        self.agent.last_cwd = (!default_cwd.trim().is_empty()).then(|| default_cwd.clone());
         self.reset_foreground_transcript_for_new_session(None, None);
         let backend = self.active_agent_backend_id();
         if !closing_connecting
             && self.agent.initialized_backends.contains(&backend)
             && let Some(host) = &self.agent.host
         {
-            let _ = host.send_to(
-                &backend,
-                AcpCommand::NewSession {
-                    cwd: self.agent_cwd(),
-                },
-            );
+            let _ = host.send_to(&backend, AcpCommand::NewSession { cwd: default_cwd });
         }
         self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();

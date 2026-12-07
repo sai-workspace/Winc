@@ -36,6 +36,7 @@ mod agent_v12_worker_hud;
 mod agent_v13_image_viewer;
 mod agent_v14_provider_route;
 mod agent_v15_context_detail;
+mod agent_v16_tab_workspaces;
 mod editor;
 #[cfg(unix)]
 mod git;
