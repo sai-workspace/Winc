@@ -15,7 +15,7 @@ use winc_agent::acp::{
 };
 use winc_agent::transcript::{QuestionAnswer, QuestionRecord, QuestionRecordItem};
 
-use super::connect::ConnectWizardState;
+use super::connect::ConnectModalState;
 pub(crate) use super::tree_view::{TreeDisplayRow, TreeViewerState};
 use super::workspaces::WORKSPACE_PICK_NEW_ID;
 use super::App;
@@ -120,7 +120,7 @@ pub(crate) struct InspectorModalState {
 /// Agent 全局交互浮层枚举（每次至多打开一个，绘制在主窗口居中浮卡中）。
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum AgentModal {
-    Connect(ConnectWizardState),
+    Connect(ConnectModalState),
     Picker(AgentPickerState),
     Tree(TreeViewerState),
     Goal(GoalModalState),
@@ -337,6 +337,7 @@ impl App {
         self.ensure_agent_started();
         let (title, items): (String, Vec<AgentPickerItem>) = match kind {
             AgentPickerKind::Model => {
+                let is_builtin = self.active_agent_backend_id() == "builtin";
                 let opt = self
                     .agent
                     .config_options
@@ -346,21 +347,30 @@ impl App {
                     .map(|c| {
                         c.options
                             .iter()
-                            .map(|o| AgentPickerItem {
-                                id: o.value.clone(),
-                                label: o.name.clone(),
-                                detail: o.description.clone(),
-                                badge: if o.value == c.current_value {
-                                    "当前".into()
-                                } else {
-                                    "".into()
-                                },
-                                active: o.value == c.current_value,
+                            .map(|o| {
+                                let is_cur = o.value == c.current_value;
+                                let prov_tag = is_builtin
+                                    .then(|| o.value.split_once('/').map(|(prov, _)| prov.trim()))
+                                    .flatten()
+                                    .filter(|s| !s.is_empty());
+                                let badge = match (is_cur, prov_tag) {
+                                    (true, Some(prov)) => format!("当前 · {prov}"),
+                                    (true, None) => "当前".into(),
+                                    (false, Some(prov)) => prov.to_owned(),
+                                    (false, None) => String::new(),
+                                };
+                                AgentPickerItem {
+                                    id: o.value.clone(),
+                                    label: o.name.clone(),
+                                    detail: o.description.clone(),
+                                    badge,
+                                    active: is_cur,
+                                }
                             })
                             .collect()
                     })
                     .unwrap_or_default();
-                ("切换模型 (/model · /connect 添加更多)".into(), list)
+                ("切换路由与模型 (/model · /connect)".into(), list)
             }
             AgentPickerKind::Effort => {
                 let opt = self

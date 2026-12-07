@@ -34,6 +34,7 @@ mod agent_v10_model_context;
 mod agent_v11_history_edit;
 mod agent_v12_worker_hud;
 mod agent_v13_image_viewer;
+mod agent_v14_provider_route;
 mod editor;
 #[cfg(unix)]
 mod git;

@@ -185,7 +185,7 @@ impl App {
             }
             AgentHit::HeaderNewThread => self.new_agent_thread(),
             AgentHit::HeaderTree => self.execute_agent_input_text("/tree".into()),
-            AgentHit::HeaderConnect => self.open_agent_connect_wizard(),
+            AgentHit::HeaderConnect => self.open_agent_route_hub(),
             AgentHit::HeaderGoal => self.open_agent_goal_modal(),
             AgentHit::HeaderInspector => self.execute_agent_input_text("/system-prompt".into()),
             AgentHit::HeaderDockSide => self.toggle_agent_dock_side(),
@@ -514,48 +514,23 @@ impl App {
             AgentHit::ModalBackdrop | AgentHit::ModalClose => {
                 let _ = self.close_agent_modal();
             }
-            AgentHit::ConnectPreset(idx) => self.connect_pick_preset(idx),
-            AgentHit::ConnectField(field) => {
-                if let Some(AgentModal::Connect(wiz)) = &mut self.agent.modal
-                    && let super::ConnectStep::EditForm { focused, .. } = &mut wiz.step
-                {
-                    *focused = field;
-                }
-                self.focus = Focus::Agent(super::AgentFocus::Modal);
-                self.click_field(x, y);
-                self.request_redraw();
-            }
-            AgentHit::ConnectProtocolToggle => self.connect_cycle_protocol(),
-            AgentHit::ConnectBack => self.connect_go_back(),
-            AgentHit::ConnectNext => {
-                if let Some(AgentModal::Connect(wiz)) = &self.agent.modal {
-                    match &wiz.step {
-                        super::ConnectStep::ChoosePreset { selected, .. } => {
-                            let i = *selected;
-                            self.connect_pick_preset(i);
-                        }
-                        super::ConnectStep::EditForm { .. } => self.submit_connect_form(),
-                        super::ConnectStep::SelectModels { .. } => self.commit_connect_selection(),
-                        super::ConnectStep::Fetching { .. } => {}
-                    }
-                }
-            }
-            AgentHit::ConnectSave => self.commit_connect_selection(),
-            AgentHit::ConnectModel(idx) => self.connect_toggle_model(idx),
+            AgentHit::Connect(action) => self.handle_agent_connect_hit(action, x, y),
             AgentHit::PickerItem(idx) => self.commit_agent_picker_selection(Some(idx)),
             AgentHit::PickerItemClose(idx) => self.close_agent_picker_session_tab(idx),
             AgentHit::PickerBackendTab(idx) => {
-                let tabs = self.agent_backend_tabs();
-                if let Some(&(spec, _, active)) = tabs.get(idx) {
+                let tabs = self.agent_route_tabs();
+                if let Some(tab) = tabs.get(idx) {
+                    let spec = tab.spec_id.clone();
+                    let active = tab.active;
                     let _ = self.close_agent_modal();
                     if !active {
-                        self.switch_agent_backend(spec);
+                        self.switch_agent_backend(&spec);
                     }
                 }
             }
             AgentHit::PickerAddProvider => {
                 let _ = self.close_agent_modal();
-                self.open_agent_connect_wizard();
+                self.open_agent_route_hub();
             }
             AgentHit::PickerSearchField
             | AgentHit::PickerEffortOption(_)

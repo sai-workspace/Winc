@@ -312,7 +312,7 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         }
     }
 
-    let model_lbl = app.current_agent_model_label();
+    let model_lbl = app.current_agent_composer_model_label();
     let model_avail = right_cursor - left_cursor;
     if model_avail >= 48.0 {
         let model_hov = hover == Some(AgentHit::ComposerPickModel)

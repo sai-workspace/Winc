@@ -11,7 +11,8 @@ use winc_agent::acp::{
 use winc_agent::completion::CompletionKind;
 
 use super::*;
-use crate::app::agent::connect::{ConnectFormField, ConnectPreset, ConnectStep, ConnectWizardState};
+use crate::app::agent::connect::{ConnectModalState, ProvidersView};
+use crate::app::agent::ConnectHit;
 use crate::app::agent::modals::{
     ElicitationModalState, GoalModalState, InspectorModalState, PermissionModalState,
     TreeViewerState,
@@ -382,35 +383,29 @@ fn connect_wizard_drawers_modals_and_inline_quick_edit() {
     assert!(app.agent.elicitation.as_ref().unwrap().selections[0].contains(&0));
     app.agent.elicitation = None;
 
-    // 2. /connect 向导与 Picker / Tree / Goal / Inspector 浮层
-    app.agent.modal = Some(AgentModal::Connect(ConnectWizardState {
-        step: ConnectStep::ChoosePreset {
-            presets: vec![ConnectPreset {
-                label: "OpenAI".into(),
-                detail: "https://api.openai.com/v1".into(),
-                badge: "官方".into(),
-                provider_id: "openai".into(),
-                base_url: "https://api.openai.com/v1".into(),
-                protocol: winc_agent::kernel::discovery::ProtocolChoice::OpenAiResponses,
-                api_key: String::new(),
-                is_existing: false,
-            }],
-            selected: 0,
-        },
-        request_id: 1,
-    }));
+    // 2. /connect 本地供应商与双路由中心、Picker / Tree / Goal / Inspector 浮层
+    let connect_models_path = std::env::temp_dir().join("winc-snapshot-connect-models.json");
+    let _ = std::fs::remove_file(&connect_models_path);
+    app.agent.modal = Some(AgentModal::Connect(ConnectModalState::from_path(
+        connect_models_path,
+    )));
     shoot_if_asked(&mut app, "agent-connect");
     assert!(app.hits.agent.modal_card.is_some());
-    app.connect_pick_preset(0);
+    app.handle_agent_connect_hit(ConnectHit::PickPreset(0), 0.0, 0.0);
     assert!(matches!(
         app.agent.modal,
-        Some(AgentModal::Connect(ConnectWizardState {
-            step: ConnectStep::EditForm { .. },
+        Some(AgentModal::Connect(ConnectModalState {
+            view: ProvidersView::Editor,
+            editor: Some(_),
             ..
         }))
     ));
-    let _ = ConnectFormField::ApiKey;
-    app.connect_cycle_protocol();
+    app.handle_agent_connect_hit(
+        ConnectHit::SelectProtocol(winc_agent::kernel::discovery::ProtocolChoice::OpenAiResponses),
+        0.0,
+        0.0,
+    );
+    let _ = AgentHit::Connect(ConnectHit::SaveAndActivate);
     let _ = app.close_agent_modal();
 
     app.agent.modes = vec![ModeInfo {

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use cpui_render::Rect;
 
 use super::acp_panel::AcpConfigHit;
+use super::connect::ConnectHit;
 use super::image_viewer::ImageViewerHit;
-use super::ConnectFormField;
 
 /// Agent 界面中的可点击与可悬停控件标识。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,20 +184,8 @@ pub enum AgentHit {
     ModalBackdrop,
     /// 关闭当前模态框。
     ModalClose,
-    /// `/connect` 预设供应商卡片第 `idx` 项。
-    ConnectPreset(usize),
-    /// `/connect` 表单输入字段。
-    ConnectField(ConnectFormField),
-    /// `/connect` 协议切换按钮。
-    ConnectProtocolToggle,
-    /// `/connect` 上一步。
-    ConnectBack,
-    /// `/connect` 下一步 / 立即连接测试。
-    ConnectNext,
-    /// `/connect` 直接保存写入配置。
-    ConnectSave,
-    /// `/connect` 选择探索返回的模型列表第 `idx` 项。
-    ConnectModel(usize),
+    /// `/connect` 与统一接入路由面板交互控件动作。
+    Connect(ConnectHit),
     /// 通用选择器第 `idx` 行。
     PickerItem(usize),
     /// 会话选择器中第 `idx` 行右侧关闭按钮（关闭对应已打开的 Agent 标签）。
@@ -308,13 +296,7 @@ impl AgentHit {
             self,
             Self::ModalBackdrop
                 | Self::ModalClose
-                | Self::ConnectPreset(_)
-                | Self::ConnectField(_)
-                | Self::ConnectProtocolToggle
-                | Self::ConnectBack
-                | Self::ConnectNext
-                | Self::ConnectSave
-                | Self::ConnectModel(_)
+                | Self::Connect(_)
                 | Self::PickerItem(_)
                 | Self::PickerItemClose(_)
                 | Self::PickerSearchField
@@ -444,7 +426,7 @@ impl AgentHit {
                 | Self::SidebarFilterInput
                 | Self::InlineEditInput
                 | Self::ElicitationCustomInput
-                | Self::ConnectField(_)
+                | Self::Connect(ConnectHit::SearchField | ConnectHit::EditorField(_))
                 | Self::GoalField(_)
                 | Self::SkillsSearchField
                 | Self::JevField(_)

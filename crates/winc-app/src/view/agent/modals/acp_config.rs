@@ -7,23 +7,27 @@
 
 use cpui_render::{Color, Font, Frame, Rect};
 
-use super::{draw_modal_header, draw_modal_scrollbar};
+use super::draw_modal_scrollbar;
+use super::route_hub::draw_route_hub_chrome;
 use crate::app::agent::acp_panel::{AcpConfigHit, AcpFormField, AcpPanelRow};
-use crate::app::agent::{AgentHit, AgentModal};
+use crate::app::agent::{AgentHit, AgentModal, ConnectHit, RouteHubTab};
 use crate::app::{App, Focus, Hover};
 use crate::field::TextField;
 use crate::theme::SCROLLBAR_THUMB;
+use crate::view::agent::icons as agent_icons;
 use crate::view::agent::ui;
 use crate::view::{
     ButtonRole, draw_action_button, draw_bar_field, truncate_end, ui_text_small,
 };
 use winc_agent::acp::is_builtin_preset_id;
+use winc_agent::provider_store::load_local_providers_snapshot;
 
 /// 后端切换胶囊流式布局元数据。
 struct BackendPillLayout {
     idx: usize,
     title: String,
     selected: bool,
+    available: bool,
     rx: f32,
     ry: f32,
     bw: f32,
@@ -91,20 +95,40 @@ fn draw_acp_field(
 /// - `frame`: 当前渲染帧
 /// - `card`: 浮卡外框矩形
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
-    let top_y = draw_modal_header(app, frame, card, "ACP 后端与启动命令配置 (/acp config)");
+    let (local_count, acp_count, def_backend) = match app.agent.modal.as_ref() {
+        Some(AgentModal::AcpConfig(st)) => {
+            let local_n = load_local_providers_snapshot(Some(&st.models_path))
+                .providers
+                .len();
+            let acp_n = st
+                .rows
+                .iter()
+                .filter(|r| matches!(r, AcpPanelRow::External(_)))
+                .count();
+            (
+                local_n,
+                acp_n,
+                st.config.effective_default_backend().to_owned(),
+            )
+        }
+        _ => return,
+    };
+
+    let body = draw_route_hub_chrome(
+        app,
+        frame,
+        card,
+        RouteHubTab::Acp,
+        local_count,
+        acp_count,
+        &def_backend,
+    );
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let hover = match app.pointer.hover {
         Hover::Agent(h) => Some(h),
         _ => None,
     };
-
-    let body = Rect::new(
-        card.x + 18.0,
-        top_y,
-        (card.w - 36.0).max(180.0),
-        (card.bottom() - top_y - 14.0).max(140.0),
-    );
 
     let Some(mut modal) = app.agent.modal.take() else {
         return;
@@ -113,7 +137,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     if let AgentModal::AcpConfig(st) = &mut modal {
         let def_backend = st.config.effective_default_backend().to_owned();
 
-        // 1. 顶部默认后端胶囊 + 共享落盘提示 + 新增自定义按钮
+        // 1. 顶部操作条：默认启动路由胶囊 + 共享文件提示 +「+ 新增自定义 ACP」按钮
         let top_bar = Rect::new(body.x, body.y, body.w, 26.0);
         let cy = top_bar.y + top_bar.h / 2.0;
         let def_pill = format!("默认启动：{def_backend}");
@@ -131,14 +155,14 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             body,
         );
 
-        let add_btn_w = 104.0;
+        let add_btn_w = 112.0;
         let add_btn = Rect::new(top_bar.right() - add_btn_w, top_bar.y + 1.0, add_btn_w, 24.0);
         let add_hit = AgentHit::AcpConfig(AcpConfigHit::AddCustom);
         draw_action_button(
             app,
             frame,
             add_btn,
-            "+ 新增自定义",
+            "+ 新增自定义 ACP",
             ButtonRole::Normal,
             true,
             hover == Some(add_hit),
@@ -150,7 +174,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         if hint_w >= 48.0 {
             let shown_hint = truncate_end(
                 frame,
-                "共享保存至 models.json -> acp",
+                "共享保存至 models.json -> acp（例：grok / --no-auto-update agent stdio）",
                 app.fonts.ui_small,
                 hint_w,
             );
@@ -175,8 +199,12 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         let mut px = 0.0_f32;
         let mut py = 0.0_f32;
         for (idx, row) in st.rows.iter().enumerate() {
-            let (id, is_default) = match row {
-                AcpPanelRow::Builtin => ("builtin (内置)".to_owned(), def_backend == "builtin"),
+            let (id, is_default, available) = match row {
+                AcpPanelRow::Builtin => (
+                    "本地供应商内核".to_owned(),
+                    def_backend == "builtin",
+                    true,
+                ),
                 AcpPanelRow::External(e) => (
                     if e.is_customized {
                         format!("{}*", e.id)
@@ -184,6 +212,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                         e.id.clone()
                     },
                     def_backend == e.id,
+                    e.available,
                 ),
             };
             let title = if is_default {
@@ -192,7 +221,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                 id
             };
             let tw = frame.measure(Font::ui(app.fonts.ui_small), &title);
-            let bw = (tw + 18.0).clamp(64.0, content_w);
+            let bw = (tw + 28.0).clamp(72.0, content_w);
             if px > 0.0 && px + bw > content_w {
                 px = 0.0;
                 py += pill_h + pill_gap_y;
@@ -202,6 +231,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                 idx,
                 title,
                 selected,
+                available,
                 rx: px,
                 ry: py,
                 bw,
@@ -213,7 +243,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         } else {
             py + pill_h
         };
-        let form_card_h = if st.can_edit_form() { 276.0 } else { 96.0 };
+        let form_card_h = if st.can_edit_form() { 276.0 } else { 112.0 };
         let total_content_h = 20.0 + selector_h + 12.0 + form_card_h + 6.0;
         let max_scroll = (total_content_h - view_r.h).max(0.0);
         st.scroll = st.scroll.clamp(0.0, max_scroll);
@@ -250,8 +280,20 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                 let bd = if pill.selected { p.accent } else { ui::hairline(p) };
                 let fg = if pill.selected { p.accent } else { p.text };
                 ui::draw_bordered_card(frame, r, 6.0, bd, bg, view_r);
-                let shown = truncate_end(frame, &pill.title, app.fonts.ui_small, (r.w - 12.0).max(20.0));
-                ui_text_small(frame, app, r.x + 8.0, r, &shown, fg, r.intersect(view_r));
+                let dot_col = if pill.available {
+                    p.git_added
+                } else {
+                    p.text_dim.alpha(0.45)
+                };
+                agent_icons::status_dot(
+                    frame,
+                    (r.x + 9.0, r.y + r.h / 2.0),
+                    2.6,
+                    dot_col,
+                    r.intersect(view_r),
+                );
+                let shown = truncate_end(frame, &pill.title, app.fonts.ui_small, (r.w - 22.0).max(20.0));
+                ui_text_small(frame, app, r.x + 17.0, r, &shown, fg, r.intersect(view_r));
                 app.hits.agent.push(r.intersect(view_r), hit);
             }
         }
@@ -271,18 +313,41 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         if !st.can_edit_form() {
             let t_r = Rect::new(fx, fy, fw, 18.0);
             if t_r.bottom() >= view_r.y && t_r.y <= view_r.bottom() {
-                ui_text_small(frame, app, fx, t_r, "内置 Agent 内核 (sai-kernel)", p.text, view_r);
+                ui_text_small(
+                    frame,
+                    app,
+                    fx,
+                    t_r,
+                    "本地供应商内核 (builtin · sai-kernel)",
+                    p.text,
+                    view_r,
+                );
             }
             fy += 24.0;
-            let d_r = Rect::new(fx, fy, fw, 36.0);
+            let d_r = Rect::new(fx, fy, fw, 22.0);
             if d_r.bottom() >= view_r.y && d_r.y <= view_r.bottom() {
                 let msg = truncate_end(
                     frame,
-                    "进程内原生多协议内核，无需外部入口命令或启动命令；可点击下方「设为默认」作为默认启动后端。",
+                    "进程内原生多协议内核，直连已配置的本地/云端供应商；点击下方可设默认或切换至本地供应商页签。",
                     app.fonts.ui_small,
                     fw,
                 );
                 ui_text_small(frame, app, fx, d_r, &msg, p.text_dim, view_r);
+            }
+            fy += 28.0;
+            let go_r = Rect::new(fx, fy, 152.0, 26.0);
+            if go_r.bottom() >= view_r.y && go_r.y <= view_r.bottom() {
+                let go_hit = AgentHit::Connect(ConnectHit::SwitchRouteTab(RouteHubTab::Providers));
+                draw_action_button(
+                    app,
+                    frame,
+                    go_r,
+                    "前往配置本地供应商 →",
+                    ButtonRole::Normal,
+                    true,
+                    hover == Some(go_hit),
+                );
+                app.hits.agent.push(go_r.intersect(view_r), go_hit);
             }
         } else {
             let half_gap = 10.0;

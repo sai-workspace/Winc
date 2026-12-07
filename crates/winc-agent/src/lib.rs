@@ -12,6 +12,7 @@
 
 pub mod host;
 pub mod image_bridge;
+pub mod provider_store;
 
 pub use sai_core::{
     acp, background, completion, kernel, paths, prefs, session_discovery, subagent, todo,

@@ -33,8 +33,8 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         };
 
         let is_model_hub = picker.kind == AgentPickerKind::Model;
-        let backend_tabs = if is_model_hub {
-            app.agent_backend_tabs()
+        let route_tabs = if is_model_hub {
+            app.agent_route_tabs()
         } else {
             Vec::new()
         };
@@ -102,9 +102,9 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         draw_card(frame, p, card, ui::RADIUS_PANEL, p.popup_bg);
         app.hits.agent.modal_card = Some(card);
 
-        // 3. 顶部栏：模型浮层渲染集成 ACP 后端标签条 + `+` 接入键；其余渲染紧凑标题条
+        // 3. 顶部栏：模型浮层渲染「本地供应商 | 动态 ACP 后端」路由标签条 + 路由管理入口；其余渲染紧凑标题条
         let mut cursor_y = if is_model_hub {
-            draw_backend_tab_bar(app, frame, card, &backend_tabs, hover)
+            draw_route_tab_bar(app, frame, card, &route_tabs, hover)
         } else {
             let head = Rect::new(card.x + 12.0, card.y + 5.0, (card.w - 24.0).max(40.0), 20.0);
             let short_title = compact_picker_title(picker.kind, &picker.title);
@@ -318,12 +318,12 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
     app.agent.modal = Some(modal);
 }
 
-/// 在模型浮层顶部绘制集成 ACP / 内核后端切换标签栏与 `+` 接入供应商入口。
-fn draw_backend_tab_bar(
+/// 在模型浮层顶部绘制「本地供应商 | 动态 ACP 后端」运行时路由标签栏与接入中心入口。
+fn draw_route_tab_bar(
     app: &mut App,
     frame: &mut Frame<'_>,
     card: Rect,
-    tabs: &[(&str, &str, bool)],
+    tabs: &[crate::app::agent::sessions::AgentRouteTab],
     hover: Option<AgentHit>,
 ) -> f32 {
     let palette = std::sync::Arc::clone(&app.palette);
@@ -331,7 +331,7 @@ fn draw_backend_tab_bar(
     let bar = Rect::new(card.x + 8.0, card.y + 4.0, (card.w - 16.0).max(80.0), 28.0);
     let font = Font::ui(app.fonts.ui_small);
 
-    // 右端 `+` 按钮打开 `/connect` 供应商向导
+    // 1. 右端 `+` 按钮打开统一「本地供应商 / ACP 路由」面板
     let add_r = Rect::new(bar.right() - 24.0, bar.y + 2.0, 24.0, 24.0);
     let add_hov = hover == Some(AgentHit::PickerAddProvider);
     if add_hov {
@@ -346,31 +346,50 @@ fn draw_backend_tab_bar(
     );
     app.hits.agent.push(add_r, AgentHit::PickerAddProvider);
 
+    // 2. 依次绘制首项「本地供应商」与动态 ACP 后端标签，在两者之间渲染极细竖线分隔
     let max_right = add_r.x - 6.0;
     let mut cx = bar.x;
-    for (idx, &(_, label, active)) in tabs.iter().enumerate() {
-        let tw = frame.measure(font, label) + 16.0;
+    for (idx, tab) in tabs.iter().enumerate() {
+        if idx == 1 && !tab.is_local_provider {
+            let sep_x = cx + 2.0;
+            if sep_x + 28.0 <= max_right {
+                frame.rect_clipped(
+                    Rect::new(sep_x, bar.y + 7.0, 1.0, 14.0),
+                    0.0,
+                    ui::soft_divider(p),
+                    bar,
+                );
+                cx += 7.0;
+            }
+        }
+        let tw = frame.measure(font, &tab.label) + 14.0;
         if cx + tw > max_right {
             break;
         }
         let tr = Rect::new(cx, bar.y + 2.0, tw, 24.0);
         let hit = AgentHit::PickerBackendTab(idx);
         let hov = hover == Some(hit);
-        if hov && !active {
+        if hov && !tab.active {
             frame.rect_clipped(tr, 6.0, p.hover, bar);
         }
-        let col = if active {
+        let col = if tab.active {
             p.text
         } else if hov {
             p.text_muted
-        } else {
+        } else if tab.available {
             p.text_dim
+        } else {
+            p.text_dim.alpha(0.65)
         };
-        ui_text_small(frame, app, tr.x + 8.0, tr, label, col, tr);
-        if active {
-            // Synara 风格激活底线指示条
+        ui_text_small(frame, app, tr.x + 7.0, tr, &tab.label, col, tr);
+        if tab.active {
+            let ul_col = if tab.is_local_provider {
+                p.git_added
+            } else {
+                p.accent
+            };
             let ul = Rect::new(tr.x + 6.0, bar.bottom() - 1.0, (tr.w - 12.0).max(8.0), 2.0);
-            frame.rect_clipped(ul, 1.0, p.accent, card);
+            frame.rect_clipped(ul, 1.0, ul_col, card);
         }
         app.hits.agent.push(tr, hit);
         cx += tw + 2.0;
@@ -466,9 +485,9 @@ fn preferred_popover_width(picker: &AgentPickerState) -> f32 {
     match picker.kind {
         AgentPickerKind::Effort => 216.0,
         AgentPickerKind::Mode => 272.0,
-        AgentPickerKind::Backend => 286.0,
+        AgentPickerKind::Backend => 316.0,
         AgentPickerKind::Workspace => 316.0,
-        AgentPickerKind::Model => 336.0,
+        AgentPickerKind::Model => 340.0,
         AgentPickerKind::Session => 340.0,
     }
 }

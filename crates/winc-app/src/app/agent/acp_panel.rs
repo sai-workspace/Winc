@@ -401,10 +401,29 @@ impl App {
         let effective = cfg.effective_backends();
         let mut list = Vec::with_capacity(effective.len() + 2);
 
+        let local_snap = if cfg!(test) {
+            winc_agent::provider_store::LocalProvidersSnapshot::default()
+        } else {
+            winc_agent::provider_store::load_local_providers_snapshot(None)
+        };
+        let local_detail = if local_snap.providers.is_empty() {
+            "本地供应商内核 (sai-kernel) · 可在接入中心添加本机或云端 API".into()
+        } else if let Some(def_p) = local_snap.default_provider.as_deref() {
+            format!(
+                "已配置 {} 个本地供应商 · 默认 {} · 进程内多协议内核",
+                local_snap.providers.len(),
+                def_p
+            )
+        } else {
+            format!(
+                "已配置 {} 个本地供应商 · 进程内多协议内核",
+                local_snap.providers.len()
+            )
+        };
         list.push(super::model_context::AgentPickerItem {
             id: "builtin".into(),
-            label: "内置内核 (sai-kernel)".into(),
-            detail: "进程内多协议内核 · CodeMode / Goal / Jev".into(),
+            label: "本地供应商 (sai-kernel)".into(),
+            detail: local_detail,
             badge: if cur_label == "builtin" {
                 "当前".into()
             } else if def_backend == "builtin" {
@@ -452,9 +471,9 @@ impl App {
 
         list.push(super::model_context::AgentPickerItem {
             id: ACP_PICKER_OPEN_CONFIG_ID.into(),
-            label: "配置 ACP 入口命令与启动命令…".into(),
-            detail: "编辑各后端入口/启动命令、新增自定义 ACP 或设置默认启动后端（与 TUI 共享）".into(),
-            badge: "配置".into(),
+            label: "管理本地供应商与 ACP 路由…".into(),
+            detail: "统一配置本地供应商、ACP 入口/启动命令与默认启动路由（与 TUI 共享）".into(),
+            badge: "路由".into(),
             active: false,
         });
         list

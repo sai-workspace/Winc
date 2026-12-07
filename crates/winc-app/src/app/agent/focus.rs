@@ -2,7 +2,7 @@
 //! 将原散落于上游 `app.rs`、`fields.rs`、`actions.rs` 与 `keyboard.rs` 中的 Agent 多焦点
 //! 判断、输入框索引、编辑后联动与复制粘贴逻辑统一收拢在本模块，最小化上游合并冲突面。
 
-use super::{AgentModal, ConnectStep};
+use super::AgentModal;
 use crate::app::{App, Focus};
 use crate::field::TextField;
 use crate::keymap::Action;
@@ -85,9 +85,12 @@ impl App {
                 Some(AgentModal::Skills(st)) => st.scroll = 0.0,
                 Some(AgentModal::Jev(st)) => st.status_note = None,
                 Some(AgentModal::AcpConfig(st)) => st.status_note = None,
-                Some(AgentModal::Connect(wiz)) => {
-                    if let ConnectStep::SelectModels { selected_idx, .. } = &mut wiz.step {
-                        *selected_idx = 0;
+                Some(AgentModal::Connect(st)) => {
+                    st.status_note = None;
+                    if let Some(ed) = &mut st.editor {
+                        ed.error = None;
+                    } else {
+                        st.scroll = 0.0;
                     }
                 }
                 _ => {}

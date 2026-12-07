@@ -23,6 +23,7 @@ pub mod image_viewer;
 pub mod jev_panel;
 pub mod modals;
 pub mod model_context;
+pub mod panel_motion;
 pub mod pointer;
 pub mod scroll_fx;
 pub mod sessions;
@@ -53,11 +54,12 @@ use super::animation::{Clock, SIDEBAR_ANIMATION};
 use super::{App, Focus, UserEvent};
 use crate::field::TextField;
 
-pub(crate) use connect::{ConnectFormField, ConnectStep};
+pub(crate) use connect::{ConnectFormField, ConnectHit, RouteHubTab};
 pub use focus::AgentFocus;
 pub(crate) use hits::{AgentHit, AgentHits};
 pub(crate) use ide_bridge::{AttachedContext, AttachedImage, InlineEditState};
 pub(crate) use modals::{AgentModal, AgentPickerKind, ElicitationModalState, PermissionModalState};
+pub(crate) use panel_motion::AgentPanelMotion;
 pub(crate) use sessions::ThreadSlot;
 pub(crate) use typeset_cache::AgentMarkdownCache;
 
@@ -71,25 +73,6 @@ pub(crate) const AGENT_EDITOR_MIN_WIDTH: f32 = 320.0;
 pub(crate) const AGENT_MAXIMIZED_RAIL_W: f32 = 248.0;
 /// 停靠栏最大化动画时长（与终端一致的流畅过渡）。
 const GROW_DURATION: Duration = Duration::from_millis(240);
-
-/// Agent 停靠栏开闭滑入滑出动画状态。
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct AgentPanelMotion {
-    from: f32,
-    pub(crate) clock: Clock,
-}
-
-impl AgentPanelMotion {
-    /// 返回当前展开比例（`0.0..=1.0`）。
-    pub(crate) fn share(self, open: bool) -> f32 {
-        self.clock.between(self.from, if open { 1.0 } else { 0.0 })
-    }
-
-    /// 动画是否已播放完毕。
-    pub(crate) fn done(self) -> bool {
-        self.clock.done()
-    }
-}
 
 /// 发送队列中的单条待发消息。
 #[derive(Debug, Clone)]
@@ -634,115 +617,5 @@ impl App {
     /// 当前是否正处于「Agent 已打开且自动隐藏空欢迎面板」状态（打开任意文件后自动恢复编辑区）。
     pub(crate) fn agent_hiding_welcome(&self) -> bool {
         self.agent.open && self.agent.hide_welcome_editor && self.editor.active.is_none()
-    }
-
-    /// Agent 面板是否正在铺满编辑区一栏。
-    pub(crate) fn agent_fullscreen(&self) -> bool {
-        (self.agent.open || self.agent.motion.is_some())
-            && (self.agent.maximized
-                || self.agent.grow.is_some()
-                || self.agent_hiding_welcome())
-    }
-
-    /// Agent 分隔条是否处于悬停或拖动状态。
-    pub(crate) fn agent_divider_active(&self) -> bool {
-        self.pointer.hover == crate::app::Hover::AgentDivider
-            || matches!(self.pointer.drag, crate::app::Drag::AgentDivider { .. })
-    }
-
-    /// Agent 时间线滚动条是否正在拖动中。
-    pub(crate) fn agent_timeline_dragging(&self) -> bool {
-        matches!(
-            self.pointer.drag,
-            crate::app::Drag::Scrollbar {
-                bar: crate::layout::Scrollbar::AgentTimeline,
-                ..
-            }
-        )
-    }
-
-    /// Agent 左侧对话树侧栏滚动条是否正在拖动中。
-    pub(crate) fn agent_sidebar_dragging(&self) -> bool {
-        matches!(
-            self.pointer.drag,
-            crate::app::Drag::Scrollbar {
-                bar: crate::layout::Scrollbar::AgentSidebar,
-                ..
-            }
-        )
-    }
-
-    /// Agent 局部浮层滚动条是否正在拖动中。
-    pub(crate) fn agent_modal_dragging(&self) -> bool {
-        matches!(
-            self.pointer.drag,
-            crate::app::Drag::Scrollbar {
-                bar: crate::layout::Scrollbar::AgentModal,
-                ..
-            }
-        )
-    }
-
-    /// 切换左侧边栏至 `Agent` 多线程与任务概览视图。
-    pub(crate) fn show_agent_sidebar(&mut self) {
-        self.agent.activated = true;
-        self.ensure_agent_started();
-        if self.agent.recent_sessions.is_empty() {
-            self.sync_multi_backend_sessions();
-        }
-        self.set_sidebar_view(crate::layout::SidebarView::Agent);
-        self.request_redraw();
-    }
-
-    /// 从空闲或动画步进 `Agent` 停靠栏和最大化动画，返回是否需要下一帧。
-    pub(in crate::app) fn step_agent_animation(&mut self) -> bool {
-        let mut active = false;
-        if let Some(m) = &self.agent.motion {
-            if m.done() {
-                self.agent.motion = None;
-            } else {
-                active = true;
-            }
-        }
-        if let Some(c) = &self.agent.grow {
-            if c.done() {
-                self.agent.grow = None;
-            } else {
-                active = true;
-            }
-        }
-        if let Some((_, _, at)) = self.agent.toast
-            && at.elapsed() >= Duration::from_secs(4)
-        {
-            self.agent.toast = None;
-        }
-        active
-    }
-
-    /// 拖动 Agent 停靠栏与编辑区之间的分隔条调整宽度（兼容左侧与右侧停靠方向）。
-    pub(in crate::app) fn drag_agent_divider(&mut self, x: f32, anchor: f32, start_width: f32) {
-        let avail_w = self.layout.editor.w + self.layout.agent.w;
-        let max_w = (avail_w - AGENT_EDITOR_MIN_WIDTH).max(MIN_AGENT_WIDTH);
-        let delta = if self.agent.dock_left {
-            x - anchor
-        } else {
-            anchor - x
-        };
-        let new_w = (start_width + delta).clamp(MIN_AGENT_WIDTH, max_w);
-        self.agent.width = new_w;
-        self.state.agent_width = Some(new_w);
-        self.relayout();
-        self.request_redraw();
-    }
-
-    /// 切换是否选中并聚焦 Agent 面板。
-    pub(crate) fn focus_agent(&mut self) {
-        if !self.agent.open {
-            self.open_agent();
-        } else {
-            self.focus = Focus::Agent(AgentFocus::Composer);
-            self.reset_blink();
-            self.request_redraw();
-        }
     }
 }

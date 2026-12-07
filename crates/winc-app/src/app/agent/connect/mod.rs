@@ -1,0 +1,455 @@
+//! 【Winc Agent】【本地供应商与双路由中心状态机】参考 Magpie 的 Providers 架构：
+//! - 顶栏提供「本地供应商 (`sai-kernel`) | ACP 后端」双向路由分段切换与实时生效路由状态；
+//! - 本地供应商页签支持三态平滑切换：已配置供应商列表（检索、Key 状态胶囊、一键启用）、
+//!   分类预设添加网格（本机服务 / 模型厂商 / 聚合中转）与单页编辑器（协议分段、异步探测、
+//!   手填模型、保存/保存并切换/删除）。
+
+pub(crate) mod actions;
+pub(crate) mod presets;
+
+use std::path::PathBuf;
+
+use winc_agent::kernel::discovery::{DiscoveredModel, ProtocolChoice};
+use winc_agent::provider_store::{
+    LocalProviderRecord, LocalProvidersSnapshot, is_local_server_url, load_local_providers_snapshot,
+};
+
+use self::presets::{PROVIDER_PRESETS, ProviderPresetSpec, find_preset_by_id};
+use crate::field::TextField;
+
+/// 统一「接入与路由」面板的顶级路由页签。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RouteHubTab {
+    /// 本地供应商（通过内置 `sai-kernel` 路由请求）
+    Providers,
+    /// ACP 后端（外部 ACP v1 CLI 代理）
+    Acp,
+}
+
+/// 本地供应商页签内的子视图状态（参考 Magpie 的 list / addSheet / editor）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProvidersView {
+    /// 已配置本地供应商总览列表（无配置时自动在下方铺展常用预设快捷入口）
+    List,
+    /// 分类预设添加网格（本机服务 / 模型厂商 / 聚合中转 + 自定义入口）
+    AddPreset,
+    /// 单页供应商编辑器（新建预设、新建自定义或编辑已有供应商）
+    Editor,
+}
+
+/// 单页编辑器中的文本输入字段标识。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConnectFormField {
+    /// 供应商 ID（如 `ollama` / `deepseek` / `my-relay`）
+    ProviderId,
+    /// 接口基础地址 / 本机服务地址
+    BaseUrl,
+    /// API Key 或环境变量占位（如 `$OPENAI_API_KEY`）
+    ApiKey,
+    /// 模型列表筛选框（模型数量较多时使用）
+    ModelFilter,
+    /// 手动追加模型 ID 输入框（支持逗号分隔）
+    ManualModelId,
+}
+
+/// 本地供应商与统一路由顶条的全部点击动作枚举（复用单一 `AgentHit::Connect` 槽位）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConnectHit {
+    /// 切换顶部「本地供应商 / ACP 后端」路由页签
+    SwitchRouteTab(RouteHubTab),
+    /// 在处于外部 ACP 后端时一键将当前会话路由切回内置本地供应商内核
+    RouteToLocalKernel,
+    /// 聚焦列表/预设页顶部的搜索筛选框
+    SearchField,
+    /// 进入「+ 添加供应商（分类预设网格）」子视图
+    OpenAddPreset,
+    /// 进入「+ 自定义供应商」空白单页编辑器
+    OpenCustomEditor,
+    /// 从预设页或编辑器返回已配置供应商列表
+    BackToList,
+    /// 点击已配置供应商第 `idx` 行进入单页编辑器
+    EditProvider(usize),
+    /// 点击已配置供应商第 `idx` 行右侧「启用」快捷切换至该供应商并路由到内置内核
+    ActivateProvider(usize),
+    /// 点击静态预设目录中索引为 `idx` 的预设卡片
+    PickPreset(usize),
+    /// 点击聚焦单页编辑器中的指定文本输入框
+    EditorField(ConnectFormField),
+    /// 切换 API Key 输入框明文/掩码显隐
+    ToggleKeyVisibility,
+    /// 直接点选线协议分段胶囊
+    SelectProtocol(ProtocolChoice),
+    /// 发起异步 `/models` 模型列表探测
+    FetchModels,
+    /// 将手填模型 ID 立即加入当前勾选清单并尝试补全元信息
+    AddManualModel,
+    /// 勾选或取消勾选筛选后列表中的第 `idx` 个模型
+    ToggleModel(usize),
+    /// 切换「保存后设为默认模型与本地路由」开关
+    ToggleSetDefault,
+    /// 删除当前正在编辑的已配置供应商
+    DeleteProvider,
+    /// 仅保存配置至 `models.json`
+    SaveOnly,
+    /// 保存配置并立即将当前会话路由切换至该供应商模型
+    SaveAndActivate,
+}
+
+/// Magpie 风格单页供应商编辑器状态。
+pub(crate) struct ProviderEditorState {
+    /// 编辑已有供应商时保留其原始 ID，便于改名迁移与显示删除按钮；新建时为 `None`
+    pub(crate) original_id: Option<String>,
+    pub(crate) title: String,
+    pub(crate) note: String,
+    pub(crate) is_local_server: bool,
+    pub(crate) provider_id: TextField,
+    pub(crate) base_url: TextField,
+    pub(crate) api_key: TextField,
+    pub(crate) key_visible: bool,
+    pub(crate) protocol: ProtocolChoice,
+    pub(crate) models: Vec<DiscoveredModel>,
+    pub(crate) model_filter: TextField,
+    pub(crate) manual_model: TextField,
+    pub(crate) set_default: bool,
+    pub(crate) fetching: bool,
+    pub(crate) enriched_count: usize,
+    pub(crate) focused: ConnectFormField,
+    pub(crate) error: Option<String>,
+}
+
+impl ProviderEditorState {
+    /// 由已保存的 [`LocalProviderRecord`] 构建编辑草稿。
+    ///
+    /// 参数:
+    /// - `rec`: 已配置供应商记录
+    /// - `sole_provider`: 当前是否仅此一个已配置供应商
+    ///
+    /// 返回:
+    /// - 初始化完成的 [`ProviderEditorState`]
+    pub(crate) fn from_existing(rec: &LocalProviderRecord, sole_provider: bool) -> Self {
+        let preset = find_preset_by_id(&rec.id);
+        let is_local = preset.is_some_and(|p| p.kind == presets::ProviderKind::Local)
+            || is_local_server_url(&rec.base_url);
+        let title = preset
+            .map(|p| p.name.to_owned())
+            .unwrap_or_else(|| rec.id.clone());
+        let note = preset
+            .map(|p| p.note.to_owned())
+            .unwrap_or_else(|| rec.host.clone());
+        Self {
+            original_id: Some(rec.id.clone()),
+            title,
+            note,
+            is_local_server: is_local,
+            provider_id: field_with_text(&rec.id, false),
+            base_url: field_with_text(&rec.base_url, false),
+            api_key: field_with_text(&rec.api_key, true),
+            key_visible: false,
+            protocol: rec
+                .api
+                .map(ProtocolChoice::from_wire_api)
+                .unwrap_or(ProtocolChoice::Auto),
+            models: rec.models.clone(),
+            model_filter: TextField::default(),
+            manual_model: TextField::default(),
+            set_default: rec.is_default_provider || sole_provider,
+            fetching: false,
+            enriched_count: 0,
+            focused: if is_local {
+                ConnectFormField::BaseUrl
+            } else {
+                ConnectFormField::ApiKey
+            },
+            error: None,
+        }
+    }
+
+    /// 由静态预设构建新建草稿（本机服务默认聚焦服务地址，云端厂商默认聚焦 API Key）。
+    ///
+    /// 参数:
+    /// - `preset`: 目标预设规格
+    ///
+    /// 返回:
+    /// - 初始化完成的 [`ProviderEditorState`]
+    pub(crate) fn from_preset(preset: &'static ProviderPresetSpec) -> Self {
+        let is_local = preset.kind == presets::ProviderKind::Local;
+        let initial_key = if preset.no_key { "" } else { preset.env_hint };
+        Self {
+            original_id: None,
+            title: preset.name.to_owned(),
+            note: preset.note.to_owned(),
+            is_local_server: is_local,
+            provider_id: field_with_text(preset.id, false),
+            base_url: field_with_text(preset.base_url, false),
+            api_key: field_with_text(initial_key, true),
+            key_visible: false,
+            protocol: preset.protocol,
+            models: Vec::new(),
+            model_filter: TextField::default(),
+            manual_model: TextField::default(),
+            set_default: true,
+            fetching: false,
+            enriched_count: 0,
+            focused: if is_local {
+                ConnectFormField::BaseUrl
+            } else {
+                ConnectFormField::ApiKey
+            },
+            error: None,
+        }
+    }
+
+    /// 构建空白自定义兼容供应商新建草稿。
+    pub(crate) fn new_custom() -> Self {
+        Self {
+            original_id: None,
+            title: "自定义供应商".to_owned(),
+            note: "支持任意 OpenAI / Responses / Anthropic / Gemini 兼容地址".to_owned(),
+            is_local_server: false,
+            provider_id: TextField::default(),
+            base_url: TextField::default(),
+            api_key: TextField::masked(),
+            key_visible: false,
+            protocol: ProtocolChoice::Auto,
+            models: Vec::new(),
+            model_filter: TextField::default(),
+            manual_model: TextField::default(),
+            set_default: true,
+            fetching: false,
+            enriched_count: 0,
+            focused: ConnectFormField::ProviderId,
+            error: None,
+        }
+    }
+
+    /// 切换 API Key 输入框明文/掩码显示并完整保留内容与光标。
+    pub(crate) fn toggle_key_visibility(&mut self) {
+        let text = self.api_key.text().to_owned();
+        self.key_visible = !self.key_visible;
+        self.api_key = field_with_text(&text, !self.key_visible);
+    }
+
+    /// 返回按 `model_filter` 筛选后的模型在 `self.models` 中的下标列表。
+    pub(crate) fn filtered_model_indices(&self) -> Vec<usize> {
+        let q = self.model_filter.text().trim().to_ascii_lowercase();
+        self.models
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                q.is_empty()
+                    || m.id.to_ascii_lowercase().contains(&q)
+                    || m.name.to_ascii_lowercase().contains(&q)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// 统计当前已勾选的模型数量。
+    pub(crate) fn selected_model_count(&self) -> usize {
+        self.models.iter().filter(|m| m.selected).count()
+    }
+
+    /// 返回当前焦点的可变文本输入框引用。
+    pub(crate) fn focused_field_mut(&mut self) -> &mut TextField {
+        match self.focused {
+            ConnectFormField::ProviderId => &mut self.provider_id,
+            ConnectFormField::BaseUrl => &mut self.base_url,
+            ConnectFormField::ApiKey => &mut self.api_key,
+            ConnectFormField::ModelFilter => &mut self.model_filter,
+            ConnectFormField::ManualModelId => &mut self.manual_model,
+        }
+    }
+
+    /// 按 `Tab` / `Shift+Tab` 在编辑器字段间顺序切换焦点。
+    pub(crate) fn step_focus(&mut self, backward: bool) {
+        let mut order = vec![
+            ConnectFormField::ProviderId,
+            ConnectFormField::BaseUrl,
+            ConnectFormField::ApiKey,
+        ];
+        if self.models.len() > 6 {
+            order.push(ConnectFormField::ModelFilter);
+        }
+        order.push(ConnectFormField::ManualModelId);
+        let pos = order.iter().position(|f| *f == self.focused).unwrap_or(0);
+        let next = if backward {
+            (pos + order.len() - 1) % order.len()
+        } else {
+            (pos + 1) % order.len()
+        };
+        self.focused = order[next];
+    }
+
+    /// 判断屏幕坐标 `(x, y)` 是否落在本编辑器的任一文本输入框内。
+    pub(crate) fn contains_field_point(&self, x: f32, y: f32) -> bool {
+        self.provider_id.view.area.contains(x, y)
+            || self.base_url.view.area.contains(x, y)
+            || self.api_key.view.area.contains(x, y)
+            || self.model_filter.view.area.contains(x, y)
+            || self.manual_model.view.area.contains(x, y)
+    }
+
+    /// 解析 `manual_model` 中的逗号分隔模型 ID 并追加进 `self.models`（自动去重并勾选）。
+    ///
+    /// 返回:
+    /// - 本次新增或重新勾选的模型 ID 列表
+    pub(crate) fn absorb_manual_models(&mut self) -> Vec<String> {
+        let raw = self.manual_model.text().trim().to_owned();
+        if raw.is_empty() {
+            return Vec::new();
+        }
+        let mut added = Vec::new();
+        for token in raw.split([',', '，', ';', '\n']) {
+            let id = token.trim();
+            if id.is_empty() {
+                continue;
+            }
+            if let Some(existing) = self
+                .models
+                .iter_mut()
+                .find(|m| m.id.eq_ignore_ascii_case(id))
+            {
+                existing.selected = true;
+            } else {
+                self.models.push(DiscoveredModel {
+                    id: id.to_owned(),
+                    name: id.to_owned(),
+                    context_window: 128_000,
+                    max_tokens: 16_384,
+                    selected: true,
+                    ..Default::default()
+                });
+            }
+            added.push(id.to_owned());
+        }
+        if !added.is_empty() {
+            self.manual_model.set_text("");
+            self.error = None;
+        }
+        added
+    }
+}
+
+/// 统一接入中心（本地供应商页签）交互状态。
+pub(crate) struct ConnectModalState {
+    pub(crate) models_path: PathBuf,
+    pub(crate) snapshot: LocalProvidersSnapshot,
+    pub(crate) view: ProvidersView,
+    pub(crate) search: TextField,
+    pub(crate) editor: Option<ProviderEditorState>,
+    pub(crate) scroll: f32,
+    pub(crate) request_id: u64,
+    pub(crate) status_note: Option<(String, bool)>,
+}
+
+impl ConnectModalState {
+    /// 从给定 `models.json` 路径加载本地供应商快照并构造 Magpie 风格面板状态。
+    ///
+    /// 参数:
+    /// - `models_path`: 共享 `models.json` 路径
+    ///
+    /// 返回:
+    /// - 初始化完成的 [`ConnectModalState`]
+    pub(crate) fn from_path(models_path: PathBuf) -> Self {
+        let snapshot = load_local_providers_snapshot(Some(&models_path));
+        Self {
+            models_path,
+            snapshot,
+            view: ProvidersView::List,
+            search: TextField::default(),
+            editor: None,
+            scroll: 0.0,
+            request_id: 0,
+            status_note: None,
+        }
+    }
+
+    /// 重新从 `self.models_path` 加载已配置本地供应商快照。
+    pub(crate) fn reload_snapshot(&mut self) {
+        self.snapshot = load_local_providers_snapshot(Some(&self.models_path));
+    }
+
+    /// 按搜索关键词返回匹配的已配置供应商在 `snapshot.providers` 中的下标列表。
+    pub(crate) fn filtered_provider_indices(&self) -> Vec<usize> {
+        let q = self.search.text().trim().to_ascii_lowercase();
+        self.snapshot
+            .providers
+            .iter()
+            .enumerate()
+            .filter(|(_, rec)| {
+                if q.is_empty() {
+                    return true;
+                }
+                let preset_name = find_preset_by_id(&rec.id)
+                    .map(|p| p.name.to_ascii_lowercase())
+                    .unwrap_or_default();
+                rec.id.to_ascii_lowercase().contains(&q)
+                    || preset_name.contains(&q)
+                    || rec.host.to_ascii_lowercase().contains(&q)
+                    || rec.base_url.to_ascii_lowercase().contains(&q)
+                    || rec
+                        .models
+                        .iter()
+                        .any(|m| m.id.to_ascii_lowercase().contains(&q))
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// 按搜索关键词返回匹配的预设目录索引（供 Magpie 分类预设网格过滤）。
+    pub(crate) fn filtered_preset_indices(&self, kind: presets::ProviderKind) -> Vec<usize> {
+        let q = self.search.text().trim().to_ascii_lowercase();
+        PROVIDER_PRESETS
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.kind == kind)
+            .filter(|(_, p)| {
+                q.is_empty()
+                    || p.id.to_ascii_lowercase().contains(&q)
+                    || p.name.to_ascii_lowercase().contains(&q)
+                    || p.base_url.to_ascii_lowercase().contains(&q)
+                    || p.note.to_ascii_lowercase().contains(&q)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// 判断给定预设 ID 是否已存在于当前 `models.json` 已配置供应商中。
+    pub(crate) fn is_preset_added(&self, preset_id: &str) -> bool {
+        self.snapshot
+            .providers
+            .iter()
+            .any(|p| p.id.eq_ignore_ascii_case(preset_id))
+    }
+
+    /// 返回当前视图下处于焦点的文本输入框。
+    pub(crate) fn focused_field_mut(&mut self) -> Option<&mut TextField> {
+        match self.view {
+            ProvidersView::List | ProvidersView::AddPreset => Some(&mut self.search),
+            ProvidersView::Editor => self.editor.as_mut().map(ProviderEditorState::focused_field_mut),
+        }
+    }
+
+    /// 判断屏幕坐标 `(x, y)` 是否落在本面板任一文本输入框内。
+    pub(crate) fn contains_field_point(&self, x: f32, y: f32) -> bool {
+        match self.view {
+            ProvidersView::List | ProvidersView::AddPreset => self.search.view.area.contains(x, y),
+            ProvidersView::Editor => self
+                .editor
+                .as_ref()
+                .is_some_and(|ed| ed.contains_field_point(x, y)),
+        }
+    }
+}
+
+/// 创建填充初始文本并将光标置于末尾的单行输入框。
+pub(crate) fn field_with_text(val: &str, masked: bool) -> TextField {
+    let mut tf = if masked {
+        TextField::masked()
+    } else {
+        TextField::default()
+    };
+    tf.set_text(val);
+    tf.set_caret(val.len(), false);
+    tf
+}

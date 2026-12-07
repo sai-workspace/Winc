@@ -58,7 +58,7 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 "查看长程目标状态 (/goal)".to_owned()
             }
         }
-        AgentHit::PickerAddProvider => "接入自定义模型供应商 (/connect)".to_owned(),
+        AgentHit::PickerAddProvider => "管理本地供应商与 ACP 路由 (/connect · /acp config)".to_owned(),
         AgentHit::PickerContextOption(opt_idx) => {
             let opt = crate::app::agent::model_context::find_context_limit_option(
                 &app.agent.config_options,
@@ -76,7 +76,7 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         AgentHit::InspectorCopy => "复制当前审查页全文".to_owned(),
         AgentHit::HeaderNewThread => with_key("新建对话线程", Some(Action::NewAgentThread)),
         AgentHit::HeaderTree => "查看与分叉会话历史树 (/tree)".to_owned(),
-        AgentHit::HeaderConnect => "接入或管理 AI 模型供应商 (/connect)".to_owned(),
+        AgentHit::HeaderConnect => "管理本地供应商与 ACP 路由 (/connect · /acp config)".to_owned(),
         AgentHit::HeaderGoal => {
             if let Some(goal) = &app.agent.current_goal {
                 format!("长程目标：{}", goal.objective)
@@ -196,7 +196,19 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             }
         ),
         AgentHit::ComposerPickModel => {
-            format!("切换模型（当前：{}）", app.current_agent_model_label())
+            let backend = app.active_agent_backend_id();
+            if backend == "builtin" {
+                format!(
+                    "切换路由与模型（当前路由：本地供应商 · {}）",
+                    app.current_agent_model_label()
+                )
+            } else {
+                format!(
+                    "切换路由与模型（当前路由：ACP/{} · {}）",
+                    winc_agent::backend_display_badge(&backend),
+                    app.current_agent_model_label()
+                )
+            }
         }
         AgentHit::ComposerPickEffort => match app.current_agent_effort_label() {
             Some(eff) => format!("调整推理思考深度（当前：{eff}）"),

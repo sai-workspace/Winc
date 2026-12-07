@@ -311,27 +311,18 @@ impl App {
                             self.request_redraw();
                             return;
                         }
+                        if self.handle_agent_connect_escape() {
+                            return;
+                        }
                         let _ = self.close_agent_modal();
                         return;
                     }
                     Key::Named(NamedKey::Enter) if !shift => {
                         match &self.agent.modal {
-                            Some(AgentModal::Connect(wiz)) => match &wiz.step {
-                                super::ConnectStep::ChoosePreset { selected, .. } => {
-                                    let idx = *selected;
-                                    self.connect_pick_preset(idx);
-                                    return;
-                                }
-                                super::ConnectStep::EditForm { .. } => {
-                                    self.submit_connect_form();
-                                    return;
-                                }
-                                super::ConnectStep::SelectModels { .. } => {
-                                    self.commit_connect_selection();
-                                    return;
-                                }
-                                _ => {}
-                            },
+                            Some(AgentModal::Connect(_)) => {
+                                self.handle_agent_connect_enter();
+                                return;
+                            }
                             Some(AgentModal::Picker(p)) if p.context_custom_open && p.context_focus => {
                                 self.submit_agent_picker_custom_context();
                                 return;
@@ -391,6 +382,14 @@ impl App {
                     Key::Named(NamedKey::Tab) => {
                         if let Some(AgentModal::Jev(st)) = &mut self.agent.modal {
                             st.focused = st.focused.step(shift);
+                            self.reset_blink();
+                            self.request_redraw();
+                            return;
+                        }
+                        if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
+                            && let Some(ed) = &mut st.editor
+                        {
+                            ed.step_focus(shift);
                             self.reset_blink();
                             self.request_redraw();
                             return;
@@ -477,17 +476,6 @@ impl App {
                 self.request_redraw();
                 true
             }
-            Some(AgentModal::Connect(w)) => {
-                if let super::ConnectStep::ChoosePreset { presets, selected } = &mut w.step
-                    && !presets.is_empty()
-                {
-                    let count = presets.len() as isize;
-                    *selected = (*selected as isize + delta).rem_euclid(count) as usize;
-                    self.request_redraw();
-                    return true;
-                }
-                false
-            }
             _ => false,
         }
     }
@@ -496,24 +484,7 @@ impl App {
     pub(in crate::app) fn agent_field_at(&self, x: f32, y: f32) -> Option<Focus> {
         if let Some(modal) = &self.agent.modal {
             let hit = match modal {
-                AgentModal::Connect(wiz) => match &wiz.step {
-                    super::ConnectStep::EditForm {
-                        provider_id,
-                        base_url,
-                        api_key,
-                        manual_model,
-                        ..
-                    } => {
-                        provider_id.view.area.contains(x, y)
-                            || base_url.view.area.contains(x, y)
-                            || api_key.view.area.contains(x, y)
-                            || manual_model.view.area.contains(x, y)
-                    }
-                    super::ConnectStep::SelectModels { filter, .. } => {
-                        filter.view.area.contains(x, y)
-                    }
-                    _ => false,
-                },
+                AgentModal::Connect(st) => st.contains_field_point(x, y),
                 AgentModal::Picker(p) => {
                     (p.shows_search() && p.filter.view.area.contains(x, y))
                         || (p.context_custom_open && p.context_input.view.area.contains(x, y))

@@ -1,0 +1,292 @@
+//! 【Winc Agent】【Magpie 风格本地供应商与 ACP 双路由回归测试】覆盖：
+//! 1. 本地供应商总览列表、首屏快速预设与分类预设网格（本机服务 / 模型厂商 / 聚合中转）；
+//! 2. 单页供应商编辑器（协议分段、本机免密钥、Key 显隐、逗号手填模型、保存与删除）；
+//! 3. 统一接入中心在「本地供应商」与「ACP 后端」路由页签间无跳变切换（共享 `models_path`）；
+//! 4. 本地供应商与自定义 ACP 后端（如 `grok`）的默认启动路由与运行时路由切换。
+
+use std::sync::Arc;
+
+use winc_agent::acp::{ConfigChoice, ConfigOption};
+use winc_agent::kernel::config_store::load_acp_config;
+use winc_agent::kernel::discovery::ProtocolChoice;
+use winc_agent::provider_store::load_local_providers_snapshot;
+
+use super::*;
+use crate::app::agent::acp_panel::AcpConfigHit;
+use crate::app::agent::connect::presets::PROVIDER_PRESETS;
+use crate::app::agent::connect::{ConnectModalState, ProvidersView};
+use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind, ConnectHit, RouteHubTab};
+
+/// 构建离线测试 App 并展开 Agent 宽屏视图，返回 `(App, 临时目录)`。
+fn build_route_test_app(name: &str, dark: bool) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let mut app = app_with(&dir, dark);
+    app.agent.open = true;
+    app.agent.activated = true;
+    app.agent.maximized = true;
+    app.agent.motion = None;
+    app.agent.grow = None;
+    app.agent.active_backend_spec = "builtin".into();
+    app.agent.transcript.session_id = Some("sess-v14-route".into());
+    app.relayout();
+    (app, dir)
+}
+
+/// 当设置了 `WINC_SNAPSHOT_DIR` 环境变量时，将离屏帧输出便于目视验收，否则执行完整渲染校验。
+fn maybe_save_shot(app: &mut App, name: &str) {
+    if std::env::var_os("WINC_SNAPSHOT_DIR").is_some() {
+        shoot(app, name);
+    } else {
+        paint(app);
+    }
+}
+
+#[test]
+fn local_providers_magpie_crud_and_acp_dual_routing() {
+    let (mut app, dir) = build_route_test_app("magpie-dual-route", false);
+    let models_path = dir.join("models.json");
+
+    // 1. 打开统一接入中心（空配置态）：应展示路由分段栏与首屏本机服务快速预设
+    app.open_agent_connect_modal_with_path(models_path.clone());
+    assert!(matches!(app.agent.modal, Some(AgentModal::Connect(_))));
+    maybe_save_shot(&mut app, "01-providers-empty-light");
+
+    let providers_card = app
+        .hits
+        .agent
+        .modal_card
+        .expect("本地供应商浮卡应正常渲染");
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Connect(ConnectHit::SwitchRouteTab(
+                RouteHubTab::Providers
+            )))
+            .is_some(),
+        "顶栏应渲染「本地供应商」路由页签"
+    );
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Connect(ConnectHit::SwitchRouteTab(RouteHubTab::Acp)))
+            .is_some(),
+        "顶栏应渲染「ACP 后端」路由页签"
+    );
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Connect(ConnectHit::PickPreset(0)))
+            .is_some(),
+        "空态列表应直接展示 Ollama 等本机服务快捷预设瓷砖"
+    );
+
+    // 2. 点击 Ollama 预设进入 Magpie 单页编辑器，手填多个模型并保存
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::PickPreset(0)), 0.0, 0.0);
+    if let Some(AgentModal::Connect(st)) = &mut app.agent.modal {
+        assert_eq!(st.view, ProvidersView::Editor);
+        let ed = st.editor.as_mut().expect("应进入编辑器状态");
+        assert!(ed.is_local_server);
+        assert_eq!(ed.provider_id.text(), "ollama");
+        assert_eq!(ed.base_url.text(), "http://localhost:11434/v1");
+        assert!(ed.api_key.text().is_empty(), "本机服务默认免密钥");
+        ed.manual_model.set_text("qwen2.5-coder:32b, llama3.3");
+    } else {
+        panic!("点击预设后应保持在 Connect 模态中");
+    }
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::AddManualModel), 0.0, 0.0);
+    maybe_save_shot(&mut app, "02-provider-editor-ollama-light");
+
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::SaveOnly), 0.0, 0.0);
+    let snap1 = load_local_providers_snapshot(Some(&models_path));
+    assert_eq!(snap1.providers.len(), 1);
+    assert_eq!(snap1.providers[0].id, "ollama");
+    assert_eq!(snap1.providers[0].models.len(), 2);
+    assert!(snap1.providers[0].is_default_provider);
+
+    // 3. 进入分类预设页搜索并添加云端厂商 DeepSeek（含 API Key 显隐切换与协议切换）
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::OpenAddPreset), 0.0, 0.0);
+    maybe_save_shot(&mut app, "03-provider-add-presets-light");
+    let ds_idx = PROVIDER_PRESETS
+        .iter()
+        .position(|p| p.id == "deepseek")
+        .expect("预设目录应包含 deepseek");
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::PickPreset(ds_idx)), 0.0, 0.0);
+    if let Some(AgentModal::Connect(st)) = &mut app.agent.modal
+        && let Some(ed) = &mut st.editor
+    {
+        ed.api_key.set_text("sk-deepseek-demo-9876");
+        ed.manual_model.set_text("deepseek-chat");
+    }
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::ToggleKeyVisibility), 0.0, 0.0);
+    app.handle_agent_hit_click(
+        AgentHit::Connect(ConnectHit::SelectProtocol(ProtocolChoice::OpenAiCompletions)),
+        0.0,
+        0.0,
+    );
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::SaveOnly), 0.0, 0.0);
+
+    // 列表页应同时展示 deepseek（默认）与 ollama（本机免密钥）
+    maybe_save_shot(&mut app, "04-providers-list-light");
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Connect(ConnectHit::EditProvider(0)))
+            .is_some()
+    );
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Connect(ConnectHit::ActivateProvider(0)))
+            .is_some()
+    );
+
+    // 4. 点击顶栏「ACP 后端」页签：应无缝切换至 AcpConfig 且浮卡几何完全一致（零跳变）
+    app.handle_agent_hit_click(
+        AgentHit::Connect(ConnectHit::SwitchRouteTab(RouteHubTab::Acp)),
+        0.0,
+        0.0,
+    );
+    assert!(matches!(app.agent.modal, Some(AgentModal::AcpConfig(_))));
+    maybe_save_shot(&mut app, "05-acp-tab-light");
+    let acp_card = app
+        .hits
+        .agent
+        .modal_card
+        .expect("ACP 路由浮卡应正常渲染");
+    assert_eq!(
+        (providers_card.x, providers_card.y, providers_card.w, providers_card.h),
+        (acp_card.x, acp_card.y, acp_card.w, acp_card.h),
+        "在本地供应商与 ACP 路由页签间切换时浮卡几何应完全对齐不跳变"
+    );
+
+    // 新增自定义 ACP 后端 `grok` 并设为默认启动路由
+    app.handle_agent_hit_click(AgentHit::AcpConfig(AcpConfigHit::AddCustom), 0.0, 0.0);
+    if let Some(AgentModal::AcpConfig(st)) = &mut app.agent.modal {
+        st.id_field.set_text("grok");
+        st.label_field.set_text("Grok Build");
+        st.entry_field.set_text("grok");
+        st.launch_field.set_text("--no-auto-update agent stdio");
+    }
+    app.handle_agent_hit_click(AgentHit::AcpConfig(AcpConfigHit::SetDefault), 0.0, 0.0);
+    let acp_saved = load_acp_config(Some(&models_path));
+    assert_eq!(acp_saved.effective_default_backend(), "grok");
+
+    // 5. 切回「本地供应商」页签：验证同步读取最新默认路由与删除供应商
+    app.handle_agent_hit_click(
+        AgentHit::Connect(ConnectHit::SwitchRouteTab(RouteHubTab::Providers)),
+        0.0,
+        0.0,
+    );
+    if let Some(AgentModal::Connect(st)) = &app.agent.modal {
+        assert_eq!(st.snapshot.default_backend, "grok");
+        assert_eq!(st.snapshot.providers.len(), 2);
+    } else {
+        panic!("应切回本地供应商页签");
+    }
+
+    // 模拟当前正运行在外部 ACP（codex）上：此时顶栏应出现「切回本地供应商」快捷按钮
+    app.agent.active_backend = "codex".into();
+    app.agent.active_backend_spec = "codex".into();
+    app.palette = Arc::new(crate::theme::DARK.clone());
+    maybe_save_shot(&mut app, "06-providers-list-dark-on-acp");
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Connect(ConnectHit::RouteToLocalKernel))
+            .is_some(),
+        "当前处于外部 ACP 时，本地供应商顶栏应提供一键「切回本地供应商」按钮"
+    );
+
+    // 删除 ollama 后仅保留 deepseek，再点击「启用」将默认启动路由切回 builtin
+    let ollama_idx = match &app.agent.modal {
+        Some(AgentModal::Connect(st)) => st
+            .snapshot
+            .providers
+            .iter()
+            .position(|p| p.id == "ollama")
+            .expect("应存在 ollama"),
+        _ => unreachable!(),
+    };
+    app.handle_agent_hit_click(
+        AgentHit::Connect(ConnectHit::EditProvider(ollama_idx)),
+        0.0,
+        0.0,
+    );
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::DeleteProvider), 0.0, 0.0);
+    let after_del = load_local_providers_snapshot(Some(&models_path));
+    assert_eq!(after_del.providers.len(), 1);
+    assert_eq!(after_del.providers[0].id, "deepseek");
+
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::ActivateProvider(0)), 0.0, 0.0);
+    assert!(app.agent.modal.is_none(), "一键启用本地供应商后应关闭面板");
+    let final_snap = load_local_providers_snapshot(Some(&models_path));
+    assert_eq!(final_snap.default_backend, "builtin");
+    assert_eq!(final_snap.default_provider.as_deref(), Some("deepseek"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn runtime_model_picker_routes_dynamically_between_local_providers_and_acp() {
+    let (mut app, dir) = build_route_test_app("runtime-router", true);
+    let mut cfg = winc_agent::acp::AcpConfig::default();
+    cfg.upsert_backend(
+        "grok",
+        Some("Grok".into()),
+        Some("grok".into()),
+        Some("--no-auto-update agent stdio".into()),
+    );
+
+    // 1. 动态路由标签首项为「本地供应商」，随后包含自定义 ACP `grok` 与预设后端
+    let tabs = app.agent_route_tabs_from_config(&cfg);
+    assert!(tabs[0].is_local_provider);
+    assert_eq!(tabs[0].spec_id, "builtin");
+    assert_eq!(tabs[0].label, "本地供应商");
+    assert!(tabs[0].active);
+    assert!(
+        tabs.iter().any(|t| !t.is_local_provider && t.spec_id == "grok"),
+        "动态运行时路由标签应包含自定义 ACP 后端 grok"
+    );
+
+    // 2. 内置本地供应商模型在 /model 浮层中应带有供应商前缀徽标
+    app.agent.config_options = vec![ConfigOption {
+        id: "model".into(),
+        name: "Model".into(),
+        category: "model".into(),
+        current_value: "ollama/qwen2.5-coder:32b".into(),
+        options: vec![
+            ConfigChoice {
+                value: "ollama/qwen2.5-coder:32b".into(),
+                name: "Qwen 2.5 Coder 32B".into(),
+                description: "localhost:11434 · 128k".into(),
+            },
+            ConfigChoice {
+                value: "deepseek/deepseek-chat".into(),
+                name: "DeepSeek Chat".into(),
+                description: "api.deepseek.com · 128k".into(),
+            },
+        ],
+    }];
+    app.open_agent_picker(AgentPickerKind::Model);
+    if let Some(AgentModal::Picker(pk)) = &app.agent.modal {
+        assert_eq!(pk.items[0].badge, "当前 · ollama");
+        assert_eq!(pk.items[1].badge, "deepseek");
+    } else {
+        panic!("应打开模型路由选择器");
+    }
+    maybe_save_shot(&mut app, "07-model-route-popover-dark");
+    assert!(app.hits.agent.hit_rect(AgentHit::PickerBackendTab(0)).is_some());
+    assert!(app.hits.agent.hit_rect(AgentHit::PickerAddProvider).is_some());
+
+    // 3. 输入台模型展示标签：本地供应商保持纯净模型名，外部 ACP 自动带路由前缀
+    assert_eq!(app.current_agent_composer_model_label(), "Qwen 2.5 Coder 32B");
+    app.agent.active_backend = "codex".into();
+    app.agent.active_backend_spec = "codex".into();
+    assert_eq!(
+        app.current_agent_composer_model_label(),
+        "Codex · Qwen 2.5 Coder 32B"
+    );
+
+    let _ = ConnectModalState::from_path(dir.join("models.json"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

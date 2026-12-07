@@ -139,6 +139,16 @@ pub(crate) struct ThreadListRow {
     pub(crate) unread_activity: bool,
 }
 
+/// 模型浮层顶部「本地供应商 | 动态 ACP 后端」运行时路由标签元数据。
+#[derive(Debug, Clone)]
+pub(crate) struct AgentRouteTab {
+    pub(crate) spec_id: String,
+    pub(crate) label: String,
+    pub(crate) is_local_provider: bool,
+    pub(crate) active: bool,
+    pub(crate) available: bool,
+}
+
 impl App {
     /// 切换或恢复指定 `session_id` 对应的对话线程（自动兼容跨 ACP / 内核无损多标签切换）。
     ///
@@ -409,18 +419,71 @@ impl App {
         rows
     }
 
-    /// 返回模型浮层顶部集成的内核与 ACP 后端切换标签元数据 `(spec_id, 短标签, 是否当前激活)`。
-    pub(crate) fn agent_backend_tabs(&self) -> Vec<(&'static str, &'static str, bool)> {
+    /// 返回模型浮层顶部动态路由标签（首项为「本地供应商」内核，其后为配置或检测到的 ACP 后端）。
+    pub(crate) fn agent_route_tabs(&self) -> Vec<AgentRouteTab> {
+        let cfg = if cfg!(test) {
+            winc_agent::acp::AcpConfig::default()
+        } else {
+            winc_agent::kernel::config_store::load_acp_config(None)
+        };
+        self.agent_route_tabs_from_config(&cfg)
+    }
+
+    /// 按给定共享 `AcpConfig` 构造「本地供应商 | ACP 后端」运行时路由标签列表。
+    ///
+    /// 参数:
+    /// - `cfg`: 共享 ACP 配置快照
+    ///
+    /// 返回:
+    /// - 供模型浮层顶部路由条展示的 [`AgentRouteTab`] 列表
+    pub(crate) fn agent_route_tabs_from_config(
+        &self,
+        cfg: &winc_agent::acp::AcpConfig,
+    ) -> Vec<AgentRouteTab> {
         let cur_label = self.active_agent_backend_id();
-        [
-            ("builtin", "内置"),
-            ("agy", "AGY"),
-            ("codex", "Codex"),
-            ("claude", "Claude"),
-        ]
-        .into_iter()
-        .map(|(id, short)| (id, short, id == cur_label))
-        .collect()
+        let mut tabs = Vec::with_capacity(8);
+
+        // 1. 首项始终为「本地供应商」路由（builtin sai-kernel）
+        tabs.push(AgentRouteTab {
+            spec_id: "builtin".into(),
+            label: "本地供应商".into(),
+            is_local_provider: true,
+            active: cur_label == "builtin",
+            available: true,
+        });
+
+        // 2. 随后动态展开 ACP 后端：优先展示当前激活项、用户自定义/覆盖项，再按序附加内置预设
+        let mut backends = cfg.effective_backends();
+        backends.sort_by_key(|b| {
+            if b.id == cur_label {
+                0
+            } else if b.is_customized && !b.is_builtin_preset {
+                1
+            } else if b.is_customized {
+                2
+            } else if b.available {
+                3
+            } else {
+                4
+            }
+        });
+        for row in backends {
+            let short = if row.is_builtin_preset {
+                winc_agent::backend_display_badge(&row.id)
+            } else if !row.label.trim().is_empty() && row.label.chars().count() <= 10 {
+                row.label.clone()
+            } else {
+                row.id.clone()
+            };
+            tabs.push(AgentRouteTab {
+                spec_id: row.id.clone(),
+                label: short,
+                is_local_provider: false,
+                active: row.id == cur_label,
+                available: row.available || row.is_customized,
+            });
+        }
+        tabs
     }
 
     /// 合并所有在线后端上报列表与本机多后端磁盘历史会话。
@@ -469,6 +532,28 @@ impl App {
     /// 返回当前选中的模型简短展示名称。
     pub(crate) fn current_agent_model_label(&self) -> String {
         model_label_from_options(&self.agent.config_options, &self.agent.fallback_model_name)
+    }
+
+    /// 返回输入台底部模型按钮的路由化展示标签：处于外部 ACP 后端时附加后端路由前缀。
+    pub(crate) fn current_agent_composer_model_label(&self) -> String {
+        let model = self.current_agent_model_label();
+        let backend = self.active_agent_backend_id();
+        if backend == "builtin" {
+            return model;
+        }
+        let badge = winc_agent::backend_display_badge(&backend);
+        if model.eq_ignore_ascii_case(&badge)
+            || model
+                .to_ascii_lowercase()
+                .starts_with(&format!("{} ", badge.to_ascii_lowercase()))
+            || model
+                .to_ascii_lowercase()
+                .starts_with(&format!("{}·", badge.to_ascii_lowercase()))
+        {
+            model
+        } else {
+            format!("{badge} · {model}")
+        }
     }
 
     /// 返回当前选中的思考等级（Effort）简短名称。

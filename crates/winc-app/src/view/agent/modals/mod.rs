@@ -8,6 +8,8 @@
 
 pub(super) mod acp_config;
 pub(super) mod connect;
+pub(super) mod connect_editor;
+pub(super) mod connect_providers;
 pub(super) mod context_charts;
 pub(super) mod context_window;
 pub(super) mod goal;
@@ -17,6 +19,7 @@ pub(super) mod inspector;
 pub(super) mod jev;
 pub(super) mod picker;
 pub(super) mod picker_context;
+pub(super) mod route_hub;
 pub(super) mod skills;
 pub(super) mod tree;
 pub(super) mod worker_detail;
@@ -98,13 +101,13 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
     }
 
     let (target_w, target_h, anchor_hit): (f32, f32, Option<AgentHit>) = match kind {
-        ModalKind::Connect => (520.0, 456.0, Some(AgentHit::HeaderConnect)),
+        ModalKind::Connect => (640.0, 552.0, None),
         ModalKind::Tree => (540.0, 484.0, Some(AgentHit::HeaderTree)),
         ModalKind::Goal => (480.0, 384.0, Some(AgentHit::PinnedHudTab(3))),
         ModalKind::Inspector => (660.0, 500.0, Some(AgentHit::HeaderInspector)),
         ModalKind::Skills => (620.0, 540.0, None),
         ModalKind::Jev => (560.0, 546.0, None),
-        ModalKind::AcpConfig => (600.0, 520.0, None),
+        ModalKind::AcpConfig => (640.0, 552.0, None),
         ModalKind::WorkerDetail => (580.0, 486.0, Some(AgentHit::PinnedHudTab(2))),
         ModalKind::Context | ModalKind::Picker | ModalKind::ImageViewer => unreachable!(),
     };

@@ -97,26 +97,9 @@ impl App {
                         self.request_redraw();
                     }
                 }
-                AgentModal::Connect(wiz) => {
-                    if let super::ConnectStep::SelectModels {
-                        models,
-                        selected_idx,
-                        ..
-                    } = &mut wiz.step
-                        && !models.is_empty()
-                    {
-                        let steps = take_discrete_steps(
-                            &mut self.agent.modal_wheel_accum,
-                            dy,
-                            smooth_glide,
-                        );
-                        if steps != 0 {
-                            let max_idx = models.len().saturating_sub(1) as isize;
-                            *selected_idx =
-                                (*selected_idx as isize + steps).clamp(0, max_idx) as usize;
-                            self.request_redraw();
-                        }
-                    }
+                AgentModal::Connect(st) => {
+                    st.scroll = (st.scroll - dy).max(0.0);
+                    self.request_redraw();
                 }
                 _ => {}
             }
@@ -424,17 +407,8 @@ impl App {
                     picker.selected = ((frac * max_idx as f32).round() as usize).min(max_idx);
                 }
             }
-            AgentModal::Connect(wiz) => {
-                if let super::ConnectStep::SelectModels {
-                    models,
-                    selected_idx,
-                    ..
-                } = &mut wiz.step
-                    && !models.is_empty()
-                {
-                    let max_idx = models.len().saturating_sub(1);
-                    *selected_idx = ((frac * max_idx as f32).round() as usize).min(max_idx);
-                }
+            AgentModal::Connect(st) => {
+                st.scroll = target_px;
             }
             _ => {}
         }
