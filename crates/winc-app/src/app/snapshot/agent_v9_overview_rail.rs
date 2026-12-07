@@ -395,13 +395,13 @@ fn sticky_top_user_prompt_floats_when_scrolled_past_and_jumps_back_cleanly() {
         .expect("用户气泡滚出顶沿后应渲染顶部悬浮用户消息条");
     let tl = app.hits.agent.timeline_rect;
     assert!(
-        sticky_r.y >= tl.y && sticky_r.y <= tl.y + 16.0,
-        "无悬浮 HUD 时应紧贴时间线顶沿绘制: sticky={sticky_r:?}, tl={tl:?}"
+        (sticky_r.y - tl.y).abs() <= 1.0 && (sticky_r.w - tl.w).abs() <= 1.0,
+        "顶部用户消息条应 0px 零缝隙全宽贴顶绘制: sticky={sticky_r:?}, tl={tl:?}"
     );
     assert_eq!(
         app.hits.agent.sticky_prompt_text.as_deref(),
         Some(prompt),
-        "悬浮提示文案应保留完整用户提问"
+        "吸顶提示文案应保留完整用户提问"
     );
     shoot_v9(&mut app, "agent-v9-sticky-prompt-light");
 

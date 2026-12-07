@@ -175,9 +175,15 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
     }
     let bar_w = total_w.min(max_bar_w);
     let bar_h = 28.0;
+    let sticky_offset = app.hits.agent.sticky_prompt_height;
+    let hud_top_gap = if sticky_offset > 0.0 {
+        sticky_offset + 8.0
+    } else {
+        10.0
+    };
     let bar = Rect::new(
         (timeline_rect.right() - bar_w - 14.0).max(timeline_rect.x + 10.0).round(),
-        (timeline_rect.y + 10.0).round(),
+        (timeline_rect.y + hud_top_gap).round(),
         bar_w,
         bar_h,
     );

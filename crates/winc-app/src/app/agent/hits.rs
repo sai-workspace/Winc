@@ -521,8 +521,10 @@ pub(crate) struct AgentHits {
     pub(crate) overview_targets: Vec<f32>,
     /// 本帧顶部悬浮用户消息条对应的目标内容纵向锚点（`content_top`，逻辑像素）。
     pub(crate) sticky_prompt_target: Option<f32>,
-    /// 本帧顶部悬浮用户消息条的完整纯文本内容（供悬停查看完整提问）。
+    /// 本帧顶部吸顶用户消息条的完整纯文本内容（供悬停查看完整提问）。
     pub(crate) sticky_prompt_text: Option<String>,
+    /// 本帧顶部吸顶用户消息条占据的高度（逻辑像素，`0.0` 表示未展示，供右上角 HUD 避让）。
+    pub(crate) sticky_prompt_height: f32,
 }
 
 impl AgentHits {
@@ -556,6 +558,7 @@ impl AgentHits {
         self.overview_targets.clear();
         self.sticky_prompt_target = None;
         self.sticky_prompt_text = None;
+        self.sticky_prompt_height = 0.0;
     }
 
     /// 记录一块可点击/悬停区域。

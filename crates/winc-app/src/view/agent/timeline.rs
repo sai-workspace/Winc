@@ -168,13 +168,27 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         app.hits.agent.push(circle, AgentHit::HeaderAutoFollow);
     }
 
-    // 4. 极细原生圆角滚动条（保留拖拽轨道与滑块命中区）
-    if max_scroll > 1.0 && rect.h > 32.0 {
+    // 4. 顶部无缝贴顶最近一条已滚出视口的用户消息条（点击平滑跳回原提问）
+    let sticky_h = draw_sticky_prompt(
+        app,
+        frame,
+        rect,
+        col_x,
+        content_w,
+        &entry_snapshot,
+        &user_spans,
+        scroll,
+        max_scroll,
+    );
+
+    // 5. 极细原生圆角滚动条（顶部自动避让吸顶消息条，保留拖拽轨道与滑块命中区）
+    if max_scroll > 1.0 && rect.h > sticky_h + 32.0 {
+        let track_top = rect.y + sticky_h + 6.0;
         let track = Rect::new(
             rect.right() - SCROLLBAR_THUMB - 3.0,
-            rect.y + 6.0,
+            track_top,
             SCROLLBAR_THUMB,
-            (rect.h - 12.0).max(0.0),
+            (rect.bottom() - 6.0 - track_top).max(0.0),
         );
         app.hits.agent.scrollbar_track = track;
         if let Some(thumb) = scrollbar_thumb(track, scroll, total_h) {
@@ -190,19 +204,6 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         app.hits.agent.scrollbar_track = Rect::default();
         app.hits.agent.scrollbar_thumb = Rect::default();
     }
-
-    // 5. 顶部悬浮最近一条已滚出视口的用户消息条（点击平滑跳回原提问）
-    draw_sticky_prompt(
-        app,
-        frame,
-        rect,
-        col_x,
-        content_w,
-        &entry_snapshot,
-        &user_spans,
-        scroll,
-        max_scroll,
-    );
 
     // 6. 左侧用户消息快速跳转刻度轨道与悬停摘要卡片
     draw_overview_rail(
