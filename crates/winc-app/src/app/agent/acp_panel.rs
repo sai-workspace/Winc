@@ -12,7 +12,6 @@ use winc_agent::acp::{
     normalize_backend_key, program_exists,
 };
 use winc_agent::kernel::config_store::{load_acp_config, save_acp_config};
-use winc_agent::paths::kernel_models_path;
 
 use super::modals::AgentModal;
 use super::App;
@@ -395,7 +394,8 @@ impl App {
         let cfg = if cfg!(test) {
             AcpConfig::default()
         } else {
-            load_acp_config(None)
+            let path = self.agent_models_path();
+            load_acp_config(path.as_deref())
         };
         let def_backend = cfg.effective_default_backend().to_owned();
         let effective = cfg.effective_backends();
@@ -404,7 +404,8 @@ impl App {
         let local_snap = if cfg!(test) {
             winc_agent::provider_store::LocalProvidersSnapshot::default()
         } else {
-            winc_agent::provider_store::load_local_providers_snapshot(None)
+            let path = self.agent_models_path();
+            winc_agent::provider_store::load_local_providers_snapshot(path.as_deref())
         };
         let local_detail = if local_snap.providers.is_empty() {
             "本地供应商内核 (sai-kernel) · 可在接入中心添加本机或云端 API".into()
@@ -481,7 +482,7 @@ impl App {
 
     /// 打开 `/acp config` 共享 ACP 入口与启动命令配置浮层（读取默认 `models.json`）。
     pub(crate) fn open_agent_acp_modal(&mut self) {
-        let Some(models_path) = kernel_models_path() else {
+        let Some(models_path) = self.agent_models_path() else {
             self.agent.push_toast("无法定位内核 models.json 路径", true);
             return;
         };
@@ -517,7 +518,7 @@ impl App {
         let mut parts = trimmed.splitn(2, char::is_whitespace);
         let sub = parts.next().unwrap_or("").to_ascii_lowercase();
         let tail = parts.next().unwrap_or("").trim();
-        let Some(path) = kernel_models_path() else {
+        let Some(path) = self.agent_models_path() else {
             self.agent.push_toast("无法定位 models.json 配置路径", true);
             return;
         };

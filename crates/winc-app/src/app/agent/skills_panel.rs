@@ -13,7 +13,6 @@ use winc_agent::kernel::config_store::{read_models_file, save_skill_policy};
 use winc_agent::kernel::tools::skill_policy::{
     SkillExposure, SkillExposureCounts, SkillPolicyConfig,
 };
-use winc_agent::paths::kernel_models_path;
 
 use super::modals::AgentModal;
 use super::App;
@@ -115,7 +114,7 @@ impl SkillsModalState {
 impl App {
     /// 打开 `/skills` 技能暴露策略配置面板（读取默认 `models.json` 与当前工作区技能）。
     pub(crate) fn open_agent_skills_modal(&mut self) {
-        let Some(models_path) = kernel_models_path() else {
+        let Some(models_path) = self.agent_models_path() else {
             self.agent.push_toast("无法定位内核 models.json 路径", true);
             return;
         };

@@ -181,6 +181,19 @@ impl App {
                         }
                         slot.last_activity = Instant::now();
                     }
+                    if backend == "builtin"
+                        && let Some(pending_target) = self.agent.pending_builtin_model_reload.take()
+                        && let Some(host) = &self.agent.host
+                    {
+                        let _ = host.send_to(
+                            "builtin",
+                            AcpCommand::SetConfigOption {
+                                session_id: session_id.clone(),
+                                config_id: "__reload_models__".into(),
+                                value: pending_target.unwrap_or_default(),
+                            },
+                        );
+                    }
                     self.refresh_agent_sessions();
                     return;
                 }
@@ -249,6 +262,19 @@ impl App {
                     self.agent.auto_follow = true;
                 } else {
                     self.agent.current_goal = None;
+                }
+                if backend == "builtin"
+                    && let Some(pending_target) = self.agent.pending_builtin_model_reload.take()
+                    && let Some(host) = &self.agent.host
+                {
+                    let _ = host.send_to(
+                        "builtin",
+                        AcpCommand::SetConfigOption {
+                            session_id: session_id.clone(),
+                            config_id: "__reload_models__".into(),
+                            value: pending_target.unwrap_or_default(),
+                        },
+                    );
                 }
                 self.apply_agent_preferred_settings();
                 self.refresh_agent_sessions();

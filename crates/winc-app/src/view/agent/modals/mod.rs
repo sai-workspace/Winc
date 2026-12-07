@@ -9,6 +9,7 @@
 pub(super) mod acp_config;
 pub(super) mod connect;
 pub(super) mod connect_editor;
+pub(super) mod connect_editor_models;
 pub(super) mod connect_providers;
 pub(super) mod context_charts;
 pub(super) mod context_detail;

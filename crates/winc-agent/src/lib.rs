@@ -10,6 +10,7 @@
     clippy::doc_markdown
 )]
 
+pub mod connection_test;
 pub mod host;
 pub mod image_bridge;
 pub mod provider_store;
@@ -19,6 +20,7 @@ pub use sai_core::{
     transcript, worker,
 };
 
+pub use connection_test::{ConnectionTestResult, test_provider_connection};
 pub use host::{AgentHost, AgentHostEvent, ConnectDiscoveryEvent};
 pub use sai_core::{
     AgentPrefs, BuiltinBackend, BuiltinLaunchConfig, DEFAULT_MAX_SESSIONS_PER_BACKEND,

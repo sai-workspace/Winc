@@ -7,6 +7,7 @@ use winc_agent::kernel::config_store::load_acp_config;
 use super::{connect_editor, connect_providers};
 use super::route_hub::draw_route_hub_chrome;
 use crate::app::agent::connect::ProvidersView;
+use crate::app::agent::connect::store_path::display_models_path;
 use crate::app::agent::{AgentModal, RouteHubTab};
 use crate::app::App;
 use crate::view::{truncate_end, ui_text_small};
@@ -44,7 +45,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         return;
     };
     if let AgentModal::Connect(st) = &mut modal {
-        let note_h = if st.status_note.is_some() { 22.0 } else { 0.0 };
+        let note_h = 22.0;
         let content_rect = Rect::new(
             body.x,
             body.y,
@@ -64,12 +65,16 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             }
         }
 
+        let p = &*app.palette;
+        let note_r = Rect::new(body.x, body.bottom() - 20.0, body.w, 18.0);
         if let Some((msg, is_err)) = st.status_note.as_ref() {
-            let p = &*app.palette;
-            let note_r = Rect::new(body.x, body.bottom() - 20.0, body.w, 18.0);
             let shown = truncate_end(frame, msg, app.fonts.ui_small, note_r.w);
             let col = if *is_err { p.error } else { p.git_added };
             ui_text_small(frame, app, note_r.x, note_r, &shown, col, body);
+        } else {
+            let path_tip = format!("配置文件：{}", display_models_path(&st.models_path));
+            let shown = truncate_end(frame, &path_tip, app.fonts.ui_small, note_r.w);
+            ui_text_small(frame, app, note_r.x, note_r, &shown, p.text_dim, body);
         }
     }
     app.agent.modal = Some(modal);

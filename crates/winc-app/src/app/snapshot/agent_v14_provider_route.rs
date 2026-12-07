@@ -7,9 +7,11 @@
 use std::sync::Arc;
 
 use winc_agent::acp::{ConfigChoice, ConfigOption};
+use winc_agent::kernel::ai::WireApi;
 use winc_agent::kernel::config_store::load_acp_config;
-use winc_agent::kernel::discovery::ProtocolChoice;
+use winc_agent::kernel::discovery::{DiscoveredModel, DiscoveredProviderResult, ProtocolChoice};
 use winc_agent::provider_store::load_local_providers_snapshot;
+use winc_agent::{ConnectDiscoveryEvent, ConnectionTestResult};
 
 use super::*;
 use crate::app::agent::acp_panel::AcpConfigHit;
@@ -288,5 +290,195 @@ fn runtime_model_picker_routes_dynamically_between_local_providers_and_acp() {
     );
 
     let _ = ConnectModalState::from_path(dir.join("models.json"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn connect_editor_defaults_unselected_select_all_clear_test_connection_and_fresh_write() {
+    let (mut app, dir) = build_route_test_app("connect-onboarding-fixes", false);
+    // 1. 模拟仅安装 Winc、未曾运行 sai（目录与 models.json 均不存在）的全新路径
+    let fresh_models_path = dir.join("no-sai").join("sai-agent").join("models.json");
+    assert!(!fresh_models_path.exists());
+
+    app.open_agent_connect_modal_with_path(fresh_models_path.clone());
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::OpenCustomEditor), 0.0, 0.0);
+    if let Some(AgentModal::Connect(st)) = &mut app.agent.modal {
+        st.request_id = 101;
+        let ed = st.editor.as_mut().expect("应进入自定义编辑器");
+        ed.provider_id.set_text("demo");
+        ed.base_url.set_text("https://api.example.com/v1");
+        ed.api_key.set_text("sk-demo-123456");
+    } else {
+        panic!("应打开 Connect 编辑器");
+    }
+
+    // 2. 模拟探测返回 3 个模型（上游即使带 selected=true，新探测模型也必须默认不勾选）
+    let mk = |id: &str| DiscoveredModel {
+        id: id.into(),
+        name: id.into(),
+        context_window: 128_000,
+        max_tokens: 8_192,
+        selected: true,
+        ..Default::default()
+    };
+    app.handle_agent_connect_event(ConnectDiscoveryEvent::Fetched {
+        request_id: 101,
+        result: Ok(DiscoveredProviderResult {
+            provider_id: "demo".into(),
+            base_url: "https://api.example.com/v1".into(),
+            api: WireApi::OpenAiCompletions,
+            models: vec![mk("gpt-4.1"), mk("gpt-4.1-mini"), mk("claude-sonnet-4")],
+            catalog_enriched_count: 3,
+        }),
+    });
+    if let Some(AgentModal::Connect(st)) = &app.agent.modal
+        && let Some(ed) = &st.editor
+    {
+        assert_eq!(ed.models.len(), 3);
+        assert_eq!(ed.selected_model_count(), 0, "首次探测出的模型必须默认不选");
+    } else {
+        panic!("探测后应停留在编辑器");
+    }
+
+    // 未勾选时保存必须被拦截且不落盘，并展示明确错误提示
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::SaveOnly), 0.0, 0.0);
+    assert!(!fresh_models_path.exists(), "未勾选模型时不应写入空供应商");
+    if let Some(AgentModal::Connect(st)) = &app.agent.modal
+        && let Some(ed) = &st.editor
+    {
+        assert!(ed.error.is_some(), "未勾选模型保存应给出可见错误提示");
+    }
+
+    // 3. 验证「全选」「全不选」按钮渲染态与按筛选条件批量勾选语义
+    paint(&mut app);
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Connect(ConnectHit::SelectAllModels))
+            .is_some(),
+        "0 选态下「全选」按钮应可点击"
+    );
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Connect(ConnectHit::DeselectAllModels))
+            .is_none(),
+        "0 选态下「全不选」按钮应处于禁用态"
+    );
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Connect(ConnectHit::TestConnection))
+            .is_some(),
+        "底栏应渲染「测试连接」按钮"
+    );
+
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::SelectAllModels), 0.0, 0.0);
+    if let Some(AgentModal::Connect(st)) = &app.agent.modal
+        && let Some(ed) = &st.editor
+    {
+        assert_eq!(ed.selected_model_count(), 3, "点击全选应勾选全部模型");
+    }
+    paint(&mut app);
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Connect(ConnectHit::DeselectAllModels))
+            .is_some(),
+        "全选后「全不选」按钮应可点击"
+    );
+
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::DeselectAllModels), 0.0, 0.0);
+    if let Some(AgentModal::Connect(st)) = &mut app.agent.modal
+        && let Some(ed) = &mut st.editor
+    {
+        assert_eq!(ed.selected_model_count(), 0, "点击全不选应清空勾选");
+        ed.model_filter.set_text("claude");
+    }
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::SelectAllModels), 0.0, 0.0);
+    if let Some(AgentModal::Connect(st)) = &mut app.agent.modal
+        && let Some(ed) = &mut st.editor
+    {
+        assert_eq!(ed.selected_model_count(), 1, "筛选后全选应仅勾选匹配模型");
+        assert!(ed.models.iter().any(|m| m.id == "claude-sonnet-4" && m.selected));
+        ed.model_filter.set_text("");
+        st.request_id = 102;
+    }
+
+    // 再次探测时：已勾选模型保留原勾选态，新增探测模型继续默认不选
+    app.handle_agent_connect_event(ConnectDiscoveryEvent::Fetched {
+        request_id: 102,
+        result: Ok(DiscoveredProviderResult {
+            provider_id: "demo".into(),
+            base_url: "https://api.example.com/v1".into(),
+            api: WireApi::OpenAiCompletions,
+            models: vec![mk("claude-sonnet-4"), mk("o3-mini")],
+            catalog_enriched_count: 2,
+        }),
+    });
+    if let Some(AgentModal::Connect(st)) = &app.agent.modal
+        && let Some(ed) = &st.editor
+    {
+        assert!(ed.models.iter().any(|m| m.id == "claude-sonnet-4" && m.selected));
+        assert!(ed.models.iter().any(|m| m.id == "o3-mini" && !m.selected));
+    }
+
+    // 4. 验证连接测试异步反馈与协议变更后过期结果清理
+    let test_req_id = if let Some(AgentModal::Connect(st)) = &mut app.agent.modal
+        && let Some(ed) = &mut st.editor
+    {
+        ed.testing = true;
+        ed.test_request_id = 201;
+        201
+    } else {
+        unreachable!()
+    };
+    app.handle_agent_connect_event(ConnectDiscoveryEvent::Tested {
+        request_id: test_req_id,
+        result: Ok(ConnectionTestResult {
+            model_id: "claude-sonnet-4".into(),
+            api: WireApi::OpenAiCompletions,
+            latency_ms: 142,
+            reply_preview: "OK".into(),
+        }),
+    });
+    if let Some(AgentModal::Connect(st)) = &app.agent.modal
+        && let Some(ed) = &st.editor
+    {
+        assert!(!ed.testing);
+        let (msg, is_err) = ed.test_feedback.as_ref().expect("应记录测试成功反馈");
+        assert!(!is_err);
+        assert!(msg.contains("142ms") && msg.contains("claude-sonnet-4"));
+    }
+    paint(&mut app);
+
+    app.handle_agent_hit_click(
+        AgentHit::Connect(ConnectHit::SelectProtocol(ProtocolChoice::AnthropicMessages)),
+        0.0,
+        0.0,
+    );
+    if let Some(AgentModal::Connect(st)) = &app.agent.modal
+        && let Some(ed) = &st.editor
+    {
+        assert!(ed.test_feedback.is_none(), "切换协议后应清空旧测试结果");
+    }
+
+    // 5. 模拟 builtin 尚在建连中（session_id=None）点击「保存并切换」：必须真实建目录落盘并挂起热重载
+    app.agent.transcript.session_id = None;
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::SaveAndActivate), 0.0, 0.0);
+    assert!(fresh_models_path.is_file(), "无 sai 预置目录时也必须真实写入 models.json");
+    let snap = load_local_providers_snapshot(Some(&fresh_models_path));
+    assert_eq!(snap.providers.len(), 1);
+    assert_eq!(snap.providers[0].id, "demo");
+    assert_eq!(snap.providers[0].models.len(), 1);
+    assert_eq!(snap.providers[0].models[0].id, "claude-sonnet-4");
+    assert_eq!(snap.default_provider.as_deref(), Some("demo"));
+    assert_eq!(snap.default_model.as_deref(), Some("claude-sonnet-4"));
+    assert_eq!(
+        app.agent.pending_builtin_model_reload,
+        Some(Some("demo/claude-sonnet-4".to_owned())),
+        "内置内核尚未 SessionReady 时必须挂起热重载请求而非静默丢弃"
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }

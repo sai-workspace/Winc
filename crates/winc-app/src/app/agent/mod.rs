@@ -289,6 +289,8 @@ pub struct AgentState {
     pub(crate) toast: Option<(String, bool, Instant)>,
     /// 自增 Connect 探测请求号。
     pub(crate) next_connect_request_id: u64,
+    /// 当内置内核尚未完成 `SessionReady` 时暂存的 `models.json` 热重载请求（含可选目标 `provider/model`）。
+    pub(crate) pending_builtin_model_reload: Option<Option<String>>,
     /// 正在就地编辑的历史用户消息状态（提交后切换分支节点并发送新消息）。
     pub(crate) history_edit: Option<history_edit::HistoryMessageEditState>,
     /// 等待 `/tree` 分支回放完成后立即发送的新分支提示词载荷。
@@ -416,6 +418,7 @@ impl Default for AgentState {
             image_cache: HashMap::new(),
             toast: None,
             next_connect_request_id: 1,
+            pending_builtin_model_reload: None,
             sidebar_filter: TextField::default(),
             sidebar_backend_filter: None,
             managed_workers: Vec::new(),
@@ -475,8 +478,14 @@ impl App {
         self.agent_enabled()
     }
 
-    /// 由 Winc 的 `ai.*` 设置与 Agent 偏好组装内置内核启动配置。
+    /// 返回当前 Winc 实例读写 `models.json` 的权威路径（兼容无 `sai` 独立安装与 Windows 便携版）。
+    pub(crate) fn agent_models_path(&self) -> Option<PathBuf> {
+        connect::store_path::resolve_winc_models_path()
+    }
+
+    /// 由 Winc 的 `ai.*` 设置、Agent 偏好与统一配置路径组装内置内核启动配置。
     pub(crate) fn agent_launch_config(&self) -> BuiltinLaunchConfig {
+        let storage = connect::store_path::resolve_winc_launch_storage_paths();
         let winc_bridge = if self.config.agent_bridge_winc_ai != Some(false) {
             Some(WincAiBridge {
                 protocol: self.config.ai_protocol.map(|p| p.key().to_string()),
@@ -495,6 +504,9 @@ impl App {
         };
         BuiltinLaunchConfig {
             fallback_instruction_file: self.agent.prefs.instruction_file.as_ref().map(PathBuf::from),
+            models_path: storage.models_path,
+            sessions_dir: storage.sessions_dir,
+            memories_dir: storage.memories_dir,
             winc_bridge,
             ..BuiltinLaunchConfig::default()
         }

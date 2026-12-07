@@ -439,7 +439,8 @@ impl App {
         let cfg = if cfg!(test) {
             winc_agent::acp::AcpConfig::default()
         } else {
-            winc_agent::kernel::config_store::load_acp_config(None)
+            let path = self.agent_models_path();
+            winc_agent::kernel::config_store::load_acp_config(path.as_deref())
         };
         self.agent_route_tabs_from_config(&cfg)
     }

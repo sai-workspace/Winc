@@ -3,16 +3,15 @@
 
 use std::path::PathBuf;
 
-use winc_agent::ConnectDiscoveryEvent;
 use winc_agent::acp::AcpCommand;
 use winc_agent::kernel::discovery::match_score::derive_provider_id_from_url;
 use winc_agent::kernel::discovery::normalize_base_url;
-use winc_agent::paths::kernel_models_path;
 use winc_agent::provider_store::{
     delete_local_provider, save_local_provider, set_default_route_to_local,
 };
 
 use super::presets::PROVIDER_PRESETS;
+use super::store_path::display_models_path;
 use super::{
     ConnectFormField, ConnectHit, ConnectModalState, ProviderEditorState, ProvidersView,
     RouteHubTab,
@@ -24,7 +23,7 @@ impl App {
     /// 打开统一「接入与路由」面板并定位在「本地供应商」页签（供 `/connect` 与顶栏入口调用）。
     pub(crate) fn open_agent_connect_wizard(&mut self) {
         self.ensure_agent_started();
-        let Some(models_path) = kernel_models_path() else {
+        let Some(models_path) = self.agent_models_path() else {
             self.agent.push_toast("无法定位内核 models.json 路径", true);
             return;
         };
@@ -61,7 +60,7 @@ impl App {
             Some(AgentModal::AcpConfig(st)) => Some(st.models_path.clone()),
             _ => None,
         }
-        .or_else(kernel_models_path);
+        .or_else(|| self.agent_models_path());
 
         let Some(path) = inherited_path else {
             self.agent.push_toast("无法定位内核 models.json 路径", true);
@@ -177,12 +176,18 @@ impl App {
                 if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
                     && let Some(ed) = &mut st.editor
                 {
-                    ed.protocol = proto;
+                    if ed.protocol != proto {
+                        ed.protocol = proto;
+                        ed.clear_test_feedback();
+                    }
                     ed.error = None;
                 }
                 self.request_redraw();
             }
             ConnectHit::FetchModels => self.connect_fetch_models(),
+            ConnectHit::SelectAllModels => self.connect_set_visible_models_selected(true),
+            ConnectHit::DeselectAllModels => self.connect_set_visible_models_selected(false),
+            ConnectHit::TestConnection => self.connect_test_connection(),
             ConnectHit::AddManualModel => self.connect_add_manual_model(),
             ConnectHit::ToggleModel(filtered_idx) => self.connect_toggle_model(filtered_idx),
             ConnectHit::ToggleSetDefault => {
@@ -231,163 +236,19 @@ impl App {
         self.request_redraw();
     }
 
-    /// 从单页编辑器向目标供应商发起异步模型发现（`/models` 探测 + 公共目录补全）。
-    pub(crate) fn connect_fetch_models(&mut self) {
-        let (pid, url, key, protocol) = {
-            let Some(AgentModal::Connect(st)) = &mut self.agent.modal else {
-                return;
-            };
-            let Some(ed) = &mut st.editor else {
-                return;
-            };
-            let raw_url = ed.base_url.text().trim().to_owned();
-            let norm_url = normalize_base_url(&raw_url);
-            if !norm_url.starts_with("http://") && !norm_url.starts_with("https://") {
-                ed.error = Some("接口地址必须以 http:// 或 https:// 开头".into());
-                self.request_redraw();
-                return;
-            }
-            let raw_pid = ed.provider_id.text().trim().to_owned();
-            let eff_pid = if raw_pid.is_empty() {
-                let derived = derive_provider_id_from_url(&norm_url);
-                ed.provider_id.set_text(&derived);
-                derived
-            } else {
-                raw_pid
-            };
-            ed.error = None;
-            ed.fetching = true;
-            (eff_pid, norm_url, ed.api_key.text().trim().to_owned(), ed.protocol)
-        };
-
-        self.agent.next_connect_request_id += 1;
-        let req_id = self.agent.next_connect_request_id;
-        if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
-            st.request_id = req_id;
-        }
-        if let Some(host) = &self.agent.host {
-            let _ = host.fetch_connect_models(req_id, pid, url, key, protocol);
-        } else if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
-            && let Some(ed) = &mut st.editor
-        {
-            ed.fetching = false;
-            ed.error = Some("后台内核尚未启动，可在下方手动输入模型 ID 添加".into());
-        }
-        self.request_redraw();
-    }
-
-    /// 将编辑器中手填的模型 ID 追加至勾选列表，并在后台宿主就绪时尝试异步补全上下文与能力元信息。
-    pub(crate) fn connect_add_manual_model(&mut self) {
-        let enrich_job = {
-            let Some(AgentModal::Connect(st)) = &mut self.agent.modal else {
-                return;
-            };
-            let Some(ed) = &mut st.editor else {
-                return;
-            };
-            let added = ed.absorb_manual_models();
-            if added.is_empty() {
-                ed.error = Some("请输入至少一个模型 ID（支持逗号分隔）".into());
-                self.request_redraw();
-                return;
-            }
-            let norm_url = normalize_base_url(ed.base_url.text().trim());
-            let pid = {
-                let raw = ed.provider_id.text().trim();
-                if raw.is_empty() {
-                    derive_provider_id_from_url(&norm_url)
-                } else {
-                    raw.to_owned()
-                }
-            };
-            let api = ed.protocol.resolve(&norm_url, &pid);
-            (added.len() == 1 && !norm_url.is_empty())
-                .then(|| (pid, norm_url, api, added[0].clone()))
-        };
-
-        if let Some((pid, norm_url, api, model_id)) = enrich_job
-            && let Some(host) = &self.agent.host
-        {
-            self.agent.next_connect_request_id += 1;
-            let req_id = self.agent.next_connect_request_id;
-            if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
-                st.request_id = req_id;
-            }
-            let _ = host.enrich_manual_model(req_id, pid, norm_url, api, model_id);
-        }
-        self.request_redraw();
-    }
-
-    /// 接收后台异步返回的模型发现与单模型补全事件，平滑合入当前单页编辑器。
+    /// 一键全选或全不选当前可见（含筛选过滤后）的模型列表。
     ///
     /// 参数:
-    /// - `ev`: 来自 `AgentHost` 的模型发现事件
-    pub(crate) fn handle_agent_connect_event(&mut self, ev: ConnectDiscoveryEvent) {
-        let Some(AgentModal::Connect(st)) = &mut self.agent.modal else {
-            return;
-        };
-        let Some(ed) = &mut st.editor else {
-            return;
-        };
-        match ev {
-            ConnectDiscoveryEvent::Fetched { request_id, result } => {
-                if request_id != st.request_id {
-                    return;
-                }
-                ed.fetching = false;
-                match result {
-                    Ok(res) => {
-                        let had_selected = ed.models.iter().any(|m| m.selected);
-                        for mut incoming in res.models {
-                            if let Some(existing) = ed
-                                .models
-                                .iter_mut()
-                                .find(|m| m.id.eq_ignore_ascii_case(&incoming.id))
-                            {
-                                let keep_sel = existing.selected;
-                                *existing = incoming;
-                                existing.selected = keep_sel;
-                            } else {
-                                if had_selected {
-                                    incoming.selected = false;
-                                }
-                                ed.models.push(incoming);
-                            }
-                        }
-                        ed.enriched_count = res.catalog_enriched_count;
-                        ed.error = None;
-                        st.status_note = Some((
-                            format!(
-                                "已探测到 {} 个模型（目录补全 {} 个）",
-                                ed.models.len(),
-                                res.catalog_enriched_count
-                            ),
-                            false,
-                        ));
-                    }
-                    Err(err) => {
-                        ed.error = Some(format!("探测失败（可在下方手动填模型 ID）：{err}"));
-                        ed.focused = ConnectFormField::ManualModelId;
-                    }
-                }
-            }
-            ConnectDiscoveryEvent::ManualEnriched {
-                request_id, model, ..
-            } => {
-                if request_id != st.request_id {
-                    return;
-                }
-                if let Some(existing) = ed
-                    .models
-                    .iter_mut()
-                    .find(|m| m.id.eq_ignore_ascii_case(&model.id))
-                {
-                    let keep_sel = existing.selected;
-                    *existing = model;
-                    existing.selected = keep_sel;
-                } else {
-                    ed.models.push(model);
-                }
+    /// - `selected`: `true` 表示全选，`false` 表示全不选
+    pub(crate) fn connect_set_visible_models_selected(&mut self, selected: bool) {
+        if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
+            && let Some(ed) = &mut st.editor
+        {
+            let affected = ed.set_visible_models_selected(selected);
+            if affected > 0 {
+                let sel_n = ed.selected_model_count();
+                let verb = if selected { "已全选" } else { "已取消勾选" };
+                st.status_note = Some((format!("{verb}当前列表 {affected} 个模型（共已选 {sel_n} 个）"), false));
             }
         }
         self.request_redraw();
@@ -427,7 +288,9 @@ impl App {
 
             let norm_url = normalize_base_url(ed.base_url.text().trim());
             if !norm_url.starts_with("http://") && !norm_url.starts_with("https://") {
-                ed.error = Some("接口地址必须以 http:// 或 https:// 开头".into());
+                let msg = "接口地址必须以 http:// 或 https:// 开头".to_owned();
+                ed.error = Some(msg.clone());
+                self.agent.push_toast(msg, true);
                 self.request_redraw();
                 return;
             }
@@ -439,8 +302,14 @@ impl App {
             };
             let chosen: Vec<_> = ed.models.iter().filter(|m| m.selected).cloned().collect();
             if chosen.is_empty() {
-                ed.error = Some("请先点击「探测模型」或在下方添加至少一个模型 ID".into());
+                let msg = if ed.models.is_empty() {
+                    "请先点击「探测模型」或在上方手动添加至少一个模型 ID".to_owned()
+                } else {
+                    "请先在模型清单中勾选至少一个模型（或点击「全选」）".to_owned()
+                };
+                ed.error = Some(msg.clone());
                 ed.focused = ConnectFormField::ManualModelId;
+                self.agent.push_toast(msg, true);
                 self.request_redraw();
                 return;
             }
@@ -480,12 +349,13 @@ impl App {
         ) {
             Ok(()) => {
                 let target_spec = format!("{eff_pid}/{first_id}");
+                let shown_path = display_models_path(&path);
                 if activate {
                     self.agent.modal = None;
                     self.focus = Focus::Agent(crate::app::AgentFocus::Composer);
                     self.route_active_session_to_local_kernel(Some(target_spec.clone()));
                     self.agent.push_toast(
-                        format!("已保存并切换路由至本地供应商：{target_spec}"),
+                        format!("已写入 {shown_path} 并切换至：{target_spec}"),
                         false,
                     );
                 } else {
@@ -495,7 +365,10 @@ impl App {
                         st.view = ProvidersView::List;
                         st.editor = None;
                         st.scroll = 0.0;
-                        let msg = format!("已保存本地供应商 `{eff_pid}`（{} 个模型）", chosen.len());
+                        let msg = format!(
+                            "已保存 `{eff_pid}`（{} 个模型）→ {shown_path}",
+                            chosen.len()
+                        );
                         st.status_note = Some((msg.clone(), false));
                         self.agent.push_toast(msg, false);
                     }
@@ -601,19 +474,57 @@ impl App {
         self.notify_builtin_reload_models(target_model);
     }
 
-    /// 通知内置内核热重载 `models.json` 并可选立即切换激活模型。
-    fn notify_builtin_reload_models(&self, target_model: Option<String>) {
-        if self.active_agent_backend_id() != "builtin" {
-            return;
+    /// 【本地供应商】【热重载内置内核模型表】同步更新宿主启动参数，并向全部存活的 `builtin`
+    /// 会话广播 `__reload_models__`；若前台 `builtin` 标签仍在建连中，则挂起等待 `SessionReady` 后补发。
+    ///
+    /// 参数:
+    /// - `target_model`: 可选立即激活的目标 `provider/model` 完整键
+    pub(crate) fn notify_builtin_reload_models(&mut self, target_model: Option<String>) {
+        // 1. 先同步刷新宿主与 WorkerRuntime 持有的 BuiltinLaunchConfig（确保最新 models_path 生效）
+        let launch = self.agent_launch_config();
+        if let Some(host) = &mut self.agent.host {
+            host.set_launch(launch);
         }
-        if let Some(sid) = self.agent.transcript.session_id.clone()
-            && let Some(host) = &self.agent.host
+
+        // 2. 收集全部存活的 builtin 会话（包含前台与后台驻留槽位）
+        let mut live_sids: Vec<String> = Vec::new();
+        let fg_is_builtin = self.active_agent_backend_id() == "builtin";
+        if fg_is_builtin
+            && let Some(sid) = self.agent.transcript.session_id.clone()
         {
-            host.send(AcpCommand::SetConfigOption {
-                session_id: sid,
-                config_id: "__reload_models__".into(),
-                value: target_model.unwrap_or_default(),
-            });
+            live_sids.push(sid);
+        }
+        for slot in self.agent.parallel_sessions.values() {
+            if winc_agent::canonical_backend_id(&slot.backend) == "builtin"
+                && let Some(sid) = &slot.transcript.session_id
+                && !live_sids.iter().any(|s| s == sid)
+            {
+                live_sids.push(sid.clone());
+            }
+        }
+
+        // 3. 向每个已就绪的 builtin 会话定向广播热重载；若前台 builtin 仍在建连则记录挂起等待补发
+        let val = target_model.clone().unwrap_or_default();
+        let mut dispatched_fg = false;
+        if let Some(host) = &self.agent.host {
+            for sid in &live_sids {
+                let sent = host.send_to(
+                    "builtin",
+                    AcpCommand::SetConfigOption {
+                        session_id: sid.clone(),
+                        config_id: "__reload_models__".into(),
+                        value: val.clone(),
+                    },
+                );
+                if sent && fg_is_builtin && self.agent.transcript.session_id.as_deref() == Some(sid.as_str()) {
+                    dispatched_fg = true;
+                }
+            }
+        }
+        if fg_is_builtin && !dispatched_fg {
+            self.agent.pending_builtin_model_reload = Some(target_model);
+        } else if dispatched_fg {
+            self.agent.pending_builtin_model_reload = None;
         }
     }
 
@@ -625,7 +536,7 @@ impl App {
                     ConnectFormField::ManualModelId if !ed.manual_model.text().trim().is_empty() => {
                         ConnectHit::AddManualModel
                     }
-                    _ if ed.selected_model_count() == 0 && ed.manual_model.text().trim().is_empty() => {
+                    _ if ed.models.is_empty() && ed.manual_model.text().trim().is_empty() => {
                         ConnectHit::FetchModels
                     }
                     _ => ConnectHit::SaveAndActivate,

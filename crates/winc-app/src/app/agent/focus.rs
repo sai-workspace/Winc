@@ -89,6 +89,14 @@ impl App {
                     st.status_note = None;
                     if let Some(ed) = &mut st.editor {
                         ed.error = None;
+                        if matches!(
+                            ed.focused,
+                            super::ConnectFormField::ProviderId
+                                | super::ConnectFormField::BaseUrl
+                                | super::ConnectFormField::ApiKey
+                        ) {
+                            ed.clear_test_feedback();
+                        }
                     } else {
                         st.scroll = 0.0;
                     }

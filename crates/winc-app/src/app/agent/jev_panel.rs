@@ -11,7 +11,6 @@ use winc_agent::kernel::config_store::{read_models_file, save_jev_config};
 use winc_agent::kernel::jev::config::{
     JEV_DEFAULT_MODEL, JEV_OFFICIAL_ENDPOINT, JevAuditConfig, JevConfig, JevRoutingConfig,
 };
-use winc_agent::paths::kernel_models_path;
 
 use super::modals::AgentModal;
 use super::App;
@@ -313,7 +312,7 @@ pub(crate) const fn jev_defaults_hint() -> (&'static str, &'static str) {
 impl App {
     /// 打开 `/jev` System One 路由与权限审核配置面板（读取默认 `models.json`）。
     pub(crate) fn open_agent_jev_modal(&mut self) {
-        let Some(models_path) = kernel_models_path() else {
+        let Some(models_path) = self.agent_models_path() else {
             self.agent.push_toast("无法定位内核 models.json 路径", true);
             return;
         };

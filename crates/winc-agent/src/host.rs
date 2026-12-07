@@ -12,6 +12,7 @@ use tokio::sync::mpsc as tokio_mpsc;
 
 use crate::acp::backend::{BackendHandle, ResolvedAcpSpec, resolve_acp_spec};
 use crate::acp::{AcpCommand, AcpEvent};
+use crate::connection_test::{ConnectionTestResult, test_provider_connection};
 use crate::kernel::BuiltinLaunchConfig;
 use crate::kernel::ai::WireApi;
 use crate::kernel::discovery::{
@@ -68,6 +69,13 @@ pub enum ConnectDiscoveryEvent {
         api: WireApi,
         /// 补全后的模型条目
         model: DiscoveredModel,
+    },
+    /// 单模型端到端连接测试完成
+    Tested {
+        /// 单调递增测试请求序号（与模型探测序号独立）
+        request_id: u64,
+        /// 成功返回延迟与回复摘要，失败返回可读错误文本
+        result: std::result::Result<ConnectionTestResult, String>,
     },
 }
 
@@ -586,6 +594,50 @@ impl AgentHost {
                         model,
                     },
                 ))
+                .is_ok()
+            {
+                (wake)();
+            }
+        });
+        Ok(())
+    }
+
+    /// 【宿主桥接】【异步测试模型连接】在后台异步发起一次极简多协议推理探测并回传延迟或错误信息。
+    ///
+    /// 参数:
+    /// - `request_id`: 单调递增测试请求编号
+    /// - `provider_id`: 供应商 ID
+    /// - `base_url`: 接口基础地址
+    /// - `api_key`: API Key 或环境变量占位
+    /// - `api`: 目标线协议
+    /// - `model_id`: 待测试模型 ID
+    ///
+    /// 返回:
+    /// - 任务派发成功返回 `Ok(())`
+    ///
+    /// # Errors
+    ///
+    /// 当后台异步运行时初始化失败时返回错误。
+    pub fn test_connect_model(
+        &self,
+        request_id: u64,
+        provider_id: String,
+        base_url: String,
+        api_key: String,
+        api: WireApi,
+        model_id: String,
+    ) -> Result<()> {
+        let rt = runtime()?;
+        let out_tx = self.tx.clone();
+        let wake = self.wake.clone();
+        rt.spawn(async move {
+            let result =
+                test_provider_connection(&provider_id, &base_url, &api_key, api, &model_id).await;
+            if out_tx
+                .send(AgentHostEvent::Connect(ConnectDiscoveryEvent::Tested {
+                    request_id,
+                    result,
+                }))
                 .is_ok()
             {
                 (wake)();

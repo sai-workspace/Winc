@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use sai_core::kernel::ai::WireApi;
 use sai_core::kernel::config_store::{
-    ModelFileEntry, ModelsFile, ProviderFileEntry, read_models_file,
+    ModelFileEntry, ModelsFile, ProviderFileEntry, parse_models_file_strict, read_models_file,
 };
 use sai_core::kernel::discovery::DiscoveredModel;
 
@@ -269,6 +269,12 @@ pub fn save_local_provider(
     if let Some(def_model) = set_default_model.filter(|s| !s.trim().is_empty()) {
         doc.default_provider = Some(provider_id.to_owned());
         doc.default_model = Some(def_model.to_owned());
+    } else if doc.default_provider.is_none()
+        && let Some(first_model) = selected_models.first()
+    {
+        // 首次接入（无历史默认配置）时自动落盘默认供应商与默认模型，确保重启后直接生效
+        doc.default_provider = Some(provider_id.to_owned());
+        doc.default_model = Some(first_model.id.clone());
     }
     if set_builtin_default_route
         && let Some(acp) = doc.acp.as_mut()
@@ -394,16 +400,79 @@ fn model_entry_to_discovered(entry: ModelFileEntry) -> DiscoveredModel {
     }
 }
 
-/// 原子化创建父目录并以格式化 JSON 写回 `models.json`。
+/// 【本地供应商】【原子化持久化写盘】自动创建缺失的父目录（无 `sai` 预装时也能独立初始化），
+/// 先写同目录临时文件落盘并原子替换目标文件，最后严格回读校验确保 JSON 完整可解析。
+///
+/// 参数:
+/// - `path`: 目标 `models.json` 绝对路径
+/// - `doc`: 待写入的 `ModelsFile` 配置文档
+///
+/// 返回:
+/// - 落盘并回读校验通过时返回 `Ok(())`
 fn write_models_file(path: &Path, doc: &ModelsFile) -> Result<()> {
-    if let Some(parent) = path.parent() {
+    // 1. 强制确保目标父目录存在（兼容仅安装 Winc、未初始化 sai-agent 目录的全新环境）
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("无法创建配置目录 {}", parent.display()))?;
     }
+
+    // 2. 序列化配置并优先走同目录临时文件 + 落盘替换，避免半写损坏
     let json_text = serde_json::to_string_pretty(doc)?;
-    std::fs::write(path, json_text)
-        .with_context(|| format!("写入配置文件失败 {}", path.display()))?;
+    let write_res = write_via_temp_file(path, json_text.as_bytes());
+    if write_res.is_err() {
+        std::fs::write(path, json_text.as_bytes())
+            .with_context(|| format!("写入配置文件失败 {}", path.display()))?;
+    }
+
+    // 3. 回读并严格校验 JSON 结构，确保配置确实已落盘且可被内置内核正常加载
+    parse_models_file_strict(path).map_err(|msg| anyhow::anyhow!(msg))?;
     Ok(())
+}
+
+/// 在目标文件同级目录创建唯一临时文件、刷盘并替换目标路径（失败时自动清理临时文件）。
+fn write_via_temp_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("models.json");
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let tmp = parent.join(format!(".{stem}.tmp.{}.{nanos}", std::process::id()));
+
+    let write_step = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_step {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            #[cfg(windows)]
+            {
+                if path.exists() {
+                    let _ = std::fs::remove_file(path);
+                    if std::fs::rename(&tmp, path).is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
+            let _ = std::fs::remove_file(&tmp);
+            Err(err)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -456,5 +525,46 @@ mod tests {
         assert!(after.default_provider.is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn creates_missing_parent_dirs_and_sets_first_provider_default_without_sai() {
+        let base = std::env::temp_dir().join(format!(
+            "winc-fresh-provider-store-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let nested_path = base.join("fresh-winc").join("sai-agent").join("models.json");
+        assert!(!nested_path.exists());
+
+        let model = DiscoveredModel {
+            id: "deepseek-chat".into(),
+            name: "DeepSeek Chat".into(),
+            context_window: 128_000,
+            max_tokens: 8_192,
+            selected: true,
+            ..Default::default()
+        };
+        save_local_provider(
+            &nested_path,
+            None,
+            "deepseek",
+            "https://api.deepseek.com/v1",
+            WireApi::OpenAiCompletions,
+            Some("sk-demo-key".into()),
+            &[model],
+            None,
+            true,
+        )
+        .expect("无预置目录时也应自动创建目录并写入 models.json");
+
+        assert!(nested_path.is_file(), "models.json 应真实落盘");
+        let snap = load_local_providers_snapshot(Some(&nested_path));
+        assert_eq!(snap.providers.len(), 1);
+        assert_eq!(snap.default_provider.as_deref(), Some("deepseek"));
+        assert_eq!(snap.default_model.as_deref(), Some("deepseek-chat"));
+        assert!(snap.providers[0].is_default_provider);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

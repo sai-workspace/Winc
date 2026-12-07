@@ -6,9 +6,12 @@
 
 pub(crate) mod actions;
 pub(crate) mod presets;
+pub(crate) mod probe;
+pub(crate) mod store_path;
 
 use std::path::PathBuf;
 
+use winc_agent::kernel::ai::WireApi;
 use winc_agent::kernel::discovery::{DiscoveredModel, ProtocolChoice};
 use winc_agent::provider_store::{
     LocalProviderRecord, LocalProvidersSnapshot, is_local_server_url, load_local_providers_snapshot,
@@ -81,6 +84,12 @@ pub(crate) enum ConnectHit {
     SelectProtocol(ProtocolChoice),
     /// 发起异步 `/models` 模型列表探测
     FetchModels,
+    /// 一键全选当前可见（含筛选后）模型列表
+    SelectAllModels,
+    /// 一键取消勾选当前可见（含筛选后）模型列表
+    DeselectAllModels,
+    /// 发起单模型端到端连接测试（验证鉴权、协议与模型可用性）
+    TestConnection,
     /// 将手填模型 ID 立即加入当前勾选清单并尝试补全元信息
     AddManualModel,
     /// 勾选或取消勾选筛选后列表中的第 `idx` 个模型
@@ -112,6 +121,9 @@ pub(crate) struct ProviderEditorState {
     pub(crate) manual_model: TextField,
     pub(crate) set_default: bool,
     pub(crate) fetching: bool,
+    pub(crate) testing: bool,
+    pub(crate) test_request_id: u64,
+    pub(crate) test_feedback: Option<(String, bool)>,
     pub(crate) enriched_count: usize,
     pub(crate) focused: ConnectFormField,
     pub(crate) error: Option<String>,
@@ -154,6 +166,9 @@ impl ProviderEditorState {
             manual_model: TextField::default(),
             set_default: rec.is_default_provider || sole_provider,
             fetching: false,
+            testing: false,
+            test_request_id: 0,
+            test_feedback: None,
             enriched_count: 0,
             focused: if is_local {
                 ConnectFormField::BaseUrl
@@ -189,6 +204,9 @@ impl ProviderEditorState {
             manual_model: TextField::default(),
             set_default: true,
             fetching: false,
+            testing: false,
+            test_request_id: 0,
+            test_feedback: None,
             enriched_count: 0,
             focused: if is_local {
                 ConnectFormField::BaseUrl
@@ -216,6 +234,9 @@ impl ProviderEditorState {
             manual_model: TextField::default(),
             set_default: true,
             fetching: false,
+            testing: false,
+            test_request_id: 0,
+            test_feedback: None,
             enriched_count: 0,
             focused: ConnectFormField::ProviderId,
             error: None,
@@ -247,6 +268,86 @@ impl ProviderEditorState {
     /// 统计当前已勾选的模型数量。
     pub(crate) fn selected_model_count(&self) -> usize {
         self.models.iter().filter(|m| m.selected).count()
+    }
+
+    /// 批量设置当前可见（含筛选后）模型列表的勾选状态，返回实际处理的可见模型数量。
+    ///
+    /// 参数:
+    /// - `selected`: `true` 表示全选，`false` 表示全不选
+    ///
+    /// 返回:
+    /// - 本次作用的可见模型条目数
+    pub(crate) fn set_visible_models_selected(&mut self, selected: bool) -> usize {
+        let indices = self.filtered_model_indices();
+        for &idx in &indices {
+            if let Some(m) = self.models.get_mut(idx) {
+                m.selected = selected;
+            }
+        }
+        if selected && !indices.is_empty() {
+            self.error = None;
+        }
+        indices.len()
+    }
+
+    /// 解析当前用于端到端连接测试的目标 `(model_id, wire_api, base_url)`：
+    /// 1. 优先使用首个已勾选模型（继承其单模型协议与地址覆盖）；
+    /// 2. 其次使用手动输入框中的首个模型 ID；
+    /// 3. 最后回退至已探测列表的首项模型（方便用户探测后先测通再勾选）。
+    ///
+    /// 参数:
+    /// - `norm_url`: 规范化后的供应商默认接口地址
+    /// - `eff_pid`: 生效的供应商 ID
+    ///
+    /// 返回:
+    /// - 可解析出模型 ID 时返回 `Some((model_id, api, base_url))`
+    pub(crate) fn resolve_test_target(
+        &self,
+        norm_url: &str,
+        eff_pid: &str,
+    ) -> Option<(String, WireApi, String)> {
+        let default_api = self.protocol.resolve(norm_url, eff_pid);
+        // 1. 优先取首个已勾选模型
+        if let Some(m) = self.models.iter().find(|m| m.selected) {
+            let api = m.api.unwrap_or(default_api);
+            let url = m
+                .base_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(norm_url)
+                .to_owned();
+            return Some((m.id.clone(), api, url));
+        }
+        // 2. 其次取手填模型输入框首个有效 ID
+        let manual_first = self
+            .manual_model
+            .text()
+            .split([',', '，', ';', '\n'])
+            .map(str::trim)
+            .find(|s| !s.is_empty());
+        if let Some(id) = manual_first {
+            return Some((id.to_owned(), default_api, norm_url.to_owned()));
+        }
+        // 3. 最后回退至已探测列表的首项模型
+        self.models.first().map(|m| {
+            let api = m.api.unwrap_or(default_api);
+            let url = m
+                .base_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(norm_url)
+                .to_owned();
+            (m.id.clone(), api, url)
+        })
+    }
+
+    /// 清除过期的连接测试结果并递增测试请求号以丢弃旧的在途回包。
+    pub(crate) fn clear_test_feedback(&mut self) {
+        self.testing = false;
+        self.test_request_id = self.test_request_id.wrapping_add(1);
+        self.test_feedback = None;
     }
 
     /// 返回当前焦点的可变文本输入框引用。

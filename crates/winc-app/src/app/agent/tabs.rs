@@ -51,7 +51,9 @@ impl App {
                     if cfg!(test) {
                         None
                     } else {
-                        winc_agent::kernel::config_store::load_acp_config(None).default_backend
+                        let path = self.agent_models_path();
+                        winc_agent::kernel::config_store::load_acp_config(path.as_deref())
+                            .default_backend
                     }
                 })
             } else {
