@@ -55,6 +55,15 @@ fn build_v13_app(name: &str, dark: bool) -> (App, PathBuf) {
     (app, dir)
 }
 
+/// 若设置了 `WINC_SNAPSHOT_DIR` 则保存离屏 PNG 快照，否则仅执行完整渲染。
+fn shoot_v13(app: &mut App, name: &str) {
+    if std::env::var_os("WINC_SNAPSHOT_DIR").is_some() {
+        shoot(app, name);
+    } else {
+        paint(app);
+    }
+}
+
 #[test]
 fn rgba_quarter_rotation_maps_asymmetric_corners_accurately() {
     // 2x1 像素：[左=红, 右=蓝]
@@ -111,7 +120,7 @@ fn image_viewer_opens_from_composer_and_user_bubble_with_drag_zoom_and_rotate() 
     }
 
     // 2. 完整绘制亮色主题，校验加宽后的浮卡尺寸与全部缩放/旋转/复位按钮热区落位
-    paint(&mut app);
+    shoot_v13(&mut app, "08-image-viewer-enlarged-light");
     let viewer_card = app.hits.agent.modal_card.expect("图片查看器应记录浮卡外框");
     let win = app.layout.window;
     assert!(
@@ -203,7 +212,7 @@ fn image_viewer_opens_from_composer_and_user_bubble_with_drag_zoom_and_rotate() 
 
     // 暗色主题下无报错完整绘制后关闭
     app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
-    paint(&mut app);
+    shoot_v13(&mut app, "09-image-viewer-enlarged-dark");
     assert!(app.close_agent_modal());
 
     // 5. 发送至用户气泡，删除磁盘文件强制走 Base64 解码，点击用户气泡图片同样打开内置查看器
