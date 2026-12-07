@@ -90,8 +90,14 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
         return compute_context_anchored_rect(app, scope, win);
     }
     if matches!(kind, ModalKind::ImageViewer) {
-        let card_w = (win.w - 72.0).clamp(320.0_f32.min(win.w), 940.0).min(win.w - 16.0).max(240.0);
-        let card_h = (win.h - 72.0).clamp(260.0_f32.min(win.h), 680.0).min(win.h - 16.0).max(200.0);
+        let safe_w = (win.w - 36.0).max((win.w - 16.0).min(240.0)).max(240.0);
+        let safe_h = (win.h - 36.0).max((win.h - 16.0).min(200.0)).max(200.0);
+        let card_w = (win.w * 0.92)
+            .clamp(360.0_f32.min(safe_w), 1560.0)
+            .min(safe_w);
+        let card_h = (win.h * 0.90)
+            .clamp(300.0_f32.min(safe_h), 1040.0)
+            .min(safe_h);
         return Rect::new(
             (win.x + (win.w - card_w) / 2.0).round(),
             (win.y + (win.h - card_h) / 2.0).round(),

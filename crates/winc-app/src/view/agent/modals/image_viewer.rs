@@ -16,7 +16,7 @@ use crate::view::{center, draw_button, truncate_end, ui_text, ui_text_small};
 /// 透明底棋盘格单格逻辑像素尺寸。
 const CHECKER_TILE: f32 = 8.0;
 /// 缩小缓存允许生成的最大单边物理像素上限，防止高 DPI 大图占用过多内存。
-const SCALED_CACHE_MAX_EDGE: u32 = 2400;
+const SCALED_CACHE_MAX_EDGE: u32 = 3200;
 
 /// 绘制内置图片查看器模态卡片。
 ///

@@ -110,8 +110,14 @@ fn image_viewer_opens_from_composer_and_user_bubble_with_drag_zoom_and_rotate() 
         _ => panic!("点击输入台缩略图应打开内置图片查看器"),
     }
 
-    // 2. 完整绘制亮色主题，校验画布与全部缩放/旋转/复位按钮热区落位
+    // 2. 完整绘制亮色主题，校验加宽后的浮卡尺寸与全部缩放/旋转/复位按钮热区落位
     paint(&mut app);
+    let viewer_card = app.hits.agent.modal_card.expect("图片查看器应记录浮卡外框");
+    let win = app.layout.window;
+    assert!(
+        viewer_card.w >= (win.w * 0.85).min(1560.0) && viewer_card.h >= (win.h * 0.85).min(1040.0),
+        "图片查看器窗口应充分利用视口空间：card={viewer_card:?}, win={win:?}"
+    );
     let stage_r = app
         .hits
         .agent
