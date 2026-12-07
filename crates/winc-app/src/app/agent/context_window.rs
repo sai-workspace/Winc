@@ -5,6 +5,7 @@
 use winc_agent::acp::AcpCommand;
 
 pub(crate) use super::context_collect::collect_context_window_snapshot;
+pub(crate) use super::context_detail::{ContextDetailPiece, ContextDetailState};
 pub(crate) use super::context_treemap::{
     build_treemap_tiles, build_waffle_cells, format_ctx_tokens,
 };
@@ -100,6 +101,8 @@ pub(crate) struct ContextBreakdownItem {
     pub(crate) count: usize,
     /// 可选轻灰标签胶囊（如 `MCP`、`skills`、`namespace`、`project`、`reminder`、`image`）
     pub(crate) tag: Option<String>,
+    /// 该条目关联的详细内容片段（提示词全文、工具定义与 Schema、文件正文、工具结果与对话消息）
+    pub(crate) pieces: Vec<ContextDetailPiece>,
 }
 
 /// 上下文窗口完整只读快照（严格满足 `sum(items) == used_tokens`）。
@@ -110,6 +113,8 @@ pub(crate) struct ContextWindowSnapshot {
     pub(crate) model_label: String,
     pub(crate) session_title: String,
     pub(crate) session_short_id: String,
+    /// 详情页顶部展示的内容来源说明（例如内置内核 KV 状态或外部 ACP 说明）
+    pub(crate) prompt_provenance: String,
     /// 是否为真实模型/内核计数（`false` 时展示「估算」）
     pub(crate) counted: bool,
     /// 模型是否返回过可用的提示词缓存统计（`false` 时右侧缓存展示 `—`）
@@ -219,6 +224,8 @@ pub(crate) struct ContextWindowModalState {
     pub(crate) filter: Option<ContextCategory>,
     pub(crate) show_all: bool,
     pub(crate) scroll: f32,
+    /// 非空时表示已从总览下钻至指定条目或分类的详细内容视图
+    pub(crate) detail: Option<ContextDetailState>,
 }
 
 impl ContextWindowModalState {
@@ -230,6 +237,18 @@ impl ContextWindowModalState {
             filter: None,
             show_all: false,
             scroll: 0.0,
+            detail: None,
+        }
+    }
+
+    /// 异步收到最新系统提示词快照后替换底表，并无缝保留当前已打开的详情钻取视图。
+    ///
+    /// 参数:
+    /// - `refreshed`: 新生成的完整上下文快照
+    pub(crate) fn refresh_snapshot(&mut self, refreshed: ContextWindowSnapshot) {
+        self.snapshot = refreshed;
+        if let Some(detail) = &mut self.detail {
+            detail.rebind_after_refresh(&self.snapshot);
         }
     }
 
@@ -300,20 +319,37 @@ impl App {
                 true
             }
             AgentHit::ContextTile(idx) => {
-                let slot = self
+                let target = self
                     .hits
                     .agent
                     .context_tile_tips
                     .get(idx)
-                    .map(|(cat_slot, _)| *cat_slot);
-                if let Some(cat_slot) = slot
+                    .map(|(cat_slot, item_idx, _)| (*cat_slot, *item_idx));
+                if let Some((cat_slot, item_idx)) = target
                     && let Some(AgentModal::Context(ctx)) = &mut self.agent.modal
                 {
-                    let target = ContextCategory::from_filter_slot(cat_slot);
-                    ctx.filter = if ctx.filter == target { None } else { target };
-                    ctx.scroll = 0.0;
+                    if let Some(i) = item_idx
+                        && i < ctx.snapshot.items.len()
+                    {
+                        ctx.detail = Some(ContextDetailState::for_item(&ctx.snapshot, i));
+                    } else if let Some(cat) = ContextCategory::from_filter_slot(cat_slot) {
+                        ctx.detail = Some(ContextDetailState::for_category(&ctx.snapshot, cat));
+                    }
                     self.request_redraw();
                 }
+                true
+            }
+            AgentHit::ContextRow(item_idx) => {
+                if let Some(AgentModal::Context(ctx)) = &mut self.agent.modal
+                    && item_idx < ctx.snapshot.items.len()
+                {
+                    ctx.detail = Some(ContextDetailState::for_item(&ctx.snapshot, item_idx));
+                    self.request_redraw();
+                }
+                true
+            }
+            AgentHit::ContextDetail(action) => {
+                self.handle_agent_context_detail_hit(action);
                 true
             }
             AgentHit::ContextExpandAll => {

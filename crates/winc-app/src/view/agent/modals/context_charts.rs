@@ -4,6 +4,7 @@
 
 use cpui_render::{Color, Font, Frame, Rect, Stroke};
 
+use crate::app::agent::context_detail::ContextDetailHit;
 use crate::app::agent::context_treemap::magpie_used_width_fraction;
 use crate::app::agent::context_window::{
     ContextCategory, ContextViewMode, ContextWindowModalState, build_treemap_tiles,
@@ -128,7 +129,7 @@ pub(super) fn draw_context_visualization(
             if inner.w < 24.0 || inner.h < 24.0 {
                 return;
             }
-            draw_waffle_grid_body(frame, p, ctx, inner, surface, clip);
+            draw_waffle_grid_body(app, frame, p, ctx, inner, surface, hover, clip);
         }
     }
 }
@@ -245,7 +246,7 @@ fn draw_treemap_body(
                 0.0
             };
             let tip = format!(
-                "{} · {} tokens（{}，占总窗口 {:.2}%）· 点击筛选分类",
+                "{} · {} tokens（{}，占总窗口 {:.2}%）· 点击查看详细内容",
                 tile.label,
                 format_ctx_tokens(tile.tokens),
                 tile.category.label(),
@@ -254,7 +255,7 @@ fn draw_treemap_body(
             app.hits
                 .agent
                 .context_tile_tips
-                .push((tile.category.filter_slot(), tip));
+                .push((tile.category.filter_slot(), tile.item_index, tip));
             app.hits.agent.push(tr.intersect(clip), hit);
         }
     }
@@ -311,13 +312,16 @@ fn draw_treemap_body(
     }
 }
 
-/// 在可视化容器内绘制 Magpie 400 格单元网格（宽屏 50×8、紧凑 40×10 / 25×16，每格代表 1/400 窗口）。
+/// 在可视化容器内绘制 Magpie 400 格单元网格（宽屏 50×8、紧凑 40×10 / 25×16，每格代表 1/400 窗口；点击色块可查看该分类全文）。
+#[allow(clippy::too_many_arguments)]
 fn draw_waffle_grid_body(
+    app: &mut App,
     frame: &mut Frame<'_>,
     p: &Palette,
     ctx: &ContextWindowModalState,
     inner: Rect,
     surface: Color,
+    hover: Option<AgentHit>,
     clip: Rect,
 ) {
     // 1. 调用 Magpie 最大余数法生成精确 400 格语义分类归属
@@ -330,7 +334,7 @@ fn draw_waffle_grid_body(
         (40usize, 10usize)
     };
 
-    // 2. 均匀居中排布 400 枚圆角方格，严格对齐 Magpie `gap: 2px; border-radius: 2px`
+    // 2. 均匀居中排布 400 枚圆角方格，严格对齐 Magpie `gap: 2px; border-radius: 2px`，并按行合并同类色块注册点击钻取
     let gap = 2.0_f32;
     let pad = 4.0_f32;
     let avail_w = (inner.w - pad * 2.0).max(20.0);
@@ -348,8 +352,14 @@ fn draw_waffle_grid_body(
         p.text.alpha(0.08)
     };
     let radius = (cell_s * 0.22).clamp(1.2, 2.5);
+    let hovered_cat = match hover {
+        Some(AgentHit::ContextDetail(ContextDetailHit::OpenCategory(c))) => Some(c),
+        _ => None,
+    };
 
     for row in 0..rows {
+        let mut run_cat: Option<ContextCategory> = None;
+        let mut run_start_col = 0usize;
         for col in 0..cols {
             let idx = row * cols + col;
             let Some(&cell_cat) = cell_cats.get(idx) else {
@@ -364,7 +374,9 @@ fn draw_waffle_grid_body(
             let col_fill = match cell_cat {
                 Some(cat) => {
                     let st = category_style(p, surface, cat);
-                    if ctx.filter.is_some_and(|want| want != cat) {
+                    if hovered_cat.is_some_and(|want| want != cat)
+                        || ctx.filter.is_some_and(|want| want != cat)
+                    {
                         st.accent.alpha(0.18)
                     } else {
                         st.accent
@@ -373,6 +385,37 @@ fn draw_waffle_grid_body(
                 None => free_col,
             };
             frame.rect_clipped(r, radius, col_fill, clip);
+
+            if cell_cat != run_cat {
+                if let Some(prev_cat) = run_cat {
+                    let span_cols = col - run_start_col;
+                    let run_r = Rect::new(
+                        start_x + run_start_col as f32 * (cell_s + gap),
+                        r.y,
+                        span_cols as f32 * (cell_s + gap) - gap,
+                        cell_s,
+                    );
+                    app.hits.agent.push(
+                        run_r.intersect(clip),
+                        AgentHit::ContextDetail(ContextDetailHit::OpenCategory(prev_cat)),
+                    );
+                }
+                run_cat = cell_cat;
+                run_start_col = col;
+            }
+        }
+        if let Some(prev_cat) = run_cat {
+            let span_cols = cols - run_start_col;
+            let run_r = Rect::new(
+                start_x + run_start_col as f32 * (cell_s + gap),
+                start_y + row as f32 * (cell_s + gap),
+                span_cols as f32 * (cell_s + gap) - gap,
+                cell_s,
+            );
+            app.hits.agent.push(
+                run_r.intersect(clip),
+                AgentHit::ContextDetail(ContextDetailHit::OpenCategory(prev_cat)),
+            );
         }
     }
 }
@@ -459,7 +502,7 @@ pub(super) fn draw_legend_and_view_toggle(
         if cx + item_w > max_x {
             break;
         }
-        let hit = AgentHit::ContextFilter(cat.filter_slot());
+        let hit = AgentHit::ContextDetail(ContextDetailHit::OpenCategory(cat));
         let active = ctx.filter == Some(cat);
         let hov = hover == Some(hit);
         let hit_r = Rect::new(cx - 2.5, row.y + 3.0, item_w + 5.0, row.h - 6.0);

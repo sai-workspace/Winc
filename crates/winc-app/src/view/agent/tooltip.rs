@@ -234,8 +234,40 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 .agent
                 .context_tile_tips
                 .get(idx)
-                .map(|(_, tip)| tip.clone())?
+                .map(|(_, _, tip)| tip.clone())?
         }
+        AgentHit::ContextRow(idx) => {
+            if let Some(crate::app::agent::AgentModal::Context(ctx)) = &app.agent.modal
+                && let Some(item) = ctx.snapshot.items.get(idx)
+            {
+                format!(
+                    "{} · {}（{}）· 点击查看详细内容",
+                    item.name,
+                    crate::app::agent::context_window::format_ctx_tokens(item.tokens),
+                    item.category.label()
+                )
+            } else {
+                "点击查看详细内容".to_owned()
+            }
+        }
+        AgentHit::ContextDetail(act) => match act {
+            crate::app::agent::context_detail::ContextDetailHit::Back => {
+                "返回上下文窗口总览 (Esc)".to_owned()
+            }
+            crate::app::agent::context_detail::ContextDetailHit::CopyAll => {
+                "复制当前详情页完整内容".to_owned()
+            }
+            crate::app::agent::context_detail::ContextDetailHit::CopyPiece(..) => {
+                "复制该段完整正文".to_owned()
+            }
+            crate::app::agent::context_detail::ContextDetailHit::ShowCategoryAll => {
+                "切换查看该分类下全部条目".to_owned()
+            }
+            crate::app::agent::context_detail::ContextDetailHit::OpenCategory(cat) => {
+                format!("点击查看「{}」详细内容", cat.label())
+            }
+            _ => return None,
+        },
         AgentHit::ContextViewMode(is_grid) => {
             if is_grid {
                 "切换为 400 格单元网格占比视图".to_owned()

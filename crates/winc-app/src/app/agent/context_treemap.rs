@@ -7,6 +7,8 @@
 
 use cpui_render::Rect;
 
+#[cfg(test)]
+use super::context_detail::{ContextDetailPiece, ContextPieceRole};
 use super::context_window::{ContextBreakdownItem, ContextCategory, ContextWindowSnapshot};
 
 /// Magpie `CELLS = 400`（25×16 单元网格）。
@@ -27,6 +29,8 @@ pub(crate) struct TreemapTile {
     pub(crate) category: ContextCategory,
     pub(crate) label: String,
     pub(crate) tokens: u64,
+    /// 若该区块对应单条明细项则携带 `snapshot.items` 下标，聚合项（如「另外 N 项」）为 `None`
+    pub(crate) item_index: Option<usize>,
 }
 
 /// 按 Magpie `tilesOf` 算法计算已用占比宽度曲线 `share.powf(0.35)`。
@@ -59,21 +63,22 @@ pub(crate) fn build_treemap_tiles(items: &[ContextBreakdownItem], area: Rect) ->
     struct PartBucket<'a> {
         category: ContextCategory,
         tokens: u64,
-        items: Vec<&'a ContextBreakdownItem>,
+        items: Vec<(usize, &'a ContextBreakdownItem)>,
     }
 
     // 1. 按 Magpie 固定 `PARTS` 顺序汇总非零分类（确保同色系始终处于稳定区域）
     let mut parts: Vec<PartBucket<'_>> = Vec::new();
     for cat in ContextCategory::ALL {
-        let mut list: Vec<&ContextBreakdownItem> = items
+        let mut list: Vec<(usize, &ContextBreakdownItem)> = items
             .iter()
-            .filter(|i| i.category == cat && i.tokens > 0)
+            .enumerate()
+            .filter(|(_, i)| i.category == cat && i.tokens > 0)
             .collect();
         if list.is_empty() {
             continue;
         }
-        list.sort_by_key(|i| std::cmp::Reverse(i.tokens));
-        let tok: u64 = list.iter().map(|i| i.tokens).sum();
+        list.sort_by_key(|(_, i)| std::cmp::Reverse(i.tokens));
+        let tok: u64 = list.iter().map(|(_, i)| i.tokens).sum();
         parts.push(PartBucket {
             category: cat,
             tokens: tok,
@@ -114,45 +119,51 @@ pub(crate) fn build_treemap_tiles(items: &[ContextBreakdownItem], area: Rect) ->
             continue;
         }
         if part.items.is_empty() || p_area < TILE_MIN_AREA * 2.0 {
+            let (label, item_index) = if part.items.len() == 1 {
+                (format_tile_item_name(part.items[0].1), Some(part.items[0].0))
+            } else {
+                (part.category.label().to_owned(), None)
+            };
             out.push(TreemapTile {
                 rect: prect,
                 category: part.category,
-                label: if part.items.len() == 1 {
-                    format_tile_item_name(part.items[0])
-                } else {
-                    part.category.label().to_owned()
-                },
+                label,
                 tokens: part.tokens,
+                item_index,
             });
             continue;
         }
 
         let isum = part.tokens.max(1) as f64;
-        let mut kept: Vec<&ContextBreakdownItem> = Vec::new();
-        let mut rest: Vec<&ContextBreakdownItem> = Vec::new();
-        for it in &part.items {
+        let mut kept: Vec<(usize, &ContextBreakdownItem)> = Vec::new();
+        let mut rest: Vec<(usize, &ContextBreakdownItem)> = Vec::new();
+        for &(orig_idx, it) in &part.items {
             if kept.len() < TILE_MAX_PER_PART
                 && ((it.tokens as f64 / isum) * p_area) >= TILE_MIN_AREA
             {
-                kept.push(*it);
+                kept.push((orig_idx, it));
             } else {
-                rest.push(*it);
+                rest.push((orig_idx, it));
             }
         }
 
-        let mut sub_labels: Vec<(String, u64)> = kept
+        let mut sub_labels: Vec<(String, u64, Option<usize>)> = kept
             .iter()
-            .map(|it| (format_tile_item_name(it), it.tokens))
+            .map(|&(orig_idx, it)| (format_tile_item_name(it), it.tokens, Some(orig_idx)))
             .collect();
         if rest.len() == 1 && kept.is_empty() {
-            sub_labels.push((format_tile_item_name(rest[0]), rest[0].tokens));
+            sub_labels.push((
+                format_tile_item_name(rest[0].1),
+                rest[0].1.tokens,
+                Some(rest[0].0),
+            ));
         } else if !rest.is_empty() {
-            let rest_tok: u64 = rest.iter().map(|i| i.tokens).sum();
-            sub_labels.push((format!("另外 {} 项", rest.len()), rest_tok));
+            let rest_tok: u64 = rest.iter().map(|(_, i)| i.tokens).sum();
+            sub_labels.push((format!("另外 {} 项", rest.len()), rest_tok, None));
         }
 
         let sub_w = floored_weights(
-            &sub_labels.iter().map(|(_, t)| *t as f64).collect::<Vec<_>>(),
+            &sub_labels.iter().map(|(_, t, _)| *t as f64).collect::<Vec<_>>(),
             p_area,
         );
         let laid = squarify_weights(&sub_w, prect);
@@ -162,16 +173,18 @@ pub(crate) fn build_treemap_tiles(items: &[ContextBreakdownItem], area: Rect) ->
                 category: part.category,
                 label: part.category.label().to_owned(),
                 tokens: part.tokens,
+                item_index: None,
             });
             continue;
         }
-        for ((label, tokens), rect) in sub_labels.into_iter().zip(laid) {
+        for ((label, tokens, item_index), rect) in sub_labels.into_iter().zip(laid) {
             if rect.w >= 2.0 && rect.h >= 2.0 {
                 out.push(TreemapTile {
                     rect,
                     category: part.category,
                     label,
                     tokens,
+                    item_index,
                 });
             }
         }
@@ -401,6 +414,15 @@ fn trim_trailing_zero(s: String) -> String {
 /// 生成供视觉与交互回归测试使用的标准上下文窗口快照样本（合计严格等于 `38_900`）。
 #[cfg(test)]
 pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
+    let mk_piece = |role: ContextPieceRole, name: &str, meta: &str, tokens: u64, text: &str| {
+        ContextDetailPiece {
+            role,
+            name: name.to_owned(),
+            meta: meta.to_owned(),
+            tokens,
+            text: text.to_owned(),
+        }
+    };
     let items = vec![
         ContextBreakdownItem {
             name: "t3_code".into(),
@@ -408,6 +430,22 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 8_700,
             count: 65,
             tag: Some("MCP".into()),
+            pieces: vec![
+                mk_piece(
+                    ContextPieceRole::ToolDef,
+                    "mcp__t3_code__search",
+                    "直连工具 · mcp",
+                    2_600,
+                    "=== 工具描述 ===\n按语义与符号关系检索工作区代码。\n\n=== 参数 Schema (JSON) ===\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"query\": { \"type\": \"string\" },\n    \"limit\": { \"type\": \"integer\" }\n  },\n  \"required\": [\"query\"]\n}",
+                ),
+                mk_piece(
+                    ContextPieceRole::ToolDef,
+                    "mcp__t3_code__outline",
+                    "直连工具 · mcp",
+                    1_400,
+                    "=== 工具描述 ===\n提取文件或模块的符号大纲。\n\n=== 参数 Schema (JSON) ===\n{\n  \"type\": \"object\",\n  \"properties\": { \"path\": { \"type\": \"string\" } },\n  \"required\": [\"path\"]\n}",
+                ),
+            ],
         },
         ContextBreakdownItem {
             name: "第 3 轮".into(),
@@ -415,6 +453,22 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 7_300,
             count: 1,
             tag: None,
+            pieces: vec![
+                mk_piece(
+                    ContextPieceRole::User,
+                    "第 3 轮提问",
+                    "",
+                    1_200,
+                    "参考 magpie，上下文窗口里面可以继续点详细的内容，直接看提示词内容和工具内容。",
+                ),
+                mk_piece(
+                    ContextPieceRole::Assistant,
+                    "",
+                    "",
+                    6_100,
+                    "已按 magpie `ctxtext.js` 补全详情钻取视图，支持查看系统提示词、工具 Schema 与调用输出。",
+                ),
+            ],
         },
         ContextBreakdownItem {
             name: "第 4 轮".into(),
@@ -422,6 +476,13 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 4_500,
             count: 1,
             tag: None,
+            pieces: vec![mk_piece(
+                ContextPieceRole::User,
+                "第 4 轮提问",
+                "",
+                4_500,
+                "核对一下亮暗主题排版与滚动条表现。",
+            )],
         },
         ContextBreakdownItem {
             name: "agent 提示词".into(),
@@ -429,6 +490,13 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 3_500,
             count: 1,
             tag: None,
+            pieces: vec![mk_piece(
+                ContextPieceRole::System,
+                "system_prompt",
+                "workbuddy/hy4std · openai-responses · KV 已冻结",
+                3_500,
+                "## Role\nYou are an expert coding assistant operating inside Winc.\n\n## Rules\n1. Prefer minimal, well-structured modules under 750 lines.\n2. Verify every change with clippy and unit tests.",
+            )],
         },
         ContextBreakdownItem {
             name: "技能".into(),
@@ -436,6 +504,13 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 2_900,
             count: 1,
             tag: Some("skills".into()),
+            pieces: vec![mk_piece(
+                ContextPieceRole::Skill,
+                "<available_skills>",
+                "共 12 个可用技能",
+                2_900,
+                "<available_skills>\n- fast-context: semantic code retrieval\n- code-review: standards & spec review\n</available_skills>",
+            )],
         },
         ContextBreakdownItem {
             name: "第 1 轮".into(),
@@ -443,6 +518,7 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 2_000,
             count: 1,
             tag: None,
+            pieces: vec![mk_piece(ContextPieceRole::User, "第 1 轮提问", "", 2_000, "你好")],
         },
         ContextBreakdownItem {
             name: "collaboration".into(),
@@ -450,6 +526,13 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 1_300,
             count: 6,
             tag: Some("namespace".into()),
+            pieces: vec![mk_piece(
+                ContextPieceRole::ToolDef,
+                "spawn_worker",
+                "直连工具 · collaboration",
+                1_300,
+                "=== 工具描述 ===\n启动并行子代理处理独立任务。",
+            )],
         },
         ContextBreakdownItem {
             name: "cua_repl".into(),
@@ -457,6 +540,7 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 1_100,
             count: 2,
             tag: Some("MCP".into()),
+            pieces: Vec::new(),
         },
         ContextBreakdownItem {
             name: "系统指令与规则".into(),
@@ -464,6 +548,7 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 1_050,
             count: 1,
             tag: None,
+            pieces: Vec::new(),
         },
         ContextBreakdownItem {
             name: "工作区环境上下文".into(),
@@ -471,6 +556,7 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 1_050,
             count: 1,
             tag: None,
+            pieces: Vec::new(),
         },
         ContextBreakdownItem {
             name: "运行期安全策略".into(),
@@ -478,6 +564,7 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 1_000,
             count: 1,
             tag: None,
+            pieces: Vec::new(),
         },
         ContextBreakdownItem {
             name: "fs_tools".into(),
@@ -485,6 +572,7 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 950,
             count: 6,
             tag: Some("namespace".into()),
+            pieces: Vec::new(),
         },
         ContextBreakdownItem {
             name: "shell_exec".into(),
@@ -492,6 +580,7 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 850,
             count: 4,
             tag: Some("namespace".into()),
+            pieces: Vec::new(),
         },
         ContextBreakdownItem {
             name: "git_ops".into(),
@@ -499,6 +588,7 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 800,
             count: 4,
             tag: Some("namespace".into()),
+            pieces: Vec::new(),
         },
         ContextBreakdownItem {
             name: "第 2 轮".into(),
@@ -506,6 +596,7 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 700,
             count: 1,
             tag: None,
+            pieces: Vec::new(),
         },
         ContextBreakdownItem {
             name: "search_tools".into(),
@@ -513,6 +604,7 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 700,
             count: 3,
             tag: Some("namespace".into()),
+            pieces: Vec::new(),
         },
         ContextBreakdownItem {
             name: "工具输出摘要".into(),
@@ -520,6 +612,13 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 499,
             count: 4,
             tag: Some("result".into()),
+            pieces: vec![mk_piece(
+                ContextPieceRole::ToolResult,
+                "bash #1",
+                "cargo test -p winc-app",
+                499,
+                "=== 调用标题 ===\ncargo test -p winc-app\n\n=== 返回输出 ===\ntest result: ok. 53 passed; 0 failed",
+            )],
         },
         ContextBreakdownItem {
             name: "src/app/mod.rs".into(),
@@ -527,6 +626,13 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
             tokens: 1,
             count: 1,
             tag: Some("read".into()),
+            pieces: vec![mk_piece(
+                ContextPieceRole::File,
+                "src/app/mod.rs",
+                "read_file src/app/mod.rs",
+                1,
+                "pub mod agent;\npub mod editor;\n",
+            )],
         },
     ];
     ContextWindowSnapshot {
@@ -535,6 +641,7 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
         model_label: "workbuddy/hy4std".into(),
         session_title: "Greeting".into(),
         session_short_id: "1796417339271".into(),
+        prompt_provenance: "内置内核快照 · openai-responses · direct · KV 已冻结".into(),
         counted: true,
         cache_known: true,
         used_tokens: 38_900,

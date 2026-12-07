@@ -314,6 +314,9 @@ impl App {
                         if self.handle_agent_connect_escape() {
                             return;
                         }
+                        if self.handle_agent_context_escape() {
+                            return;
+                        }
                         let _ = self.close_agent_modal();
                         return;
                     }

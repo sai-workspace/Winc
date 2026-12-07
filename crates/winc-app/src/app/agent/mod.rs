@@ -9,6 +9,7 @@ pub mod composer;
 pub mod composer_atoms;
 pub mod connect;
 pub mod context_collect;
+pub mod context_detail;
 pub mod context_treemap;
 pub mod context_window;
 pub mod event_updates;

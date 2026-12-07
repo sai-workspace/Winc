@@ -50,7 +50,11 @@ impl App {
                     self.request_redraw();
                 }
                 AgentModal::Context(ctx) => {
-                    ctx.scroll = (ctx.scroll - dy).max(0.0);
+                    if let Some(detail) = &mut ctx.detail {
+                        detail.scroll = (detail.scroll - dy).max(0.0);
+                    } else {
+                        ctx.scroll = (ctx.scroll - dy).max(0.0);
+                    }
                     self.request_redraw();
                 }
                 AgentModal::Skills(st) => {
@@ -376,7 +380,11 @@ impl App {
                 ins.scroll = target_px;
             }
             AgentModal::Context(ctx) => {
-                ctx.scroll = target_px;
+                if let Some(detail) = &mut ctx.detail {
+                    detail.scroll = target_px;
+                } else {
+                    ctx.scroll = target_px;
+                }
             }
             AgentModal::Skills(st) => {
                 st.scroll = target_px;

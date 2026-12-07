@@ -652,6 +652,8 @@ impl App {
             AgentHit::ContextViewMode(_)
             | AgentHit::ContextFilter(_)
             | AgentHit::ContextTile(_)
+            | AgentHit::ContextRow(_)
+            | AgentHit::ContextDetail(_)
             | AgentHit::ContextExpandAll => {
                 let _ = self.handle_agent_context_hit(hit);
             }

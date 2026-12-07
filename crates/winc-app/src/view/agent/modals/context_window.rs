@@ -37,6 +37,11 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     if let AgentModal::Context(ctx) = &mut modal {
         let palette = std::sync::Arc::clone(&app.palette);
         let p = &*palette;
+        if ctx.detail.is_some() {
+            super::context_detail::draw(app, frame, p, ctx, card);
+            app.agent.modal = Some(modal);
+            return;
+        }
         let surface = p.popup_bg;
         let inner_x = card.x + 20.0;
         let inner_w = (card.w - 40.0).max(200.0);
@@ -335,13 +340,9 @@ fn draw_breakdown_section(
     let bar_r = Rect::new(rect.x, rect.y, rect.w, bar_h);
     let title_font = Font::ui(12.0);
     let tm = frame.metrics(title_font);
-    frame.text(
-        title_font,
-        (bar_r.x, bar_r.y + (bar_h - tm.ascent - tm.descent) / 2.0 + tm.ascent),
-        "内容",
-        p.text_muted,
-        clip,
-    );
+    let title_base = bar_r.y + (bar_h - tm.ascent - tm.descent) / 2.0 + tm.ascent;
+    frame.text(title_font, (bar_r.x, title_base), "内容", p.text_muted, clip);
+    let content_lbl_w = frame.measure(title_font, "内容");
 
     let filter_font = Font::ui(11.0);
     let fm = frame.metrics(filter_font);
@@ -362,6 +363,14 @@ fn draw_breakdown_section(
     } else {
         Rect::new(bar_r.x, bar_r.bottom() + 4.0, total_tabs_w.min(bar_r.w), bar_h)
     };
+    let hint_x = bar_r.x + content_lbl_w + 8.0;
+    let hint_font = Font::ui(10.5);
+    let hint_txt = "点击任意项查看全文";
+    if seg_r.y > bar_r.y || seg_r.x - hint_x > frame.measure(hint_font, hint_txt) + 12.0 {
+        let hm = frame.metrics(hint_font);
+        let h_base = bar_r.y + (bar_h - hm.ascent - hm.descent) / 2.0 + hm.ascent;
+        frame.text(hint_font, (hint_x, h_base), hint_txt, p.text_dim, clip);
+    }
     ui::draw_bordered_card(frame, seg_r, 7.0, ui::soft_divider(p), ui::soft_surface(p), clip);
     let mut tx = seg_r.x + 3.0;
     let active_slot = ctx.filter.map_or(0, ContextCategory::filter_slot);
@@ -449,18 +458,43 @@ fn draw_breakdown_section(
         let item = &ctx.snapshot.items[idx];
         let st = category_style(p, surface, item.category);
         let cy = row_r.y + row_r.h / 2.0;
+        let row_hit = AgentHit::ContextRow(idx);
+        let is_hov = hover == Some(row_hit);
+        if is_hov {
+            frame.rect_clipped(
+                Rect::new(row_r.x - 4.0, row_r.y + 1.0, row_r.w + 8.0, row_r.h - 2.0),
+                5.0,
+                p.hover,
+                list_clip,
+            );
+        }
 
         // 左侧 6×6 分类圆角色标
         frame.rect_clipped(Rect::new(row_r.x, cy - 3.0, 6.0, 6.0), 1.6, st.accent, list_clip);
 
-        // 右侧固定锚点列：Token 数值 + 68px 比例胶囊条
+        // 最右侧下钻小箭头 + Token 数值 + 68px 比例胶囊条
+        icons::chevron(
+            frame,
+            (row_r.right() - 5.0, cy),
+            4.8,
+            icons::Direction::Right,
+            if is_hov { p.text_muted } else { p.text_dim.alpha(0.55) },
+            list_clip,
+        );
+        let right_anchor = row_r.right() - 14.0;
         let tok_s = format_ctx_tokens(item.tokens);
         let tok_w = frame.measure(num_font, &tok_s);
-        let tok_x = row_r.right() - tok_w;
+        let tok_x = right_anchor - tok_w;
         let num_base = cy + (num_m.ascent - num_m.descent) / 2.0;
-        frame.text(num_font, (tok_x, num_base), &tok_s, p.text_muted, list_clip);
+        frame.text(
+            num_font,
+            (tok_x, num_base),
+            &tok_s,
+            if is_hov { p.text } else { p.text_muted },
+            list_clip,
+        );
 
-        let bar_x = row_r.right() - tok_col_w - bar_col_w;
+        let bar_x = right_anchor - tok_col_w - bar_col_w;
         let bar_r = Rect::new(bar_x, cy - 2.0, bar_col_w, 4.0);
         let frac = (item.tokens as f32 / max_tokens as f32).clamp(0.04, 1.0);
         ui::draw_progress_bar(frame, bar_r, frac, ui::soft_surface(p), st.accent, list_clip);
@@ -518,6 +552,7 @@ fn draw_breakdown_section(
             let shown_name = truncate_end(frame, &item.name, 12.0, name_max);
             frame.text(name_font, (name_x, name_base), &shown_name, p.text, list_clip);
         }
+        app.hits.agent.push(row_r.intersect(list_clip), row_hit);
     }
 
     // 4. 底部「显示全部 N 项 / 收起部分项」交互链接行

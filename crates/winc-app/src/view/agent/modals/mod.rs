@@ -11,6 +11,8 @@ pub(super) mod connect;
 pub(super) mod connect_editor;
 pub(super) mod connect_providers;
 pub(super) mod context_charts;
+pub(super) mod context_detail;
+pub(super) mod context_detail_cards;
 pub(super) mod context_window;
 pub(super) mod goal;
 pub(super) mod image_viewer;

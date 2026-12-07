@@ -433,7 +433,7 @@ impl App {
                             if let Some(super::modals::AgentModal::Context(ctx)) =
                                 &mut self.agent.modal
                             {
-                                ctx.snapshot = refreshed;
+                                ctx.refresh_snapshot(refreshed);
                             }
                         }
                     } else {

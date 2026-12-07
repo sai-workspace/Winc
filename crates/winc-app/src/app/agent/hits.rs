@@ -8,6 +8,7 @@ use cpui_render::Rect;
 
 use super::acp_panel::AcpConfigHit;
 use super::connect::ConnectHit;
+use super::context_detail::ContextDetailHit;
 use super::image_viewer::ImageViewerHit;
 
 /// Agent 界面中的可点击与可悬停控件标识。
@@ -234,8 +235,12 @@ pub enum AgentHit {
     ContextViewMode(bool),
     /// `/context` 上下文窗口：按分类筛选（`0`=全部、`1..=6`=对应分类）。
     ContextFilter(u8),
-    /// `/context` 上下文窗口：点击 Treemap 区块或图例切换对应分类筛选。
+    /// `/context` 上下文窗口：点击 Treemap 区块下钻至对应条目或分类详情。
     ContextTile(usize),
+    /// `/context` 上下文窗口：点击「内容」明细列表第 `item_idx` 行下钻查看完整正文与工具 Schema。
+    ContextRow(usize),
+    /// `/context` 上下文窗口：详情内容视图内交互控件（返回、分类切换、手风琴、复制、展开更多）。
+    ContextDetail(ContextDetailHit),
     /// `/context` 上下文窗口：切换「显示全部 N 项 / 收起」。
     ContextExpandAll,
     /// `/skills` 配置面板：搜索筛选输入框。
@@ -322,6 +327,8 @@ impl AgentHit {
                 | Self::ContextViewMode(_)
                 | Self::ContextFilter(_)
                 | Self::ContextTile(_)
+                | Self::ContextRow(_)
+                | Self::ContextDetail(_)
                 | Self::ContextExpandAll
                 | Self::SkillsSearchField
                 | Self::SkillsSourceFilter(_)
@@ -401,7 +408,15 @@ impl AgentHit {
                 | Self::ComposerPickEffort
                 | Self::ComposerContextMeter
                 | Self::ContextTile(_)
+                | Self::ContextRow(_)
                 | Self::ContextViewMode(_)
+                | Self::ContextDetail(
+                    ContextDetailHit::Back
+                        | ContextDetailHit::CopyAll
+                        | ContextDetailHit::CopyPiece(..)
+                        | ContextDetailHit::ShowCategoryAll
+                        | ContextDetailHit::OpenCategory(_)
+                )
                 | Self::ComposerSubmit
                 | Self::ComposerStop
                 | Self::ImageViewer(
@@ -500,8 +515,8 @@ pub(crate) struct AgentHits {
     pub(crate) tool_diffs: Vec<winc_agent::acp::ToolDiff>,
     /// 读取/探索卡片文件跳转目标 `(路径, 可选起始行号)`。
     pub(crate) file_targets: Vec<(String, Option<usize>)>,
-    /// 本帧上下文窗口 Treemap 区块提示文本列表（供 `ContextTile(idx)` 悬停明细使用）。
-    pub(crate) context_tile_tips: Vec<(u8, String)>,
+    /// 本帧上下文窗口 Treemap 区块目标与提示文本列表 `(分类槽位, 可选源明细下标, 提示文案)`。
+    pub(crate) context_tile_tips: Vec<(u8, Option<usize>, String)>,
     /// 本帧左侧用户消息跳转轨道各轮次对应的内容纵向锚点（`content_top`，逻辑像素）。
     pub(crate) overview_targets: Vec<f32>,
     /// 本帧顶部悬浮用户消息条对应的目标内容纵向锚点（`content_top`，逻辑像素）。
