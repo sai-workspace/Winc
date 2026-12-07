@@ -30,7 +30,7 @@ impl App {
         smooth_glide: bool,
     ) -> bool {
         let (x, y) = origin;
-        if dy.abs() < 0.01 {
+        if dy.abs() < 0.01 || self.covered_by_overlay(x, y) {
             return false;
         }
 

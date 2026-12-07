@@ -189,7 +189,7 @@ impl App {
             }
         }
 
-        if button == MouseButton::Middle && self.agent_middle_click(x, y) {
+        if button == MouseButton::Middle && !self.covered_by_overlay(x, y) && self.agent_middle_click(x, y) {
             return;
         }
         if button == MouseButton::Middle {

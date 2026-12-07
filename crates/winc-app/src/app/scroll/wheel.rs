@@ -181,7 +181,8 @@ impl App {
     ///
     /// 用于没有手势信息的来源（触摸滚动）；窗口的滚轮事件经 [`Self::scroll_by_wheel`] 处理。
     pub(in crate::app) fn on_wheel(&mut self, delta: MouseScrollDelta) {
-        if self.lsp_tip_wheel(delta) {
+        let (x, y) = self.pointer.mouse;
+        if !self.covered_by_overlay(x, y) && self.lsp_tip_wheel(delta) {
             return;
         }
         self.dismiss_lsp_tooltip();
@@ -209,8 +210,10 @@ impl App {
             }
             MouseScrollDelta::PixelDelta(p) => (p.x as f32 / scale, p.y as f32 / scale),
         };
-        // 鼠标位于全屏查看的图上时，滚动用于平移或缩放图，不再传给被遮住的预览。
-        if self.diagram_view_wheel(dx, dy) {
+        let origin = self.pointer.mouse;
+        let overlay = self.covered_by_overlay(origin.0, origin.1);
+        // 鼠标位于全屏查看的图上且未被设置/对话框等浮层遮挡时，滚动用于平移或缩放图
+        if !overlay && self.diagram_view_wheel(dx, dy) {
             self.pace_wheel_frame();
             return;
         }
@@ -229,8 +232,7 @@ impl App {
         }
         let (dx, dy) = axis.keep(dx, dy);
 
-        let origin = self.pointer.mouse;
-        if self.agent_wheel(origin, dx, dy, line) {
+        if !overlay && self.agent_wheel(origin, dx, dy, line) {
             self.pace_wheel_frame();
             return;
         }
@@ -261,7 +263,9 @@ impl App {
     /// 终端中的程序，修饰键的含义由程序决定。
     fn wheel_speed(&self) -> f32 {
         let (x, y) = self.pointer.mouse;
-        if self.pointer.modifiers.alt_key() && !self.terminal_contains(x, y) {
+        if self.pointer.modifiers.alt_key()
+            && (self.covered_by_overlay(x, y) || !self.terminal_contains(x, y))
+        {
             FAST_WHEEL
         } else {
             1.0
@@ -277,7 +281,9 @@ impl App {
             return false;
         };
         let (mouse_x, mouse_y) = self.pointer.mouse;
-        (x.abs() >= 1.0 || y.abs() >= 1.0) && self.terminal_dock_at(mouse_x, mouse_y).is_none()
+        let over_terminal = !self.covered_by_overlay(mouse_x, mouse_y)
+            && self.terminal_dock_at(mouse_x, mouse_y).is_some();
+        (x.abs() >= 1.0 || y.abs() >= 1.0) && !over_terminal
     }
 
     /// 鼠标滚轮滚动一格的距离（逻辑像素），依次为横向和竖直。
@@ -289,7 +295,7 @@ impl App {
     /// - 其他系统上为 `WHEEL_NOTCH`。
     pub(in crate::app) fn wheel_step(&self) -> (f32, f32) {
         let (x, y) = self.pointer.mouse;
-        if self.terminal_dock_at(x, y).is_some() {
+        if !self.covered_by_overlay(x, y) && self.terminal_dock_at(x, y).is_some() {
             return (
                 self.metrics.terminal_cell * 3.0,
                 self.fonts.terminal_line_height * 3.0,
@@ -350,7 +356,9 @@ impl App {
             if same_place && glide.extend(delta) {
                 self.scroll.wheel.glide = Some(glide);
                 continued = true;
-            } else if !same_place {
+            } else if !same_place
+                && self.scroll_target_at(glide.origin.0, glide.origin.1) == glide.target
+            {
                 self.scroll_target_by(glide.target, glide.origin, glide.shift, glide.rest());
             }
         }

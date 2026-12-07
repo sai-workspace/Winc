@@ -148,7 +148,7 @@ impl App {
 
     /// (`x`, `y`) 处是否盖着浮在编辑区和面板上面的东西：提示框、菜单、表单对话框、设置和命令
     /// 面板。滚轮先交给它们（见 [`App::scroll_target_at`]）。
-    fn covered_by_overlay(&self, x: f32, y: f32) -> bool {
+    pub(in crate::app) fn covered_by_overlay(&self, x: f32, y: f32) -> bool {
         self.overlays.alert.is_some()
             || self.popup().is_some()
             || self.overlays.form_dialog.is_some()
@@ -204,13 +204,18 @@ impl App {
                 app.scroll_by_wheel(delta, true);
             }
         };
-        // 在前台以外的窗格上滚动：滚动或缩放那个窗格，前台不变。
+        // 在前台以外的窗格上滚动：滚动或缩放那个窗格，前台不变；被设置/对话框等全局浮层遮挡时禁止穿透
         let (x, y) = self.pointer.mouse;
-        if let Some(pane) = self.background_pane_at(x, y) {
+        let overlay = self.covered_by_overlay(x, y);
+        if !overlay
+            && let Some(pane) = self.background_pane_at(x, y)
+        {
             self.with_pane(pane, wheel);
             self.refresh_pointer_hover();
             self.request_redraw();
-        } else if let Some(group) = self.terminal_group_at(x, y) {
+        } else if !overlay
+            && let Some(group) = self.terminal_group_at(x, y)
+        {
             self.with_terminal_group(group, |app| {
                 if let Some(at) = app.terminal_pane_at(x, y) {
                     app.with_terminal_pane(at, wheel);
@@ -230,6 +235,10 @@ impl App {
     /// 触控板的一次手势是否调整字号在手势开始时确定：滚动途中按下修饰键仍是滚动，调整途中
     /// 松开修饰键后余下的滚动量丢弃。每个事件至多调整一档。`fresh` 表示触控板开始了新的手势。
     fn wheel_zoom(&mut self, delta: MouseScrollDelta, fresh: bool) -> bool {
+        let (mx, my) = self.pointer.mouse;
+        if self.covered_by_overlay(mx, my) {
+            return false;
+        }
         let keys = self.pointer.modifiers;
         let held = self.command_held()
             && keys.control_key() != keys.super_key()
