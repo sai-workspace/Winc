@@ -7,40 +7,39 @@
 
 use std::path::{Path, PathBuf};
 
+use cpui_render::Snapshot;
 use winit::event::MouseButton;
 
 use super::*;
 use crate::app::Pick;
-use crate::app::agent::image_viewer::{ImageViewerHit, rotate_rgba_quarters};
+use crate::app::agent::image_viewer::{ImageViewerHit, ImageViewerState, rotate_rgba_quarters};
 use crate::app::agent::{AgentHit, AgentModal};
 use winc_preview::image::Pixels;
 
-/// 写入包含明显左上色块的非对称测试 PNG（便于校验 90° 旋转方向与宽高交换）。
+/// 写入包含明显左上色块的非对称测试 PNG（复用跨平台 `write_png`，便于校验 90° 旋转方向与宽高交换）。
 fn write_asymmetric_png(path: &Path, width: u32, height: u32) {
-    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    let mut pixels = Vec::with_capacity((width * height) as usize);
     for y in 0..height {
         for x in 0..width {
-            let i = ((y * width + x) * 4) as usize;
-            if x < width / 3 && y < height / 2 {
-                // 左上角高饱和蓝色标记区
-                rgba[i..i + 4].copy_from_slice(&[37, 99, 235, 255]);
+            let rgb = if x < width / 3 && y < height / 2 {
+                0x0025_63EB
             } else if x > width * 2 / 3 {
-                // 右侧半透明暖橙色区（验证透明棋盘格分支）
-                rgba[i..i + 4].copy_from_slice(&[234, 88, 12, 180]);
+                0x00EA_580C
             } else {
-                rgba[i..i + 4].copy_from_slice(&[226, 232, 240, 255]);
-            }
+                0x00E2_E8F0
+            };
+            pixels.push(rgb);
         }
     }
-    let mut buf = Vec::new();
-    {
-        let mut enc = png::Encoder::new(&mut buf, width, height);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut writer = enc.write_header().expect("写入 PNG 头失败");
-        writer.write_image_data(&rgba).expect("写入 PNG 像素失败");
-    }
-    std::fs::write(path, buf).expect("保存测试 PNG 失败");
+    write_png(
+        path,
+        &Snapshot {
+            pixels,
+            width,
+            height,
+        },
+    )
+    .expect("写入跨平台测试 PNG 失败");
 }
 
 fn build_v13_app(name: &str, dark: bool) -> (App, PathBuf) {
@@ -82,6 +81,15 @@ fn rgba_quarter_rotation_maps_asymmetric_corners_accurately() {
     assert_eq!((r270.width, r270.height), (1, 2));
     assert_eq!(&r270.rgba[0..4], &[0, 0, 255, 255]);
     assert_eq!(&r270.rgba[4..8], &[255, 0, 0, 255]);
+
+    // 4. 校验透明像素检测（含半透明像素时启用棋盘格标记）
+    let translucent = Pixels {
+        width: 2,
+        height: 1,
+        rgba: vec![255, 0, 0, 255, 0, 0, 255, 128],
+    };
+    let viewer = ImageViewerState::new("alpha.png".into(), None, None, None, translucent);
+    assert!(viewer.has_transparency);
 }
 
 #[test]
@@ -97,7 +105,6 @@ fn image_viewer_opens_from_composer_and_user_bubble_with_drag_zoom_and_rotate() 
     match app.agent.modal.as_ref() {
         Some(AgentModal::ImageViewer(st)) => {
             assert_eq!((st.rotated.width, st.rotated.height), (320, 160));
-            assert!(st.has_transparency, "含半透明通道图片应识别为透明图");
             assert_eq!(st.rotation_degrees(), 0);
         }
         _ => panic!("点击输入台缩略图应打开内置图片查看器"),
