@@ -402,6 +402,9 @@ impl SettingsPage {
                             S::AgentEnabled,
                             S::AgentSubmitWithEnter,
                             S::AgentBridgeWincAi,
+                            S::AgentConnect,
+                            S::AgentPromptConfig,
+                            S::AgentSystemPrompt,
                         ],
                     ),
                     group(
@@ -616,6 +619,9 @@ impl Setting {
             | S::AgentEnabled
             | S::AgentSubmitWithEnter
             | S::AgentBridgeWincAi
+            | S::AgentConnect
+            | S::AgentPromptConfig
+            | S::AgentSystemPrompt
             | S::AiHeader(_)
             | S::AddAiHeader => SettingsPage::Ai,
             S::ExplorerMenu | S::FileAssociations => SettingsPage::General,

@@ -144,35 +144,20 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         }
     }
 
-    // 3. 剩余空间允许时展示高阶工作流入口（分支树 Tree、提示词审查与供应商接入；Goal 仅保留在右上角悬浮 HUD）
+    // 3. 剩余空间允许时展示分支树高阶入口（API 接入与系统提示词已迁入「设置 -> AI」；Goal 保留在右上角悬浮 HUD）
     if cursor_right - left_x >= 240.0 {
         cursor_right -= 4.0;
         let sep = Rect::new(cursor_right, bar.y + 11.0, 1.0, h - 22.0);
         frame.rect(sep, ui::soft_divider(p));
         cursor_right -= 8.0;
 
-        let wide_tools = [
-            AgentHit::HeaderTree,
-            AgentHit::HeaderInspector,
-            AgentHit::HeaderConnect,
-        ];
-        for hit in wide_tools {
-            if cursor_right - step < left_x + 110.0 {
-                break;
-            }
+        if cursor_right - step >= left_x + 110.0 {
             let r = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
-            let hovered = hover == Some(hit);
+            let hovered = hover == Some(AgentHit::HeaderTree);
             draw_button(frame, p, r, bar, hovered, false);
             let color = if hovered { p.text } else { p.text_dim };
-            match hit {
-                AgentHit::HeaderInspector => {
-                    agent_icons::inspector_eye(frame, center(r), color, bar);
-                }
-                AgentHit::HeaderTree => agent_icons::branch_tree(frame, center(r), color, bar),
-                AgentHit::HeaderConnect => agent_icons::plug_connect(frame, center(r), color, bar),
-                _ => {}
-            }
-            app.hits.agent.push(r, hit);
+            agent_icons::branch_tree(frame, center(r), color, bar);
+            app.hits.agent.push(r, AgentHit::HeaderTree);
             cursor_right -= step;
         }
         cursor_right -= 4.0;

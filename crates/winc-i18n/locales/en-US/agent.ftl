@@ -19,6 +19,15 @@ settings-agent-submit-enter = Send Messages with Enter
 settings-agent-submit-enter-desc = Press Enter to send and Shift+Enter for newline, or Ctrl/Cmd+Enter when disabled
 settings-agent-bridge-winc-ai = Bridge Winc AI Settings to Agent
 settings-agent-bridge-winc-ai-desc = Share Winc AI base URL, API key, and model as fallback configuration for the built-in kernel
+settings-agent-connect = API Providers & Model Routing
+settings-agent-connect-desc = Manage local model providers, custom endpoints, and ACP backend routing (/connect, /acp config)
+settings-agent-connect-button = Manage
+settings-agent-prompt-config = Built-in Prompt Configuration
+settings-agent-prompt-config-desc = Configure external instruction file path (AGENTS.md / CLAUDE.md / xxx.md) and opening built-in prompt (/prompt-config)
+settings-agent-prompt-config-button = Configure
+settings-agent-system-prompt = System Prompt Inspector
+settings-agent-system-prompt-desc = Inspect the assembled system prompt and exposed tool schemas of the active session (/system-prompt)
+settings-agent-system-prompt-button = Inspect
 
 agent-tip-divider = Drag to resize Agent panel (double-click to reset)
 agent-tip-thread-switcher = Switch or search conversation threads

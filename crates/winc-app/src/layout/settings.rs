@@ -364,6 +364,12 @@ pub enum Setting {
     AgentSubmitWithEnter,
     /// 将 Winc AI 接口、密钥与模型共享给内置 Agent 内核（`agent.bridgeWincAi`）。
     AgentBridgeWincAi,
+    /// 打开 Agent API 供应商接入与 ACP 路由管理面板（`/connect`）。
+    AgentConnect,
+    /// 打开 Agent 内置提示词配置面板（`/prompt-config`）。
+    AgentPromptConfig,
+    /// 打开当前会话的系统提示词与工具暴露只读审查面板（`/system-prompt`）。
+    AgentSystemPrompt,
     /// 「请求头」一组中名为该值的请求头（`ai.headers` 中的一项），右侧填写值。
     AiHeader(&'static str),
     /// 「请求头」一组末尾的「添加请求头…」：按「名称: 值」填写一项。
@@ -596,7 +602,11 @@ impl Setting {
             | S::ReplaceTheme
             | S::CancelTheme => return None,
             S::ExplorerMenu | S::FileAssociations => return None,
-            S::ExportSettings | S::ImportSettings => return None,
+            S::ExportSettings
+            | S::ImportSettings
+            | S::AgentConnect
+            | S::AgentPromptConfig
+            | S::AgentSystemPrompt => return None,
         })
     }
 
@@ -757,6 +767,9 @@ impl Setting {
             Setting::AgentEnabled => t!("settings-agent-enabled"),
             Setting::AgentSubmitWithEnter => t!("settings-agent-submit-enter"),
             Setting::AgentBridgeWincAi => t!("settings-agent-bridge-winc-ai"),
+            Setting::AgentConnect => t!("settings-agent-connect"),
+            Setting::AgentPromptConfig => t!("settings-agent-prompt-config"),
+            Setting::AgentSystemPrompt => t!("settings-agent-system-prompt"),
             Setting::LatexPath => t!("settings-latex-path"),
             Setting::TerminalModule => t!("settings-terminal-module"),
             Setting::RemoteModule => t!("settings-remote-module"),
@@ -914,6 +927,9 @@ impl Setting {
             Setting::AgentEnabled => Some(t!("settings-agent-enabled-desc")),
             Setting::AgentSubmitWithEnter => Some(t!("settings-agent-submit-enter-desc")),
             Setting::AgentBridgeWincAi => Some(t!("settings-agent-bridge-winc-ai-desc")),
+            Setting::AgentConnect => Some(t!("settings-agent-connect-desc")),
+            Setting::AgentPromptConfig => Some(t!("settings-agent-prompt-config-desc")),
+            Setting::AgentSystemPrompt => Some(t!("settings-agent-system-prompt-desc")),
             Setting::LatexPath => Some(t!("settings-latex-path-desc")),
             Setting::LatexFocus => Some(t!("settings-latex-focus-desc")),
             Setting::TerminalShell => Some(t!("settings-terminal-shell-desc")),

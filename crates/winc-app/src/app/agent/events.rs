@@ -278,6 +278,9 @@ impl App {
                 }
                 self.apply_agent_preferred_settings();
                 self.refresh_agent_sessions();
+                if std::mem::take(&mut self.agent.pending_system_prompt_inspect) {
+                    self.request_agent_system_prompt();
+                }
                 self.drain_queued_agent_prompts_if_idle();
             }
             AcpEvent::SessionsListed(list) => {

@@ -185,9 +185,7 @@ impl App {
             }
             AgentHit::HeaderNewThread => self.new_agent_thread(),
             AgentHit::HeaderTree => self.execute_agent_input_text("/tree".into()),
-            AgentHit::HeaderConnect => self.open_agent_route_hub(),
             AgentHit::HeaderGoal => self.open_agent_goal_modal(),
-            AgentHit::HeaderInspector => self.execute_agent_input_text("/system-prompt".into()),
             AgentHit::HeaderDockSide => self.toggle_agent_dock_side(),
             AgentHit::HideWelcomeEditor => self.set_agent_hide_welcome(true),
             AgentHit::HeaderShowWelcome => self.set_agent_hide_welcome(false),
@@ -674,6 +672,7 @@ impl App {
                 self.handle_agent_jev_hit(hit, x, y);
             }
             AgentHit::AcpConfig(action) => self.handle_agent_acp_hit(action, x, y),
+            AgentHit::PromptConfig(action) => self.handle_agent_prompt_config_hit(action, x, y),
             AgentHit::ImageViewer(action) => self.handle_agent_image_viewer_hit(action, x, y),
             AgentHit::UserBubble(_)
             | AgentHit::UserEdit(_)

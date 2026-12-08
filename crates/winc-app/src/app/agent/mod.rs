@@ -26,6 +26,7 @@ pub mod modals;
 pub mod model_context;
 pub mod panel_motion;
 pub mod pointer;
+pub mod prompt_config_panel;
 pub mod scroll_fx;
 pub mod sessions;
 pub mod skills_panel;
@@ -291,6 +292,8 @@ pub struct AgentState {
     pub(crate) next_connect_request_id: u64,
     /// 当内置内核尚未完成 `SessionReady` 时暂存的 `models.json` 热重载请求（含可选目标 `provider/model`）。
     pub(crate) pending_builtin_model_reload: Option<Option<String>>,
+    /// 从 AI 设置触发系统提示词审查时，若会话尚在建连则待 `SessionReady` 后自动拉起审查浮层。
+    pub(crate) pending_system_prompt_inspect: bool,
     /// 正在就地编辑的历史用户消息状态（提交后切换分支节点并发送新消息）。
     pub(crate) history_edit: Option<history_edit::HistoryMessageEditState>,
     /// 等待 `/tree` 分支回放完成后立即发送的新分支提示词载荷。
@@ -419,6 +422,7 @@ impl Default for AgentState {
             toast: None,
             next_connect_request_id: 1,
             pending_builtin_model_reload: None,
+            pending_system_prompt_inspect: false,
             sidebar_filter: TextField::default(),
             sidebar_backend_filter: None,
             managed_workers: Vec::new(),
@@ -556,6 +560,7 @@ impl App {
         self.agent.open = false;
         self.agent.modal = None;
         self.agent.completion_menu = None;
+        self.agent.pending_system_prompt_inspect = false;
         self.state.agent_open = false;
         self.agent.motion = self
             .clock(SIDEBAR_ANIMATION)

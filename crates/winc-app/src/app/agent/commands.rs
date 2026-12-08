@@ -71,7 +71,8 @@ impl App {
             }
             "/tree" => self.request_agent_tree_snapshot(),
             "/context" => self.open_agent_context_window(),
-            "/system-prompt" | "/prompt" => self.request_agent_system_prompt(),
+            "/system-prompt" => self.request_agent_system_prompt(),
+            "/prompt-config" | "/prompt" => self.handle_agent_prompt_config_command(rest),
             "/goal" => {
                 if rest.is_empty() {
                     self.open_agent_goal_modal();
@@ -216,15 +217,56 @@ impl App {
         self.request_redraw();
     }
 
-    /// 请求内置内核返回当前会话的完整系统提示词快照。
+    /// 请求内置内核返回当前会话的完整系统提示词快照；若会话尚在建连则登记就绪后自动拉起。
     pub(crate) fn request_agent_system_prompt(&mut self) {
         let Some(sid) = self.agent.transcript.session_id.clone() else {
-            self.agent.push_toast("当前尚无活跃会话", true);
+            if self.agent.connecting {
+                self.agent.pending_system_prompt_inspect = true;
+                self.agent
+                    .push_toast("正在初始化会话，就绪后自动打开系统提示词审查…", false);
+            } else {
+                self.agent.push_toast("当前尚无活跃会话", true);
+            }
+            self.request_redraw();
             return;
         };
+        self.agent.pending_system_prompt_inspect = false;
         if let Some(host) = &self.agent.host {
             host.send(AcpCommand::InspectSystemPrompt { session_id: sid });
         }
+    }
+
+    /// 【Winc Agent】【设置页入口】从「设置 → AI」关闭设置浮层并打开 API 供应商接入与 ACP 路由管理面板。
+    pub(crate) fn open_agent_connect_from_settings(&mut self) {
+        // 1. 关闭全屏设置浮层并确保 Agent 工作区已打开
+        self.close_settings();
+        if !self.agent.open {
+            self.open_agent();
+        }
+        // 2. 拉起统一接入与路由管理面板
+        self.open_agent_route_hub();
+    }
+
+    /// 【Winc Agent】【设置页入口】从「设置 → AI」关闭设置浮层并打开内置提示词配置面板（`/prompt-config`）。
+    pub(crate) fn open_agent_prompt_config_from_settings(&mut self) {
+        // 1. 关闭全屏设置浮层并确保 Agent 工作区已打开
+        self.close_settings();
+        if !self.agent.open {
+            self.open_agent();
+        }
+        // 2. 打开内置提示词配置弹窗
+        self.open_agent_prompt_config_modal();
+    }
+
+    /// 【Winc Agent】【设置页入口】从「设置 → AI」关闭设置浮层并请求当前会话的只读系统提示词审查（`/system-prompt`）。
+    pub(crate) fn open_agent_system_prompt_from_settings(&mut self) {
+        // 1. 关闭全屏设置浮层并确保 Agent 工作区及内置内核已启动
+        self.close_settings();
+        if !self.agent.open {
+            self.open_agent();
+        }
+        // 2. 发送只读审查请求（若会话尚在初始化中则待 SessionReady 自动打开）
+        self.request_agent_system_prompt();
     }
 
     /// 请求内置内核返回当前会话分支树快照。

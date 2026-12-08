@@ -334,3 +334,155 @@ fn acp_config_modal_edits_entry_launch_adds_custom_and_persists_shared_models_js
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn prompt_config_modal_renders_edits_saves_via_ctrl_s_and_isolates_system_prompt() {
+    use winc_agent::kernel::agent::prompt::DEFAULT_BASE_SYSTEM_PROMPT;
+    use winc_agent::kernel::config_store::{PromptConfig, load_prompt_config};
+
+    use crate::app::agent::prompt_config_panel::PromptConfigHit;
+    use crate::keymap::Action;
+
+    let (mut app, dir) = build_v8_app("agent-v8-prompt-config", false);
+    let models_path = dir.join("prompt-models.json");
+    std::fs::write(dir.join("AGENTS.md"), "# 项目规则\n所有回复保持简洁严谨").unwrap();
+    app.agent.prefs.instruction_file = None;
+
+    // 1. `/prompt-config` 与 `/prompt` 均打开配置弹窗，不污染只读 `/system-prompt`
+    app.execute_agent_input_text("/prompt".into());
+    assert!(matches!(app.agent.modal, Some(AgentModal::PromptConfig(_))));
+    let _ = app.close_agent_modal();
+
+    app.open_agent_prompt_config_modal_with_path(models_path.clone());
+    assert!(matches!(app.agent.modal, Some(AgentModal::PromptConfig(_))));
+
+    // 2. 亮色完整渲染并验证输入框、预设按钮、恢复默认、取消与保存热区完整落位
+    shoot_v8(&mut app, "agent-v8-prompt-config-light");
+    for hit in [
+        AgentHit::PromptConfig(PromptConfigHit::Field(0)),
+        AgentHit::PromptConfig(PromptConfigHit::Field(1)),
+        AgentHit::PromptConfig(PromptConfigHit::PresetAgentsMd),
+        AgentHit::PromptConfig(PromptConfigHit::PresetClaudeMd),
+        AgentHit::PromptConfig(PromptConfigHit::ClearFile),
+        AgentHit::PromptConfig(PromptConfigHit::ResetBase),
+        AgentHit::PromptConfig(PromptConfigHit::Cancel),
+        AgentHit::PromptConfig(PromptConfigHit::Save),
+    ] {
+        assert!(
+            app.hits.agent.hit_rect(hit).is_some(),
+            "/prompt-config 弹窗缺少交互热区: {hit:?}"
+        );
+    }
+
+    // 3. 点击 AGENTS.md 快捷按钮并写入多行自定义开头提示词，通过 Ctrl/Cmd+S（Action::Save）保存落盘
+    app.handle_agent_hit_click(
+        AgentHit::PromptConfig(PromptConfigHit::PresetAgentsMd),
+        0.0,
+        0.0,
+    );
+    if let Some(AgentModal::PromptConfig(st)) = &mut app.agent.modal {
+        assert_eq!(st.instruction_file.text(), "AGENTS.md");
+        assert!(st.inspect_instruction_file().exists);
+        st.base_prompt.set_text("自定义开场定位\n第二行工程规范");
+    }
+    assert!(
+        app.run_action(Action::Save),
+        "Modal 下 Action::Save (Ctrl/Cmd+S) 应由提示词配置弹窗消费"
+    );
+    let saved = load_prompt_config(Some(&models_path));
+    assert_eq!(
+        saved,
+        PromptConfig {
+            instruction_file: Some("AGENTS.md".into()),
+            base_prompt: Some("自定义开场定位\n第二行工程规范".into()),
+        }
+    );
+
+    // 4. 在独立暗色主题实例中回读刚写入的 models.json 并渲染验证，再在原实例中测试「恢复默认」
+    let (mut dark_app, dark_dir) = build_v8_app("agent-v8-prompt-config-dark", true);
+    dark_app.open_agent_prompt_config_modal_with_path(models_path.clone());
+    if let Some(AgentModal::PromptConfig(st)) = &dark_app.agent.modal {
+        assert_eq!(st.instruction_file.text(), "AGENTS.md");
+        assert_eq!(st.base_prompt.text(), "自定义开场定位\n第二行工程规范");
+    }
+    shoot_v8(&mut dark_app, "agent-v8-prompt-config-dark");
+    let _ = std::fs::remove_dir_all(&dark_dir);
+
+    app.handle_agent_hit_click(
+        AgentHit::PromptConfig(PromptConfigHit::ResetBase),
+        0.0,
+        0.0,
+    );
+    if let Some(AgentModal::PromptConfig(st)) = &app.agent.modal {
+        assert_eq!(st.base_prompt.text(), DEFAULT_BASE_SYSTEM_PROMPT);
+    }
+    app.handle_agent_hit_click(AgentHit::PromptConfig(PromptConfigHit::Save), 0.0, 0.0);
+    let after_reset = load_prompt_config(Some(&models_path));
+    assert_eq!(after_reset.base_prompt, None);
+    assert_eq!(after_reset.instruction_file.as_deref(), Some("AGENTS.md"));
+
+    // 5. 关闭弹窗后确认 `/system-prompt` 保持独立，不误开 PromptConfig
+    app.handle_agent_hit_click(AgentHit::PromptConfig(PromptConfigHit::Cancel), 0.0, 0.0);
+    assert!(app.agent.modal.is_none());
+    app.execute_agent_input_text("/system-prompt".into());
+    assert!(!matches!(app.agent.modal, Some(AgentModal::PromptConfig(_))));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ai_settings_hosts_api_connect_and_prompt_entries_without_header_buttons() {
+    use crate::layout::{Setting, SettingsPage};
+
+    let (mut app, dir) = build_v8_app("agent-v8-ai-settings-entries", false);
+
+    // 1. 顶栏仍保留分支树入口，API 接入与系统提示词入口已移入「设置 -> AI」
+    paint(&mut app);
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::HeaderTree).is_some(),
+        "Agent 顶栏应继续保留分支树入口"
+    );
+
+    // 2. 打开「设置 -> AI」并完整渲染，确认三项操作按钮行均已落位
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Ai);
+    paint(&mut app);
+    for setting in [
+        Setting::AgentConnect,
+        Setting::AgentPromptConfig,
+        Setting::AgentSystemPrompt,
+    ] {
+        assert!(
+            app.settings_layout().row(setting).is_some(),
+            "设置 -> AI 页应列出 {setting:?}"
+        );
+    }
+
+    // 3. 点击「API 接入与模型路由」应关闭设置并打开统一接入路由面板
+    app.settings_open_menu(Setting::AgentConnect);
+    assert!(!app.settings.open);
+    assert!(app.agent.open);
+    assert!(matches!(app.agent.modal, Some(AgentModal::Connect(_))));
+    let _ = app.close_agent_modal();
+
+    // 4. 点击「内置提示词配置」应关闭设置并打开 /prompt-config 弹窗
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Ai);
+    paint(&mut app);
+    app.settings_open_menu(Setting::AgentPromptConfig);
+    assert!(!app.settings.open);
+    assert!(matches!(app.agent.modal, Some(AgentModal::PromptConfig(_))));
+    let _ = app.close_agent_modal();
+
+    // 5. 会话建连中点击「系统提示词审查」应关闭设置并登记就绪后自动审查
+    app.agent.transcript.session_id = None;
+    app.agent.connecting = true;
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Ai);
+    paint(&mut app);
+    app.settings_open_menu(Setting::AgentSystemPrompt);
+    assert!(!app.settings.open);
+    assert!(app.agent.pending_system_prompt_inspect);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -19,6 +19,15 @@ settings-agent-submit-enter = Enter 直接发送对话消息
 settings-agent-submit-enter-desc = 开启时按 Enter 发送、Shift+Enter 换行；关闭时使用 Ctrl/Cmd+Enter 发送
 settings-agent-bridge-winc-ai = 自动共享 Winc AI 服务配置
 settings-agent-bridge-winc-ai-desc = 将下方 Winc AI 接口、密钥与模型作为内置 Agent 内核的默认配置兜底
+settings-agent-connect = API 接入与模型路由
+settings-agent-connect-desc = 管理本地模型供应商、自定义端点与 ACP 后端路由（/connect · /acp config）
+settings-agent-connect-button = 管理接入
+settings-agent-prompt-config = 内置提示词配置
+settings-agent-prompt-config-desc = 配置外部指令文件路径（AGENTS.md / CLAUDE.md / xxx.md）与开头内置系统提示词（/prompt-config）
+settings-agent-prompt-config-button = 配置提示词
+settings-agent-system-prompt = 系统提示词审查
+settings-agent-system-prompt-desc = 只读查看当前会话实际组装的系统提示词与暴露工具列表（/system-prompt）
+settings-agent-system-prompt-button = 审查查看
 
 agent-tip-divider = 拖动调整 Agent 面板宽度（双击恢复默认）
 agent-tip-thread-switcher = 切换或搜索对话线程

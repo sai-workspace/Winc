@@ -320,6 +320,27 @@ impl App {
                         let _ = self.close_agent_modal();
                         return;
                     }
+                    Key::Named(NamedKey::Enter)
+                        if matches!(self.agent.modal, Some(AgentModal::PromptConfig(_))) =>
+                    {
+                        let is_base = matches!(
+                            &self.agent.modal,
+                            Some(AgentModal::PromptConfig(st))
+                                if st.focused
+                                    == super::prompt_config_panel::PromptConfigField::BasePrompt
+                        );
+                        if is_base {
+                            self.edit_field(|f| f.insert("\n"));
+                        } else if !shift {
+                            if let Some(AgentModal::PromptConfig(st)) = &mut self.agent.modal {
+                                st.focused =
+                                    super::prompt_config_panel::PromptConfigField::BasePrompt;
+                            }
+                            self.reset_blink();
+                            self.request_redraw();
+                        }
+                        return;
+                    }
                     Key::Named(NamedKey::Enter) if !shift => {
                         match &self.agent.modal {
                             Some(AgentModal::Connect(_)) => {
@@ -403,11 +424,24 @@ impl App {
                             self.request_redraw();
                             return;
                         }
+                        if let Some(AgentModal::PromptConfig(st)) = &mut self.agent.modal {
+                            st.focused = st.focused.toggle();
+                            self.reset_blink();
+                            self.request_redraw();
+                            return;
+                        }
                     }
                     Key::Named(NamedKey::ArrowUp) if self.step_agent_modal_cursor(-1) => {
                         return;
                     }
                     Key::Named(NamedKey::ArrowDown) if self.step_agent_modal_cursor(1) => {
+                        return;
+                    }
+                    _ if cmd
+                        && base == "s"
+                        && matches!(self.agent.modal, Some(AgentModal::PromptConfig(_))) =>
+                    {
+                        self.save_agent_prompt_config_modal();
                         return;
                     }
                     _ => {
@@ -500,6 +534,7 @@ impl App {
                 AgentModal::Skills(st) => st.filter.view.area.contains(x, y),
                 AgentModal::Jev(st) => st.contains_field_point(x, y),
                 AgentModal::AcpConfig(st) => st.contains_field_point(x, y),
+                AgentModal::PromptConfig(st) => st.contains_field_point(x, y),
                 _ => false,
             };
             return hit.then_some(Focus::Agent(super::AgentFocus::Modal));

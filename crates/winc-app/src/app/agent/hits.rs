@@ -10,6 +10,7 @@ use super::acp_panel::AcpConfigHit;
 use super::connect::ConnectHit;
 use super::context_detail::ContextDetailHit;
 use super::image_viewer::ImageViewerHit;
+use super::prompt_config_panel::PromptConfigHit;
 
 /// Agent 界面中的可点击与可悬停控件标识。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,12 +25,8 @@ pub enum AgentHit {
     HeaderNewThread,
     /// 顶部打开 `/tree` 会话树。
     HeaderTree,
-    /// 顶部打开 `/connect` 供应商向导。
-    HeaderConnect,
-    /// 顶部打开 `/goal` 长程目标控制弹窗。
+    /// 打开 `/goal` 长程目标控制弹窗（位于右上角悬浮 HUD）。
     HeaderGoal,
-    /// 顶部打开 `/system-prompt` 提示词审查器。
-    HeaderInspector,
     /// 切换 Cursor 右侧/左侧分栏停靠方向。
     HeaderDockSide,
     /// 在空欢迎页顶栏点击隐藏空欢迎面板（让 Agent 占满工作列）。
@@ -269,6 +266,8 @@ pub enum AgentHit {
     JevResetDefaults,
     /// `/acp config` 共享 ACP 配置面板交互动作。
     AcpConfig(AcpConfigHit),
+    /// `/prompt-config` 内置提示词配置弹窗交互动作。
+    PromptConfig(PromptConfigHit),
     /// 内置图片查看器浮层交互控件。
     ImageViewer(ImageViewerHit),
     /// `Ctrl/Cmd+K` 内联快速编辑：采纳或执行。
@@ -343,6 +342,7 @@ impl AgentHit {
                 | Self::JevSave
                 | Self::JevResetDefaults
                 | Self::AcpConfig(_)
+                | Self::PromptConfig(_)
                 | Self::ImageViewer(_)
                 | Self::WorkerPermAllow(_)
                 | Self::WorkerPermDeny
@@ -370,9 +370,7 @@ impl AgentHit {
                 | Self::InspectorCopy
                 | Self::HeaderNewThread
                 | Self::HeaderTree
-                | Self::HeaderConnect
                 | Self::HeaderGoal
-                | Self::HeaderInspector
                 | Self::HeaderDockSide
                 | Self::HideWelcomeEditor
                 | Self::HeaderShowWelcome

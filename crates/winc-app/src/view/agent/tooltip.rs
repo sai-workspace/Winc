@@ -76,7 +76,6 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         AgentHit::InspectorCopy => "复制当前审查页全文".to_owned(),
         AgentHit::HeaderNewThread => with_key("新建对话线程", Some(Action::NewAgentThread)),
         AgentHit::HeaderTree => "查看与分叉会话历史树 (/tree)".to_owned(),
-        AgentHit::HeaderConnect => "管理本地供应商与 ACP 路由 (/connect · /acp config)".to_owned(),
         AgentHit::HeaderGoal => {
             if let Some(goal) = &app.agent.current_goal {
                 format!("长程目标：{}", goal.objective)
@@ -84,7 +83,6 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 "设定长程自治目标 (/goal)".to_owned()
             }
         }
-        AgentHit::HeaderInspector => "审查系统提示词与暴露工具 (/system-prompt)".to_owned(),
         AgentHit::HeaderDockSide => {
             if app.agent.dock_left {
                 "切换 Agent 至右侧停靠".to_owned()

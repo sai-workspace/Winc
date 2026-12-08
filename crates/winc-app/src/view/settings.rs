@@ -500,13 +500,20 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         SettingControl::Button
             if matches!(
                 row.setting,
-                Setting::ExportSettings | Setting::ImportSettings
+                Setting::ExportSettings
+                    | Setting::ImportSettings
+                    | Setting::AgentConnect
+                    | Setting::AgentPromptConfig
+                    | Setting::AgentSystemPrompt
             ) =>
         {
-            let label = if row.setting == Setting::ExportSettings {
-                t!("settings-export-button")
-            } else {
-                t!("settings-import-button")
+            let label = match row.setting {
+                Setting::ExportSettings => t!("settings-export-button"),
+                Setting::ImportSettings => t!("settings-import-button"),
+                Setting::AgentConnect => t!("settings-agent-connect-button"),
+                Setting::AgentPromptConfig => t!("settings-agent-prompt-config-button"),
+                Setting::AgentSystemPrompt => t!("settings-agent-system-prompt-button"),
+                _ => unreachable!(),
             };
             draw_action_button(
                 app,

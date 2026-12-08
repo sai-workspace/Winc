@@ -189,23 +189,7 @@ pub(super) fn goal_target(frame: &mut Frame<'_>, center: (f32, f32), color: Colo
     frame.rect_clipped(dot, 2.0, color, clip);
 }
 
-/// 绘制简约眼睛/窗口洞察图标（`/system-prompt` 审查入口）。
-pub(super) fn inspector_eye(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let (cx, cy) = center;
-    let strokes = [
-        Stroke::Line(cx - 5.5, cy, cx - 2.0, cy - 3.5),
-        Stroke::Line(cx - 2.0, cy - 3.5, cx + 2.0, cy - 3.5),
-        Stroke::Line(cx + 2.0, cy - 3.5, cx + 5.5, cy),
-        Stroke::Line(cx + 5.5, cy, cx + 2.0, cy + 3.5),
-        Stroke::Line(cx + 2.0, cy + 3.5, cx - 2.0, cy + 3.5),
-        Stroke::Line(cx - 2.0, cy + 3.5, cx - 5.5, cy),
-    ];
-    frame.stroke(&strokes, STROKE, color, clip);
-    let dot = Rect::new(cx - 1.6, cy - 1.6, 3.2, 3.2);
-    frame.rect_clipped(dot, 1.6, color, clip);
-}
-
-/// 绘制简约接口插头图标（`/connect` 供应商向导入口）。
+/// 绘制简约接口插头图标（`/connect` 供应商向导入口与 MCP 工具卡片）。
 pub(super) fn plug_connect(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     let (cx, cy) = center;
     let strokes = [

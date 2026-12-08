@@ -69,6 +69,10 @@ impl App {
                     st.scroll = (st.scroll - dy).max(0.0);
                     self.request_redraw();
                 }
+                AgentModal::PromptConfig(st) => {
+                    st.base_prompt.view.scroll = (st.base_prompt.view.scroll - dy).max(0.0);
+                    self.request_redraw();
+                }
                 AgentModal::WorkerDetail(st) => {
                     st.scroll = (st.scroll - dy).max(0.0);
                     self.request_redraw();
@@ -394,6 +398,9 @@ impl App {
             }
             AgentModal::AcpConfig(st) => {
                 st.scroll = target_px;
+            }
+            AgentModal::PromptConfig(st) => {
+                st.base_prompt.view.scroll = target_px;
             }
             AgentModal::WorkerDetail(st) => {
                 st.scroll = target_px;

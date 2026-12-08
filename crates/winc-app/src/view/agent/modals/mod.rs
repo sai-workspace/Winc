@@ -22,6 +22,7 @@ pub(super) mod inspector;
 pub(super) mod jev;
 pub(super) mod picker;
 pub(super) mod picker_context;
+pub(super) mod prompt_config;
 pub(super) mod route_hub;
 pub(super) mod skills;
 pub(super) mod tree;
@@ -74,6 +75,7 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         ModalKind::Skills => skills::draw(app, frame, card),
         ModalKind::Jev => jev::draw(app, frame, card),
         ModalKind::AcpConfig => acp_config::draw(app, frame, card),
+        ModalKind::PromptConfig => prompt_config::draw(app, frame, card),
         ModalKind::ImageViewer => image_viewer::draw(app, frame, card),
         ModalKind::WorkerDetail => worker_detail::draw(app, frame, card),
         ModalKind::Picker => unreachable!(),
@@ -113,10 +115,11 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
         ModalKind::Connect => (640.0, 552.0, None),
         ModalKind::Tree => (540.0, 484.0, Some(AgentHit::HeaderTree)),
         ModalKind::Goal => (480.0, 384.0, Some(AgentHit::PinnedHudTab(3))),
-        ModalKind::Inspector => (660.0, 500.0, Some(AgentHit::HeaderInspector)),
+        ModalKind::Inspector => (660.0, 500.0, None),
         ModalKind::Skills => (620.0, 540.0, None),
         ModalKind::Jev => (560.0, 546.0, None),
         ModalKind::AcpConfig => (640.0, 552.0, None),
+        ModalKind::PromptConfig => (640.0, 560.0, None),
         ModalKind::WorkerDetail => (580.0, 486.0, Some(AgentHit::PinnedHudTab(2))),
         ModalKind::Context | ModalKind::Picker | ModalKind::ImageViewer => unreachable!(),
     };
@@ -243,6 +246,7 @@ enum ModalKind {
     Skills,
     Jev,
     AcpConfig,
+    PromptConfig,
     ImageViewer,
     WorkerDetail,
 }
@@ -258,6 +262,7 @@ fn modal_tag(app: &App) -> Option<ModalKind> {
         AgentModal::Skills(_) => Some(ModalKind::Skills),
         AgentModal::Jev(_) => Some(ModalKind::Jev),
         AgentModal::AcpConfig(_) => Some(ModalKind::AcpConfig),
+        AgentModal::PromptConfig(_) => Some(ModalKind::PromptConfig),
         AgentModal::ImageViewer(_) => Some(ModalKind::ImageViewer),
         AgentModal::WorkerDetail(_) => Some(ModalKind::WorkerDetail),
     }

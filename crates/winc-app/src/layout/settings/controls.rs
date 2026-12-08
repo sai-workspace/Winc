@@ -207,7 +207,11 @@ impl Setting {
             | Setting::Sponsor
             | Setting::License => SettingControl::Link,
             Setting::Updates | Setting::KeyMatches => SettingControl::Button,
-            Setting::ExportSettings | Setting::ImportSettings => SettingControl::Button,
+            Setting::ExportSettings
+            | Setting::ImportSettings
+            | Setting::AgentConnect
+            | Setting::AgentPromptConfig
+            | Setting::AgentSystemPrompt => SettingControl::Button,
         }
     }
 }

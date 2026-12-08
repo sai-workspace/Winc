@@ -129,6 +129,7 @@ pub(crate) enum AgentModal {
     Skills(super::skills_panel::SkillsModalState),
     Jev(super::jev_panel::JevModalState),
     AcpConfig(super::acp_panel::AcpConfigModalState),
+    PromptConfig(super::prompt_config_panel::PromptConfigModalState),
     ImageViewer(super::image_viewer::ImageViewerState),
     WorkerDetail(super::worker_hud::WorkerDetailModalState),
 }
@@ -701,6 +702,7 @@ impl App {
             Some(AgentModal::Skills(st)) => Some(&mut st.filter),
             Some(AgentModal::Jev(st)) => Some(st.focused_field_mut()),
             Some(AgentModal::AcpConfig(st)) => st.focused_field_mut(),
+            Some(AgentModal::PromptConfig(st)) => Some(st.focused_field_mut()),
             _ => {
                 if let Some(el) = &mut self.agent.elicitation
                     && el.editing_custom

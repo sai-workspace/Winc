@@ -228,13 +228,13 @@ fn multi_acp_tabs_survive_backend_switch_and_isolate_background_events() {
         .agent
         .hit_rect(AgentHit::HeaderNewThread)
         .expect("header should render '+' new thread button on the left");
-    let connect_r = app
+    let tree_r = app
         .hits
         .agent
-        .hit_rect(AgentHit::HeaderConnect)
-        .expect("header should render right-side tool buttons");
+        .hit_rect(AgentHit::HeaderTree)
+        .expect("header should render right-side tree tool button");
     assert!(
-        new_btn_r.x >= switcher_r.right() && new_btn_r.right() < connect_r.x,
+        new_btn_r.x >= switcher_r.right() && new_btn_r.right() < tree_r.x,
         "header '+' button must sit beside the left tabs/switcher and left of right-side tools"
     );
 
