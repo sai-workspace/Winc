@@ -88,8 +88,8 @@ unic-langid = "0.9"
 # 读取系统的首选语言，界面语言为「跟随系统」时使用。
 sys-locale = "0.3"
 
-# Agent 无头核心与宿主运行时桥接（核心代码统一维护于 sai-workspace/sai；联调期间指向本地路径）。
-sai-core = { path = "../sai/crates/sai-core" }
+# Agent 无头核心与宿主运行时桥接（核心代码统一维护于 sai-workspace/sai）。
+sai-core = { git = "https://github.com/sai-workspace/sai.git", rev = "5a48afa9935804dc9d3e361dde1aedb0c085c46b" }
 anyhow = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "process", "sync", "time"] }
