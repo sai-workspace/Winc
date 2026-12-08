@@ -114,7 +114,8 @@ pub(super) fn draw_route_hub_chrome(
     // 2. 右侧实时生效路由状态与快捷动作
     let mut right_edge = bar.right();
     if active_tab == RouteHubTab::Providers && !on_local_route {
-        let btn_w = 104.0;
+        let btn_lbl = "切回本地供应商";
+        let btn_w = ui::action_button_w(app, frame, btn_lbl, 104.0);
         if right_edge - btn_w > seg_r.right() + 10.0 {
             let btn = Rect::new(right_edge - btn_w, bar.y + 2.0, btn_w, 24.0);
             let hit = AgentHit::Connect(ConnectHit::RouteToLocalKernel);
@@ -122,7 +123,7 @@ pub(super) fn draw_route_hub_chrome(
                 app,
                 frame,
                 btn,
-                "切回本地供应商",
+                btn_lbl,
                 ButtonRole::Primary,
                 true,
                 hover == Some(hit),

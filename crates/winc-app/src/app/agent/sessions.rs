@@ -545,6 +545,20 @@ impl App {
         }
     }
 
+    /// 返回当前选中的模型原始标识（优先 `config_options` 中 `model` 项的 `current_value`，供图标与路由识别）。
+    pub(crate) fn current_agent_model_raw_id(&self) -> String {
+        if let Some(opt) = self
+            .agent
+            .config_options
+            .iter()
+            .find(|c| c.id == "model" || c.category == "model")
+            && !opt.current_value.trim().is_empty()
+        {
+            return opt.current_value.trim().to_owned();
+        }
+        self.agent.fallback_model_name.trim().to_owned()
+    }
+
     /// 返回当前选中的模型简短展示名称。
     pub(crate) fn current_agent_model_label(&self) -> String {
         model_label_from_options(&self.agent.config_options, &self.agent.fallback_model_name)

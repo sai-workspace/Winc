@@ -148,6 +148,7 @@ fn plus_picker_attaches_image_and_file_with_placeholder_and_atomic_deletion() {
             accent_primary: true,
             command_name: None,
         }],
+        loading: false,
     });
     app.agent.completion_selected = 0;
     app.accept_agent_completion();
@@ -200,6 +201,7 @@ fn plus_picker_attaches_image_and_file_with_placeholder_and_atomic_deletion() {
             accent_primary: false,
             command_name: None,
         }],
+        loading: false,
     });
     assert!(
         !app.composer_try_atomic_delete(false),

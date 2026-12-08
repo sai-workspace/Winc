@@ -1,8 +1,11 @@
 //! 【Winc Agent】【桌面视图入口】同时承载右侧停靠分栏与宽屏双栏（左线程栏 + 右主对话区）两种桌面布局模式。
 
 pub(crate) mod activity;
+pub(crate) mod area_scrollbar;
 pub(crate) mod composer;
 pub(crate) mod composer_popup;
+pub(crate) mod composer_rich;
+pub(crate) mod composer_tray;
 pub(crate) mod drawers;
 pub(crate) mod entry_rows;
 pub(crate) mod header;
@@ -10,6 +13,7 @@ pub(crate) mod history_edit_card;
 pub(crate) mod icons;
 pub(crate) mod markdown;
 pub(crate) mod modals;
+pub(crate) mod model_logo;
 pub(crate) mod overview_model;
 pub(crate) mod overview_rail;
 pub(crate) mod pinned;
@@ -23,6 +27,10 @@ pub(crate) mod tool_cards;
 pub(crate) mod tooltip;
 pub(crate) mod turn_work;
 pub(crate) mod ui;
+pub(crate) mod user_rich;
+pub(crate) mod user_rich_cache;
+pub(crate) mod user_rich_chips;
+pub(crate) mod user_rich_parse;
 
 use cpui_render::{Font, Frame, Rect};
 
@@ -43,22 +51,19 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
 
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
-    // 1. 绘制停靠面板与编辑器之间的可拖动分隔线及激活把手
+    // 1. 停靠面板与编辑器之间的可拖动岛式间隙：静止态保持原生 `frame_bg` 留白与完整卡片圆角，
+    //    仅在悬停或拖拽分隔区时居中绘制 3px 柔和强调色把手
     let divider = app.layout.agent_divider;
-    if divider.w > 0.0 && divider.h > 0.0 {
-        let active = app.agent_divider_active();
-        let div_color = if active { p.accent } else { p.border };
-        frame.rect(divider, div_color);
-        if active {
-            let grip_h = 32.0f32.min(divider.h * 0.3);
-            let grip = Rect::new(
-                divider.x - 1.0,
-                divider.y + (divider.h - grip_h) / 2.0,
-                3.0,
-                grip_h,
-            );
-            frame.rounded(grip, 1.5, p.accent);
-        }
+    if divider.w > 0.0 && divider.h > 0.0 && app.agent_divider_active() {
+        let cx = divider.x + divider.w / 2.0;
+        let grip_h = 36.0f32.min(divider.h * 0.25);
+        let grip = Rect::new(
+            (cx - 1.5).round(),
+            divider.y + (divider.h - grip_h) / 2.0,
+            3.0,
+            grip_h,
+        );
+        frame.rounded(grip, 1.5, p.accent);
     }
 
     frame.surface(panel, p.editor_bg);
@@ -88,7 +93,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
         // 3. 右侧主工作区垂直排布：顶栏（含多标签）-> 全高居中时间线（右上角叠加悬浮状态面板）-> 抽屉 -> 排队条 -> 悬浮输入台
         let header_bottom = header::draw_header(app, frame, main_area);
 
-        let composer_h = composer::measure_composer_height(app, frame, main_area.w);
+        let composer_h = composer::measure_composer_height(app, frame, main_area.w, main_area.h);
         let queue_h = timeline::measure_queue_height(app);
         let drawer_h = drawers::measure_drawer_height(app, frame, main_area.w);
         let min_timeline = 48.0;
@@ -137,15 +142,55 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
         composer::draw_composer(app, frame, composer_rect);
         composer_popup::draw_completion_popup(app, frame, main_area, composer_rect);
 
-        // 4. 悬浮微提示 Toast（胶囊圆角 + 柔和投影 + 1px 细描边，自动避让抽屉/排队条与圆形回底键）
-        if let Some((msg, is_error, at)) = app.agent.toast.as_ref()
-            && at.elapsed().as_secs_f32() < 4.0
-        {
-            let has_jump_btn = !app.agent.auto_follow && app.agent.timeline_max_scroll > 12.0;
-            let anchor_y = timeline_rect.bottom() - if has_jump_btn { 36.0 } else { 0.0 };
-            draw_panel_toast(app, frame, main_area, anchor_y, msg, *is_error);
-        }
+        // 4. 记录 Toast 锚点供顶层 `draw_overlay_toast` 在所有模态弹窗之上绘制，避免被弹窗底边遮挡
+        let has_jump_btn = !app.agent.auto_follow && app.agent.timeline_max_scroll > 12.0;
+        app.hits.agent.toast_anchor_y = timeline_rect.bottom() - if has_jump_btn { 36.0 } else { 0.0 };
     });
+}
+
+/// 在 Agent 模态弹窗之上绘制顶层微提示 Toast（若当前弹窗底栏已呈现相同状态提示则抑制重复绘制）。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+pub(in crate::view) fn draw_overlay_toast(app: &App, frame: &mut Frame<'_>) {
+    let area = app.hits.agent.main_area;
+    if !app.agent.open || area.w <= 1.0 || area.h <= 1.0 {
+        return;
+    }
+    let Some((msg, is_error, at)) = app.agent.toast.as_ref() else {
+        return;
+    };
+    if at.elapsed().as_secs_f32() >= 4.0 {
+        return;
+    }
+    // 1. 若当前打开的弹窗已在自身底部状态条展示同一条提示，避免画面出现两条重复反馈
+    if modal_already_shows_note(app, msg) {
+        return;
+    }
+    // 2. 弹窗打开时浮于顶栏正下方居中空隙（不遮挡弹窗与下方输入台）；无弹窗时沿用时间线锚点
+    let anchor_y = if app.agent.modal.is_some() {
+        area.y + 46.0 + 38.0
+    } else if app.hits.agent.toast_anchor_y > 0.0 {
+        app.hits.agent.toast_anchor_y
+    } else {
+        (area.bottom() - 96.0).max(area.y + 72.0)
+    };
+    draw_panel_toast(app, frame, area, anchor_y, msg, *is_error);
+}
+
+/// 判断当前激活的 Agent 模态弹窗是否已在自身状态栏展示与 `toast_msg` 相同的提示。
+fn modal_already_shows_note(app: &App, toast_msg: &str) -> bool {
+    use crate::app::agent::AgentModal;
+    let note = match app.agent.modal.as_ref() {
+        Some(AgentModal::Connect(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
+        Some(AgentModal::AcpConfig(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
+        Some(AgentModal::Skills(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
+        Some(AgentModal::Jev(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
+        Some(AgentModal::PromptConfig(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
+        _ => None,
+    };
+    note.is_some_and(|n| n.trim() == toast_msg.trim())
 }
 
 /// 在输入台正上方绘制柔和胶囊 Toast 反馈。

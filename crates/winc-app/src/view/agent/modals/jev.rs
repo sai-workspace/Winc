@@ -398,7 +398,16 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             ui::soft_divider(p),
             body,
         );
-        let reset_r = Rect::new(body.x, footer_y + 2.0, 92.0, 28.0);
+        let foot_ws = ui::fit_inline_button_widths(
+            &[
+                ui::action_button_w(app, frame, "恢复默认", 88.0),
+                ui::action_button_w(app, frame, "保存并热重载", 116.0),
+            ],
+            body.w,
+            8.0,
+            false,
+        );
+        let reset_r = Rect::new(body.x, footer_y + 2.0, foot_ws[0], 28.0);
         draw_action_button(
             app,
             frame,
@@ -410,7 +419,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         );
         app.hits.agent.push(reset_r, AgentHit::JevResetDefaults);
 
-        let save_r = Rect::new(body.right() - 120.0, footer_y + 2.0, 120.0, 28.0);
+        let save_r = Rect::new(body.right() - foot_ws[1], footer_y + 2.0, foot_ws[1], 28.0);
         draw_action_button(
             app,
             frame,

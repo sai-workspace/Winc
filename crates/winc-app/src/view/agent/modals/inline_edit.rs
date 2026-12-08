@@ -60,8 +60,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     ui_text_small(frame, app, head.x + 19.0, head, &title, p.text, head);
 
     let row_y = card.y + 32.0;
-    let apply_w = 58.0;
-    let cancel_w = 52.0;
+    let apply_w = ui::action_button_w(app, frame, "生成", 58.0);
+    let cancel_w = ui::action_button_w(app, frame, "取消", 52.0);
     let input_w = (card.w - 24.0 - apply_w - cancel_w - 14.0).max(80.0);
     let input_r = Rect::new(card.x + 12.0, row_y, input_w, 30.0);
     let focused = app.focus == Focus::Agent(crate::app::AgentFocus::InlineEdit);

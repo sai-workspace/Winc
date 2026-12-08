@@ -75,7 +75,8 @@ pub(super) fn draw_models_panel(
     let mut y = mbox.y + 6.0;
 
     // 1. 头部：已选模型计数 + 全选 / 全不选 / 探测模型按钮组
-    let fetch_w = 78.0;
+    let fetch_lbl = if ed.fetching { "探测中…" } else { "探测模型" };
+    let fetch_w = ui::action_button_w(app, frame, fetch_lbl, 78.0);
     let fetch_r = Rect::new(inner_x + inner_w - fetch_w, y, fetch_w, 24.0);
     if fetch_r.bottom() >= clip.y && fetch_r.y <= clip.bottom() {
         let mut right_edge = fetch_r.x;
@@ -84,7 +85,7 @@ pub(super) fn draw_models_panel(
             app,
             frame,
             fetch_r,
-            if ed.fetching { "探测中…" } else { "探测模型" },
+            fetch_lbl,
             ButtonRole::Normal,
             !ed.fetching,
             hover == Some(fetch_hit),
@@ -97,8 +98,8 @@ pub(super) fn draw_models_panel(
                 .filter(|&&idx| ed.models.get(idx).is_some_and(|m| m.selected))
                 .count();
             let gap = 4.0;
-            let clear_w = 54.0;
-            let all_w = 44.0;
+            let clear_w = ui::action_button_w(app, frame, "全不选", 54.0);
+            let all_w = ui::action_button_w(app, frame, "全选", 44.0);
 
             let clear_r = Rect::new(right_edge - gap - clear_w, y, clear_w, 24.0);
             let clear_hit = AgentHit::Connect(ConnectHit::DeselectAllModels);
@@ -178,7 +179,7 @@ pub(super) fn draw_models_panel(
     }
 
     // 3. 手动添加模型 ID 输入行 +「+ 添加」按钮
-    let add_w = 64.0;
+    let add_w = ui::action_button_w(app, frame, "+ 添加", 64.0);
     let man_r = Rect::new(inner_x, y, (inner_w - add_w - 6.0).max(80.0), 26.0);
     let add_r = Rect::new(man_r.right() + 6.0, y, add_w, 26.0);
     if man_r.bottom() >= clip.y && man_r.y <= clip.bottom() {

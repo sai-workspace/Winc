@@ -558,6 +558,10 @@ pub enum Scrollbar {
     AgentSidebar,
     /// Agent 局部浮层（分支树 / 审查窗 / 选择器 / 供应商列表）竖直滚动条。
     AgentModal,
+    /// Agent 底部多行对话输入框竖直滚动条。
+    AgentComposer,
+    /// Agent 历史用户消息就地编辑卡片竖直滚动条。
+    AgentHistoryEdit,
 }
 
 /// 返回缩略图最上方显示的行：`total` 行超出 `shown` 行时，随滚动位置 `scroll`（最大为 `max`）

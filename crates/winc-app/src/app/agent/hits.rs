@@ -33,9 +33,7 @@ pub enum AgentHit {
     HideWelcomeEditor,
     /// 在 Agent 顶栏点击恢复显示被隐藏的欢迎/编辑面板。
     HeaderShowWelcome,
-    /// 切换 Cursor 右侧分栏 / Codex 宽屏双栏最大化。
-    HeaderMaximize,
-    /// 收起右侧 Agent 停靠栏。
+    /// 收起 Agent 停靠栏。
     HeaderClose,
     /// 切换新消息自动滚到底部。
     HeaderAutoFollow,
@@ -132,6 +130,12 @@ pub enum AgentHit {
     ElicitationCancel,
     /// 聚焦多行对话框输入器。
     ComposerInput,
+    /// 切换多行输入区临时展开/收起高度。
+    ComposerExpandToggle,
+    /// 点击输入台第 `idx` 个大段粘贴折叠胶囊，原地还原为可编辑正文。
+    ComposerExpandPaste(usize),
+    /// 点击输入台第 `idx` 个大段粘贴折叠胶囊右侧 `×`，连同正文占位一并移除。
+    ComposerRemovePaste(usize),
     /// 点击输入台 `+` 打开系统文件选择器上传文件或图片。
     ComposerAttachContext,
     /// 切换「自动附带当前文件选区与诊断」。
@@ -148,6 +152,10 @@ pub enum AgentHit {
     UserBubble(u64),
     /// 点击历史用户消息旁的编辑图标，原地展开复用输入台样式的编辑卡片。
     UserEdit(u64),
+    /// 展开或收起长用户消息气泡全文（默认超过 8 行时折叠展示前 6 行）。
+    UserBubbleToggle(u64),
+    /// 复制长用户消息气泡完整原文（适用于展开态触发 400 行安全上限或长文复制）。
+    UserBubbleCopy(u64),
     /// 点击历史用户消息就地编辑卡片的多行输入区。
     HistoryEditInput,
     /// 点击历史用户消息编辑卡片左下角 `+` 打开系统文件选择器附加文件或图片。
@@ -374,7 +382,6 @@ impl AgentHit {
                 | Self::HeaderDockSide
                 | Self::HideWelcomeEditor
                 | Self::HeaderShowWelcome
-                | Self::HeaderMaximize
                 | Self::HeaderClose
                 | Self::HeaderAutoFollow
                 | Self::StickyUserPrompt
@@ -491,6 +498,14 @@ pub(crate) struct AgentHits {
     pub(crate) modal_scroll_viewport: f32,
     /// 本帧 Agent 局部浮层离散行高（`> 0.0` 表示按行索引滚动，`0.0` 表示连续像素滚动）。
     pub(crate) modal_scroll_row_h: f32,
+    /// 本帧底部多行输入台滚动条轨道、滑块与最大纵向滚动量（逻辑像素）。
+    pub(crate) composer_scrollbar_track: Rect,
+    pub(crate) composer_scrollbar_thumb: Rect,
+    pub(crate) composer_scroll_max: f32,
+    /// 本帧历史用户消息就地编辑卡片滚动条轨道、滑块与最大纵向滚动量（逻辑像素）。
+    pub(crate) history_edit_scrollbar_track: Rect,
+    pub(crate) history_edit_scrollbar_thumb: Rect,
+    pub(crate) history_edit_scroll_max: f32,
     /// 本帧补全弹窗整体矩形（防止点穿到时间线）。
     pub(crate) completion_card: Option<Rect>,
     /// 本帧模态框主体卡片矩形（区分卡片内外点击）。
@@ -523,6 +538,8 @@ pub(crate) struct AgentHits {
     pub(crate) sticky_prompt_text: Option<String>,
     /// 本帧顶部吸顶用户消息条占据的高度（逻辑像素，`0.0` 表示未展示，供右上角 HUD 避让）。
     pub(crate) sticky_prompt_height: f32,
+    /// 本帧 Toast 浮层垂直定位基准（由 `draw_dock` 写入，供顶层 `draw_overlay_toast` 复用）。
+    pub(crate) toast_anchor_y: f32,
 }
 
 impl AgentHits {
@@ -541,6 +558,12 @@ impl AgentHits {
         self.modal_scroll_content = 0.0;
         self.modal_scroll_viewport = 0.0;
         self.modal_scroll_row_h = 0.0;
+        self.composer_scrollbar_track = Rect::default();
+        self.composer_scrollbar_thumb = Rect::default();
+        self.composer_scroll_max = 0.0;
+        self.history_edit_scrollbar_track = Rect::default();
+        self.history_edit_scrollbar_thumb = Rect::default();
+        self.history_edit_scroll_max = 0.0;
         self.completion_card = None;
         self.modal_card = None;
         self.pinned_hud_card = None;
@@ -557,6 +580,7 @@ impl AgentHits {
         self.sticky_prompt_target = None;
         self.sticky_prompt_text = None;
         self.sticky_prompt_height = 0.0;
+        self.toast_anchor_y = 0.0;
     }
 
     /// 记录一块可点击/悬停区域。

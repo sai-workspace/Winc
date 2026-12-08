@@ -174,7 +174,8 @@ pub(super) fn collect_overview_items(
             EntryKind::User { images } => images.len(),
             _ => 0,
         };
-        let cleaned_user = strip_markdown_summary(&user_entry.text, MAX_TITLE_CHARS);
+        let summarized = super::user_rich_parse::summarize_user_text(&user_entry.text);
+        let cleaned_user = strip_markdown_summary(&summarized, MAX_TITLE_CHARS);
         let title = if !cleaned_user.is_empty() {
             cleaned_user
         } else if img_count > 0 {

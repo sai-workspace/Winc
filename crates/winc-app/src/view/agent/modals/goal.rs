@@ -177,8 +177,24 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     app.agent.modal = Some(modal);
 
     let foot_y = body.bottom() - 30.0;
-    let start_r = Rect::new(body.right() - 110.0, foot_y, 110.0, 30.0);
     let start_lbl = if has_goal { "更新目标" } else { "设定并启动" };
+    let toggle_lbl = if goal_status == Some(ThreadGoalStatus::Paused) {
+        "恢复运行"
+    } else {
+        "暂停"
+    };
+    let foot_nat = if has_goal {
+        vec![
+            ui::action_button_w(app, frame, "终止目标", 84.0),
+            ui::action_button_w(app, frame, toggle_lbl, 72.0),
+            ui::action_button_w(app, frame, start_lbl, 96.0),
+        ]
+    } else {
+        vec![ui::action_button_w(app, frame, start_lbl, 104.0)]
+    };
+    let foot_ws = ui::fit_inline_button_widths(&foot_nat, body.w, 8.0, false);
+    let start_w = *foot_ws.last().unwrap_or(&110.0);
+    let start_r = Rect::new(body.right() - start_w, foot_y, start_w, 30.0);
     draw_action_button(
         app,
         frame,
@@ -191,7 +207,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     app.hits.agent.push(start_r, AgentHit::GoalStart);
 
     if has_goal {
-        let clear_r = Rect::new(body.x, foot_y, 88.0, 30.0);
+        let clear_r = Rect::new(body.x, foot_y, foot_ws[0], 30.0);
         draw_action_button(
             app,
             frame,
@@ -203,7 +219,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         );
         app.hits.agent.push(clear_r, AgentHit::GoalStop);
 
-        let toggle_r = Rect::new(clear_r.right() + 8.0, foot_y, 88.0, 30.0);
+        let toggle_r = Rect::new(clear_r.right() + 8.0, foot_y, foot_ws[1], 30.0);
         if goal_status == Some(ThreadGoalStatus::Paused) {
             draw_action_button(
                 app,

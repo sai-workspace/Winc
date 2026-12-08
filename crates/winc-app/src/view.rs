@@ -279,6 +279,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 窗口内的菜单、提示框绘制在所有内容之上；打开期间不显示悬停提示。提示框关闭后仍需要
     // 若干帧完成淡出，因此每帧都调用绘制。
     agent::modals::draw_modal(app, frame);
+    agent::draw_overlay_toast(app, frame);
     let modal = app.popup().is_some() || app.overlays.alert.is_some();
     draw_modal(app, frame);
     if modal || app.agent.modal.is_some() {
@@ -858,9 +859,11 @@ fn draw_action_button(
         (false, _, true) => (p.selected_inactive, ink),
     };
     frame.rounded(rect, RADIUS_ROW, fill);
-    let w = frame.measure(Font::ui(app.fonts.ui), text);
-    let at = (center(rect).0 - w / 2.0).round();
-    ui_text(frame, app, at, rect, text, color, rect);
+    let inner = rect.inset(5.0, 0.0);
+    let shown = truncate_end(frame, text, app.fonts.ui, inner.w.max(8.0));
+    let w = frame.measure(Font::ui(app.fonts.ui), &shown);
+    let at = (center(rect).0 - w / 2.0).round().max(inner.x);
+    ui_text(frame, app, at, rect, &shown, color, inner);
 }
 
 /// 绘制显示进度的主按钮，文字居中：灰底上从左向右铺强调色，宽度占按钮的 `fraction`（0 到 1）。
@@ -874,10 +877,12 @@ fn draw_progress_button(app: &App, frame: &mut Frame<'_>, rect: Rect, text: &str
     let filled = Rect::new(rect.x, rect.y, split - rect.x, rect.h);
     let rest = Rect::new(split, rect.y, rect.right() - split, rect.h);
     frame.rect_clipped(rect, RADIUS_ROW, p.accent_fill, filled);
-    let w = frame.measure(Font::ui(app.fonts.ui), text);
-    let at = (center(rect).0 - w / 2.0).round();
-    ui_text(frame, app, at, rect, text, p.text_on_accent, filled);
-    ui_text(frame, app, at, rect, text, p.text, rest);
+    let inner = rect.inset(5.0, 0.0);
+    let shown = truncate_end(frame, text, app.fonts.ui, inner.w.max(8.0));
+    let w = frame.measure(Font::ui(app.fonts.ui), &shown);
+    let at = (center(rect).0 - w / 2.0).round().max(inner.x);
+    ui_text(frame, app, at, rect, &shown, p.text_on_accent, filled.intersect(inner));
+    ui_text(frame, app, at, rect, &shown, p.text, rest.intersect(inner));
 }
 
 /// 在 `row` 中绘制一行勾选项，返回名称右端的 x 坐标。

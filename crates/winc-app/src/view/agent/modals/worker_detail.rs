@@ -130,22 +130,32 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             perm_r,
         );
 
+        // 2.2 按实际按钮字号自适应分配所有审批按钮与拒绝键，避免字体错配裁切或静默丢弃后置选项
         let btn_y = perm_r.bottom() - 32.0;
+        let btn_gap = 6.0;
+        let opts: Vec<_> = perm.options.iter().take(3).collect();
+        let mut natural_ws: Vec<f32> = opts
+            .iter()
+            .map(|opt| ui::action_button_w(app, frame, &opt.name, 60.0))
+            .collect();
+        natural_ws.push(ui::action_button_w(app, frame, "拒绝", 56.0));
+        let fitted_ws = ui::fit_inline_button_widths(
+            &natural_ws,
+            (perm_r.w - 20.0).max(120.0),
+            btn_gap,
+            false,
+        );
+        let deny_w = fitted_ws.last().copied().unwrap_or(56.0);
         let mut bx = perm_r.x + 10.0;
-        for (opt_idx, opt) in perm.options.iter().take(3).enumerate() {
-            let lbl = truncate_end(frame, &opt.name, app.fonts.ui_small, 110.0);
-            let bw = (frame.measure(cpui_render::Font::ui(app.fonts.ui_small), &lbl) + 20.0)
-                .clamp(62.0, 132.0);
-            if bx + bw > perm_r.right() - 72.0 {
-                break;
-            }
+        for (opt_idx, opt) in opts.iter().enumerate() {
+            let bw = fitted_ws.get(opt_idx).copied().unwrap_or(62.0);
             let br = Rect::new(bx, btn_y, bw, 24.0);
             let hit = AgentHit::WorkerPermAllow(opt_idx);
             draw_action_button(
                 app,
                 frame,
                 br,
-                &lbl,
+                &opt.name,
                 if opt_idx == 0 {
                     ButtonRole::Primary
                 } else {
@@ -155,9 +165,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                 hover == Some(hit),
             );
             app.hits.agent.push(br, hit);
-            bx += bw + 6.0;
+            bx += bw + btn_gap;
         }
-        let deny_r = Rect::new(perm_r.right() - 66.0, btn_y, 56.0, 24.0);
+        let deny_r = Rect::new(perm_r.right() - 10.0 - deny_w, btn_y, deny_w, 24.0);
         draw_action_button(
             app,
             frame,
@@ -292,11 +302,33 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         foot_y += 20.0;
     }
 
-    // 6. 底部控制按钮：合并 Worktree / Squash 合并 / 停止 / 关闭
+    // 6. 底部控制按钮：合并 Worktree / Squash 合并 / 停止 / 关闭（按真实字号自适应宽度，窄宽下不重叠）
     let btn_h = 26.0;
+    let btn_gap = 6.0;
+    let show_merge = snap.summary.worktree_branch.is_some() && !snap.busy;
+    let show_stop = snap.busy;
+    let merge_nat = ui::action_button_w(app, frame, "合并 Worktree", 96.0);
+    let sq_nat = ui::action_button_w(app, frame, "Squash 合并", 88.0);
+    let stop_nat = ui::action_button_w(app, frame, "停止", 58.0);
+    let close_nat = ui::action_button_w(app, frame, "关闭清理", 78.0);
+
+    let mut nat_all = Vec::new();
+    if show_merge {
+        nat_all.push(merge_nat);
+        nat_all.push(sq_nat);
+    }
+    if show_stop {
+        nat_all.push(stop_nat);
+    }
+    nat_all.push(close_nat);
+    let fitted = ui::fit_inline_button_widths(&nat_all, body.w, btn_gap, false);
+    let mut fi = 0usize;
+
     let mut lx = body.x;
-    if snap.summary.worktree_branch.is_some() && !snap.busy {
-        let merge_r = Rect::new(lx, foot_y, 96.0, btn_h);
+    if show_merge {
+        let merge_w = fitted[fi];
+        fi += 1;
+        let merge_r = Rect::new(lx, foot_y, merge_w, btn_h);
         draw_action_button(
             app,
             frame,
@@ -307,9 +339,11 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             hover == Some(AgentHit::WorkerMerge(false)),
         );
         app.hits.agent.push(merge_r, AgentHit::WorkerMerge(false));
-        lx += 102.0;
+        lx += merge_w + btn_gap;
 
-        let sq_r = Rect::new(lx, foot_y, 88.0, btn_h);
+        let sq_w = fitted[fi];
+        fi += 1;
+        let sq_r = Rect::new(lx, foot_y, sq_w, btn_h);
         draw_action_button(
             app,
             frame,
@@ -322,7 +356,15 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         app.hits.agent.push(sq_r, AgentHit::WorkerMerge(true));
     }
 
-    let close_r = Rect::new(body.right() - 78.0, foot_y, 78.0, btn_h);
+    let stop_w = if show_stop {
+        let w = fitted[fi];
+        fi += 1;
+        Some(w)
+    } else {
+        None
+    };
+    let close_w = fitted[fi];
+    let close_r = Rect::new(body.right() - close_w, foot_y, close_w, btn_h);
     draw_action_button(
         app,
         frame,
@@ -334,8 +376,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     );
     app.hits.agent.push(close_r, AgentHit::WorkerClose);
 
-    if snap.busy {
-        let stop_r = Rect::new(close_r.x - 70.0, foot_y, 64.0, btn_h);
+    if let Some(sw) = stop_w {
+        let stop_r = Rect::new(close_r.x - btn_gap - sw, foot_y, sw, btn_h);
         draw_action_button(
             app,
             frame,

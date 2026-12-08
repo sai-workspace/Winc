@@ -153,6 +153,22 @@ pub(crate) fn wrap_area_field(
     }
 }
 
+/// 多行输入框内单个语义片段的内联高亮样式（如 `@file`、`#skill`、`[图片 #N]`），
+/// 不改变字符宽度，保证光标、选区与 IME 定位像素零偏移。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FieldHighlight {
+    /// 高亮起点（`field.text()` 中的 UTF-8 字节偏移）。
+    pub(crate) start: usize,
+    /// 高亮终点（`field.text()` 中的 UTF-8 字节偏移）。
+    pub(crate) end: usize,
+    /// 圆角底色。
+    pub(crate) bg: Color,
+    /// 可选 1px 圆角细描边颜色。
+    pub(crate) border: Option<Color>,
+    /// 覆盖的前景文字颜色。
+    pub(crate) fg: Color,
+}
+
 /// 在 `area` 里绘制多行输入框 `field`：选区、文字、组字的下划线和光标，`wrap` 是按 `area` 的
 /// 宽度折好的行（见 [`wrap_area_field`]）。
 ///
@@ -167,6 +183,34 @@ pub(crate) fn draw_area_field(
     wrap: AreaWrap,
     placeholder: &str,
     focused: bool,
+) -> Option<Rect> {
+    draw_area_field_highlighted(app, frame, area, field, wrap, placeholder, focused, &[])
+}
+
+/// 在 `area` 里绘制支持语义内联高亮（`@file`、`#skill` 等）的多行输入框 `field`。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `area`: 输入区绘制矩形
+/// - `field`: 多行文本框状态
+/// - `wrap`: 本帧已折行几何
+/// - `placeholder`: 空输入时的占位提示
+/// - `focused`: 是否持有键盘焦点
+/// - `highlights`: 按 `start` 升序排列的无重叠高亮区间切片
+///
+/// 返回:
+/// - 有焦点时返回光标矩形供 IME 候选窗定位
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_area_field_highlighted(
+    app: &App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    field: &mut TextField,
+    wrap: AreaWrap,
+    placeholder: &str,
+    focused: bool,
+    highlights: &[FieldHighlight],
 ) -> Option<Rect> {
     let p = &*app.palette;
     let AreaWrap {
@@ -225,7 +269,41 @@ pub(crate) fn draw_area_field(
         return focused.then(|| Rect::new(area.x, area.y + 2.0, 2.0, 16.0));
     }
 
-    // 选区：逐行绘制（有选区时没有组字，边界就是输入框里的位置）。边界按行排列，逐行向下计算。
+    // 1. 内联语义高亮圆角底色（仅在无 IME 组字时绘制，严格与字素边界对齐）
+    let active_highlights: &[FieldHighlight] = if pl == 0 { highlights } else { &[] };
+    if !active_highlights.is_empty() {
+        let mut start = 0;
+        for r in 0..=last_row {
+            let end = start + view.rows[start..].partition_point(|&row| row <= r);
+            let in_row = &view.stops[start..end];
+            start = end;
+            let (Some(first), Some(last)) = (in_row.first(), in_row.last()) else {
+                continue;
+            };
+            let line = band(r);
+            if line.bottom() <= area.y || line.y >= area.bottom() {
+                continue;
+            }
+            let x_at = |pos: usize| in_row.iter().find(|s| s.0 >= pos).map_or(last.1, |s| s.1);
+            for hl in active_highlights {
+                let (a, b) = (hl.start.max(first.0), hl.end.min(last.0));
+                if a >= b {
+                    continue;
+                }
+                let x0 = (area.x + x_at(a) - 2.0).max(area.x);
+                let x1 = (area.x + x_at(b) + 2.0).min(area.right());
+                let pill = Rect::new(x0, line.y + 1.5, (x1 - x0).max(4.0), AREA_LINE - 3.0);
+                if let Some(bd) = hl.border {
+                    frame.rect_clipped(pill, 4.0, bd, area);
+                    frame.rect_clipped(pill.inset(1.0, 1.0), 3.0, hl.bg, area);
+                } else {
+                    frame.rect_clipped(pill, 4.0, hl.bg, area);
+                }
+            }
+        }
+    }
+
+    // 2. 选区：逐行绘制（有选区时没有组字，边界就是输入框里的位置）。边界按行排列，逐行向下计算。
     let (from, to) = field.selection();
     if from != to {
         let color = if focused {
@@ -256,14 +334,52 @@ pub(crate) fn draw_area_field(
         }
     }
 
-    // 文字：每个显示行一段，从这一行的起点到下一行的起点，去掉行尾的换行符。
+    // 3. 文字：每个显示行一段；存在内联高亮时按字素边界坐标分段着色，确保光标像素零偏移。
     let color = if focused { p.text } else { p.text_muted };
+    let mut stop_cursor = 0;
     for (r, &start) in row_starts.iter().enumerate() {
+        let stop_end = stop_cursor + view.rows[stop_cursor..].partition_point(|&row| row <= r as u32);
+        let in_row = &view.stops[stop_cursor..stop_end];
+        stop_cursor = stop_end;
+
         let end = row_starts.get(r + 1).copied().unwrap_or(display.len());
         let segment = display[start..end].trim_end_matches('\n');
         let line = band(r as u32);
-        if line.bottom() > area.y && line.y < area.bottom() {
+        if line.bottom() <= area.y || line.y >= area.bottom() {
+            continue;
+        }
+        if active_highlights.is_empty() {
             ui_text(frame, app, area.x, line, segment, color, area);
+            continue;
+        }
+        let seg_end = start + segment.len();
+        let x_at = |pos: usize| {
+            in_row
+                .iter()
+                .find(|s| s.0 >= pos)
+                .or_else(|| in_row.last())
+                .map_or(0.0, |s| s.1)
+        };
+        let mut cursor = start;
+        for hl in active_highlights {
+            let ov_start = hl.start.max(cursor);
+            let ov_end = hl.end.min(seg_end);
+            if ov_start >= ov_end {
+                continue;
+            }
+            if cursor < ov_start && display.is_char_boundary(cursor) && display.is_char_boundary(ov_start) {
+                let plain = &display[cursor..ov_start];
+                ui_text(frame, app, area.x + x_at(cursor), line, plain, color, area);
+            }
+            if display.is_char_boundary(ov_start) && display.is_char_boundary(ov_end) {
+                let tinted = &display[ov_start..ov_end];
+                ui_text(frame, app, area.x + x_at(ov_start), line, tinted, hl.fg, area);
+            }
+            cursor = ov_end;
+        }
+        if cursor < seg_end && display.is_char_boundary(cursor) && display.is_char_boundary(seg_end) {
+            let tail = &display[cursor..seg_end];
+            ui_text(frame, app, area.x + x_at(cursor), line, tail, color, area);
         }
     }
 

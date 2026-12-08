@@ -12,6 +12,7 @@ use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::app::{App, Focus, Hover};
 use crate::icons;
 use crate::theme::{RADIUS_ROW, SCROLLBAR_THUMB};
+use crate::view::agent::model_logo::draw_picker_item_logo;
 use crate::view::agent::ui;
 use crate::view::{center, draw_bar_field, draw_card, field_box, truncate_end, ui_text, ui_text_small};
 
@@ -249,17 +250,42 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                     right_edge = right_edge - bw - 8.0;
                 }
 
-                let text_w = (right_edge - row.x - 10.0).max(30.0);
+                let has_logo = matches!(
+                    picker.kind,
+                    AgentPickerKind::Model | AgentPickerKind::Backend
+                );
+                let text_x = if has_logo {
+                    let logo_col = if item.active || is_sel || row_hov {
+                        p.text
+                    } else {
+                        p.text_muted
+                    };
+                    draw_picker_item_logo(
+                        app,
+                        frame,
+                        picker.kind,
+                        &item.id,
+                        &item.label,
+                        (row.x + 17.5, row.y + row.h / 2.0),
+                        logo_col,
+                        row,
+                    );
+                    row.x + 30.0
+                } else {
+                    row.x + 10.0
+                };
+
+                let text_w = (right_edge - text_x).max(30.0);
                 let lbl = truncate_end(frame, &item.label, app.fonts.ui_small, text_w);
                 if item.detail.is_empty() {
-                    ui_text_small(frame, app, row.x + 10.0, row, &lbl, p.text, row);
+                    ui_text_small(frame, app, text_x, row, &lbl, p.text, row);
                 } else {
                     let lbl_ui = truncate_end(frame, &item.label, app.fonts.ui, text_w);
                     ui_text(
                         frame,
                         app,
-                        row.x + 10.0,
-                        Rect::new(row.x, row.y + 2.0, row.w, 18.0),
+                        text_x,
+                        Rect::new(text_x, row.y + 2.0, text_w, 18.0),
                         &lbl_ui,
                         p.text,
                         row,
@@ -268,8 +294,8 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                     ui_text_small(
                         frame,
                         app,
-                        row.x + 10.0,
-                        Rect::new(row.x, row.y + 19.0, row.w, 15.0),
+                        text_x,
+                        Rect::new(text_x, row.y + 19.0, text_w, 15.0),
                         &det,
                         p.text_dim,
                         row,

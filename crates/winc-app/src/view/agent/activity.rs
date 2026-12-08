@@ -10,7 +10,6 @@ use winc_agent::transcript::{Entry, EntryKind, WorkStatusKind};
 
 use super::ui;
 use crate::app::App;
-use crate::icons;
 use crate::view::ui_text_small;
 
 /// 统一实时状态行的逻辑高度（逻辑像素）。
@@ -107,7 +106,7 @@ pub(super) fn infer_work_status_kind(entries: &[Entry]) -> WorkStatusKind {
     }
 }
 
-/// 绘制时间线底部唯一统一流光状态行（呼吸星标 + 余弦扫光阶段文案 + 克制整数秒耗时）。
+/// 绘制时间线底部唯一统一流光状态行（余弦扫光阶段文案 + 克制整数秒耗时）。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -123,19 +122,14 @@ pub(super) fn draw_activity_row(
     clip: Rect,
 ) {
     let p = &*app.palette;
-    let cy = row.y + row.h / 2.0;
 
-    // 1. 与扫光相位同步的静谧呼吸星标（单一动效节奏，不与旋转圈叠加）
-    let pulse = 0.5 * (1.0 + (ui::shimmer_phase() * std::f32::consts::TAU).cos());
-    let star_col = ui::blend_color(p.text_dim, p.accent, 0.32 + 0.52 * pulse);
-    icons::sparkle(frame, (row.x + 8.0, cy), star_col, clip);
-
-    // 2. 余弦流光扫光阶段文案（常态柔和暗底，波峰平滑提亮并轻融主题强调色）
+    // 1. 余弦流光扫光阶段文案（常态柔和暗底，波峰平滑提亮并轻融主题强调色，不绘制前置图标）
     let base = ui::blend_color(p.text_dim, p.editor_bg, if p.dark { 0.14 } else { 0.10 });
     let crest = ui::blend_color(p.text, p.accent, if p.dark { 0.28 } else { 0.22 });
-    let end_x = ui::draw_shimmer_text(app, frame, row.x + 22.0, row, activity.label, base, crest, clip);
+    let end_x =
+        ui::draw_shimmer_text(app, frame, row.x + 4.0, row, activity.label, base, crest, clip);
 
-    // 3. 右侧跟进弱化的整数秒耗时，避免高频小数跳动分散注意力
+    // 2. 右侧跟进弱化的整数秒耗时，避免高频小数跳动分散注意力
     if let Some(elapsed) = activity.elapsed.as_deref() {
         let detail = format!("· {elapsed}");
         ui_text_small(

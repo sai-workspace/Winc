@@ -89,8 +89,9 @@ unic-langid = "0.9"
 sys-locale = "0.3"
 
 # Agent 无头核心与宿主运行时桥接（核心代码统一维护于 sai-workspace/sai）。
-sai-core = { git = "https://github.com/sai-workspace/sai.git", rev = "5a48afa9935804dc9d3e361dde1aedb0c085c46b" }
+sai-core = { git = "https://github.com/sai-workspace/sai.git", rev = "f43bd35371abcc50c5cfd1dac3967d00a53da5ce" }
 anyhow = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "process", "sync", "time"] }
 

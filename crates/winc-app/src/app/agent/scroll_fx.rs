@@ -150,6 +150,37 @@ impl App {
             return true;
         }
 
+        // 3.5 底部多行输入台优先消费滚轮，禁止穿透到底层编辑区或时间线
+        if self.agent.open
+            && self.hits.agent.composer_card.is_some_and(|r| r.contains(x, y))
+        {
+            let max = self.hits.agent.composer_scroll_max;
+            if max > 0.0 {
+                let next = (self.agent.composer.view.scroll - dy).clamp(0.0, max);
+                if (next - self.agent.composer.view.scroll).abs() > 0.01 {
+                    self.agent.composer.view.scroll = next;
+                    self.request_redraw();
+                }
+            }
+            return true;
+        }
+
+        // 3.6 历史用户消息就地编辑卡片存在内部滚动余量时优先消费滚轮，避免误滚外层时间线
+        if self.agent.open
+            && self.hits.agent.history_edit_scroll_max > 0.0
+            && let Some(edit) = &mut self.agent.history_edit
+            && (edit.field.view.area.contains(x, y)
+                || self.hits.agent.history_edit_scrollbar_track.contains(x, y))
+        {
+            let max = self.hits.agent.history_edit_scroll_max;
+            let next = (edit.field.view.scroll - dy).clamp(0.0, max);
+            if (next - edit.field.view.scroll).abs() > 0.01 {
+                edit.field.view.scroll = next;
+                self.request_redraw();
+            }
+            return true;
+        }
+
         // 4. 主对话时间线平滑滚轮滚动
         if self.agent.open
             && self.layout.agent.w > 0.0
@@ -443,6 +474,89 @@ impl App {
         self.agent.thread_list_scroll_target = None;
         self.agent.thread_list_scroll = (frac * max_scroll).clamp(0.0, max_scroll);
         self.request_redraw();
+    }
+
+    /// 检测坐标 `(x, y)` 是否命中底部多行输入台或历史消息编辑卡片的竖直滚动条轨道。
+    ///
+    /// 参数:
+    /// - `x`: 窗口逻辑横坐标
+    /// - `y`: 窗口逻辑纵坐标
+    /// - `hit_margin`: 滚动条水平命中宽容度
+    ///
+    /// 返回:
+    /// - 命中时返回 `(Scrollbar, 相对滑块顶部的抓取偏移)`
+    pub(in crate::app) fn agent_input_scrollbar_at(
+        &self,
+        x: f32,
+        y: f32,
+        hit_margin: f32,
+    ) -> Option<(crate::layout::Scrollbar, f32)> {
+        if !self.agent.open {
+            return None;
+        }
+        let check = |track: cpui_render::Rect,
+                     thumb: cpui_render::Rect,
+                     max_scroll: f32,
+                     bar: crate::layout::Scrollbar| {
+            if track.w <= 0.0 || track.h <= 0.0 || thumb.h <= 0.0 || max_scroll <= 0.0 {
+                return None;
+            }
+            let hit_left = (track.right() - hit_margin.max(10.0)).min(track.x - 4.0);
+            let hit_right = track.right() + 4.0;
+            if x < hit_left || x > hit_right || y < track.y || y > track.bottom() {
+                return None;
+            }
+            let grab = if (thumb.y..=thumb.bottom()).contains(&y) {
+                y - thumb.y
+            } else {
+                thumb.h / 2.0
+            };
+            Some((bar, grab))
+        };
+        check(
+            self.hits.agent.composer_scrollbar_track,
+            self.hits.agent.composer_scrollbar_thumb,
+            self.hits.agent.composer_scroll_max,
+            crate::layout::Scrollbar::AgentComposer,
+        )
+        .or_else(|| {
+            check(
+                self.hits.agent.history_edit_scrollbar_track,
+                self.hits.agent.history_edit_scrollbar_thumb,
+                self.hits.agent.history_edit_scroll_max,
+                crate::layout::Scrollbar::AgentHistoryEdit,
+            )
+        })
+    }
+
+    /// 根据鼠标拖拽纵坐标 `y` 更新底部多行输入台滚动偏移。
+    pub(in crate::app) fn drag_agent_composer_scrollbar(&mut self, y: f32, grab: f32) {
+        let track = self.hits.agent.composer_scrollbar_track;
+        let thumb = self.hits.agent.composer_scrollbar_thumb;
+        let max_scroll = self.hits.agent.composer_scroll_max;
+        if track.h <= 0.0 || thumb.h <= 0.0 || max_scroll <= 0.0 {
+            return;
+        }
+        let travel = (track.h - thumb.h).max(1.0);
+        let frac = ((y - grab - track.y) / travel).clamp(0.0, 1.0);
+        self.agent.composer.view.scroll = (frac * max_scroll).clamp(0.0, max_scroll);
+        self.request_redraw();
+    }
+
+    /// 根据鼠标拖拽纵坐标 `y` 更新历史用户消息就地编辑卡片滚动偏移。
+    pub(in crate::app) fn drag_agent_history_edit_scrollbar(&mut self, y: f32, grab: f32) {
+        let track = self.hits.agent.history_edit_scrollbar_track;
+        let thumb = self.hits.agent.history_edit_scrollbar_thumb;
+        let max_scroll = self.hits.agent.history_edit_scroll_max;
+        if track.h <= 0.0 || thumb.h <= 0.0 || max_scroll <= 0.0 {
+            return;
+        }
+        let travel = (track.h - thumb.h).max(1.0);
+        let frac = ((y - grab - track.y) / travel).clamp(0.0, 1.0);
+        if let Some(edit) = &mut self.agent.history_edit {
+            edit.field.view.scroll = (frac * max_scroll).clamp(0.0, max_scroll);
+            self.request_redraw();
+        }
     }
 
     /// 判断 Agent 面板当前是否存在需要持续逐帧驱动的滚动缓动或流光/忙碌动效。

@@ -73,6 +73,15 @@ impl App {
         )
     }
 
+    /// Agent 底部多行输入台或历史消息编辑框滚动条是否处于悬停或拖动状态。
+    pub(crate) fn agent_input_scrollbar_active(&self, bar: crate::layout::Scrollbar) -> bool {
+        self.pointer.hover == crate::app::Hover::Scrollbar(bar)
+            || matches!(
+                self.pointer.drag,
+                crate::app::Drag::Scrollbar { bar: dragged, .. } if dragged == bar
+            )
+    }
+
     /// 切换左侧边栏至 `Agent` 多线程与任务概览视图。
     pub(crate) fn show_agent_sidebar(&mut self) {
         self.agent.activated = true;

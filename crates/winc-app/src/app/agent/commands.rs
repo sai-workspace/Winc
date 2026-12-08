@@ -14,8 +14,8 @@ impl App {
             return;
         }
         if !trimmed.starts_with('/') {
-            let prompt_body = self.build_prompt_with_attachments(trimmed);
-            self.send_or_queue_agent_prompt(prompt_body, trimmed.to_string(), Vec::new());
+            let (prompt_body, display_text) = self.build_prompt_and_display_with_attachments(trimmed);
+            self.send_or_queue_agent_prompt(prompt_body, display_text, Vec::new());
             return;
         }
 

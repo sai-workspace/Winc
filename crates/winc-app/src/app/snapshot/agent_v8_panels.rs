@@ -486,3 +486,70 @@ fn ai_settings_hosts_api_connect_and_prompt_entries_without_header_buttons() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn attached_file_context_and_inline_mentions_render_rich_user_bubbles_and_open_files() {
+    use crate::app::agent::ide_bridge::{AttachedContext, AttachedContextKind};
+
+    let (mut app, dir) = build_v8_app("agent-v8-user-rich-bubbles", false);
+    let target_file = dir.join("demo.rs");
+    std::fs::write(&target_file, "fn alpha() {}\nfn beta() {}\nfn gamma() {}\n").unwrap();
+
+    // 1. 引用编辑器文件/选区后不输入额外文字直接发送：用户气泡必须非空并生成可点击文件胶囊
+    app.agent.attached_contexts.push(AttachedContext {
+        label: "demo.rs:2-3".into(),
+        line_range: Some((2, 3)),
+        body: "fn beta() {}\nfn gamma() {}".into(),
+        kind: AttachedContextKind::Selection,
+    });
+    paint(&mut app);
+    app.submit_agent_composer();
+    assert!(app.agent.attached_contexts.is_empty());
+    let first_user = app
+        .agent
+        .transcript
+        .entries
+        .iter()
+        .find(|e| matches!(e.kind, winc_agent::transcript::EntryKind::User { .. }))
+        .expect("仅引用文件发送后应生成用户消息条目");
+    assert!(
+        first_user.text.contains("@demo.rs:2-3"),
+        "用户气泡展示文案应保留引用文件标记，实际为: {:?}",
+        first_user.text
+    );
+
+    // 2. 同时在输入台渲染 @file 与 #skill 高亮，发送后验证用户气泡可点击文件胶囊热区
+    app.agent.composer.set_text("请使用 #code-review 检查 @demo.rs:2 并补充测试");
+    paint(&mut app);
+    app.submit_agent_composer();
+
+    // 3. 模拟会话回放包含原始 XML 上下文块的用户消息，验证亮/暗双主题渲染零崩溃且可直达文件
+    app.agent.transcript.push_user(
+        "<selection ref=\"demo.rs:1-2\" lines=\"1-2\">\nfn alpha() {}\n</selection>\n<lsp_diagnostics ref=\"LSP 诊断 (2)\">\n[ERROR] demo.rs:1\n</lsp_diagnostics>\n\n帮我修复上述报错".into(),
+        Vec::new(),
+    );
+    shoot_v8(&mut app, "agent-v8-user-rich-light");
+    assert!(
+        app.hits
+            .agent
+            .file_targets
+            .iter()
+            .any(|(p, line)| p == "demo.rs" && *line == Some(2)),
+        "用户气泡内的 @demo.rs:2-3 胶囊应登记可点击文件目标与行号"
+    );
+    assert!(
+        app.hits
+            .agent
+            .file_targets
+            .iter()
+            .any(|(p, line)| p == "demo.rs" && *line == Some(1)),
+        "XML 回放的 <selection ref=\"demo.rs:1-2\"> 胶囊应登记可点击文件目标"
+    );
+
+    // 4. 暗色主题完整绘制验证
+    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.relayout();
+    shoot_v8(&mut app, "agent-v8-user-rich-dark");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

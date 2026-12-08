@@ -239,7 +239,8 @@ fn overview_rail_renders_ticks_hover_preview_and_smooth_jumps_in_light_and_dark(
         expected_t0
     );
 
-    // 4. 切换至窄栏停靠模式（440px）验证轨道自动隐藏
+    // 4. 打开文件并切换至窄栏停靠模式（440px）验证轨道自动隐藏
+    app.open_path(&dir.join("short.rs"));
     app.agent.maximized = false;
     app.agent.width = 440.0;
     app.relayout();

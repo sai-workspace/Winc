@@ -292,10 +292,25 @@ fn draw_goal_popover(
         ui::draw_progress_bar(frame, bar_r, frac, ui::soft_surface(p), status_col, card);
     }
 
-    // 4. 底部快捷控制按钮：暂停/恢复、编辑配置、终止目标
+    // 4. 底部快捷控制按钮：暂停/恢复、编辑配置、终止目标（自适应字号防裁切）
     let btn_y = card.bottom() - 32.0;
     let btn_h = 24.0;
-    let edit_r = Rect::new(card.right() - 68.0, btn_y, 56.0, btn_h);
+    let (toggle_hit, toggle_lbl) = if goal.status == ThreadGoalStatus::Paused {
+        (AgentHit::GoalResume, "恢复")
+    } else {
+        (AgentHit::GoalPause, "暂停")
+    };
+    let btn_ws = ui::fit_inline_button_widths(
+        &[
+            ui::action_button_w(app, frame, "终止", 52.0),
+            ui::action_button_w(app, frame, toggle_lbl, 52.0),
+            ui::action_button_w(app, frame, "配置", 52.0),
+        ],
+        (card.w - 24.0).max(120.0),
+        6.0,
+        false,
+    );
+    let edit_r = Rect::new(card.right() - 12.0 - btn_ws[2], btn_y, btn_ws[2], btn_h);
     draw_action_button(
         app,
         frame,
@@ -307,12 +322,7 @@ fn draw_goal_popover(
     );
     app.hits.agent.push(edit_r.intersect(timeline_rect), AgentHit::HeaderGoal);
 
-    let (toggle_hit, toggle_lbl) = if goal.status == ThreadGoalStatus::Paused {
-        (AgentHit::GoalResume, "恢复")
-    } else {
-        (AgentHit::GoalPause, "暂停")
-    };
-    let toggle_r = Rect::new(edit_r.x - 62.0, btn_y, 56.0, btn_h);
+    let toggle_r = Rect::new(edit_r.x - 6.0 - btn_ws[1], btn_y, btn_ws[1], btn_h);
     draw_action_button(
         app,
         frame,
@@ -326,7 +336,7 @@ fn draw_goal_popover(
         app.hits.agent.push(toggle_r.intersect(timeline_rect), toggle_hit);
     }
 
-    let stop_r = Rect::new(card.x + 12.0, btn_y, 56.0, btn_h);
+    let stop_r = Rect::new(card.x + 12.0, btn_y, btn_ws[0], btn_h);
     draw_action_button(
         app,
         frame,

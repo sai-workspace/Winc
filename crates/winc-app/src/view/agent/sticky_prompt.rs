@@ -89,7 +89,8 @@ pub(super) fn resolve_sticky_prompt(
         EntryKind::User { images } => images.len(),
         _ => 0,
     };
-    let collapsed = collapse_single_line(&entry.text);
+    let cleaned = super::user_rich_parse::summarize_user_text(&entry.text);
+    let collapsed = collapse_single_line(&cleaned);
     let one_line = if !collapsed.is_empty() {
         collapsed
     } else if img_count > 0 {

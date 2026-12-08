@@ -13,6 +13,9 @@ use tokio::sync::mpsc as tokio_mpsc;
 use crate::acp::backend::{BackendHandle, ResolvedAcpSpec, resolve_acp_spec};
 use crate::acp::{AcpCommand, AcpEvent};
 use crate::connection_test::{ConnectionTestResult, test_provider_connection};
+use crate::model_logos::{
+    ModelLogoFetchResult, fetch_model_logo_svg, fetch_provider_logo_svg,
+};
 use crate::kernel::BuiltinLaunchConfig;
 use crate::kernel::ai::WireApi;
 use crate::kernel::discovery::{
@@ -103,6 +106,13 @@ pub enum AgentHostEvent {
         ok: bool,
         /// 人类可读的结果提示
         message: String,
+    },
+    /// 后台从 `models.dev` 或本地缓存拉取模型 SVG 图标完成
+    ModelLogoFetched {
+        /// 规范化查询键（由 `model_logo_query_key` 生成）
+        query_key: String,
+        /// 拉取成功时返回图标标识与 SVG 文本，未命中或离线时为 `None`
+        result: Option<ModelLogoFetchResult>,
     },
 }
 
@@ -527,7 +537,8 @@ impl AgentHost {
                 }
                 AgentHostEvent::Connect(_)
                 | AgentHostEvent::Worker(_)
-                | AgentHostEvent::WorkerActionResult { .. } => events.push(ev),
+                | AgentHostEvent::WorkerActionResult { .. }
+                | AgentHostEvent::ModelLogoFetched { .. } => events.push(ev),
             }
         }
         events
@@ -638,6 +649,65 @@ impl AgentHost {
                     request_id,
                     result,
                 }))
+                .is_ok()
+            {
+                (wake)();
+            }
+        });
+        Ok(())
+    }
+
+    /// 【宿主桥接】【异步获取模型图标】在后台查询本地磁盘缓存与 `models.dev` 获取模型 SVG 图标。
+    ///
+    /// 参数:
+    /// - `query_key`: 规范化查询键
+    /// - `raw_model_id`: 原始模型 ID
+    /// - `display_name`: 界面模型展示名称
+    /// - `backend_id`: 当前规范后端标识
+    ///
+    /// 返回:
+    /// - 任务派发成功返回 `Ok(())`
+    ///
+    /// # Errors
+    ///
+    /// 当后台异步运行时初始化失败时返回错误。
+    pub fn fetch_model_logo(
+        &self,
+        query_key: String,
+        raw_model_id: String,
+        display_name: String,
+        backend_id: String,
+    ) -> Result<()> {
+        let rt = runtime()?;
+        let out_tx = self.tx.clone();
+        let wake = self.wake.clone();
+        rt.spawn(async move {
+            let result = fetch_model_logo_svg(&raw_model_id, &display_name, &backend_id).await;
+            if out_tx
+                .send(AgentHostEvent::ModelLogoFetched { query_key, result })
+                .is_ok()
+            {
+                (wake)();
+            }
+        });
+        Ok(())
+    }
+
+    /// 【宿主桥接】【异步获取供应商图标】在后台查询本地缓存与 `models.dev` 获取供应商 SVG 图标。
+    pub fn fetch_provider_logo(
+        &self,
+        query_key: String,
+        provider_id: String,
+        display_name: String,
+        base_url: String,
+    ) -> Result<()> {
+        let rt = runtime()?;
+        let out_tx = self.tx.clone();
+        let wake = self.wake.clone();
+        rt.spawn(async move {
+            let result = fetch_provider_logo_svg(&provider_id, &display_name, &base_url).await;
+            if out_tx
+                .send(AgentHostEvent::ModelLogoFetched { query_key, result })
                 .is_ok()
             {
                 (wake)();

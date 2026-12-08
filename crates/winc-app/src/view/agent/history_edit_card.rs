@@ -3,15 +3,19 @@
 
 use cpui_render::{Frame, Rect};
 
+use super::area_scrollbar::{HISTORY_SB_RESERVE, draw_area_edge_fades, draw_area_scrollbar};
 use super::composer::{THUMB_CARD_SIZE, draw_image_thumbs_strip};
+use super::composer_rich::build_composer_field_highlights;
 use super::icons as agent_icons;
 use super::markdown::wrap_text_lines;
 use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Focus, Hover};
 use crate::icons;
+use crate::layout::Scrollbar;
+use crate::theme::SCROLLBAR_THUMB;
 use crate::view::{
-    AREA_LINE, center, draw_area_field, truncate_end, ui_text_small, wrap_area_field,
+    AREA_LINE, center, draw_area_field_highlighted, truncate_end, ui_text_small, wrap_area_field,
 };
 
 /// 测量当前历史用户消息就地编辑卡片的逻辑高度（与底部输入台排版参数一致）。
@@ -78,22 +82,8 @@ pub(super) fn draw_history_edit_card(
     };
     let focused = app.focus == Focus::Agent(crate::app::AgentFocus::HistoryEdit);
     let fill = ui::composer_surface(p);
-    let border = if focused {
-        p.accent.alpha(0.55)
-    } else {
-        ui::hairline(p)
-    };
-
-    // 1. 复用与底部输入台一致的 16px 圆角浮起编辑卡片壳体
-    ui::draw_elevated_card(
-        frame,
-        rect,
-        ui::RADIUS_COMPOSER,
-        border,
-        fill,
-        p.shadow,
-        clip,
-    );
+    // 1. 复用与底部输入台一致的 12px 单层圆角编辑卡片壳体
+    ui::draw_composer_card(frame, rect, focused, p, clip);
 
     let mut y = rect.y + 10.0;
 
@@ -112,53 +102,98 @@ pub(super) fn draw_history_edit_card(
         );
     }
 
-    // 3. 复用多行 `draw_area_field` 文本编辑区（自动同步 IME 候选窗光标位置）
+    // 3. 复用多行 `draw_area_field_highlighted` 文本编辑区（高亮 `@file` / `#skill` + 溢出滚动条与渐隐）
     let toolbar_h = 38.0;
     let area_h = (rect.bottom() - toolbar_h - 4.0 - y).max(AREA_LINE);
-    let area = Rect::new(rect.x + 14.0, y, (rect.w - 28.0).max(40.0), area_h);
-    let wrap = wrap_area_field(app, frame, area.w, &mut edit.field, focused);
+    let full_text_w = (rect.w - 28.0).max(40.0);
+    let image_labels: Vec<String> = edit.images.iter().map(|img| img.label.clone()).collect();
+    let highlights = build_composer_field_highlights(
+        p,
+        fill,
+        edit.field.text(),
+        &image_labels,
+        &[],
+        &edit.committed_atoms,
+    );
+    let visible_lines = (area_h / AREA_LINE).floor().max(1.0) as usize;
+    let mut area_w = full_text_w;
+    let mut wrap = wrap_area_field(app, frame, area_w, &mut edit.field, focused);
+    if wrap.lines() > visible_lines {
+        area_w = (full_text_w - HISTORY_SB_RESERVE).max(40.0);
+        wrap = wrap_area_field(app, frame, area_w, &mut edit.field, focused);
+    }
+    let total_lines = wrap.lines();
+    let area = Rect::new(rect.x + 14.0, y, area_w, area_h);
     let ph = "修改历史消息，Enter 切换分支并重发，Esc 取消…";
-    let caret = draw_area_field(app, frame, area, &mut edit.field, wrap, ph, focused);
+    let caret = draw_area_field_highlighted(
+        app,
+        frame,
+        area,
+        &mut edit.field,
+        wrap,
+        ph,
+        focused,
+        &highlights,
+    );
     if focused {
         app.ime.cursor = caret;
     }
     app.hits
         .agent
         .push(area.intersect(clip), AgentHit::HistoryEditInput);
+    let track = Rect::new(
+        (rect.right() - SCROLLBAR_THUMB - 5.0).round(),
+        area.y + 1.0,
+        SCROLLBAR_THUMB,
+        (area.h - 2.0).max(0.0),
+    );
+    let (sb_track, sb_thumb, sb_max) = draw_area_scrollbar(
+        app,
+        frame,
+        track,
+        total_lines,
+        area.h,
+        edit.field.view.scroll,
+        Scrollbar::AgentHistoryEdit,
+        clip,
+    );
+    draw_area_edge_fades(frame, area, fill, edit.field.view.scroll, sb_max, clip);
+    app.hits.agent.history_edit_scrollbar_track = sb_track;
+    app.hits.agent.history_edit_scrollbar_thumb = sb_thumb;
+    app.hits.agent.history_edit_scroll_max = sb_max;
 
-    // 4. 紧凑底部工具条：左（圆形 `+` 上传文件/图片 + 分叉说明）；右（圆形 `×` 取消 + 圆形 `↑` 发送新分支）
+    // 4. 紧凑底部工具条：与主输入台共享 `12px` 边距及圆形 `+` / `×` / `↑` 按钮
     let tb = Rect::new(
-        rect.x + 10.0,
+        rect.x + 12.0,
         rect.bottom() - toolbar_h + 2.0,
-        (rect.w - 20.0).max(40.0),
-        28.0,
+        (rect.w - 24.0).max(40.0),
+        26.0,
     );
     let ready = !edit.field.text().trim().is_empty() || !edit.images.is_empty();
 
-    let send_size = 28.0;
-    let send_r = Rect::new(tb.right() - send_size, tb.y, send_size, send_size);
+    let send_size = 26.0;
+    let send_radius = send_size / 2.0;
+    let send_r = Rect::new((tb.right() - send_size).round(), tb.y, send_size, send_size);
     let send_hov = hover == Some(AgentHit::HistoryEditSubmit);
-    let (send_bg, send_fg) = if ready {
-        (
-            if send_hov { p.text.alpha(0.86) } else { p.text },
-            p.editor_bg,
-        )
-    } else {
-        (ui::neutral_selected(p, fill), p.text_dim)
-    };
-    frame.rect_clipped(send_r, send_size / 2.0, send_bg, clip);
-    agent_icons::send_arrow(frame, center(send_r), send_fg, send_r.intersect(clip));
     if ready {
+        let send_bg = if send_hov { p.accent } else { p.accent_fill };
+        frame.rect_clipped(send_r, send_radius, send_bg, clip);
+        agent_icons::send_arrow(frame, center(send_r), p.text_on_accent, send_r.intersect(clip));
         app.hits
             .agent
             .push(send_r.intersect(clip), AgentHit::HistoryEditSubmit);
+    } else {
+        ui::draw_bordered_card(frame, send_r, send_radius, ui::hairline(p), ui::soft_surface(p), clip);
+        agent_icons::send_arrow(frame, center(send_r), p.text_dim, send_r.intersect(clip));
     }
 
-    let cancel_r = Rect::new(send_r.x - send_size - 6.0, tb.y, send_size, send_size);
+    let cancel_r = Rect::new((send_r.x - send_size - 6.0).round(), tb.y, send_size, send_size);
     let cancel_hov = hover == Some(AgentHit::HistoryEditCancel);
-    frame.rect_clipped(
+    ui::draw_bordered_card(
+        frame,
         cancel_r,
-        send_size / 2.0,
+        send_radius,
+        ui::hairline(p),
         if cancel_hov { p.hover } else { ui::soft_surface(p) },
         clip,
     );
@@ -173,12 +208,14 @@ pub(super) fn draw_history_edit_card(
         .agent
         .push(cancel_r.intersect(clip), AgentHit::HistoryEditCancel);
 
-    let plus_size = 26.0;
-    let plus_r = Rect::new(tb.x + 2.0, tb.y + 1.0, plus_size, plus_size);
+    let plus_size = 24.0;
+    let plus_r = Rect::new(tb.x.round(), tb.y + 1.0, plus_size, plus_size);
     let plus_hov = hover == Some(AgentHit::HistoryEditAttach);
-    frame.rect_clipped(
+    ui::draw_bordered_card(
+        frame,
         plus_r,
         plus_size / 2.0,
+        ui::hairline(p),
         if plus_hov { p.hover } else { ui::soft_surface(p) },
         clip,
     );

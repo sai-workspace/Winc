@@ -7,6 +7,7 @@ use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
 use super::composer_atoms::attached_images_to_payloads_and_chips;
+use super::composer_paste::expand_pasted_placeholders;
 use super::{AgentModal, App, Focus, QueuedPrompt};
 
 impl App {
@@ -46,7 +47,8 @@ impl App {
 
     /// 显式触发发送当前输入内容（包括附加文本上下文、图片、斜杠指令或正常提示词）。
     pub(crate) fn submit_agent_composer(&mut self) {
-        let raw_text = self.agent.composer.text().to_string();
+        let raw_draft = self.agent.composer.text().to_string();
+        let raw_text = expand_pasted_placeholders(&raw_draft, &self.agent.pasted_blocks);
         let trimmed = raw_text.trim().to_string();
         let has_images = !self.agent.attached_images.is_empty();
         let has_contexts = !self.agent.attached_contexts.is_empty();
@@ -58,13 +60,16 @@ impl App {
         // 1. 纯斜杠指令不携带图片/上下文并立即走指令分发
         if trimmed.starts_with('/') && !has_images && !has_contexts {
             self.agent.composer.set_text("");
+            self.agent.pasted_blocks.clear();
+            self.agent.next_paste_seq = 0;
+            self.agent.composer_expanded = false;
             self.agent.completion_menu = None;
             self.execute_agent_input_text(trimmed);
             return;
         }
 
-        // 2. 拼接附件上下文前缀并展开 `#skill` 虚拟路径提示
-        let prompt_body = self.build_prompt_with_attachments(&raw_text);
+        // 2. 拼接附件上下文前缀（同步保留展示用文件/诊断引用）并展开 `#skill` 虚拟路径提示
+        let (prompt_body, display_text) = self.build_prompt_and_display_with_attachments(&raw_text);
         let cwd = self.agent_cwd();
         let is_builtin = self.active_agent_is_builtin();
         let skills = self.agent.completion.skills_for(&cwd);
@@ -78,10 +83,13 @@ impl App {
             attached_images_to_payloads_and_chips(std::mem::take(&mut self.agent.attached_images));
         self.agent.next_image_seq = 0;
         self.agent.composer_committed_atoms.clear();
+        self.agent.pasted_blocks.clear();
+        self.agent.next_paste_seq = 0;
+        self.agent.composer_expanded = false;
 
         self.agent.composer.set_text("");
         self.agent.completion_menu = None;
-        self.send_or_queue_agent_prompt_with_chips(rewritten, raw_text, images, image_chips);
+        self.send_or_queue_agent_prompt_with_chips(rewritten, display_text, images, image_chips);
     }
 
     /// 按忙闲状态与 `QueuedMode` 决定直接发送、实时 Steer 或入队等待。
@@ -138,8 +146,12 @@ impl App {
 
     /// 立即引导（Live Steer）：即使当前模式为 `Queue`，也将输入直接作为引导指令发出。
     pub(crate) fn agent_steer_now(&mut self) {
-        let raw_text = self.agent.composer.text().to_string();
-        if raw_text.trim().is_empty() && self.agent.attached_images.is_empty() {
+        let raw_draft = self.agent.composer.text().to_string();
+        let raw_text = expand_pasted_placeholders(&raw_draft, &self.agent.pasted_blocks);
+        if raw_text.trim().is_empty()
+            && self.agent.attached_images.is_empty()
+            && self.agent.attached_contexts.is_empty()
+        {
             // 若输入框为空且队列有待发条，立刻弹出首条触发引导
             if let Some(next) = self.agent.prompt_queue.pop_front() {
                 if !next.pushed_to_transcript {
@@ -156,7 +168,7 @@ impl App {
             }
             return;
         }
-        let body = self.build_prompt_with_attachments(&raw_text);
+        let (body, display_text) = self.build_prompt_and_display_with_attachments(&raw_text);
         let cwd = self.agent_cwd();
         let is_builtin = self.active_agent_is_builtin();
         let skills = self.agent.completion.skills_for(&cwd);
@@ -170,12 +182,15 @@ impl App {
             attached_images_to_payloads_and_chips(std::mem::take(&mut self.agent.attached_images));
         self.agent.next_image_seq = 0;
         self.agent.composer_committed_atoms.clear();
+        self.agent.pasted_blocks.clear();
+        self.agent.next_paste_seq = 0;
+        self.agent.composer_expanded = false;
         self.agent.composer.set_text("");
         self.agent.completion_menu = None;
         self.agent
             .transcript
-            .push_user(raw_text.clone(), image_chips.clone());
-        self.dispatch_agent_prompt_with_chips(rewritten, raw_text, images, image_chips);
+            .push_user(display_text.clone(), image_chips.clone());
+        self.dispatch_agent_prompt_with_chips(rewritten, display_text, images, image_chips);
     }
 
     /// 停止当前正在执行的模型回合。
@@ -293,7 +308,11 @@ impl App {
                     let _ = self.copy_agent_text_selection();
                 }
                 _ if cmd && base == "v" => {
-                    if !self.paste_image_into_agent() {
+                    // Shift+V 强制原样直贴不折叠；常规 Cmd/Ctrl+V 优先图片，其次按阈值折叠大段文本
+                    if !shift && self.paste_image_into_agent() {
+                        return;
+                    }
+                    if !self.paste_text_into_agent_composer(!shift) {
                         self.on_key_field(event, base, cmd);
                     }
                 }

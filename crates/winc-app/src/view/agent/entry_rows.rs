@@ -10,11 +10,13 @@ use super::history_edit_card::{draw_history_edit_card, measure_history_edit_heig
 use super::icons as agent_icons;
 use super::markdown::wrap_text_lines;
 use super::ui;
+use super::user_rich::draw_rich_user_content;
+use super::user_rich_cache::get_or_layout_user_bubble;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
 use crate::theme::RADIUS_ROW;
-use crate::view::{center, draw_button, truncate_end, ui_text, ui_text_small};
+use crate::view::{center, draw_button, truncate_end, ui_text_small};
 
 /// 用户气泡单行行高（逻辑像素）。
 pub(super) const USER_LINE_H: f32 = 21.0;
@@ -89,17 +91,29 @@ pub(super) fn measure_user_entry(
     }
     let max_bw = user_bubble_max_w(content_w);
     let inner_w = (max_bw - 28.0).max(40.0);
-    let has_text = !entry.text.trim().is_empty();
-    let text_h = if has_text {
-        let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, inner_w);
-        lines.len().max(1) as f32 * USER_LINE_H
+    let expanded = app.agent.fold_state.is_user_bubble_expanded(entry.id);
+    let rich = get_or_layout_user_bubble(
+        app,
+        frame,
+        entry.id,
+        &entry.text,
+        images.len(),
+        inner_w,
+        expanded,
+    );
+    let text_h = if rich.has_content {
+        rich.total_h
     } else if images.is_empty() {
         USER_LINE_H
     } else {
         0.0
     };
     let (_, gallery_h) = measure_user_gallery(app, frame, entry.id, images, inner_w);
-    let gap_h = if has_text && gallery_h > 0.0 { 8.0 } else { 0.0 };
+    let gap_h = if rich.has_content && gallery_h > 0.0 {
+        8.0
+    } else {
+        0.0
+    };
     18.0 + text_h + gap_h + gallery_h
 }
 
@@ -137,23 +151,20 @@ pub(super) fn draw_user_entry(
     };
     let max_bw = user_bubble_max_w(rect.w);
     let inner_max = (max_bw - 28.0).max(40.0);
-    let has_text = !entry.text.trim().is_empty();
-    let lines = if has_text {
-        wrap_text_lines(frame, &entry.text, app.fonts.ui, inner_max)
-    } else {
-        Vec::new()
-    };
+    let expanded = app.agent.fold_state.is_user_bubble_expanded(entry.id);
+    let rich = get_or_layout_user_bubble(
+        app,
+        frame,
+        entry.id,
+        &entry.text,
+        images.len(),
+        inner_max,
+        expanded,
+    );
 
-    // 1. 按真实最长行与附图网格宽度贴合计算气泡宽度，并右对齐于阅读列右缘
-    let mut max_line_w = 0.0_f32;
-    for line in &lines {
-        let lw = frame.measure(Font::ui(app.fonts.ui), line);
-        if lw > max_line_w {
-            max_line_w = lw;
-        }
-    }
+    // 1. 按真实富文本行宽、附件胶囊宽与附图网格宽度贴合计算气泡宽度，并右对齐于阅读列右缘
     let (gallery_w, gallery_h) = measure_user_gallery(app, frame, entry.id, images, inner_max);
-    max_line_w = max_line_w.max(gallery_w);
+    let max_line_w = rich.max_w.max(gallery_w);
 
     let min_bw = 52.0_f32.min(max_bw);
     let bubble_w = (max_line_w + 28.0).clamp(min_bw, max_bw);
@@ -202,19 +213,17 @@ pub(super) fn draw_user_entry(
         app.hits.agent.push(edit_r.intersect(clip), edit_hit);
     }
 
-    // 2. 绘制多行用户正文
+    // 2. 绘制富文本用户正文与引用胶囊（@file / #skill / 选区 / 诊断）及长消息折叠底栏
     let text_w = (bubble.w - 28.0).max(24.0);
     let mut y = bubble.y + 9.0;
-    for line in &lines {
-        let row = Rect::new(bubble.x + 14.0, y, text_w, USER_LINE_H);
-        ui_text(frame, app, row.x, row, line, p.text, clip);
-        y += USER_LINE_H;
+    if rich.has_content {
+        y = draw_rich_user_content(app, frame, entry.id, &rich, bubble.x + 14.0, y, text_w, clip);
     }
 
     if images.is_empty() || gallery_h <= 0.0 {
         return;
     }
-    if has_text {
+    if rich.has_content {
         y += 8.0;
     }
 

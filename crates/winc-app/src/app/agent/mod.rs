@@ -7,6 +7,7 @@ pub mod commands;
 pub mod completion;
 pub mod composer;
 pub mod composer_atoms;
+pub mod composer_paste;
 pub mod connect;
 pub mod context_collect;
 pub mod context_detail;
@@ -24,6 +25,7 @@ pub mod image_viewer;
 pub mod jev_panel;
 pub mod modals;
 pub mod model_context;
+pub mod model_logos;
 pub mod panel_motion;
 pub mod pointer;
 pub mod prompt_config_panel;
@@ -173,6 +175,12 @@ pub struct AgentState {
     pub(crate) next_image_seq: usize,
     /// 已通过补全或文件选择器提交的 `#skill` / `@path` 原子令牌清单（供单键原子删除）。
     pub(crate) composer_committed_atoms: Vec<String>,
+    /// 大段粘贴折叠后的原始正文存储表（发送前自动还原，退格删除占位文本时同步回收）。
+    pub(crate) pasted_blocks: Vec<composer_paste::PastedTextBlock>,
+    /// 本草稿内单调递增的大段粘贴块编号（生成 `[已粘贴 #1 · 42行]`）。
+    pub(crate) next_paste_seq: usize,
+    /// 输入台是否处于临时展开高输入区模式（发送或清空后自动恢复常态）。
+    pub(crate) composer_expanded: bool,
     /// `/`, `#`, `@` 三触发符补全引擎缓存。
     pub(crate) completion: CompletionCache,
     /// 当前激活的补全弹窗列表。
@@ -286,6 +294,8 @@ pub struct AgentState {
     pub(crate) text_selection: Option<text_select::AgentTextSelection>,
     /// 本帧内解码的工具图片像素缓存。
     pub(crate) image_cache: HashMap<String, AgentDecodedImage>,
+    /// 来自 `models.dev` 的模型 SVG 图标与着色光栅化缓存。
+    pub(crate) model_logos: model_logos::ModelLogoCache,
     /// 面板内轻提示消息 `(文本, 是否错误, 触发时间)`。
     pub(crate) toast: Option<(String, bool, Instant)>,
     /// 自增 Connect 探测请求号。
@@ -322,7 +332,7 @@ impl Default for AgentState {
             open: false,
             maximized: false,
             dock_left: false,
-            hide_welcome_editor: false,
+            hide_welcome_editor: true,
             width: DEFAULT_AGENT_WIDTH,
             motion: None,
             grow: None,
@@ -362,6 +372,9 @@ impl Default for AgentState {
             attached_images: Vec::new(),
             next_image_seq: 0,
             composer_committed_atoms: Vec::new(),
+            pasted_blocks: Vec::new(),
+            next_paste_seq: 0,
+            composer_expanded: false,
             completion: CompletionCache::default(),
             completion_menu: None,
             completion_selected: 0,
@@ -419,6 +432,7 @@ impl Default for AgentState {
             markdown_cache: AgentMarkdownCache::default(),
             text_selection: None,
             image_cache: HashMap::new(),
+            model_logos: model_logos::ModelLogoCache::default(),
             toast: None,
             next_connect_request_id: 1,
             pending_builtin_model_reload: None,
@@ -595,14 +609,16 @@ impl App {
             self.agent.width = w;
         }
         self.agent.dock_left = self.state.agent_dock_left;
-        self.agent.hide_welcome_editor = self.state.agent_hide_welcome;
+        // 顶栏已移除手动放大按钮：单独存在（无打开文件）时默认铺满工作列，避免旧状态遗留卡在双栏最大化
+        self.agent.hide_welcome_editor = true;
         self.agent.workspaces = self.state.agent_workspaces.clone();
         if self.config.agent_enabled == Some(true) || self.state.agent_open {
             self.agent.activated = true;
         }
         if self.state.agent_open {
             self.agent.open = true;
-            self.agent.maximized = self.state.agent_maximized;
+            self.agent.maximized = false;
+            self.state.agent_maximized = false;
             self.agent.motion = None;
             self.agent.grow = None;
             self.ensure_agent_started();

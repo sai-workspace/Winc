@@ -89,12 +89,26 @@ fn cursor_right_dock_and_codex_maximized_layout_render_cleanly() {
             .iter()
             .any(|(_, h)| *h == AgentHit::ComposerSubmit)
     );
+    let pill_rect = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::HeaderThreadSwitcher)
+        .expect("single-session switcher pill rect");
+    let close_rect = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::HeaderClose)
+        .expect("embedded close button inside single-session pill");
+    let new_rect = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::HeaderNewThread)
+        .expect("new thread + button rect");
     assert!(
-        app.hits
-            .agent
-            .regions
-            .iter()
-            .any(|(_, h)| *h == AgentHit::HeaderMaximize)
+        close_rect.x >= pill_rect.x
+            && close_rect.right() <= pill_rect.right()
+            && close_rect.right() < new_rect.x,
+        "close button should live inside left session pill before +: pill={pill_rect:?}, close={close_rect:?}, new={new_rect:?}"
     );
 
     // 切换 Codex 双栏宽屏最大化模式并完成排版渲染

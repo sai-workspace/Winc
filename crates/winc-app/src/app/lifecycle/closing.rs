@@ -590,6 +590,10 @@ impl App {
             self.preview.latex.forget(doc.id);
         }
         self.bars.search.current = None;
+        if self.editor.documents.is_empty() && self.agent.open {
+            self.agent.hide_welcome_editor = true;
+            self.state.agent_hide_welcome = true;
+        }
         self.check_waiting();
     }
 
@@ -640,6 +644,12 @@ impl App {
                 || (goto_open && self.focus == Focus::Prompt)
             {
                 self.focus = Focus::Editor;
+            }
+            // 关闭最后一个编辑器标签且 Agent 面板开启时，Agent 自动铺满工作列（单独一个即最大）
+            if self.agent.open {
+                self.agent.hide_welcome_editor = true;
+                self.state.agent_hide_welcome = true;
+                self.focus = Focus::Agent(crate::app::agent::AgentFocus::Composer);
             }
         }
         closed

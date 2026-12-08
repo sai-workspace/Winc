@@ -36,6 +36,9 @@ impl App {
                     ok,
                     message,
                 } => self.handle_agent_worker_action_result(worker_id, ok, message),
+                AgentHostEvent::ModelLogoFetched { query_key, result } => {
+                    self.agent.model_logos.on_fetched(query_key, result);
+                }
             }
         }
         if any_changed {

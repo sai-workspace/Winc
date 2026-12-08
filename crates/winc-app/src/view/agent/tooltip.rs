@@ -75,6 +75,24 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         }
         AgentHit::InspectorCopy => "复制当前审查页全文".to_owned(),
         AgentHit::HeaderNewThread => with_key("新建对话线程", Some(Action::NewAgentThread)),
+        AgentHit::PermissionOption(idx) => {
+            let perm = app.agent.permission.as_ref()?;
+            let opt = perm.req.options.get(idx)?;
+            format!("{}（快捷键 {}）", opt.name, idx + 1)
+        }
+        AgentHit::WorkerPermAllow(idx) => {
+            let crate::app::agent::AgentModal::WorkerDetail(st) = app.agent.modal.as_ref()? else {
+                return None;
+            };
+            let snap = app
+                .agent
+                .managed_workers
+                .iter()
+                .find(|w| w.summary.worker_id == st.worker_id)?;
+            let perm = snap.pending_permission.as_ref()?;
+            let opt = perm.options.get(idx)?;
+            opt.name.clone()
+        }
         AgentHit::HeaderTree => "查看与分叉会话历史树 (/tree)".to_owned(),
         AgentHit::HeaderGoal => {
             if let Some(goal) = &app.agent.current_goal {
@@ -92,14 +110,6 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         }
         AgentHit::HideWelcomeEditor => "隐藏空欢迎面板，由 Agent 占满工作区（打开任意文件自动恢复编辑区）".to_owned(),
         AgentHit::HeaderShowWelcome => "恢复显示欢迎/编辑面板".to_owned(),
-        AgentHit::HeaderMaximize => {
-            let lbl = if app.agent.maximized {
-                "还原为右侧停靠分栏"
-            } else {
-                "展开为宽屏双栏工作区"
-            };
-            with_key(lbl, Some(Action::ToggleAgentMaximize))
-        }
         AgentHit::HeaderClose => with_key("收起 Agent 面板", Some(Action::ToggleAgent)),
         AgentHit::HeaderAutoFollow => "滚动到底部并恢复自动跟随".to_owned(),
         AgentHit::StickyUserPrompt => {
@@ -135,7 +145,11 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 "展开查看本轮最终答复前的思考、工具与中间内容".to_owned()
             }
         }
-        AgentHit::ToolOpenFile(_) => "在编辑器中打开该文件".to_owned(),
+        AgentHit::ToolOpenFile(idx) => match app.hits.agent.file_targets.get(idx) {
+            Some((path, Some(line))) => format!("打开文件：{path}:{line}"),
+            Some((path, None)) => format!("打开文件：{path}"),
+            None => "在编辑器中打开该文件".to_owned(),
+        },
         AgentHit::PlanEntryToggle(_) => "展开或收起该步骤快照的完整任务列表".to_owned(),
         AgentHit::TreeToggleAllTools => "切换是否显示全部工具调用节点".to_owned(),
         AgentHit::ThreadClose(_) => "关闭此后台并行线程".to_owned(),
@@ -143,6 +157,37 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         AgentHit::CodeCopy(_) => "复制代码到剪贴板".to_owned(),
         AgentHit::CodeInsert(_) => "插入当前焦点编辑器光标处".to_owned(),
         AgentHit::ComposerAttachContext => "打开系统文件选择器，上传文件或图片".to_owned(),
+        AgentHit::ComposerExpandToggle => {
+            if app.agent.composer_expanded {
+                "收起输入区至常规高度".to_owned()
+            } else {
+                "展开输入区以便编辑长内容".to_owned()
+            }
+        }
+        AgentHit::ComposerExpandPaste(idx) => {
+            if let Some(blk) = app.agent.pasted_blocks.get(idx) {
+                let preview = blk.preview_line();
+                if preview.is_empty() {
+                    format!("点击展开已折叠内容（{} 行 / {} 字）", blk.line_count, blk.char_count)
+                } else {
+                    format!(
+                        "点击展开编辑（{} 行 / {} 字）：{preview}",
+                        blk.line_count, blk.char_count
+                    )
+                }
+            } else {
+                "点击展开大段粘贴内容".to_owned()
+            }
+        }
+        AgentHit::ComposerRemovePaste(_) => "移除该段大文本粘贴内容".to_owned(),
+        AgentHit::UserBubbleToggle(entry_id) => {
+            if app.agent.fold_state.is_user_bubble_expanded(entry_id) {
+                "收起长用户消息气泡".to_owned()
+            } else {
+                "展开查看完整用户消息内容".to_owned()
+            }
+        }
+        AgentHit::UserBubbleCopy(_) => "复制完整用户消息原文".to_owned(),
         AgentHit::ComposerPreviewImage(idx) => {
             if let Some(img) = app.agent.attached_images.get(idx) {
                 format!("点击查看原图 · {}", img.label)

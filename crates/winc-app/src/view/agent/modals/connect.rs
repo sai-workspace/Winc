@@ -45,7 +45,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         return;
     };
     if let AgentModal::Connect(st) = &mut modal {
-        let note_h = 22.0;
+        let note_h = 30.0;
         let content_rect = Rect::new(
             body.x,
             body.y,
@@ -66,7 +66,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         }
 
         let p = &*app.palette;
-        let note_r = Rect::new(body.x, body.bottom() - 20.0, body.w, 18.0);
+        // 滚动内容区与底部配置/状态栏之间绘制 1px 柔和分隔线，防止滚动视口末行与底栏粘连裁切
+        let div_y = content_rect.bottom() + 4.0;
+        frame.rect(
+            Rect::new(body.x, div_y, body.w, 1.0),
+            crate::view::agent::ui::soft_divider(p),
+        );
+        let note_r = Rect::new(body.x, div_y + 6.0, body.w, 18.0);
         if let Some((msg, is_err)) = st.status_note.as_ref() {
             let shown = truncate_end(frame, msg, app.fonts.ui_small, note_r.w);
             let col = if *is_err { p.error } else { p.git_added };

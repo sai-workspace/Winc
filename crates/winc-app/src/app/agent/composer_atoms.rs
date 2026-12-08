@@ -26,6 +26,7 @@ pub(crate) enum ComposerAtomKind {
     Image,
     Skill,
     File,
+    PastedText,
 }
 
 /// 输入框文本内已解析出的单个原子元素字节区间（保证位于 UTF-8 字符边界）。
@@ -129,6 +130,7 @@ pub(crate) fn attached_images_to_payloads_and_chips(
 pub(crate) fn find_composer_atom_spans(
     text: &str,
     image_labels: &[String],
+    pasted_labels: &[String],
     committed_tokens: &[String],
 ) -> Vec<ComposerAtomSpan> {
     let mut spans: Vec<ComposerAtomSpan> = Vec::new();
@@ -136,7 +138,7 @@ pub(crate) fn find_composer_atom_spans(
         list.iter().any(|it| s < it.end && e > it.start)
     };
 
-    // 1. 优先匹配已登记的图片占位标记（如 `[图片 #1]`）
+    // 1. 优先匹配已登记的图片占位标记（如 `[图片 #1]`）与大段粘贴折叠占位标记（如 `[已粘贴 #1 · 42行]`）
     for label in image_labels {
         if label.is_empty() {
             continue;
@@ -148,6 +150,21 @@ pub(crate) fn find_composer_atom_spans(
                     start,
                     end,
                     kind: ComposerAtomKind::Image,
+                });
+            }
+        }
+    }
+    for label in pasted_labels {
+        if label.is_empty() {
+            continue;
+        }
+        for (start, _) in text.match_indices(label.as_str()) {
+            let end = start + label.len();
+            if !overlaps(&spans, start, end) {
+                spans.push(ComposerAtomSpan {
+                    start,
+                    end,
+                    kind: ComposerAtomKind::PastedText,
                 });
             }
         }
@@ -443,17 +460,24 @@ impl App {
         }
     }
 
-    /// 返回当前输入台全部活跃原子区间（`[图片 #N]`、`#skill`、`@path`）。
+    /// 返回当前输入台全部活跃原子区间（`[图片 #N]`、`[已粘贴 #N · M行]`、`#skill`、`@path`）。
     pub(crate) fn composer_atom_spans(&self) -> Vec<ComposerAtomSpan> {
-        let labels: Vec<String> = self
+        let image_labels: Vec<String> = self
             .agent
             .attached_images
             .iter()
             .map(|img| img.label.clone())
             .collect();
+        let pasted_labels: Vec<String> = self
+            .agent
+            .pasted_blocks
+            .iter()
+            .map(|blk| blk.label.clone())
+            .collect();
         find_composer_atom_spans(
             self.agent.composer.text(),
-            &labels,
+            &image_labels,
+            &pasted_labels,
             &self.agent.composer_committed_atoms,
         )
     }
@@ -572,6 +596,7 @@ impl App {
         if self.agent.attached_images.is_empty() && text.trim().is_empty() {
             self.agent.next_image_seq = 0;
         }
+        self.sync_composer_pasted_blocks();
     }
 
     /// 点击输入台缩略图右上角 `×`：移除该图片并联动删除输入框正文中的 `[图片 #N]` 占位文本。

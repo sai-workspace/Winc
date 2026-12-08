@@ -16,6 +16,49 @@ use crate::view::{
     ui_text, ui_text_small,
 };
 
+/// 权限按钮组单行内联时的水平间距（逻辑像素）。
+const PERMISSION_BTN_GAP: f32 = 8.0;
+
+/// 按各选项真实文本宽度判断是否适合单行排布权限按钮；若能完整容纳则返回按内容加权分配后的宽度列表，
+/// 否则返回 `None` 以切换为全宽纵向堆叠，避免长文案被左右硬裁切。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `options`: 权限选项切片
+/// - `inner_w`: 抽屉内部可用宽度
+///
+/// 返回:
+/// - 全部选项无需裁切即可排入单行时返回 `Some(各按钮宽度)`；否则返回 `None`
+fn permission_inline_widths(
+    app: &App,
+    frame: &mut Frame<'_>,
+    options: &[winc_agent::acp::PermissionOption],
+    inner_w: f32,
+) -> Option<Vec<f32>> {
+    let opt_count = options.len().min(4);
+    if opt_count == 0 || opt_count > 3 {
+        return None;
+    }
+    let natural: Vec<f32> = options
+        .iter()
+        .take(opt_count)
+        .map(|opt| ui::action_button_w(app, frame, &opt.name, 60.0))
+        .collect();
+    let total_needed: f32 =
+        natural.iter().sum::<f32>() + PERMISSION_BTN_GAP * (opt_count.saturating_sub(1) as f32);
+    if total_needed <= inner_w {
+        Some(ui::fit_inline_button_widths(
+            &natural,
+            inner_w,
+            PERMISSION_BTN_GAP,
+            true,
+        ))
+    } else {
+        None
+    }
+}
+
 /// 估算当前激活抽屉需要占据的高度（无抽屉时返回 `0.0`）。
 ///
 /// 参数:
@@ -32,8 +75,8 @@ pub(super) fn measure_drawer_height(app: &App, frame: &mut Frame<'_>, panel_w: f
         let title_lines = wrap_text_lines(frame, &perm.req.title, app.fonts.ui_small, inner_w)
             .len()
             .min(3);
-        let inline_btns = perm.req.options.len() <= 3 && col_w >= 260.0;
-        let btn_rows = if inline_btns {
+        let btn_rows = if permission_inline_widths(app, frame, &perm.req.options, inner_w).is_some()
+        {
             1
         } else {
             perm.req.options.len().clamp(1, 4)
@@ -134,12 +177,17 @@ fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     y += 8.0;
 
     let opt_count = perm.req.options.len().min(4);
-    let inline_btns = opt_count <= 3 && col_w >= 260.0 && opt_count > 0;
-    if inline_btns {
-        let gap = 8.0;
-        let btn_w = ((inner_w - gap * (opt_count as f32 - 1.0)) / opt_count as f32).max(48.0);
-        for (idx, opt) in perm.req.options.iter().take(opt_count).enumerate() {
-            let btn = Rect::new(card.x + 14.0 + idx as f32 * (btn_w + gap), y, btn_w, 27.0);
+    if let Some(widths) = permission_inline_widths(app, frame, &perm.req.options, inner_w) {
+        let mut bx = card.x + 14.0;
+        for (idx, (opt, btn_w)) in perm
+            .req
+            .options
+            .iter()
+            .take(opt_count)
+            .zip(widths)
+            .enumerate()
+        {
+            let btn = Rect::new(bx, y, btn_w, 27.0);
             let hit = AgentHit::PermissionOption(idx);
             let selected = perm.selected_idx == idx;
             let kind_low = opt.kind.to_ascii_lowercase();
@@ -160,6 +208,7 @@ fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
                 hover == Some(hit) || selected,
             );
             app.hits.agent.push(btn.intersect(rect), hit);
+            bx += btn_w + PERMISSION_BTN_GAP;
         }
     } else {
         for (idx, opt) in perm.req.options.iter().take(4).enumerate() {
@@ -177,12 +226,11 @@ fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             } else {
                 ButtonRole::Normal
             };
-            let label = format!("{}. {}", idx + 1, opt.name);
             draw_action_button(
                 app,
                 frame,
                 btn,
-                &label,
+                &opt.name,
                 role,
                 true,
                 hover == Some(hit) || selected,
@@ -259,8 +307,15 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         card,
     );
     if total_fields > 1 {
-        let prev = Rect::new(top_row.right() - 82.0, top_row.y, 38.0, 20.0);
-        let next = Rect::new(top_row.right() - 40.0, top_row.y, 40.0, 20.0);
+        let small_font = cpui_render::Font::ui(app.fonts.ui_small);
+        let prev_lbl = "上题";
+        let next_lbl = "下题";
+        let prev_tw = frame.measure(small_font, prev_lbl);
+        let next_tw = frame.measure(small_font, next_lbl);
+        let prev_w = (prev_tw + 14.0).ceil().max(38.0);
+        let next_w = (next_tw + 14.0).ceil().max(38.0);
+        let next = Rect::new(top_row.right() - next_w, top_row.y, next_w, 20.0);
+        let prev = Rect::new(next.x - 4.0 - prev_w, top_row.y, prev_w, 20.0);
         draw_button(
             frame,
             p,
@@ -269,7 +324,15 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             hover == Some(AgentHit::ElicitationPrev),
             false,
         );
-        ui_text_small(frame, app, prev.x + 6.0, prev, "上题", p.text_muted, card);
+        ui_text_small(
+            frame,
+            app,
+            prev.x + (prev.w - prev_tw) / 2.0,
+            prev,
+            prev_lbl,
+            p.text_muted,
+            prev.intersect(card),
+        );
         app.hits
             .agent
             .push(prev.intersect(rect), AgentHit::ElicitationPrev);
@@ -282,7 +345,15 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             hover == Some(AgentHit::ElicitationNext),
             false,
         );
-        ui_text_small(frame, app, next.x + 6.0, next, "下题", p.text_muted, card);
+        ui_text_small(
+            frame,
+            app,
+            next.x + (next.w - next_tw) / 2.0,
+            next,
+            next_lbl,
+            p.text_muted,
+            next.intersect(card),
+        );
         app.hits
             .agent
             .push(next.intersect(rect), AgentHit::ElicitationNext);
@@ -319,8 +390,8 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     }
 
     let footer_y = (card.bottom() - 35.0).max(y + 4.0);
-    let submit_w = 56.0;
-    let cancel_w = 52.0;
+    let submit_w = ui::action_button_w(app, frame, "提交", 56.0);
+    let cancel_w = ui::action_button_w(app, frame, "取消", 52.0);
     let input_w = (card.w - 28.0 - submit_w - cancel_w - 14.0).max(60.0);
     let input_box = Rect::new(card.x + 14.0, footer_y, input_w, 26.0);
     let focused_input = app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && editing_custom;

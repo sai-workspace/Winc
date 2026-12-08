@@ -701,7 +701,8 @@ impl App {
             return Target::TerminalHeader(hit);
         }
         if let Some((bar, grab)) = self
-            .agent_sidebar_scrollbar_at(x, y, SCROLLBAR_HIT)
+            .agent_input_scrollbar_at(x, y, SCROLLBAR_HIT)
+            .or_else(|| self.agent_sidebar_scrollbar_at(x, y, SCROLLBAR_HIT))
             .or_else(|| self.agent_scrollbar_at(x, y, SCROLLBAR_HIT))
         {
             return Target::Scrollbar(bar, grab);

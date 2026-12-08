@@ -424,8 +424,94 @@ pub(super) fn draw_queue_strip(app: &mut App, frame: &mut Frame<'_>, rect: Rect)
 
         let msg_x = tag_end + 8.0;
         let max_w = (steer_r.x - msg_x - 8.0).max(16.0);
-        let text = truncate_end(frame, &preview, app.fonts.ui_small, max_w);
-        ui_text_small(frame, app, msg_x, row, &text, p.text_muted, row);
+        let first_line = preview.lines().next().unwrap_or("").trim();
+        draw_queue_preview_rich(app, frame, row, msg_x, max_w, rcy, first_line);
         y += 29.0;
+    }
+}
+
+/// 在排队待发条单行区域内绘制含 `@file`、`#skill`、`[LSP 诊断]` 与 `[图片 #N]` 胶囊高亮的紧凑预览。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `row`: 排队条外框矩形
+/// - `start_x`: 预览起点横坐标
+/// - `max_w`: 最大可用宽度
+/// - `rcy`: 垂直居中纵坐标
+/// - `line`: 单行待发预览文本
+fn draw_queue_preview_rich(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    start_x: f32,
+    max_w: f32,
+    rcy: f32,
+    line: &str,
+) {
+    use super::user_rich::skill_tint_color;
+    use super::user_rich_parse::{InlineToken, tokenize_user_line};
+
+    let p = &*app.palette;
+    let font = Font::ui(app.fonts.ui_small);
+    let tokens = tokenize_user_line(line, 16);
+    let has_rich = tokens
+        .iter()
+        .any(|tok| !matches!(tok, InlineToken::Text(_)));
+    if !has_rich {
+        let text = truncate_end(frame, line, app.fonts.ui_small, max_w);
+        ui_text_small(frame, app, start_x, row, &text, p.text_muted, row);
+        return;
+    }
+
+    let limit_x = start_x + max_w;
+    let clip = Rect::new(start_x, row.y, max_w, row.h);
+    let mut x = start_x;
+    for tok in tokens {
+        let rem = limit_x - x;
+        if rem < 10.0 {
+            break;
+        }
+        match tok {
+            InlineToken::Text(txt) => {
+                let shown = truncate_end(frame, &txt, app.fonts.ui_small, rem);
+                let w = frame.measure(font, &shown);
+                ui_text_small(frame, app, x, row, &shown, p.text_muted, clip);
+                x += w;
+                if shown != txt {
+                    break;
+                }
+            }
+            InlineToken::File {
+                display_name,
+                line_suffix,
+                ..
+            } => {
+                let raw_lbl = match line_suffix {
+                    Some(suf) => format!("@{display_name}{suf}"),
+                    None => format!("@{display_name}"),
+                };
+                let shown = truncate_end(frame, &raw_lbl, app.fonts.ui_small, (rem - 12.0).max(14.0));
+                let bg = ui::tinted_surface(p.popup_bg, p.accent, if p.dark { 0.20 } else { 0.11 });
+                x = ui::draw_pill_badge(app, frame, x, rcy, &shown, bg, None, p.accent, clip) + 3.0;
+            }
+            InlineToken::Skill { name } => {
+                let raw_lbl = format!("#{name}");
+                let shown = truncate_end(frame, &raw_lbl, app.fonts.ui_small, (rem - 12.0).max(14.0));
+                let tint = skill_tint_color(p);
+                let bg = ui::tinted_surface(p.popup_bg, tint, if p.dark { 0.22 } else { 0.12 });
+                x = ui::draw_pill_badge(app, frame, x, rcy, &shown, bg, None, tint, clip) + 3.0;
+            }
+            InlineToken::Diagnostics { label } => {
+                let shown = truncate_end(frame, &label, app.fonts.ui_small, (rem - 12.0).max(14.0));
+                let bg = ui::tinted_surface(p.popup_bg, p.warning, if p.dark { 0.20 } else { 0.12 });
+                x = ui::draw_pill_badge(app, frame, x, rcy, &shown, bg, None, p.warning, clip) + 3.0;
+            }
+            InlineToken::ImageRef { label, .. } => {
+                let shown = truncate_end(frame, &label, app.fonts.ui_small, (rem - 12.0).max(14.0));
+                let bg = ui::tinted_surface(p.popup_bg, p.accent, if p.dark { 0.20 } else { 0.11 });
+                x = ui::draw_pill_badge(app, frame, x, rcy, &shown, bg, None, p.accent, clip) + 3.0;
+            }
+        }
     }
 }

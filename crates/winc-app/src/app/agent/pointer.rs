@@ -189,7 +189,6 @@ impl App {
             AgentHit::HeaderDockSide => self.toggle_agent_dock_side(),
             AgentHit::HideWelcomeEditor => self.set_agent_hide_welcome(true),
             AgentHit::HeaderShowWelcome => self.set_agent_hide_welcome(false),
-            AgentHit::HeaderMaximize => self.toggle_agent_maximize(),
             AgentHit::HeaderClose => self.close_agent(),
             AgentHit::HeaderAutoFollow => {
                 self.agent.auto_follow = !self.agent.auto_follow;
@@ -477,6 +476,9 @@ impl App {
                 self.click_field(x, y);
                 self.request_redraw();
             }
+            AgentHit::ComposerExpandToggle => self.toggle_agent_composer_expanded(),
+            AgentHit::ComposerExpandPaste(idx) => self.expand_composer_pasted_block(idx),
+            AgentHit::ComposerRemovePaste(idx) => self.remove_composer_pasted_block(idx),
             AgentHit::ComposerAttachContext => self.pick_agent_attachment(),
             AgentHit::ComposerToggleAutoAttach => {
                 self.agent.auto_attach_active = !self.agent.auto_attach_active;
@@ -683,6 +685,23 @@ impl App {
             | AgentHit::HistoryEditCancel
             | AgentHit::HistoryEditSubmit => {
                 self.handle_agent_history_edit_hit(hit, x, y);
+            }
+            AgentHit::UserBubbleToggle(entry_id) => {
+                self.agent.fold_state.toggle_user_bubble(entry_id);
+                self.agent.timeline_scroll_target = None;
+                self.request_redraw();
+            }
+            AgentHit::UserBubbleCopy(entry_id) => {
+                if let Some(entry) = self
+                    .agent
+                    .transcript
+                    .entries
+                    .iter()
+                    .find(|e| e.id == entry_id)
+                {
+                    let text = entry.text.clone();
+                    self.copy_agent_text(&text);
+                }
             }
             AgentHit::InlineEditApply => self.submit_agent_inline_edit(),
             AgentHit::InlineEditCancel => self.close_agent_inline_edit(),

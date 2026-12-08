@@ -16,6 +16,7 @@ use crate::app::{App, Focus, Hover};
 use crate::icons::{self, Direction};
 use crate::theme::{RADIUS_ROW, SCROLLBAR_THUMB};
 use crate::view::agent::icons as agent_icons;
+use crate::view::agent::model_logo::draw_provider_logo_in_box;
 use crate::view::agent::ui;
 use crate::view::{
     ButtonRole, draw_action_button, draw_bar_field, field_box, truncate_end, ui_text,
@@ -44,8 +45,8 @@ pub(super) fn draw_list(
 
     // 1. 顶部工具栏：内联搜索框 +「+ 添加供应商」+「+ 自定义」
     let bar_h = 28.0;
-    let add_w = 104.0;
-    let custom_w = 78.0;
+    let add_w = ui::action_button_w(app, frame, "+ 添加供应商", 104.0);
+    let custom_w = ui::action_button_w(app, frame, "+ 自定义", 78.0);
     let gap = 6.0;
     let custom_r = Rect::new(area.right() - custom_w, area.y, custom_w, bar_h);
     let add_r = Rect::new(custom_r.x - gap - add_w, area.y, add_w, bar_h);
@@ -182,7 +183,7 @@ pub(super) fn draw_list(
         // 先压入整行编辑热区，再压入右侧「启用」快捷路由按钮确保逆序优先命中
         app.hits.agent.push(row.intersect(view_r), edit_hit);
 
-        // 3.1 左侧字母徽标方块
+        // 3.1 左侧供应商矢量图标方块（优先展示 models.dev 厂商 SVG，未收录或加载中回退双字母徽标）
         let icon_r = Rect::new(row.x + 10.0, row.y + (row.h - 28.0) / 2.0, 28.0, 28.0);
         let icon_bg = if kind == ProviderKind::Local {
             ui::tinted_surface(p.popup_bg, p.git_added, if p.dark { 0.18 } else { 0.12 })
@@ -192,16 +193,18 @@ pub(super) fn draw_list(
         let icon_fg = if kind == ProviderKind::Local {
             p.git_added
         } else {
-            p.text_muted
+            p.text
         };
         ui::draw_bordered_card(frame, icon_r, 7.0, ui::soft_divider(p), icon_bg, view_r);
-        let tag_w = frame.measure(Font::ui(app.fonts.ui_small), &short_tag);
-        ui_text_small(
-            frame,
+        draw_provider_logo_in_box(
             app,
-            icon_r.x + (icon_r.w - tag_w) / 2.0,
-            icon_r,
+            frame,
+            &rec.id,
+            &display_name,
+            &rec.base_url,
             &short_tag,
+            icon_r,
+            17.5,
             icon_fg,
             icon_r.intersect(view_r),
         );
@@ -362,8 +365,8 @@ pub(super) fn draw_add_preset(
 
     // 1. 顶部栏：返回列表 + 预设搜索框 + 自定义供应商
     let bar_h = 28.0;
-    let back_w = 72.0;
-    let custom_w = 96.0;
+    let back_w = ui::action_button_w(app, frame, "← 返回", 72.0);
+    let custom_w = ui::action_button_w(app, frame, "+ 自定义服务", 96.0);
     let gap = 6.0;
     let back_r = Rect::new(area.x, area.y, back_w, bar_h);
     let back_hit = AgentHit::Connect(ConnectHit::BackToList);
@@ -549,7 +552,7 @@ fn draw_preset_sections(
             let bd = if hov { ui::hairline(p) } else { ui::soft_divider(p) };
             ui::draw_bordered_card(frame, tile, 8.0, bd, bg, view_r);
 
-            // 瓷砖左徽标
+            // 瓷砖左徽标（优先展示 models.dev 厂商矢量图，无收录时回退双字母徽标）
             let badge_r = Rect::new(tile.x + 8.0, tile.y + (tile.h - 24.0) / 2.0, 24.0, 24.0);
             let (b_bg, b_fg) = if spec.kind == ProviderKind::Local {
                 (
@@ -557,16 +560,18 @@ fn draw_preset_sections(
                     p.git_added,
                 )
             } else {
-                (ui::elevated_surface(p), p.text_muted)
+                (ui::elevated_surface(p), p.text)
             };
             frame.rect_clipped(badge_r, 6.0, b_bg, tile.intersect(view_r));
-            let stw = frame.measure(Font::ui(app.fonts.ui_small), spec.short_tag);
-            ui_text_small(
-                frame,
+            draw_provider_logo_in_box(
                 app,
-                badge_r.x + (badge_r.w - stw) / 2.0,
-                badge_r,
+                frame,
+                spec.id,
+                spec.name,
+                spec.base_url,
                 spec.short_tag,
+                badge_r,
+                15.0,
                 b_fg,
                 badge_r.intersect(view_r),
             );

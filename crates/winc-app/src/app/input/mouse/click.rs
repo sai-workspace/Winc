@@ -311,7 +311,9 @@ impl App {
                 | Scrollbar::SearchResults
                 | Scrollbar::AgentTimeline
                 | Scrollbar::AgentSidebar
-                | Scrollbar::AgentModal),
+                | Scrollbar::AgentModal
+                | Scrollbar::AgentComposer
+                | Scrollbar::AgentHistoryEdit),
                 grab,
             ) => {
                 self.grab_scrollbar(bar, grab);

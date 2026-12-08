@@ -378,19 +378,6 @@ pub(super) fn shield_audit(frame: &mut Frame<'_>, center: (f32, f32), color: Col
     frame.stroke(&strokes, STROKE - 0.15, color, clip);
 }
 
-/// 绘制精简笔记本图标（Synara 输入台顶条「本机」环境标识）。
-pub(super) fn laptop(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let (cx, cy) = center;
-    let strokes = [
-        Stroke::Line(cx - 4.2, cy - 3.2, cx + 4.2, cy - 3.2),
-        Stroke::Line(cx - 4.2, cy - 3.2, cx - 4.2, cy + 2.0),
-        Stroke::Line(cx + 4.2, cy - 3.2, cx + 4.2, cy + 2.0),
-        Stroke::Line(cx - 4.2, cy + 2.0, cx + 4.2, cy + 2.0),
-        Stroke::Line(cx - 5.5, cy + 3.6, cx + 5.5, cy + 3.6),
-    ];
-    frame.stroke(&strokes, STROKE - 0.15, color, clip);
-}
-
 /// 绘制极简文件夹线框图标（项目目录与侧栏 Projects 分组）。
 pub(super) fn folder_outline(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     let (cx, cy) = center;
@@ -462,19 +449,24 @@ pub(super) fn dock_side(
     frame.rect_clipped(fill_r, 0.6, color.alpha(0.35), clip);
 }
 
-/// 绘制恢复显示欢迎/编辑面板的双栏窗格图标。
+/// 绘制恢复显示欢迎/编辑面板的折角文档图标（与左右停靠切换图标视觉区分清晰）。
 pub(super) fn editor_pane(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     let (cx, cy) = center;
-    let w = 5.2_f32;
-    let h = 4.2_f32;
+    let w = 4.2_f32;
+    let h = 5.0_f32;
+    let fold = 2.6_f32;
     let strokes = [
-        Stroke::Line(cx - w, cy - h, cx + w, cy - h),
-        Stroke::Line(cx + w, cy - h, cx + w, cy + h),
+        // 文档外轮廓与右上角折页
+        Stroke::Line(cx - w, cy - h, cx + w - fold, cy - h),
+        Stroke::Line(cx + w - fold, cy - h, cx + w, cy - h + fold),
+        Stroke::Line(cx + w, cy - h + fold, cx + w, cy + h),
         Stroke::Line(cx + w, cy + h, cx - w, cy + h),
         Stroke::Line(cx - w, cy + h, cx - w, cy - h),
-        Stroke::Line(cx, cy - h, cx, cy + h),
-        Stroke::Line(cx - 3.6, cy - 1.5, cx - 1.4, cy - 1.5),
-        Stroke::Line(cx - 3.6, cy + 1.2, cx - 1.4, cy + 1.2),
+        Stroke::Line(cx + w - fold, cy - h, cx + w - fold, cy - h + fold),
+        Stroke::Line(cx + w - fold, cy - h + fold, cx + w, cy - h + fold),
+        // 正文横线
+        Stroke::Line(cx - 2.2, cy - 0.2, cx + 2.2, cy - 0.2),
+        Stroke::Line(cx - 2.2, cy + 2.3, cx + 1.4, cy + 2.3),
     ];
     frame.stroke(&strokes, STROKE - 0.15, color, clip);
 }

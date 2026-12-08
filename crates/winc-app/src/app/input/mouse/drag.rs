@@ -599,6 +599,14 @@ impl App {
                 bar: Scrollbar::AgentModal,
                 grab,
             } => self.drag_agent_modal_scrollbar(y, grab),
+            Drag::Scrollbar {
+                bar: Scrollbar::AgentComposer,
+                grab,
+            } => self.drag_agent_composer_scrollbar(y, grab),
+            Drag::Scrollbar {
+                bar: Scrollbar::AgentHistoryEdit,
+                grab,
+            } => self.drag_agent_history_edit_scrollbar(y, grab),
         }
     }
 

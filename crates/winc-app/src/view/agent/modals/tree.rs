@@ -390,7 +390,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     } else {
         "原地切换至此节点"
     };
-    let confirm_r = Rect::new(body.right() - 138.0, foot_y, 138.0, 30.0);
+    let confirm_w = ui::action_button_w(app, frame, btn_label, 124.0).min((body.w * 0.55).max(110.0));
+    let confirm_r = Rect::new(body.right() - confirm_w, foot_y, confirm_w, 30.0);
     draw_action_button(
         app,
         frame,

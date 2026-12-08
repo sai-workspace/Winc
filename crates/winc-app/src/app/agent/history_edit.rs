@@ -518,7 +518,7 @@ impl App {
         let text = st.field.text();
         let bytes = text.as_bytes();
         let labels: Vec<String> = st.images.iter().map(|i| i.label.clone()).collect();
-        let spans = find_composer_atom_spans(text, &labels, &st.committed_atoms);
+        let spans = find_composer_atom_spans(text, &labels, &[], &st.committed_atoms);
         let target: Option<(usize, usize)> = if !forward {
             spans.into_iter().find_map(|sp| {
                 if sp.start < caret && caret <= sp.end {
@@ -569,7 +569,7 @@ impl App {
         let text = st.field.text();
         let caret = st.field.caret();
         let labels: Vec<String> = st.images.iter().map(|i| i.label.clone()).collect();
-        let spans = find_composer_atom_spans(text, &labels, &st.committed_atoms);
+        let spans = find_composer_atom_spans(text, &labels, &[], &st.committed_atoms);
         if !forward {
             if caret == 0 {
                 return false;

@@ -19,12 +19,12 @@ use crate::view::{truncate_end, ui_text_small};
 
 /// 宽屏工作区居中阅读列最大逻辑宽度（时间线、改动卡片、抽屉与悬浮输入台共享同一轴线）。
 pub(super) const COLUMN_MAX_W: f32 = 740.0;
-/// 悬浮输入台与用户气泡圆角半径（逻辑像素）。
-pub(super) const RADIUS_COMPOSER: f32 = 16.0;
+/// 悬浮输入台与用户气泡圆角半径（与 Winc 全局 `RADIUS_CARD = 12` 保持一致）。
+pub(super) const RADIUS_COMPOSER: f32 = crate::theme::RADIUS_CARD;
 /// 浮层、抽屉与补全卡片圆角半径（逻辑像素）。
-pub(super) const RADIUS_PANEL: f32 = 14.0;
+pub(super) const RADIUS_PANEL: f32 = crate::theme::RADIUS_CARD;
 /// 改动文件汇总卡与代码块卡片圆角半径（逻辑像素）。
-pub(super) const RADIUS_SURFACE: f32 = 12.0;
+pub(super) const RADIUS_SURFACE: f32 = crate::theme::RADIUS_CARD;
 
 /// 计算主工作区中居中对齐的内容列水平范围 `(left_x, content_w)`。
 ///
@@ -92,6 +92,78 @@ pub(super) fn draw_elevated_card(
         frame.shadow(rect, radius, 12.0, 3.0, shadow, Some(covered));
     });
     draw_bordered_card(frame, rect, radius, border, fill, clip);
+}
+
+/// 【Winc Agent】【一体化输入台壳体】绘制与 Winc 卡片语言统一的单层圆角输入卡：
+/// 1. 浅色采用极克制贴面微影（`blur=6, dy=1.5`），深色几乎无黑影，消除“漂浮灰晕”；
+/// 2. 聚焦态仅温和提亮单层 1px 外描边并在内缘叠加极轻强调柔光，彻底消除双层套壳线框冲突。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `rect`: 输入台单层卡片外框
+/// - `focused`: 输入框当前是否持有键盘焦点
+/// - `p`: 当前主题调色板
+/// - `clip`: 外部裁剪区域
+pub(super) fn draw_composer_card(
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    focused: bool,
+    p: &Palette,
+    clip: Rect,
+) {
+    if rect.w <= 4.0 || rect.h <= 4.0 {
+        return;
+    }
+    let radius = RADIUS_COMPOSER;
+    let fill = composer_surface(p);
+    let covered = frame.covered(rect, radius);
+    let shadow_col = if p.dark {
+        p.shadow.alpha(0.16)
+    } else {
+        p.shadow.alpha(0.30)
+    };
+    frame.within(clip, |frame| {
+        frame.shadow(rect, radius, 6.0, 1.5, shadow_col, Some(covered));
+    });
+    let border = if focused {
+        p.accent.alpha(if p.dark { 0.68 } else { 0.62 })
+    } else {
+        hairline(p)
+    };
+    draw_bordered_card(frame, rect, radius, border, fill, clip);
+}
+
+/// 在一体化输入卡内部顶部绘制无缝衔接顶角的环境上下文微区分区与 1px 底部分割线。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `card`: 输入台单层卡片外框
+/// - `header_h`: 顶部环境分区高度
+/// - `p`: 当前主题调色板
+pub(super) fn draw_composer_header_surface(
+    frame: &mut Frame<'_>,
+    card: Rect,
+    header_h: f32,
+    p: &Palette,
+) {
+    let inner = card.inset(1.0, 1.0);
+    if inner.w <= 2.0 || header_h <= 2.0 {
+        return;
+    }
+    let strip_clip = Rect::new(inner.x, inner.y, inner.w, header_h.min(inner.h));
+    let tint = if p.dark {
+        over(composer_surface(p), p.frame_bg.alpha(0.36))
+    } else {
+        over(composer_surface(p), p.frame_bg.alpha(0.45))
+    };
+    frame.rect_clipped(inner, (RADIUS_COMPOSER - 1.0).max(0.0), tint, strip_clip);
+    let sep_y = (inner.y + header_h - 1.0).round();
+    frame.rect_clipped(
+        Rect::new(inner.x, sep_y, inner.w, 1.0),
+        0.0,
+        soft_divider(p),
+        inner,
+    );
 }
 
 /// 生成左侧并行线程栏表面底色（浅色微冷灰、深色微沉炭灰，与主画布形成安静层次）。
@@ -440,6 +512,72 @@ pub(super) fn draw_pill_badge(
     }
     ui_text_small(frame, app, r.x + 6.0, r, text, ink, clip);
     r.right()
+}
+
+/// 按 `draw_action_button` 实际字号与左右留白计算紧凑自适应按钮宽度，防止大字号或长中文文案被硬裁切。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `label`: 按钮文案
+/// - `min_w`: 最小保底宽度（逻辑像素）
+///
+/// 返回:
+/// - 向上取整后的目标按钮宽度（逻辑像素）
+pub(super) fn action_button_w(
+    app: &App,
+    frame: &mut Frame<'_>,
+    label: &str,
+    min_w: f32,
+) -> f32 {
+    (frame.measure(Font::ui(app.fonts.ui), label) + 22.0)
+        .ceil()
+        .max(min_w)
+}
+
+/// 按各按钮自然宽度分配单行内联按钮组宽度，避免窄栏下越界重叠或丢失尾部按钮。
+///
+/// 参数:
+/// - `natural`: 各按钮按实际文案测得的自然宽度列表
+/// - `avail_w`: 当前行可用总宽度（逻辑像素）
+/// - `gap`: 相邻按钮间距（逻辑像素）
+/// - `stretch`: 总宽未超限时是否将剩余空间均摊填满 `avail_w`
+///
+/// 返回:
+/// - 与 `natural` 等长的最终按钮宽度列表
+pub(super) fn fit_inline_button_widths(
+    natural: &[f32],
+    avail_w: f32,
+    gap: f32,
+    stretch: bool,
+) -> Vec<f32> {
+    if natural.is_empty() {
+        return Vec::new();
+    }
+    let total_gap = gap * (natural.len().saturating_sub(1) as f32);
+    let usable = (avail_w - total_gap).max(natural.len() as f32 * 28.0);
+    let sum: f32 = natural.iter().sum();
+
+    if sum <= usable {
+        if !stretch {
+            return natural.to_vec();
+        }
+        // 将剩余宽度均摊给每个按钮，末项吸收取整余量以右端齐平
+        let extra = (usable - sum) / natural.len() as f32;
+        let mut out: Vec<f32> = natural.iter().map(|&w| (w + extra).floor()).collect();
+        let used: f32 = out.iter().sum();
+        if let Some(last) = out.last_mut() {
+            *last = (*last + (usable - used)).max(28.0);
+        }
+        return out;
+    }
+
+    // 超出可用总宽时按自然宽度等比例压缩，确保每个按钮都不被静默丢弃
+    let ratio = (usable / sum.max(1.0)).clamp(0.25, 1.0);
+    natural
+        .iter()
+        .map(|&w| (w * ratio).floor().max(28.0))
+        .collect()
 }
 
 /// 测量微胶囊宽度（逻辑像素）。

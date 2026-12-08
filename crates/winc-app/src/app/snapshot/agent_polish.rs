@@ -181,12 +181,12 @@ fn synara_polish_tooltips_reply_copy_read_branches_multi_diff_and_rail_scroll() 
         assert!(tip_text.contains("47.4k"), "got tooltip: {tip_text}");
         assert!(tip_text.contains("47%"), "got tooltip: {tip_text}");
     }
-    app.pointer.hover = crate::app::Hover::Agent(AgentHit::HeaderMaximize);
+    app.pointer.hover = crate::app::Hover::Agent(AgentHit::HeaderClose);
     paint(&mut app);
     {
         let last = app.overlays.tooltip.last.borrow();
-        let (_, tip_text, _) = last.as_ref().expect("rendered maximize tooltip");
-        assert!(tip_text.contains("还原"), "got tooltip: {tip_text}");
+        let (_, tip_text, _) = last.as_ref().expect("rendered close tooltip");
+        assert!(tip_text.contains("收起 Agent"), "got tooltip: {tip_text}");
     }
     app.pointer.hover = crate::app::Hover::None;
     app.overlays.tooltip.since = None;
@@ -629,14 +629,52 @@ fn welcome_agent_entry_left_dock_and_hide_welcome_panel() {
     let dir = sample_folder("agent-welcome-left-dock");
     let file_path = dir.join("short.rs");
     let mut app = app_with(&file_path, false);
-    // 1. 关闭当前文件标签，进入带目录的空欢迎页，并打开 Agent 面板（默认右侧停靠）
-    app.editor.close(0);
-    assert!(app.editor.active.is_none());
+
+    // 1. 有打开文件时与 Agent 并排停靠；关闭最后一个编辑器标签后，单独的 Agent 自动铺满工作列（最大）
     open_agent_static(&mut app);
     app.agent.maximized = false;
     app.relayout();
-    shoot_polish(&mut app, "agent-v4-welcome-right-dock");
+    paint(&mut app);
+    assert!(app.layout.editor.w > 200.0);
+    assert!(
+        app.hits
+            .agent
+            .regions
+            .iter()
+            .any(|(_, h)| *h == AgentHit::HeaderDockSide),
+        "agent header should expose left/right dock side toggle while side-by-side"
+    );
 
+    app.close_tab(0);
+    assert!(app.editor.active.is_none());
+    assert!(
+        app.agent_hiding_welcome(),
+        "closing the last editor tab should make solo Agent fill the full column automatically"
+    );
+    assert_eq!(app.layout.editor.w, 0.0);
+    assert!((app.layout.agent.w - app.layout.column.w).abs() < 1.0);
+    shoot_polish(&mut app, "agent-v4-welcome-hidden");
+    assert!(
+        app.hits
+            .agent
+            .regions
+            .iter()
+            .any(|(_, h)| *h == AgentHit::HeaderShowWelcome),
+        "agent header should expose restore welcome button while solo full-width"
+    );
+    assert!(
+        !app.hits
+            .agent
+            .regions
+            .iter()
+            .any(|(_, h)| *h == AgentHit::HeaderDockSide),
+        "solo full-width Agent should hide dock side toggle"
+    );
+
+    // 2. 点击恢复欢迎页后展示欢迎面板 + 左侧停靠切换，验证左停靠与拖拽增宽方向
+    app.handle_agent_hit_click(AgentHit::HeaderShowWelcome, 0.0, 0.0);
+    assert!(!app.agent_hiding_welcome());
+    shoot_polish(&mut app, "agent-v4-welcome-right-dock");
     assert!(
         app.hits
             .start
@@ -652,16 +690,6 @@ fn welcome_agent_entry_left_dock_and_hide_welcome_panel() {
             .any(|(_, h)| *h == AgentHit::HideWelcomeEditor),
         "empty welcome tab bar should expose 隐藏欢迎页 button when agent is open"
     );
-    assert!(
-        app.hits
-            .agent
-            .regions
-            .iter()
-            .any(|(_, h)| *h == AgentHit::HeaderDockSide),
-        "agent header should expose left/right dock side toggle"
-    );
-
-    // 2. 点击左右停靠切换按钮：Agent 切至左侧，欢迎/编辑区移至右侧，并验证左停靠拖拽增宽方向正确
     app.handle_agent_hit_click(AgentHit::HeaderDockSide, 0.0, 0.0);
     assert!(app.agent.dock_left);
     assert!(
@@ -675,22 +703,11 @@ fn welcome_agent_entry_left_dock_and_hide_welcome_panel() {
     assert!(app.agent.width > w_before, "dragging left-dock divider right should widen agent");
     shoot_polish(&mut app, "agent-v4-left-dock");
 
-    // 3. 点击左上「隐藏欢迎页」：空欢迎面板隐藏，Agent 占满工作列，且顶栏出现恢复欢迎页按钮
+    // 3. 再次点击「隐藏欢迎页」回到单独铺满，随后打开文件自动恢复与左侧 Agent 并排显示
     app.handle_agent_hit_click(AgentHit::HideWelcomeEditor, 0.0, 0.0);
     assert!(app.agent_hiding_welcome());
     assert_eq!(app.layout.editor.w, 0.0);
-    assert!((app.layout.agent.w - app.layout.column.w).abs() < 1.0);
-    shoot_polish(&mut app, "agent-v4-welcome-hidden");
-    assert!(
-        app.hits
-            .agent
-            .regions
-            .iter()
-            .any(|(_, h)| *h == AgentHit::HeaderShowWelcome),
-        "agent header should expose restore welcome button while welcome is hidden"
-    );
 
-    // 4. 打开任意文件后自动恢复编辑区，并与左侧停靠的 Agent 并排显示
     app.open_path(&file_path);
     app.relayout();
     assert!(!app.agent_hiding_welcome());

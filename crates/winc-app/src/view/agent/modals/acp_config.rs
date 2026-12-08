@@ -155,14 +155,15 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             body,
         );
 
-        let add_btn_w = 112.0;
+        let add_lbl = "+ 新增自定义 ACP";
+        let add_btn_w = ui::action_button_w(app, frame, add_lbl, 112.0).min((top_bar.w * 0.52).max(112.0));
         let add_btn = Rect::new(top_bar.right() - add_btn_w, top_bar.y + 1.0, add_btn_w, 24.0);
         let add_hit = AgentHit::AcpConfig(AcpConfigHit::AddCustom);
         draw_action_button(
             app,
             frame,
             add_btn,
-            "+ 新增自定义 ACP",
+            add_lbl,
             ButtonRole::Normal,
             true,
             hover == Some(add_hit),
@@ -174,7 +175,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         if hint_w >= 48.0 {
             let shown_hint = truncate_end(
                 frame,
-                "共享保存至 models.json -> acp（例：grok / --no-auto-update agent stdio）",
+                "共享保存至 models.json -> acp（支持自定义命令）",
                 app.fonts.ui_small,
                 hint_w,
             );
@@ -335,14 +336,16 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                 ui_text_small(frame, app, fx, d_r, &msg, p.text_dim, view_r);
             }
             fy += 28.0;
-            let go_r = Rect::new(fx, fy, 152.0, 26.0);
+            let go_lbl = "前往配置本地供应商 →";
+            let go_w = ui::action_button_w(app, frame, go_lbl, 152.0).min(fw);
+            let go_r = Rect::new(fx, fy, go_w, 26.0);
             if go_r.bottom() >= view_r.y && go_r.y <= view_r.bottom() {
                 let go_hit = AgentHit::Connect(ConnectHit::SwitchRouteTab(RouteHubTab::Providers));
                 draw_action_button(
                     app,
                     frame,
                     go_r,
-                    "前往配置本地供应商 →",
+                    go_lbl,
                     ButtonRole::Normal,
                     true,
                     hover == Some(go_hit),
@@ -509,8 +512,17 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             "恢复默认"
         };
 
-        let def_r = Rect::new(body.x, footer_y, 82.0, footer_h);
-        let rst_r = Rect::new(def_r.right() + 8.0, footer_y, 82.0, footer_h);
+        let foot_gap = 8.0;
+        let foot_nat = [
+            ui::action_button_w(app, frame, "设为默认", 78.0),
+            ui::action_button_w(app, frame, rst_label, 78.0),
+            ui::action_button_w(app, frame, "保存配置", 78.0),
+            ui::action_button_w(app, frame, "保存并切换", 96.0),
+        ];
+        let foot_ws = ui::fit_inline_button_widths(&foot_nat, body.w, foot_gap, false);
+
+        let def_r = Rect::new(body.x, footer_y, foot_ws[0], footer_h);
+        let rst_r = Rect::new(def_r.right() + foot_gap, footer_y, foot_ws[1], footer_h);
         draw_action_button(
             app,
             frame,
@@ -532,8 +544,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         );
         app.hits.agent.push(rst_r, rst_hit);
 
-        let sw_r = Rect::new(body.right() - 104.0, footer_y, 104.0, footer_h);
-        let save_r = Rect::new(sw_r.x - 88.0, footer_y, 80.0, footer_h);
+        let sw_r = Rect::new(body.right() - foot_ws[3], footer_y, foot_ws[3], footer_h);
+        let save_r = Rect::new(sw_r.x - foot_gap - foot_ws[2], footer_y, foot_ws[2], footer_h);
         draw_action_button(
             app,
             frame,

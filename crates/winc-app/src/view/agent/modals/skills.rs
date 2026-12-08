@@ -89,9 +89,9 @@ fn draw_exposure_segment(
             frame.rect_clipped(r, 4.5, p.hover, clip);
         }
 
-        let lbl = exp.label_zh();
-        let lw = frame.measure(font, lbl);
-        let tx = r.x + (r.w - lw) / 2.0;
+        let lbl = truncate_end(frame, exp.label_zh(), 10.5, (r.w - 4.0).max(12.0));
+        let lw = frame.measure(font, &lbl);
+        let tx = (r.x + (r.w - lw) / 2.0).max(r.x + 2.0);
         let ty = r.y + (r.h - m.ascent - m.descent) / 2.0 + m.ascent;
         let col = if is_active {
             if p.dark { accent } else { p.text }
@@ -100,7 +100,7 @@ fn draw_exposure_segment(
         } else {
             p.text_dim
         };
-        frame.text(font, (tx, ty), lbl, col, clip);
+        frame.text(font, (tx, ty), &lbl, col, r.intersect(clip));
         app.hits.agent.push(r.intersect(clip), hit);
     }
 }
@@ -451,8 +451,10 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             ui::soft_divider(p),
             body,
         );
-        let reset_all_r = Rect::new(body.right() - 104.0, footer_y + 2.0, 104.0, 28.0);
-        let reload_r = Rect::new(reset_all_r.x - 86.0, footer_y + 2.0, 78.0, 28.0);
+        let reset_all_w = ui::action_button_w(app, frame, "恢复全部默认", 104.0);
+        let reload_w = ui::action_button_w(app, frame, "重新扫描", 78.0);
+        let reset_all_r = Rect::new(body.right() - reset_all_w, footer_y + 2.0, reset_all_w, 28.0);
+        let reload_r = Rect::new(reset_all_r.x - 8.0 - reload_w, footer_y + 2.0, reload_w, 28.0);
         draw_action_button(
             app,
             frame,

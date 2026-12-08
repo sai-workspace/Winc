@@ -46,7 +46,8 @@ pub(super) fn draw_editor(
 
     // 1. 顶部子标题行：返回按钮 + 供应商标题 + 说明 + 状态胶囊
     let head_h = 28.0;
-    let back_r = Rect::new(area.x, area.y, 70.0, 26.0);
+    let back_w = ui::action_button_w(app, frame, "← 列表", 70.0);
+    let back_r = Rect::new(area.x, area.y, back_w, 26.0);
     let back_hit = AgentHit::Connect(ConnectHit::BackToList);
     draw_action_button(
         app,
@@ -181,7 +182,8 @@ pub(super) fn draw_editor(
     } else {
         "粘贴 API Key 或填写 $OPENAI_API_KEY"
     };
-    let eye_w = 54.0;
+    let eye_lbl = if ed.key_visible { "隐藏" } else { "显示" };
+    let eye_w = ui::action_button_w(app, frame, eye_lbl, 54.0);
     draw_editor_field(
         app,
         frame,
@@ -304,9 +306,23 @@ pub(super) fn draw_editor(
     let btn_y = footer_y + 2.0;
     let btn_h = 28.0;
     let gap = 8.0;
+    let has_del = ed.original_id.is_some();
+    let test_lbl = if ed.testing { "测试中…" } else { "测试连接" };
+    let mut foot_nat = Vec::with_capacity(5);
+    if has_del {
+        foot_nat.push(ui::action_button_w(app, frame, "删除", 56.0));
+    }
+    foot_nat.push(ui::action_button_w(app, frame, test_lbl, 82.0));
+    foot_nat.push(ui::action_button_w(app, frame, "取消", 56.0));
+    foot_nat.push(ui::action_button_w(app, frame, "仅保存", 68.0));
+    foot_nat.push(ui::action_button_w(app, frame, "保存并切换", 96.0));
+    let foot_ws = ui::fit_inline_button_widths(&foot_nat, area.w, gap, false);
+    let mut fi = 0usize;
+
     let mut left_x = area.x;
-    if ed.original_id.is_some() {
-        let del_w = 60.0;
+    if has_del {
+        let del_w = foot_ws[fi];
+        fi += 1;
         let del_r = Rect::new(left_x, btn_y, del_w, btn_h);
         let del_hit = AgentHit::Connect(ConnectHit::DeleteProvider);
         draw_action_button(
@@ -322,14 +338,15 @@ pub(super) fn draw_editor(
         left_x = del_r.right() + gap;
     }
 
-    let test_w = 84.0;
+    let test_w = foot_ws[fi];
+    fi += 1;
     let test_r = Rect::new(left_x, btn_y, test_w, btn_h);
     let test_hit = AgentHit::Connect(ConnectHit::TestConnection);
     draw_action_button(
         app,
         frame,
         test_r,
-        if ed.testing { "测试中…" } else { "测试连接" },
+        test_lbl,
         ButtonRole::Normal,
         !ed.testing,
         !ed.testing && hover == Some(test_hit),
@@ -338,9 +355,9 @@ pub(super) fn draw_editor(
         app.hits.agent.push(test_r, test_hit);
     }
 
-    let act_w = 96.0;
-    let save_w = 70.0;
-    let cancel_w = 58.0;
+    let cancel_w = foot_ws[fi];
+    let save_w = foot_ws[fi + 1];
+    let act_w = foot_ws[fi + 2];
     let act_r = Rect::new(area.right() - act_w, btn_y, act_w, btn_h);
     let save_r = Rect::new(act_r.x - gap - save_w, btn_y, save_w, btn_h);
     let cancel_r = Rect::new(save_r.x - gap - cancel_w, btn_y, cancel_w, btn_h);

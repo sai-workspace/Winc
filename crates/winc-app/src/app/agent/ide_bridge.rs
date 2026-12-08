@@ -195,10 +195,22 @@ impl App {
         self.attach_active_editor_context();
     }
 
-    /// 组装最终发送给后端模型的消息正文（自动附带已激活胶囊与必要文件焦点说明）。
-    pub(crate) fn build_prompt_with_attachments(&mut self, user_text: &str) -> String {
+    /// 组装最终发送给后端模型的消息正文与用于用户消息气泡展示的富文案（保留引用文件、选区与诊断标记）。
+    ///
+    /// 参数:
+    /// - `user_text`: 用户在输入框中输入的原始正文（允许为空）
+    ///
+    /// 返回:
+    /// - `(模型发送正文, 用户气泡展示文案)`
+    pub(crate) fn build_prompt_and_display_with_attachments(
+        &mut self,
+        user_text: &str,
+    ) -> (String, String) {
         let mut blocks = Vec::new();
+        let mut display_refs = Vec::new();
         let attached = std::mem::take(&mut self.agent.attached_contexts);
+
+        // 1. 组装后端 XML 上下文块，并同步保留人类可读且可供气泡胶囊渲染的引用标记
         for ctx in attached {
             let tag = match ctx.kind {
                 AttachedContextKind::Selection => "selection",
@@ -214,7 +226,24 @@ impl App {
                 ctx.label,
                 ctx.body.trim_end()
             ));
+
+            let ref_token = match ctx.kind {
+                AttachedContextKind::Selection | AttachedContextKind::File => {
+                    let clean = ctx.label.trim();
+                    if clean.chars().any(char::is_whitespace) {
+                        format!("@\"{clean}\"")
+                    } else {
+                        format!("@{clean}")
+                    }
+                }
+                AttachedContextKind::Diagnostics => format!("[{}]", ctx.label.trim()),
+            };
+            if !ref_token.is_empty() && !user_text.contains(&ref_token) {
+                display_refs.push(ref_token);
+            }
         }
+
+        // 2. 若未手动附加胶囊且开启自动附带当前文件，向后端补充光标位置上下文（不污染用户展示气泡）
         if blocks.is_empty()
             && self.agent.auto_attach_active
             && let Some(doc) = self.editor.active()
@@ -232,11 +261,24 @@ impl App {
                 ));
             }
         }
-        if blocks.is_empty() {
+
+        let prompt_body = if blocks.is_empty() {
             user_text.to_string()
+        } else if user_text.trim().is_empty() {
+            blocks.join("\n")
         } else {
             format!("{}\n\n{user_text}", blocks.join("\n"))
-        }
+        };
+
+        let display_text = if display_refs.is_empty() {
+            user_text.to_string()
+        } else if user_text.trim().is_empty() {
+            display_refs.join(" ")
+        } else {
+            format!("{}\n{user_text}", display_refs.join(" "))
+        };
+
+        (prompt_body, display_text)
     }
 
     /// 使用 Winc 原生并排差异视图打开 Agent 工具返回的 `ToolDiff`。

@@ -23,6 +23,8 @@ pub(crate) struct TimelineFoldState {
     collapsed_turn_changes: HashSet<u64>,
     /// 用户主动展开的已完成回合工作过程 ID 集合（默认收起到 `worked 22s` 中）
     expanded_turn_works: HashSet<u64>,
+    /// 用户主动展开查看全文的长用户消息气泡 ID 集合（默认超 8 行折叠展示前 6 行）
+    expanded_user_bubbles: HashSet<u64>,
 }
 
 impl TimelineFoldState {
@@ -110,6 +112,27 @@ impl TimelineFoldState {
     pub(crate) fn toggle_turn_work(&mut self, turn_id: u64) {
         if !self.expanded_turn_works.remove(&turn_id) {
             self.expanded_turn_works.insert(turn_id);
+        }
+    }
+
+    /// 判断指定长用户消息气泡当前是否处于展开态（默认 `false` 即超过阈值时折叠）。
+    ///
+    /// 参数:
+    /// - `entry_id`: 用户消息条目唯一标识
+    ///
+    /// 返回:
+    /// - 已展开全文时返回 `true`
+    pub(crate) fn is_user_bubble_expanded(&self, entry_id: u64) -> bool {
+        self.expanded_user_bubbles.contains(&entry_id)
+    }
+
+    /// 切换指定长用户消息气泡的展开/收起状态。
+    ///
+    /// 参数:
+    /// - `entry_id`: 用户消息条目唯一标识
+    pub(crate) fn toggle_user_bubble(&mut self, entry_id: u64) {
+        if !self.expanded_user_bubbles.remove(&entry_id) {
+            self.expanded_user_bubbles.insert(entry_id);
         }
     }
 }
