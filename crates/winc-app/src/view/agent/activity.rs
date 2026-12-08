@@ -46,7 +46,10 @@ pub(super) fn resolve_live_activity(app: &App, entries: &[Entry]) -> Option<Live
             elapsed,
         });
     }
-    if !app.agent.busy || app.agent.permission.is_some() || app.agent.elicitation.is_some() {
+    if (!app.agent.busy && app.agent.async_turn_last_event.is_none())
+        || app.agent.permission.is_some()
+        || app.agent.elicitation.is_some()
+    {
         return None;
     }
 
@@ -77,7 +80,7 @@ pub(super) fn infer_work_status_kind(entries: &[Entry]) -> WorkStatusKind {
             EntryKind::Assistant { done_line: None } if !last.text.trim().is_empty() => {
                 return WorkStatusKind::Generating;
             }
-            EntryKind::User { .. } => return WorkStatusKind::Thinking,
+            EntryKind::User { .. } | EntryKind::GoalTurn { .. } => return WorkStatusKind::Thinking,
             EntryKind::Tool { .. }
             | EntryKind::Plan { .. }
             | EntryKind::Notice { .. }
@@ -176,6 +179,9 @@ fn status_kind_for_tool(kind: &str, name: &str) -> WorkStatusKind {
     let lower = name.trim().to_ascii_lowercase();
     if lower.contains("compact") || lower.contains("compress") {
         return WorkStatusKind::Compacting;
+    }
+    if winc_agent::transcript::is_code_mode_tool(name, kind) {
+        return WorkStatusKind::CodeMode;
     }
     if k == "jev_route" || lower == "jev_route" || lower == "request_capability" {
         return WorkStatusKind::JevRouting;

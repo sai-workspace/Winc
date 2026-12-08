@@ -150,7 +150,8 @@ pub(super) fn draw(
         (rect.w - 2.0).max(0.0),
         QUESTION_HEADER_H - 1.0,
     );
-    if hover == Some(hit) {
+    let head_hov = hover == Some(hit);
+    if head_hov {
         frame.rect_clipped(head.inset(2.0, 2.0), RADIUS_ROW, p.hover, clip);
     }
     let hcy = head.y + head.h / 2.0;
@@ -173,7 +174,7 @@ pub(super) fn draw(
         } else {
             Direction::Right
         },
-        p.text_dim,
+        if head_hov { p.text } else { p.text_dim },
         clip,
     );
 

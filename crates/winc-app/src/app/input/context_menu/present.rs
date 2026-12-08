@@ -100,8 +100,23 @@ impl App {
         if self.settings.open
             || self.overlays.form_dialog.is_some()
             || self.overlays.picker.open
-            || self.blocks_context_menu(x, y)
         {
+            return;
+        }
+
+        // Agent 全区域右键上下文菜单优先于 `blocks_context_menu` 判定（屏蔽底层编辑区/终端穿透，
+        // 仅在顶栏空白非标签处回退交由系统窗口菜单处理）
+        if let Some(target) = self.agent_context_target(x, y) {
+            if self.panels.name_input.is_some()
+                && !self.name_input_rect().is_some_and(|r| r.contains(x, y))
+            {
+                self.submit_name_input();
+            }
+            self.open_context_menu(MenuTarget::Agent(target), (x, y));
+            return;
+        }
+
+        if self.blocks_context_menu(x, y) {
             return;
         }
 
@@ -122,17 +137,6 @@ impl App {
             // 系统的窗口菜单可能收走这次按下的松开：它保持的布局到此结束；另一个键的保持不变。
             // 只有应用绘制标题栏时才到这里，macOS 上从不如此，因此这次按下是右键。
             self.end_pane_hold_of(winit::event::MouseButton::Right);
-            return;
-        }
-
-        // Agent 助手回复正文右键：提供原生「复制 / 全选」菜单
-        if self.agent.open
-            && self.agent.modal.is_none()
-            && self.hits.agent.timeline_rect.contains(x, y)
-            && (self.has_agent_text_selection() || self.assistant_text_pos_at(x, y, true).is_some())
-        {
-            self.focus = Focus::Agent(crate::app::AgentFocus::Panel);
-            self.open_context_menu(MenuTarget::AgentText, (x, y));
             return;
         }
 
@@ -781,13 +785,10 @@ impl App {
                 ]);
                 menu
             }
-            MenuTarget::AgentText => vec![
-                MenuEntry::Item(MenuCommand::Copy, self.has_agent_text_selection()),
-                MenuEntry::Item(
-                    MenuCommand::SelectAll,
-                    !self.hits.agent.assistant_boxes.is_empty(),
-                ),
-            ],
+            MenuTarget::Agent(agent_target) => {
+                let target_clone = agent_target.clone();
+                self.build_agent_context_menu(&target_clone)
+            }
             MenuTarget::Markdown(link) => {
                 let mut menu = markdown_link_menu(link.as_ref());
                 menu.extend([
@@ -1260,7 +1261,7 @@ impl App {
             | MenuTarget::Diff(..)
             | MenuTarget::DiffGutter(..)
             | MenuTarget::Markdown(_)
-            | MenuTarget::AgentText
+            | MenuTarget::Agent(_)
             | MenuTarget::LogCommit(_)
             | MenuTarget::LogCommits(_) => Context::Editor,
             MenuTarget::Terminal(..) | MenuTarget::TerminalTab(_) => Context::Terminal,

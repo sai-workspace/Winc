@@ -76,13 +76,14 @@ pub(super) fn draw_route_hub_chrome(
         ),
     ];
 
+    let (mx, my) = app.mouse_position();
     for (tab_kind, tr, label, route_live) in tabs {
         if tr.right() > seg_r.right() - 1.0 {
             continue;
         }
         let selected = active_tab == tab_kind;
         let hit = AgentHit::Connect(ConnectHit::SwitchRouteTab(tab_kind));
-        let hov = hover == Some(hit);
+        let hov = hover == Some(hit) && tr.contains(mx, my);
         if selected {
             ui::draw_bordered_card(
                 frame,
@@ -105,7 +106,7 @@ pub(super) fn draw_route_hub_chrome(
             p.text_dim.alpha(0.35)
         };
         agent_icons::status_dot(frame, (tr.x + 10.0, tr.y + tr.h / 2.0), 2.8, dot_col, tr);
-        let fg = if selected { p.text } else { p.text_muted };
+        let fg = if selected || hov { p.text } else { p.text_muted };
         let shown = truncate_end(frame, &label, app.fonts.ui_small, (tr.w - 22.0).max(20.0));
         ui_text_small(frame, app, tr.x + 18.0, tr, &shown, fg, tr);
         app.hits.agent.push(tr, hit);

@@ -34,7 +34,7 @@ impl App {
             return false;
         }
 
-        // 1. 浮层/模态窗内部滚动（ImageViewer 滚轮锚点缩放；Inspector 连续像素滚动；Picker/Tree/Connect 按阈值步进）
+        // 1. 浮层/模态窗内部滚动（ImageViewer 滚轮锚点缩放；Picker/Inspector/Connect 等连续像素滚动；Tree 按行步进）
         if matches!(self.agent.modal, Some(AgentModal::ImageViewer(_)))
             && self.hits.agent.modal_card.is_some_and(|r| r.contains(x, y))
         {
@@ -92,17 +92,18 @@ impl App {
                     }
                 }
                 AgentModal::Picker(picker) => {
-                    let count = picker.filtered_indices().len();
-                    let steps = take_discrete_steps(
-                        &mut self.agent.modal_wheel_accum,
-                        dy,
-                        smooth_glide,
+                    let max = picker.max_scroll.max(
+                        (self.hits.agent.modal_scroll_content
+                            - self.hits.agent.modal_scroll_viewport)
+                            .max(0.0),
                     );
-                    if count > 0 && steps != 0 {
-                        let max_idx = count.saturating_sub(1) as isize;
-                        picker.selected =
-                            (picker.selected as isize + steps).clamp(0, max_idx) as usize;
-                        self.request_redraw();
+                    if max > 0.0 {
+                        let next = (picker.scroll - dy).clamp(0.0, max);
+                        if (next - picker.scroll).abs() > 0.01 {
+                            picker.scroll = next;
+                            picker.reveal_selected = false;
+                            self.request_redraw();
+                        }
                     }
                 }
                 AgentModal::Connect(st) => {
@@ -447,11 +448,8 @@ impl App {
                 tree.scroll = ((frac * max_start as f32).round() as usize).min(max_start);
             }
             AgentModal::Picker(picker) => {
-                let count = picker.filtered_indices().len();
-                if count > 0 {
-                    let max_idx = count.saturating_sub(1);
-                    picker.selected = ((frac * max_idx as f32).round() as usize).min(max_idx);
-                }
+                picker.scroll = target_px;
+                picker.reveal_selected = false;
             }
             AgentModal::Connect(st) => {
                 st.scroll = target_px;
@@ -574,7 +572,10 @@ impl App {
         if !self.agent.open && !sidebar_agent {
             return false;
         }
-        if self.agent.busy || self.agent.connecting {
+        if self.agent.busy
+            || self.agent.async_turn_last_event.is_some()
+            || self.agent.connecting
+        {
             return true;
         }
         if self
@@ -584,7 +585,11 @@ impl App {
             .iter()
             .any(|a| !a.phase.finished())
             || !self.agent.background.running_tasks().is_empty()
-            || self.agent.parallel_sessions.values().any(|s| s.busy)
+            || self
+                .agent
+                .parallel_sessions
+                .values()
+                .any(|s| s.busy || s.async_turn_last_event.is_some())
             || self
                 .agent
                 .current_goal

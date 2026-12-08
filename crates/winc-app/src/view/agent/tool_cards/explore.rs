@@ -150,15 +150,16 @@ pub(super) fn draw_item(
         None
     };
 
-    let open_hit = if exp_kind == ExploreKind::Read
+    let (path_open_hit, icon_open_hit) = if exp_kind == ExploreKind::Read
         && let Some(path) = raw_path.as_deref()
     {
         let (start_line, _) = extract_requested_read_range(args.raw_input);
         let idx = app.hits.agent.file_targets.len();
         app.hits.agent.file_targets.push((path.to_owned(), start_line));
-        Some(AgentHit::ToolOpenFile(idx))
+        app.hits.agent.file_targets.push((path.to_owned(), start_line));
+        (Some(AgentHit::ToolOpenFile(idx)), Some(AgentHit::ToolOpenFile(idx + 1)))
     } else {
-        None
+        (None, None)
     };
 
     let font = Font::ui(app.fonts.ui_small);
@@ -171,7 +172,7 @@ pub(super) fn draw_item(
     let badge_w = meta_badge
         .as_deref()
         .map_or(0.0, |b| ui::measure_pill_w(app, frame, b) + 8.0);
-    let open_reserve = if open_hit.is_some() { 24.0 } else { 0.0 };
+    let open_reserve = if icon_open_hit.is_some() { 24.0 } else { 0.0 };
     let head_h = if has_body {
         30.0
     } else if nested {
@@ -185,8 +186,9 @@ pub(super) fn draw_item(
         (26.0 + verb_w + dot_w + target_w + parent_w + badge_w + open_reserve + 22.0).min(rect.w)
     };
     let head = Rect::new(rect.x, rect.y, head_w, head_h);
-    let path_hovered = open_hit.is_some_and(|oh| hover == Some(oh));
-    let hovered = hover == Some(hit) || path_hovered;
+    let path_hovered = path_open_hit.is_some_and(|h| hover == Some(h));
+    let icon_hovered = icon_open_hit.is_some_and(|h| hover == Some(h));
+    let hovered = hover == Some(hit) || path_hovered || icon_hovered;
     if hovered {
         frame.rect_clipped(
             if has_body { head.inset(2.0, 2.0) } else { head },
@@ -225,22 +227,21 @@ pub(super) fn draw_item(
             } else {
                 Direction::Right
             },
-            p.text_dim,
+            if hovered { p.text } else { p.text_dim },
             clip,
         );
         right_edge -= 12.0;
     }
-    if let Some(oh) = open_hit
+    if let Some(oh) = icon_open_hit
         && (hovered || has_body)
         && right_edge - 20.0 > ix + 56.0
     {
         let open_r = Rect::new(right_edge - 18.0, cy - 9.0, 18.0, 18.0);
-        let oh_hov = hover == Some(oh);
-        draw_button(frame, p, open_r, clip, oh_hov, false);
+        draw_button(frame, p, open_r, clip, icon_hovered, false);
         icons::open_file(
             frame,
             center(open_r),
-            if oh_hov { p.accent } else { p.text_dim },
+            if icon_hovered { p.accent } else { p.text_dim },
             clip,
         );
         app.hits.agent.push(open_r.intersect(clip), oh);
@@ -291,7 +292,7 @@ pub(super) fn draw_item(
         p.text_muted
     };
     ui_text_small(frame, app, cx, head, &shown_target, target_col, clip);
-    if let Some(oh) = open_hit {
+    if let Some(oh) = path_open_hit {
         let link_r = Rect::new(cx, head.y + 2.0, shown_target_w.max(12.0), head.h - 4.0);
         if path_hovered {
             let line_y = (head.y + (head.h + app.fonts.ui_small * 0.72) / 2.0 + 2.0).round();
@@ -646,7 +647,7 @@ fn draw_tui_fold_bar(
         cx,
         has_prev,
         collapse_lbl,
-        AgentHit::ToolToggle(entry_id),
+        AgentHit::ToolCollapse(entry_id),
         hover,
         clip,
     );

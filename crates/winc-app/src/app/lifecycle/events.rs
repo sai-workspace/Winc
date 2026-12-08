@@ -833,6 +833,7 @@ impl App {
         if self.step_agent_animation() {
             earliest(&mut wake, Some(now + self.frame.frame_interval));
         }
+        earliest(&mut wake, self.tick_agent_async_turns(now));
         if let Some((_, _, at)) = self.agent.toast {
             earliest(&mut wake, Some(at + std::time::Duration::from_secs(4)));
         }

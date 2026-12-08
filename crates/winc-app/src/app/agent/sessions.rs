@@ -62,6 +62,8 @@ pub(crate) struct ThreadSlot {
     pub(crate) prompt_queue: VecDeque<QueuedPrompt>,
     pub(crate) pending_prompts: VecDeque<u64>,
     pub(crate) current_goal: Option<ThreadGoal>,
+    pub(crate) async_turn_last_event: Option<Instant>,
+    pub(crate) async_turn_saw_usage: bool,
     pub(crate) changed_files: Vec<ToolDiff>,
     pub(crate) context_history: Vec<u64>,
     pub(crate) context_requests: u32,
@@ -131,6 +133,8 @@ impl ThreadSlot {
             prompt_queue: VecDeque::new(),
             pending_prompts: VecDeque::new(),
             current_goal: None,
+            async_turn_last_event: None,
+            async_turn_saw_usage: false,
             changed_files: Vec::new(),
             context_history: Vec::new(),
             context_requests: 0,
@@ -279,7 +283,7 @@ impl App {
             }
             let status = if self.agent.permission.is_some() || self.agent.elicitation.is_some() {
                 ThreadStatusKind::WaitingInput
-            } else if self.agent.busy {
+            } else if self.agent.busy || self.agent.async_turn_last_event.is_some() {
                 ThreadStatusKind::Running
             } else {
                 ThreadStatusKind::ActiveIdle
@@ -333,7 +337,7 @@ impl App {
             }
             let status = if slot.permission.is_some() || slot.elicitation.is_some() {
                 ThreadStatusKind::WaitingInput
-            } else if slot.busy {
+            } else if slot.busy || slot.async_turn_last_event.is_some() {
                 ThreadStatusKind::Running
             } else {
                 ThreadStatusKind::ActiveIdle
@@ -645,6 +649,8 @@ impl App {
         }
         let was_busy = self.agent.busy;
         self.agent.busy = true;
+        self.agent.async_turn_last_event = None;
+        self.agent.async_turn_saw_usage = false;
         if !was_busy || self.agent.turn_started_at.is_none() {
             self.agent.turn_started_at = Some(Instant::now());
             self.agent.transcript.begin_turn();

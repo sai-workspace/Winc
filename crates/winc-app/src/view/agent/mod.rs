@@ -8,6 +8,7 @@ pub(crate) mod composer_rich;
 pub(crate) mod composer_tray;
 pub(crate) mod drawers;
 pub(crate) mod entry_rows;
+pub(crate) mod goal_turn_row;
 pub(crate) mod header;
 pub(crate) mod history_edit_card;
 pub(crate) mod icons;
@@ -188,6 +189,7 @@ fn modal_already_shows_note(app: &App, toast_msg: &str) -> bool {
         Some(AgentModal::Skills(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         Some(AgentModal::Jev(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         Some(AgentModal::PromptConfig(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
+        Some(AgentModal::CodeMode(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         _ => None,
     };
     note.is_some_and(|n| n.trim() == toast_msg.trim())

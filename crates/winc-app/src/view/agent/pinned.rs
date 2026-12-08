@@ -161,7 +161,11 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         });
     }
 
-    let max_bar_w = (timeline_rect.w - 28.0).max(120.0);
+    // 1.5 宽屏下将悬浮 HUD 收拢在居中正文阅读列右侧留白（`col_right + 14px`），避免飘在窗口最右侧且不遮挡正文；
+    //     若右侧留白不足以容纳全部胶囊，则平滑贴靠时间线右缘并在与吸顶条水平重叠时自动下移避让
+    let (col_x, content_w) = super::timeline::column_span_for_timeline(app, timeline_rect);
+    let col_right = (col_x + content_w).round();
+    let max_bar_w = (timeline_rect.w - 20.0).max(120.0);
     let mut total_w = 8.0_f32;
     let mut visible_chips = 0usize;
     for chip in &chips {
@@ -175,14 +179,18 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
     }
     let bar_w = total_w.min(max_bar_w);
     let bar_h = 28.0;
+    let gutter_gap = 14.0;
+    let max_bar_x = (timeline_rect.right() - bar_w - 10.0).max(timeline_rect.x + 10.0);
+    let bar_x = (col_right + gutter_gap).min(max_bar_x).round();
     let sticky_offset = app.hits.agent.sticky_prompt_height;
-    let hud_top_gap = if sticky_offset > 0.0 {
+    let overlaps_sticky_horizontally = bar_x < col_right + 6.0;
+    let hud_top_gap = if sticky_offset > 0.0 && overlaps_sticky_horizontally {
         sticky_offset + 8.0
     } else {
-        10.0
+        8.0
     };
     let bar = Rect::new(
-        (timeline_rect.right() - bar_w - 14.0).max(timeline_rect.x + 10.0).round(),
+        bar_x,
         (timeline_rect.y + hud_top_gap).round(),
         bar_w,
         bar_h,
@@ -217,6 +225,9 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         let hovered = hover == Some(chip.hit);
         if is_open {
             frame.rect_clipped(r, r.h / 2.0, ui::neutral_selected(p, ui::elevated_surface(p)), bar);
+            if hovered {
+                frame.rect_clipped(r, r.h / 2.0, p.hover, bar);
+            }
         } else if hovered {
             frame.rect_clipped(r, r.h / 2.0, p.hover, bar);
         }
@@ -386,11 +397,16 @@ pub(super) fn draw_inline_plan(
         // 1. 默认紧凑单行：仅展示本轮更新的那一项 + 右侧进度比 + 折叠箭头
         let hovered = hover == Some(hit);
         let bg = if hovered {
-            p.hover
+            ui::hover_over(ui::soft_surface(p), p)
         } else {
             ui::soft_surface(p)
         };
-        ui::draw_bordered_card(frame, rect, RADIUS_ROW + 2.0, ui::soft_divider(p), bg, clip);
+        let edge = if hovered {
+            ui::hairline(p)
+        } else {
+            ui::soft_divider(p)
+        };
+        ui::draw_bordered_card(frame, rect, RADIUS_ROW + 2.0, edge, bg, clip);
         let cy = rect.y + rect.h / 2.0;
 
         let font = Font::ui(app.fonts.ui_small);
@@ -398,7 +414,14 @@ pub(super) fn draw_inline_plan(
         let chev_x = rect.right() - 10.0;
         let prog_x = chev_x - 10.0 - prog_w;
         ui_text_small(frame, app, prog_x, rect, &progress, p.text_dim, clip);
-        icons::chevron(frame, (chev_x, cy + 0.5), 4.8, Direction::Right, p.text_dim, clip);
+        icons::chevron(
+            frame,
+            (chev_x, cy + 0.5),
+            4.8,
+            Direction::Right,
+            if hovered { p.text_muted } else { p.text_dim },
+            clip,
+        );
 
         if let Some((verb, item)) = pick_updated_plan_item(items, prev_items) {
             if item.status.eq_ignore_ascii_case("completed") {
@@ -442,7 +465,8 @@ pub(super) fn draw_inline_plan(
         clip,
     );
     let head = Rect::new(rect.x + 2.0, rect.y + 2.0, (rect.w - 4.0).max(20.0), 24.0);
-    if hover == Some(hit) {
+    let head_hov = hover == Some(hit);
+    if head_hov {
         frame.rect_clipped(head, RADIUS_ROW, p.hover, clip);
     }
     let hcy = head.y + head.h / 2.0;
@@ -455,7 +479,14 @@ pub(super) fn draw_inline_plan(
         p.text_muted,
         clip,
     );
-    icons::chevron(frame, (head.right() - 10.0, hcy + 0.5), 4.8, Direction::Down, p.text_dim, clip);
+    icons::chevron(
+        frame,
+        (head.right() - 10.0, hcy + 0.5),
+        4.8,
+        Direction::Down,
+        if head_hov { p.text_muted } else { p.text_dim },
+        clip,
+    );
     app.hits.agent.push(head.intersect(clip), hit);
 
     let mut y = rect.y + 28.0;

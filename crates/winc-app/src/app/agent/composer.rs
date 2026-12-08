@@ -419,6 +419,10 @@ impl App {
                                 self.save_agent_acp_modal(false);
                                 return;
                             }
+                            Some(AgentModal::CodeMode(_)) => {
+                                self.save_agent_codemode_modal();
+                                return;
+                            }
                             _ => {}
                         }
                     }
@@ -463,6 +467,13 @@ impl App {
                         self.save_agent_prompt_config_modal();
                         return;
                     }
+                    _ if cmd
+                        && base == "s"
+                        && matches!(self.agent.modal, Some(AgentModal::CodeMode(_))) =>
+                    {
+                        self.save_agent_codemode_modal();
+                        return;
+                    }
                     _ => {
                         if self.handle_agent_image_viewer_key(&event.logical_key, base, shift) {
                             return;
@@ -505,25 +516,14 @@ impl App {
     }
 
     /// 移动当前列表类 Agent 浮层的激活行游标。
-    fn step_agent_modal_cursor(&mut self, delta: isize) -> bool {
+    pub(in crate::app) fn step_agent_modal_cursor(&mut self, delta: isize) -> bool {
         match &mut self.agent.modal {
             Some(AgentModal::Picker(p)) => {
-                if !p.items.is_empty() {
-                    let q = p.filter.text().trim().to_ascii_lowercase();
-                    let count = p
-                        .items
-                        .iter()
-                        .filter(|i| {
-                            q.is_empty()
-                                || i.label.to_ascii_lowercase().contains(&q)
-                                || i.detail.to_ascii_lowercase().contains(&q)
-                                || i.id.to_ascii_lowercase().contains(&q)
-                        })
-                        .count();
-                    if count > 0 {
-                        p.selected = (p.selected as isize + delta).rem_euclid(count as isize) as usize;
-                        self.request_redraw();
-                    }
+                let count = p.filtered_indices().len();
+                if count > 0 {
+                    p.selected = (p.selected as isize + delta).rem_euclid(count as isize) as usize;
+                    p.reveal_selected = true;
+                    self.request_redraw();
                 }
                 true
             }
@@ -554,6 +554,7 @@ impl App {
                 AgentModal::Jev(st) => st.contains_field_point(x, y),
                 AgentModal::AcpConfig(st) => st.contains_field_point(x, y),
                 AgentModal::PromptConfig(st) => st.contains_field_point(x, y),
+                AgentModal::CodeMode(st) => st.contains_field_point(x, y),
                 _ => false,
             };
             return hit.then_some(Focus::Agent(super::AgentFocus::Modal));

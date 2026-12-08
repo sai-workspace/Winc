@@ -59,6 +59,7 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             }
         }
         AgentHit::PickerAddProvider => "管理本地供应商与 ACP 路由 (/connect · /acp config)".to_owned(),
+        AgentHit::PickerAddWorkspace => "浏览本地文件夹并加入或切换为当前工作区".to_owned(),
         AgentHit::PickerContextOption(opt_idx) => {
             let opt = crate::app::agent::model_context::find_context_limit_option(
                 &app.agent.config_options,
@@ -94,7 +95,7 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             opt.name.clone()
         }
         AgentHit::HeaderTree => "查看与分叉会话历史树 (/tree)".to_owned(),
-        AgentHit::HeaderGoal => {
+        AgentHit::HeaderGoal | AgentHit::GoalTurnBadge(_) => {
             if let Some(goal) = &app.agent.current_goal {
                 format!("长程目标：{}", goal.objective)
             } else {
@@ -133,10 +134,18 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 format!("当前 Git 分支：{}", br.label)
             }
         }
+        AgentHit::ComposerCodeMode => {
+            let mode = crate::app::agent::codemode_panel::tool_mode_label_zh(
+                app.current_agent_code_mode(),
+            );
+            format!("Code Mode 当前状态：{mode}（点击配置 /codemode）")
+        }
         AgentHit::ToolOutputExpand(_) => "全部展开或收起工具预览内容".to_owned(),
         AgentHit::ToolOutputStep(_) => "继续增量展开更多行".to_owned(),
         AgentHit::ToolOutputPreview(_) => "退回少量预览（仅展示前 16 行）".to_owned(),
         AgentHit::ToolReadFullFile(_) => "加载并查看本地完整文件内容".to_owned(),
+        AgentHit::ToolCollapse(_) => "收起工具卡片".to_owned(),
+        AgentHit::ThoughtCollapse(_) => "收起展开的长思考过程".to_owned(),
         AgentHit::TurnChangesToggle(_) => "展开或收起本轮改动文件清单".to_owned(),
         AgentHit::TurnWorkToggle(turn_id) => {
             if app.agent.fold_state.is_turn_work_expanded(turn_id) {

@@ -1,7 +1,7 @@
-//! 【Winc Agent】【顶部贴顶用户消息条】紧贴顶栏底边（`0px` 缝隙）的全宽吸顶上下文栏：
-//! - 当长回复导致当前所读轮次的用户消息气泡滚出视口顶部时，全宽无缝吸顶在时间线顶沿，彻底杜绝上方漏字与横压正文；
-//! - 底部以 1px 细分隔线与 6px 柔和向下渐隐过渡，滚动正文顺滑没入吸顶条下方；
-//! - 内部内容严格对齐居中阅读列，左侧以克制轮次/提问微胶囊替代竖杠，中间清晰展示单行提问，右侧提供精致回跳胶囊。
+//! 【Winc Agent】【顶部近期提问悬浮条】严格对齐居中正文阅读列宽的克制圆角卡片：
+//! - 当长回复导致当前所读轮次的用户消息气泡滚出视口顶部时，仅在正文列宽内收拢展示，消除左右空旷通栏灰带；
+//! - 卡片上方铺设与正文列同宽的背景遮罩防止滚出文字从圆角缝隙漏出，底部配 6px 柔和向下渐隐过渡；
+//! - 左侧展示轮次/提问微胶囊，中间展示单行提问摘要，右侧提供精致「回到提问」回跳按钮。
 
 use cpui_render::{Font, Frame, Rect};
 use winc_agent::transcript::{Entry, EntryKind};
@@ -12,8 +12,12 @@ use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
 use crate::view::{truncate_end, ui_text_small};
 
-/// 顶部贴顶用户消息条高度（紧凑克制的原生吸顶栏尺寸）。
-pub(super) const STICKY_BAR_H: f32 = 34.0;
+/// 顶部近期提问卡片距时间线顶沿的呼吸间距（逻辑像素）。
+const STICKY_TOP_GAP: f32 = 6.0;
+/// 顶部近期提问卡片本体高度（紧凑克制的圆角条尺寸）。
+pub(super) const STICKY_BAR_H: f32 = 32.0;
+/// 顶部近期提问卡片圆角半径（与时间线内轻卡片协调）。
+const STICKY_RADIUS: f32 = 10.0;
 /// 吸顶条底边向下的柔和渐隐过渡带高度（逻辑像素）。
 const STICKY_FADE_H: f32 = 6.0;
 /// 允许渲染顶部吸顶条所需的最小时间线高度与可滚余量。
@@ -34,6 +38,8 @@ pub(super) struct UserBubbleSpan {
 /// 经视口滚出判定后待渲染的顶部吸顶用户消息数据。
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct StickyPromptData {
+    /// 源用户消息条目 ID。
+    pub(super) entry_id: u64,
     /// 目标用户消息在内容坐标系中的顶部纵坐标（用于点击回跳）。
     pub(super) content_top: f32,
     /// 当前轮次序号（从 1 开始）。
@@ -101,6 +107,7 @@ pub(super) fn resolve_sticky_prompt(
     let full_tip = clip_chars(&one_line, 180);
 
     Some(StickyPromptData {
+        entry_id: candidate.entry_id,
         content_top: candidate.content_top,
         turn_index: idx + 1,
         total_turns: spans.len(),
@@ -139,23 +146,30 @@ pub(super) fn draw_sticky_prompt(
     if rect.h < MIN_VIEWPORT_H || max_scroll <= MIN_SCROLL_OVERFLOW || content_w < 120.0 {
         return 0.0;
     }
-    let top_band = STICKY_BAR_H + 4.0;
+    let top_band = STICKY_TOP_GAP + STICKY_BAR_H + 4.0;
     let Some(sticky) = resolve_sticky_prompt(entries, spans, scroll, top_band) else {
         return 0.0;
     };
 
-    // 1. 全宽无缝贴顶表面（0px 顶部缝隙，彻底遮挡上方滚出正文，底部配 1px 细分隔线与 6px 柔和渐隐）
-    let bar = Rect::new(rect.x, rect.y.round(), rect.w, STICKY_BAR_H);
+    // 1. 严格收拢至与居中正文列同宽（`col_x .. col_x + content_w`），消除左右两侧空旷通栏灰带
+    let bar_x = col_x.round().max(rect.x + 8.0);
+    let bar_right = (col_x + content_w).round().min(rect.right() - 8.0);
+    let bar_w = (bar_right - bar_x).max(120.0);
+    let bar = Rect::new(bar_x, (rect.y + STICKY_TOP_GAP).round(), bar_w, STICKY_BAR_H);
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let hovered = matches!(app.pointer.hover, Hover::Agent(AgentHit::StickyUserPrompt));
-    let bar_bg = ui::tinted_surface(p.editor_bg, p.text, if p.dark { 0.036 } else { 0.024 });
-    frame.rect_clipped(bar, 0.0, bar_bg, rect);
 
-    let bottom_line = Rect::new(bar.x, bar.bottom() - 1.0, bar.w, 1.0);
-    frame.rect_clipped(bottom_line, 0.0, ui::soft_divider(p), rect);
+    // 1.1 在卡片正上方与圆角外缘铺设与正文列同宽的背景遮罩，防止滚出正文从 6px 呼吸缝隙与圆角处透出
+    let mask_r = Rect::new(
+        (bar.x - 2.0).max(rect.x),
+        rect.y,
+        (bar.w + 4.0).min(rect.w),
+        STICKY_TOP_GAP + STICKY_RADIUS,
+    );
+    frame.rect_clipped(mask_r, 0.0, p.editor_bg, rect);
 
-    // 底部 3 阶柔和渐隐带，让滚入吸顶条下方的文本平滑过渡
+    // 1.2 仅在正文列宽内绘制 3 阶向下柔和渐隐带，让滚入卡片底部的正文自然淡出
     let fade_steps: [(f32, f32); 3] = if p.dark {
         [(0.0, 0.44), (2.0, 0.20), (4.0, 0.06)]
     } else {
@@ -166,22 +180,37 @@ pub(super) fn draw_sticky_prompt(
         frame.rect_clipped(strip, 0.0, p.editor_bg.alpha(alpha), rect);
     }
 
-    // 2. 内部内容严格对齐居中阅读列，悬停时点亮内缩圆角交互底垫
-    let col_left = col_x.round().max(bar.x + 12.0);
-    let col_right = (col_x + content_w).round().min(bar.right() - 12.0);
-    let col_w = (col_right - col_left).max(80.0);
-    let row_r = Rect::new(
-        (col_left - 8.0).max(bar.x + 6.0),
-        bar.y + 4.0,
-        (col_w + 16.0).min(bar.w - 12.0),
-        bar.h - 8.0,
-    );
-    if hovered {
-        let hover_fill = ui::tinted_surface(bar_bg, p.accent, if p.dark { 0.08 } else { 0.045 });
-        frame.rect_clipped(row_r, 6.0, hover_fill, bar);
-    }
+    // 1.3 绘制与底部输入台、悬浮 HUD 统一语言的正文同宽圆角卡片（细描边 + 克制微影）
+    let bar_bg = if hovered {
+        ui::tinted_surface(
+            ui::elevated_surface(p),
+            p.accent,
+            if p.dark { 0.09 } else { 0.045 },
+        )
+    } else {
+        ui::tinted_surface(p.editor_bg, p.text, if p.dark { 0.042 } else { 0.024 })
+    };
+    let bar_border = if hovered {
+        ui::tinted_surface(bar_bg, p.accent, if p.dark { 0.40 } else { 0.32 })
+    } else {
+        ui::hairline(p)
+    };
+    let shadow_col = if p.dark {
+        p.shadow.alpha(p.shadow.a * 0.28)
+    } else {
+        p.shadow.alpha(p.shadow.a * 0.42)
+    };
+    let covered = frame.covered(bar, STICKY_RADIUS);
+    frame.within(rect, |frame| {
+        frame.shadow(bar, STICKY_RADIUS, 6.0, 1.5, shadow_col, Some(covered));
+    });
+    ui::draw_bordered_card(frame, bar, STICKY_RADIUS, bar_border, bar_bg, rect);
 
-    let cy = bar.y + (bar.h - 1.0) / 2.0;
+    // 2. 卡片内边距（左右 10px，紧凑对称）
+    let col_left = bar.x + 10.0;
+    let col_right = bar.right() - 10.0;
+    let col_w = (col_right - col_left).max(80.0);
+    let cy = bar.y + bar.h / 2.0;
 
     // 3. 左侧精致微胶囊徽章（多轮展示「第 N 轮」，单轮展示「提问」，摒弃生硬竖杠）
     let badge_lbl = if sticky.total_turns > 1 {
@@ -268,14 +297,16 @@ pub(super) fn draw_sticky_prompt(
     let text_box = Rect::new(text_x, bar.y, text_avail, bar.h - 1.0);
     ui_text_small(frame, app, text_x, text_box, &shown, text_col, bar);
 
-    // 6. 登记本帧点击跳转锚点、完整悬停提示文案、占据高度与整条交互热区
+    // 6. 登记本帧点击跳转锚点、完整悬停提示文案、占据高度与正文同宽交互热区
+    let occupied_h = STICKY_TOP_GAP + STICKY_BAR_H;
     app.hits.agent.sticky_prompt_target = Some(sticky.content_top);
+    app.hits.agent.sticky_prompt_entry_id = Some(sticky.entry_id);
     app.hits.agent.sticky_prompt_text = Some(sticky.full_tip);
-    app.hits.agent.sticky_prompt_height = STICKY_BAR_H;
+    app.hits.agent.sticky_prompt_height = occupied_h;
     app.hits
         .agent
         .push(bar.intersect(rect), AgentHit::StickyUserPrompt);
-    STICKY_BAR_H
+    occupied_h
 }
 
 /// 将多行用户提问压缩为紧凑单行文本。

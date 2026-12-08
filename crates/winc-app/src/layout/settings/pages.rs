@@ -410,6 +410,7 @@ impl SettingsPage {
                             S::AgentBridgeWincAi,
                             S::AgentConnect,
                             S::AgentPromptConfig,
+                            S::AgentCodeMode,
                             S::AgentSystemPrompt,
                         ],
                     ),
@@ -640,6 +641,7 @@ impl Setting {
             | S::AgentBridgeWincAi
             | S::AgentConnect
             | S::AgentPromptConfig
+            | S::AgentCodeMode
             | S::AgentSystemPrompt
             | S::AiHeader(_)
             | S::AddAiHeader => SettingsPage::Ai,

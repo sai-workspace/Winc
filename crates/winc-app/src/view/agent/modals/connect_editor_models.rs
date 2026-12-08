@@ -88,9 +88,11 @@ pub(super) fn draw_models_panel(
             fetch_lbl,
             ButtonRole::Normal,
             !ed.fetching,
-            hover == Some(fetch_hit),
+            !ed.fetching && hover == Some(fetch_hit),
         );
-        app.hits.agent.push(fetch_r.intersect(clip), fetch_hit);
+        if !ed.fetching {
+            app.hits.agent.push(fetch_r.intersect(clip), fetch_hit);
+        }
 
         if !ed.models.is_empty() {
             let vis_selected = filtered

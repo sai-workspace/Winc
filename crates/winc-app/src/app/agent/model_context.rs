@@ -41,6 +41,14 @@ pub(crate) struct AgentPickerState {
     pub(crate) items: Vec<AgentPickerItem>,
     pub(crate) filter: TextField,
     pub(crate) selected: usize,
+    /// 列表纵向内容滚动偏移（逻辑像素；由滚轮/滚动条独立驱动，不强制切换选中条目）。
+    pub(crate) scroll: f32,
+    /// 上一帧绘制计算出的最大纵向可滚偏移（逻辑像素，供滚轮即刻钳位）。
+    pub(crate) max_scroll: f32,
+    /// 是否需在下一帧绘制时将 `selected` 滚入可见区域（仅首次打开、键盘导航或筛选变化时置位）。
+    pub(crate) reveal_selected: bool,
+    /// 上一帧绘制时的搜索筛选词快照，用于感知输入变化并复位滚动偏移。
+    pub(crate) last_filter: String,
     /// 模型配置浮层：是否展开自定义上下文上限输入行。
     pub(crate) context_custom_open: bool,
     /// 模型配置浮层：当前键盘输入是否聚焦在自定义上下文输入框（`false` 时归属搜索框）。
@@ -74,6 +82,10 @@ impl AgentPickerState {
             items,
             filter: TextField::default(),
             selected,
+            scroll: 0.0,
+            max_scroll: 0.0,
+            reveal_selected: true,
+            last_filter: String::new(),
             context_custom_open: false,
             context_focus: false,
             context_input: TextField::default(),
@@ -162,6 +174,10 @@ impl App {
                 self.focus = Focus::Agent(super::AgentFocus::Modal);
                 self.click_field(x, y);
                 self.request_redraw();
+            }
+            AgentHit::PickerAddWorkspace => {
+                let _ = self.close_agent_modal();
+                self.trigger_agent_switch_workspace_dialog();
             }
             AgentHit::PickerEffortOption(idx) => {
                 let chosen = self

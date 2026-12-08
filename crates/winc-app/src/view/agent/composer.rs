@@ -25,6 +25,30 @@ use crate::view::{
 
 /// 粘贴图片缩略图卡片边长（逻辑像素）。
 pub(super) const THUMB_CARD_SIZE: f32 = 52.0;
+/// 输入台外层卡片上下外边距总和（顶 4px + 底 10px）。
+const CARD_OUTER_V: f32 = 14.0;
+/// 输入台底部工具栏高度与文本区底部呼吸间距（逻辑像素）。
+const COMPOSER_TOOLBAR_H: f32 = 36.0;
+const COMPOSER_AREA_BOTTOM_GAP: f32 = 4.0;
+/// 粘贴图片缩略图条垂直步进高度（与 [`draw_image_thumbs_strip`] 返回增量严格一致）。
+const THUMB_STRIP_STEP_H: f32 = THUMB_CARD_SIZE + 8.0;
+/// 手动附加上下文胶囊条与大段粘贴折叠条的垂直步进高度。
+const CHIP_STRIP_STEP_H: f32 = 27.0;
+
+/// 计算输入台卡片顶部在进入附件/文本区之前的内部偏移（测量与绘制共用，避免高度漂移）。
+///
+/// 参数:
+/// - `show_tray`: 是否展示顶部环境栏
+///
+/// 返回:
+/// - 卡片顶沿至内容起点的逻辑像素高度
+fn composer_top_inner_pad(show_tray: bool) -> f32 {
+    if show_tray {
+        ENV_TRAY_TOP_H + 9.0
+    } else {
+        10.0
+    }
+}
 
 /// 依据输入行数、粘贴图片缩略图与附加文件胶囊计算双层悬浮输入台整体高度。
 ///
@@ -43,7 +67,7 @@ pub(super) fn measure_composer_height(
 ) -> f32 {
     let (_, col_w) = ui::column_span(Rect::new(0.0, 0.0, panel_w, 100.0), 14.0);
     let (default_cap, active_cap) = composer_line_limits(panel_h, app.agent.composer_expanded);
-    let base_w = (col_w - 24.0).max(60.0);
+    let base_w = (col_w - 24.0).max(40.0);
     let mut composer = std::mem::take(&mut app.agent.composer);
     let focused = app.focus == Focus::Agent(crate::app::AgentFocus::Composer);
     let probe_w = if app.agent.composer_expanded {
@@ -59,23 +83,31 @@ pub(super) fn measure_composer_height(
     let lines = wrap.lines().clamp(1, active_cap);
     app.agent.composer = composer;
 
-    let tray_h = if col_w >= 260.0 { ENV_TRAY_TOP_H } else { 0.0 };
+    let show_tray = col_w >= 260.0;
+    let top_inner = composer_top_inner_pad(show_tray);
     let img_h = if app.agent.attached_images.is_empty() {
         0.0
     } else {
-        THUMB_CARD_SIZE + 10.0
+        THUMB_STRIP_STEP_H
     };
     let ctx_h = if app.agent.attached_contexts.is_empty() {
         0.0
     } else {
-        27.0
+        CHIP_STRIP_STEP_H
     };
     let paste_h = if app.agent.pasted_blocks.is_empty() {
         0.0
     } else {
-        27.0
+        CHIP_STRIP_STEP_H
     };
-    tray_h + 22.0 + img_h + ctx_h + paste_h + lines as f32 * AREA_LINE + 38.0
+    CARD_OUTER_V
+        + top_inner
+        + img_h
+        + ctx_h
+        + paste_h
+        + lines as f32 * AREA_LINE
+        + COMPOSER_AREA_BOTTOM_GAP
+        + COMPOSER_TOOLBAR_H
 }
 
 /// 在面板底部 `rect` 绘制与 Winc 设计系统统一的单层圆角输入台。
@@ -95,11 +127,11 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     // 1. 一体化 12px 单层圆角卡片 + 无缝内嵌顶部环境微区分区（消除双层嵌套与脏灰浮影）
     let (col_x, col_w) = ui::column_span(rect, 14.0);
     let show_tray = col_w >= 260.0;
-    let card = Rect::new(col_x, rect.y + 4.0, col_w, (rect.h - 14.0).max(60.0));
+    let card = Rect::new(col_x, rect.y + 4.0, col_w, (rect.h - CARD_OUTER_V).max(60.0));
     let focused = app.focus == Focus::Agent(crate::app::AgentFocus::Composer);
     let fill = ui::composer_surface(p);
 
-    ui::draw_composer_card(frame, card, focused, p, rect);
+    ui::draw_composer_card(frame, card, p, rect);
     if show_tray {
         draw_env_tray_bar(app, frame, card, hover);
     }
@@ -111,7 +143,7 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         _ => None,
     };
 
-    let mut y = card.y + if show_tray { ENV_TRAY_TOP_H + 9.0 } else { 10.0 };
+    let mut y = card.y + composer_top_inner_pad(show_tray);
 
     // 2. 粘贴图片真实缩略图预览行（展示 `frame.pixels` 圆角图块 + 右上角删除 `×`）
     if !app.agent.attached_images.is_empty() {
@@ -127,8 +159,8 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     }
 
     // 4. 严格对齐 `12px` 光学网格的多行对话输入区（内联语义高亮 + 溢出细滚动条与展开按钮）
-    let toolbar_h = 36.0;
-    let area_h = (card.bottom() - toolbar_h - 4.0 - y).max(AREA_LINE);
+    let toolbar_h = COMPOSER_TOOLBAR_H;
+    let area_h = (card.bottom() - toolbar_h - COMPOSER_AREA_BOTTOM_GAP - y).max(AREA_LINE);
     let (default_cap, _) = composer_line_limits(app.hits.agent.main_area.h, app.agent.composer_expanded);
     let full_text_w = (card.w - 24.0).max(40.0);
     let image_labels: Vec<String> = app
@@ -209,7 +241,11 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             || !app.agent.attached_contexts.is_empty();
         if can_steer {
             let send_hov = hover == Some(AgentHit::ComposerSubmit);
-            let send_bg = if send_hov { p.accent } else { p.accent_fill };
+            let send_bg = if send_hov {
+                p.accent_fill.alpha(0.85)
+            } else {
+                p.accent_fill
+            };
             frame.rect_clipped(send_r, send_radius, send_bg, card);
             agent_icons::send_arrow(frame, center(send_r), p.text_on_accent, card);
             app.hits.agent.push(send_r.intersect(rect), AgentHit::ComposerSubmit);
@@ -234,13 +270,26 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             || !app.agent.attached_contexts.is_empty();
         let send_hov = hover == Some(AgentHit::ComposerSubmit);
         if ready {
-            let bg = if send_hov { p.accent } else { p.accent_fill };
+            let bg = if send_hov {
+                p.accent_fill.alpha(0.85)
+            } else {
+                p.accent_fill
+            };
             frame.rect_clipped(send_r, send_radius, bg, card);
             agent_icons::send_arrow(frame, center(send_r), p.text_on_accent, card);
         } else {
-            let bg = if send_hov { p.hover } else { ui::soft_surface(p) };
+            let bg = if send_hov {
+                ui::hover_over(ui::soft_surface(p), p)
+            } else {
+                ui::soft_surface(p)
+            };
             ui::draw_bordered_card(frame, send_r, send_radius, ui::hairline(p), bg, card);
-            agent_icons::send_arrow(frame, center(send_r), p.text_dim, card);
+            agent_icons::send_arrow(
+                frame,
+                center(send_r),
+                if send_hov { p.text_muted } else { p.text_dim },
+                card,
+            );
         }
         app.hits.agent.push(send_r.intersect(rect), AgentHit::ComposerSubmit);
     }
@@ -250,7 +299,11 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     let add_size = 24.0;
     let add_r = Rect::new(left_cursor.round(), tb.y + 1.0, add_size, add_size);
     let add_hov = hover == Some(AgentHit::ComposerAttachContext);
-    let add_bg = if add_hov { p.hover } else { ui::soft_surface(p) };
+    let add_bg = if add_hov {
+        ui::hover_over(ui::soft_surface(p), p)
+    } else {
+        ui::soft_surface(p)
+    };
     ui::draw_bordered_card(frame, add_r, add_size / 2.0, ui::hairline(p), add_bg, card);
     icons::plus(
         frame,
@@ -302,35 +355,8 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         let txt = truncate_end(frame, mode_label, app.fonts.ui_small, mode_max - 34.0);
         let mw = (frame.measure(Font::ui(app.fonts.ui_small), &txt) + 34.0).min(mode_max);
         let mr = Rect::new(left_cursor.round(), tb.y + 1.0, mw, 24.0);
-        if mode_elevated {
-            let bg = ui::tinted_surface(
-                fill,
-                p.warning,
-                if mode_hov {
-                    if p.dark { 0.22 } else { 0.14 }
-                } else if p.dark {
-                    0.14
-                } else {
-                    0.08
-                },
-            );
-            let bd = ui::tinted_surface(fill, p.warning, if p.dark { 0.30 } else { 0.22 });
-            ui::draw_bordered_card(frame, mr, RADIUS_ROW, bd, bg, card);
-        } else if mode_raw == "plan" {
-            let bg = ui::tinted_surface(
-                fill,
-                p.accent,
-                if mode_hov {
-                    if p.dark { 0.22 } else { 0.14 }
-                } else if p.dark {
-                    0.14
-                } else {
-                    0.08
-                },
-            );
-            let bd = ui::tinted_surface(fill, p.accent, if p.dark { 0.30 } else { 0.22 });
-            ui::draw_bordered_card(frame, mr, RADIUS_ROW, bd, bg, card);
-        } else if mode_hov {
+        // 常态不绘制胶囊底色与边框，仅按模式着色文字与图标；悬停或打开下拉时呈现克制中性底色
+        if mode_hov {
             let bg = if open_picker == Some(AgentPickerKind::Mode) {
                 ui::neutral_selected(p, fill)
             } else {

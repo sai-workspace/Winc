@@ -94,12 +94,12 @@ pub(super) fn compose_square(frame: &mut Frame<'_>, center: (f32, f32), color: C
     frame.stroke(&strokes, STROKE - 0.1, color, clip);
 }
 
-/// 绘制权限模式盾牌图标（输入台左下角权限/模式触发器）。
+/// 绘制权限模式图标（输入台左下角权限/模式触发器）。
 ///
 /// 参数:
 /// - `frame`: 当前渲染帧
 /// - `center`: 图标中心点
-/// - `elevated`: 是否为高权限放行模式（如 yolo，内部绘制闪电折线）
+/// - `elevated`: 是否为高权限放行模式（如 yolo，绘制闪电轮廓；常规审批绘制极简盾牌）
 /// - `color`: 线条颜色
 /// - `clip`: 裁剪区域
 pub(super) fn shield_mode(
@@ -111,14 +111,16 @@ pub(super) fn shield_mode(
 ) {
     let (cx, cy) = center;
     if elevated {
-        // 1. 高权限自动放行态绘制圆环感叹号（参考 Synara Full access 警示圆标）
-        let ring = Stroke::Arc(cx, cy, 4.8, -std::f32::consts::PI, std::f32::consts::PI);
-        let mark = [
-            ring,
-            Stroke::Line(cx, cy - 2.2, cx, cy + 0.6),
-            Stroke::Line(cx, cy + 2.1, cx, cy + 2.5),
+        // 1. 高权限自动放行态绘制线性闪电轮廓（替代警示感叹号圆标）
+        let zap = [
+            Stroke::Line(cx + 0.5, cy - 4.8, cx - 4.1, cy + 0.9),
+            Stroke::Line(cx - 4.1, cy + 0.9, cx, cy + 0.9),
+            Stroke::Line(cx, cy + 0.9, cx - 0.5, cy + 4.8),
+            Stroke::Line(cx - 0.5, cy + 4.8, cx + 4.1, cy - 0.9),
+            Stroke::Line(cx + 4.1, cy - 0.9, cx, cy - 0.9),
+            Stroke::Line(cx, cy - 0.9, cx + 0.5, cy - 4.8),
         ];
-        frame.stroke(&mark, STROKE - 0.05, color, clip);
+        frame.stroke(&zap, STROKE - 0.1, color, clip);
     } else {
         // 2. 常规审批态绘制极简盾牌轮廓
         let shield = [
@@ -531,4 +533,29 @@ pub(super) fn waffle_grid(frame: &mut Frame<'_>, center: (f32, f32), color: Colo
             frame.rect_clipped(r, 0.7, color, clip);
         }
     }
+}
+
+/// 绘制 Code Mode 持久 JS 沙箱矢量图标（圆角框内含 `< >` 尖括号，无 Emoji）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn code_sandbox(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        // 外框
+        Stroke::Line(cx - 5.0, cy - 4.4, cx + 5.0, cy - 4.4),
+        Stroke::Line(cx + 5.0, cy - 4.4, cx + 5.0, cy + 4.4),
+        Stroke::Line(cx + 5.0, cy + 4.4, cx - 5.0, cy + 4.4),
+        Stroke::Line(cx - 5.0, cy + 4.4, cx - 5.0, cy - 4.4),
+        // 左尖括号 `<`
+        Stroke::Line(cx - 1.2, cy - 2.1, cx - 3.0, cy),
+        Stroke::Line(cx - 3.0, cy, cx - 1.2, cy + 2.1),
+        // 右尖括号 `>`
+        Stroke::Line(cx + 1.2, cy - 2.1, cx + 3.0, cy),
+        Stroke::Line(cx + 3.0, cy, cx + 1.2, cy + 2.1),
+    ];
+    frame.stroke(&strokes, 1.15, color, clip);
 }

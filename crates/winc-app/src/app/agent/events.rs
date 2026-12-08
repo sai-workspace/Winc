@@ -160,6 +160,8 @@ impl App {
                         }
                         slot.background.clear();
                         slot.todo_call_ids.clear();
+                        slot.async_turn_last_event = None;
+                        slot.async_turn_saw_usage = false;
                         slot.transcript.session_id = Some(session_id.clone());
                         if !config_options.is_empty() {
                             slot.config_options = config_options;
@@ -498,6 +500,8 @@ impl App {
                     self.agent.last_turn_usage = None;
                     self.agent.last_system_prompt = None;
                     self.agent.current_goal = None;
+                    self.agent.async_turn_last_event = None;
+                    self.agent.async_turn_saw_usage = false;
                     self.agent.pinned_hud_tab = None;
                     self.agent.fold_state = super::fold_state::TimelineFoldState::default();
                     self.agent.expanded_thoughts.clear();
@@ -600,6 +604,8 @@ impl App {
                 if is_active_backend {
                     self.agent.connecting = false;
                     self.agent.busy = false;
+                    self.agent.async_turn_last_event = None;
+                    self.agent.async_turn_saw_usage = false;
                     self.agent.in_flight_prompts.clear();
                     self.agent.permission = None;
                     self.agent.elicitation = None;
@@ -614,6 +620,8 @@ impl App {
                     if winc_agent::canonical_backend_id(&slot.backend) == backend {
                         slot.connecting = false;
                         slot.busy = false;
+                        slot.async_turn_last_event = None;
+                        slot.async_turn_saw_usage = false;
                         slot.pending_prompts.clear();
                         slot.permission = None;
                         slot.elicitation = None;

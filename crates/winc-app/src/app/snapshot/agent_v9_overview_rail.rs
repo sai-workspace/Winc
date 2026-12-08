@@ -396,9 +396,86 @@ fn sticky_top_user_prompt_floats_when_scrolled_past_and_jumps_back_cleanly() {
         .expect("用户气泡滚出顶沿后应渲染顶部悬浮用户消息条");
     let tl = app.hits.agent.timeline_rect;
     assert!(
-        (sticky_r.y - tl.y).abs() <= 1.0 && (sticky_r.w - tl.w).abs() <= 1.0,
-        "顶部用户消息条应 0px 零缝隙全宽贴顶绘制: sticky={sticky_r:?}, tl={tl:?}"
+        sticky_r.y >= tl.y && sticky_r.y <= tl.y + 8.0 && sticky_r.w <= 742.0 && sticky_r.w < tl.w,
+        "宽屏下顶部近期提问条应与正文列同宽（而非通栏铺满）：sticky={sticky_r:?}, tl={tl:?}"
     );
+    // 1.5 同时注入长程目标与计划，验证：
+    //     - 中等宽屏（1280px 含侧栏）右侧留白不足时，HUD 自动下移避让吸顶条不重叠；
+    //     - 宽屏桌面（1920px）右侧留白充足时，HUD 收拢到正文阅读列右侧（紧邻吸顶条右缘而非窗口最右侧）且不遮挡正文
+    app.agent.current_goal = Some(winc_agent::acp::ThreadGoal {
+        goal_id: "goal-v9-align".into(),
+        objective: "核验悬浮 HUD 收拢至正文右侧留白".into(),
+        status: winc_agent::acp::ThreadGoalStatus::Complete,
+        token_budget: None,
+        tokens_used: 0,
+        time_used_seconds: 12,
+        created_at: 0,
+        updated_at: 0,
+    });
+    app.agent.transcript.update_plan(vec![winc_agent::acp::PlanItem {
+        content: "核验宽屏右侧留白收拢与窄屏避让".into(),
+        status: "completed".into(),
+    }]);
+    paint(&mut app);
+    let narrow_sticky = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::StickyUserPrompt)
+        .expect("中等宽屏存在 HUD 时近期提问条仍应正常渲染");
+    let narrow_plan = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::TogglePlan)
+        .expect("中等宽屏悬浮 HUD 计划胶囊应渲染");
+    assert!(
+        narrow_plan.y >= narrow_sticky.bottom() + 4.0,
+        "右侧留白不足时悬浮 HUD 应下移避让近期提问条：plan={narrow_plan:?}, sticky={narrow_sticky:?}"
+    );
+
+    // 切换至 1920px 宽屏桌面尺寸，模拟全宽阅读场景验证吸顶条同宽与 HUD 收拢正文右侧
+    app.frame.renderer = Some(offscreen(&app, (1920.0, 820.0), SCALE));
+    app.relayout();
+    paint(&mut app);
+    let wide_tl = app.hits.agent.timeline_rect;
+    let wide_sticky = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::StickyUserPrompt)
+        .expect("宽屏存在 HUD 时近期提问条应正常渲染");
+    let wide_goal = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::PinnedHudTab(3))
+        .expect("宽屏悬浮 HUD 目标胶囊应渲染");
+    let wide_plan = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::TogglePlan)
+        .expect("宽屏悬浮 HUD 计划胶囊应渲染");
+    assert!(
+        wide_sticky.w <= 742.0 && wide_sticky.w < wide_tl.w - 300.0,
+        "宽屏近期提问条应收拢为正文阅读列同宽（无左右空灰带）：sticky={wide_sticky:?}, tl={wide_tl:?}"
+    );
+    assert!(
+        wide_goal.x >= wide_sticky.right() + 10.0 && wide_goal.x <= wide_sticky.right() + 26.0,
+        "宽屏悬浮 HUD 应收拢紧贴正文阅读列右侧留白（不遮挡正文）：goal={wide_goal:?}, sticky={wide_sticky:?}"
+    );
+    assert!(
+        wide_plan.right() < wide_tl.right() - 80.0,
+        "宽屏悬浮 HUD 不应飘到窗口最右侧：plan={wide_plan:?}, tl={wide_tl:?}"
+    );
+    assert!(
+        ((wide_goal.y + wide_goal.h / 2.0) - (wide_sticky.y + wide_sticky.h / 2.0)).abs() <= 2.0,
+        "宽屏右侧留白悬浮 HUD 应与吸顶条水平居中齐平（滚动零跳动）：goal={wide_goal:?}, sticky={wide_sticky:?}"
+    );
+    shoot_v9(&mut app, "agent-v9-sticky-and-hud-aligned-light");
+
+    // 恢复标准 1280px 尺寸并清理 HUD，继续验证点击回跳逻辑
+    app.frame.renderer = Some(offscreen(&app, SIZE, SCALE));
+    app.agent.current_goal = None;
+    app.agent.transcript.latest_plan.clear();
+    app.relayout();
+    paint(&mut app);
     assert_eq!(
         app.hits.agent.sticky_prompt_text.as_deref(),
         Some(prompt),
@@ -455,6 +532,23 @@ fn sticky_top_user_prompt_floats_when_scrolled_past_and_jumps_back_cleanly() {
         .expect("暗色模式应正常渲染顶部悬浮用户消息条");
     dark_app.on_mouse_move(d_sticky.x + 80.0, d_sticky.y + d_sticky.h / 2.0);
     shoot_v9(&mut dark_app, "agent-v9-sticky-prompt-dark");
+    dark_app.agent.current_goal = Some(winc_agent::acp::ThreadGoal {
+        goal_id: "goal-v9-dark".into(),
+        objective: "暗色宽屏核验悬浮 HUD 右侧留白对齐".into(),
+        status: winc_agent::acp::ThreadGoalStatus::Complete,
+        token_budget: None,
+        tokens_used: 0,
+        time_used_seconds: 12,
+        created_at: 0,
+        updated_at: 0,
+    });
+    dark_app.agent.transcript.update_plan(vec![winc_agent::acp::PlanItem {
+        content: "暗色主题视觉核验".into(),
+        status: "completed".into(),
+    }]);
+    dark_app.frame.renderer = Some(offscreen(&dark_app, (1920.0, 820.0), SCALE));
+    dark_app.relayout();
+    shoot_v9(&mut dark_app, "agent-v9-sticky-and-hud-aligned-dark");
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dark_dir);

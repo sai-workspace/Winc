@@ -14,6 +14,25 @@ use crate::icons::{self, Direction};
 use crate::theme::{Palette, RADIUS_ROW};
 use crate::view::{ButtonRole, draw_action_button, truncate_end, ui_text_small};
 
+/// 计算悬浮状态详情浮窗的水平起点：右侧留白充足时与胶囊左缘齐平（不遮挡正文列），
+/// 右侧空间不足时回退至与胶囊右缘齐平并贴靠时间线右边界。
+///
+/// 参数:
+/// - `timeline_rect`: 时间线可视区域
+/// - `bar`: 顶部悬浮胶囊栏矩形
+/// - `card_w`: 详情浮窗宽度
+///
+/// 返回:
+/// - 浮窗左边界横坐标（已取整）
+fn popover_card_x(timeline_rect: Rect, bar: Rect, card_w: f32) -> f32 {
+    let max_x = (timeline_rect.right() - card_w - 10.0).max(timeline_rect.x + 10.0);
+    if bar.x <= max_x {
+        bar.x.max(timeline_rect.x + 10.0).round()
+    } else {
+        (bar.right() - card_w).max(timeline_rect.x + 10.0).round()
+    }
+}
+
 /// 返回目标状态对应的中文展示标签与语义配色。
 pub(super) fn goal_status_meta(p: &Palette, status: ThreadGoalStatus) -> (&'static str, Color) {
     match status {
@@ -70,7 +89,7 @@ pub(super) fn draw_hud_popover(
     let card_w = 336.0_f32.min((timeline_rect.w - 24.0).max(180.0));
     let row_h = if tab == 2 { 26.0 } else { 24.0 };
     let card_h = (32.0 + row_count as f32 * row_h + 8.0).min((timeline_rect.h - 52.0).max(80.0));
-    let card_x = (bar.right() - card_w).max(timeline_rect.x + 10.0).round();
+    let card_x = popover_card_x(timeline_rect, bar, card_w);
     let card_y = (bar.bottom() + 6.0).round();
     let card = Rect::new(card_x, card_y, card_w, card_h);
 
@@ -218,7 +237,7 @@ fn draw_goal_popover(
     let has_budget = goal.token_budget.is_some_and(|b| b > 0);
     let card_h = (34.0 + visible_obj as f32 * 17.0 + if has_budget { 34.0 } else { 22.0 } + 40.0)
         .min((timeline_rect.h - 48.0).max(110.0));
-    let card_x = (bar.right() - card_w).max(timeline_rect.x + 10.0).round();
+    let card_x = popover_card_x(timeline_rect, bar, card_w);
     let card_y = (bar.bottom() + 6.0).round();
     let card = Rect::new(card_x, card_y, card_w, card_h);
 

@@ -17,17 +17,27 @@ use crate::icons::{self, Direction};
 /// `worked 22s` 折叠分隔条固定高度（逻辑像素）。
 pub(super) const TURN_WORK_ROW_H: f32 = 24.0;
 
-/// 单个已完成回合中可收起前置工作过程的分析结果。
+/// 单个可收起工作过程区间的分析结果（对应切片范围 `slice[start_idx..end_idx]`）。
 pub(super) struct TurnWorkFold {
-    /// 回合唯一标识（取该轮最终助手正文的 `Entry::id`）
+    /// 折叠段唯一标识（取该段锚点条目的 `Entry::id`，供展开态持久化与点击命中）
     pub(super) turn_id: u64,
-    /// 最终非空助手正文在当前回合切片内的相对下标
-    pub(super) final_asst_idx: usize,
+    /// 折叠过程在当前回合切片内的起始下标（含）
+    pub(super) start_idx: usize,
+    /// 折叠过程在当前回合切片内的结束下标（不含）
+    pub(super) end_idx: usize,
     /// 展示文案（如 `worked 22s`、`worked 1m 27s`）
     pub(super) label: String,
 }
 
-/// 判定单个回合切片是否已完成最终答复且包含可折叠的前置工作过程。
+/// 单个已完成回合内的折叠计划（覆盖最终正文前置工作段与可选的正文后置收尾工具段）。
+pub(super) struct TurnWorkPlan {
+    /// 最终助手正文（或工具结尾回合末尾结束行）之前的可收起工作过程
+    pub(super) leading: Option<TurnWorkFold>,
+    /// 最终非空助手正文之后、回合结束边界之前的尾部工具工作过程（如先答复再调用 Code Mode 收尾）
+    pub(super) trailing: Option<TurnWorkFold>,
+}
+
+/// 判定单个回合切片是否已完成并包含可折叠的工作过程（兼容普通答复、`/goal` 多子回合与 Code Mode 工具结尾）。
 ///
 /// 参数:
 /// - `slice`: 当前回合条目切片（通常以 `EntryKind::User` 开头）
@@ -35,60 +45,165 @@ pub(super) struct TurnWorkFold {
 /// - `transcript`: 当前会话记录（提供真实回合耗时与已完成回合集合）
 ///
 /// 返回:
-/// - 满足折叠条件时返回 `Some(TurnWorkFold)`，进行中或纯直答回合返回 `None`
+/// - 存在至少一段可折叠工作过程时返回 `Some(TurnWorkPlan)`，进行中、已中断或纯直答回合返回 `None`
 pub(super) fn inspect_turn_work(
     slice: &[Entry],
     has_next_turn: bool,
     transcript: &Transcript,
-) -> Option<TurnWorkFold> {
+) -> Option<TurnWorkPlan> {
     if slice.is_empty() {
         return None;
     }
-    let body_start = usize::from(matches!(slice[0].kind, EntryKind::User { .. }));
+    let body_start = usize::from(slice[0].kind.is_turn_start());
     if body_start >= slice.len() {
         return None;
     }
 
-    // 1. 定位本轮最后一条非空助手正文
-    let final_asst_idx = (body_start..slice.len()).rev().find(|&i| {
+    // 1. 定位本轮最后一条非空助手正文与末尾结束行状态（被用户中断的回合保持展开便于排查）
+    let final_prose_idx = (body_start..slice.len()).rev().find(|&i| {
         matches!(slice[i].kind, EntryKind::Assistant { .. }) && !slice[i].text.trim().is_empty()
-    })?;
-    if final_asst_idx <= body_start {
-        return None;
-    }
-
-    // 2. 校验本轮已完成最终答复（正常结束 `done_line`、历史后续回合、或 `completed_turns` 标记）
-    let trailing_done = slice[final_asst_idx..].iter().find_map(|e| match &e.kind {
-        EntryKind::Assistant { done_line: Some(dl) } => Some(dl.as_str()),
-        _ => None,
     });
-    let done_normal = trailing_done.is_some_and(|dl| !dl.contains("已中断"));
-    let final_id = slice[final_asst_idx].id;
-    let completed = done_normal || has_next_turn || transcript.completed_turns.contains(&final_id);
-    if !completed {
+    let last_done_idx = (body_start..slice.len())
+        .rev()
+        .find(|&i| matches!(slice[i].kind, EntryKind::Assistant { done_line: Some(_) }));
+    let cancelled_tail = last_done_idx.is_some_and(|i| match &slice[i].kind {
+        EntryKind::Assistant { done_line: Some(dl) } => dl.contains("已中断"),
+        _ => false,
+    });
+    if cancelled_tail {
         return None;
     }
+    let tail_done_normal = last_done_idx.is_some();
 
-    // 3. 统计最终正文之前是否存在真实可见的工作条目（过滤纯空白占位）
-    let pre_slice = &slice[body_start..final_asst_idx];
+    // 2. 存在最终非空助手正文时：分别检查前置工作过程与正文后置收尾工具段
+    if let Some(prose_idx) = final_prose_idx {
+        let final_id = slice[prose_idx].id;
+        let prose_done_normal = slice[prose_idx..].iter().any(|e| match &e.kind {
+            EntryKind::Assistant { done_line: Some(dl) } => !dl.contains("已中断"),
+            _ => false,
+        });
+        let leading_completed =
+            prose_done_normal || has_next_turn || transcript.completed_turns.contains(&final_id);
+
+        let trailing = build_trailing_work_fold(
+            slice,
+            prose_idx,
+            last_done_idx,
+            has_next_turn,
+            transcript,
+        );
+
+        let leading = if prose_idx > body_start && leading_completed {
+            let pre_slice = &slice[body_start..prose_idx];
+            let step_count = pre_slice.iter().filter(|e| is_visible_work_entry(e)).count();
+            if step_count > 0 {
+                let elapsed = if trailing.is_none() {
+                    sum_turn_elapsed(&slice[body_start..=prose_idx], transcript)
+                        .or_else(|| sum_done_line_durations(&slice[body_start..]))
+                        .or_else(|| sum_thought_elapsed(pre_slice))
+                } else {
+                    let prose_has_own_done = matches!(
+                        slice[prose_idx].kind,
+                        EntryKind::Assistant { done_line: Some(_) }
+                    );
+                    if prose_has_own_done {
+                        sum_turn_elapsed(&slice[body_start..=prose_idx], transcript)
+                            .or_else(|| sum_done_line_durations(&slice[body_start..=prose_idx]))
+                            .or_else(|| sum_thought_elapsed(pre_slice))
+                    } else {
+                        sum_thought_elapsed(pre_slice)
+                    }
+                };
+                Some(TurnWorkFold {
+                    turn_id: final_id,
+                    start_idx: body_start,
+                    end_idx: prose_idx,
+                    label: format_worked_label(elapsed, step_count),
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        return (leading.is_some() || trailing.is_some())
+            .then_some(TurnWorkPlan { leading, trailing });
+    }
+
+    // 3. 无非空助手正文的纯工具/思考回合：仅当已正常完成（含结束行、后续回合或历史恢复标记）时收起
+    let tail_id = slice.last()?.id;
+    let (end_idx, turn_id) = if let Some(di) = last_done_idx {
+        (di, slice[di].id)
+    } else if has_next_turn || transcript.completed_turns.contains(&tail_id) {
+        (slice.len(), tail_id)
+    } else {
+        return None;
+    };
+    if !tail_done_normal && !has_next_turn && !transcript.completed_turns.contains(&tail_id) {
+        return None;
+    }
+    if end_idx <= body_start {
+        return None;
+    }
+    let pre_slice = &slice[body_start..end_idx];
     let step_count = pre_slice.iter().filter(|e| is_visible_work_entry(e)).count();
     if step_count == 0 {
         return None;
     }
-
-    // 4. 按优先级解析本轮耗时：真实记录耗时 -> `done_line` 耗时段 -> 思考耗时汇总 -> 步数回退
-    let elapsed = transcript
-        .turn_elapsed
-        .get(&final_id)
-        .copied()
-        .or_else(|| trailing_done.and_then(parse_done_line_duration))
+    let elapsed = sum_turn_elapsed(&slice[body_start..], transcript)
+        .or_else(|| sum_done_line_durations(&slice[body_start..]))
         .or_else(|| sum_thought_elapsed(pre_slice));
-    let label = format_worked_label(elapsed, step_count);
+    Some(TurnWorkPlan {
+        leading: Some(TurnWorkFold {
+            turn_id,
+            start_idx: body_start,
+            end_idx,
+            label: format_worked_label(elapsed, step_count),
+        }),
+        trailing: None,
+    })
+}
 
+/// 检查最终非空正文之后是否存在已完结的尾部工具/思考过程，并构造对应 `worked` 折叠段。
+fn build_trailing_work_fold(
+    slice: &[Entry],
+    prose_idx: usize,
+    last_done_idx: Option<usize>,
+    has_next_turn: bool,
+    transcript: &Transcript,
+) -> Option<TurnWorkFold> {
+    let start_idx = prose_idx + 1;
+    if start_idx >= slice.len() {
+        return None;
+    }
+    let tail_id = slice.last()?.id;
+    // 仅当尾部本身已正常闭合（后方存在独立结束行、后续回合或历史加载完成标记）才收起，绝不误吞进行中的续跑步骤
+    let (end_idx, turn_id) = if let Some(di) = last_done_idx
+        && di > prose_idx
+    {
+        (di, slice[di].id)
+    } else if has_next_turn || transcript.completed_turns.contains(&tail_id) {
+        (slice.len(), tail_id)
+    } else {
+        return None;
+    };
+    if end_idx <= start_idx {
+        return None;
+    }
+    let post_work = &slice[start_idx..end_idx];
+    let step_count = post_work.iter().filter(|e| is_visible_work_entry(e)).count();
+    if step_count == 0 {
+        return None;
+    }
+    let elapsed = sum_turn_elapsed(&slice[start_idx..], transcript)
+        .or_else(|| sum_done_line_durations(&slice[start_idx..]))
+        .or_else(|| sum_thought_elapsed(post_work));
     Some(TurnWorkFold {
-        turn_id: final_id,
-        final_asst_idx,
-        label,
+        turn_id,
+        start_idx,
+        end_idx,
+        label: format_worked_label(elapsed, step_count),
     })
 }
 
@@ -201,11 +316,34 @@ pub(super) fn format_worked_label(elapsed: Option<Duration>, step_count: usize) 
 /// 判断条目是否为值得展示/计数的有效前置工作步骤（排除纯空白占位）。
 fn is_visible_work_entry(entry: &Entry) -> bool {
     match &entry.kind {
-        EntryKind::User { .. } => false,
+        EntryKind::User { .. } | EntryKind::GoalTurn { .. } => false,
         EntryKind::Thought { elapsed: None, .. } => !entry.text.trim().is_empty(),
         EntryKind::Assistant { done_line: None } => !entry.text.trim().is_empty(),
         _ => true,
     }
+}
+
+/// 汇总区间内各已完成子回合的真实耗时记录（支持 `/goal` 多段续跑累计展示）。
+fn sum_turn_elapsed(entries: &[Entry], transcript: &Transcript) -> Option<Duration> {
+    let total = entries
+        .iter()
+        .filter_map(|e| transcript.turn_elapsed.get(&e.id).copied())
+        .fold(Duration::ZERO, |acc, d| acc.saturating_add(d));
+    (total > Duration::ZERO).then_some(total)
+}
+
+/// 汇总区间内所有正常结束行 `done_line` 中的耗时段作为回退总耗时。
+fn sum_done_line_durations(entries: &[Entry]) -> Option<Duration> {
+    let total = entries
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntryKind::Assistant { done_line: Some(dl) } if !dl.contains("已中断") => {
+                parse_done_line_duration(dl)
+            }
+            _ => None,
+        })
+        .fold(Duration::ZERO, |acc, d| acc.saturating_add(d));
+    (total > Duration::ZERO).then_some(total)
 }
 
 /// 汇总前置思考条目的已知思考耗时作为回退时长。

@@ -379,7 +379,8 @@ fn draw_expanded_diff_card(
         }
         cy
     } else {
-        if hover == Some(hit) {
+        let head_hov = hover == Some(hit);
+        if head_hov {
             frame.rect_clipped(head.inset(2.0, 2.0), RADIUS_ROW, p.hover, clip);
         }
         if is_failed {
@@ -390,7 +391,14 @@ fn draw_expanded_diff_card(
             icons::done(frame, (head.x + 12.0, hcy), p.git_added, clip);
         }
         let chevron_x = head.right() - 12.0;
-        icons::chevron(frame, (chevron_x, hcy), 4.8, Direction::Down, p.text_dim, clip);
+        icons::chevron(
+            frame,
+            (chevron_x, hcy),
+            4.8,
+            Direction::Down,
+            if head_hov { p.text } else { p.text_dim },
+            clip,
+        );
         let counts_left =
             ui::draw_diff_counts_right(app, frame, chevron_x - 10.0, head, tot_add, tot_rem, clip);
         let verb = edit_verb(args.name, args.status, style);
@@ -572,18 +580,28 @@ fn draw_mini_diff_box(
     }
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
+    let hovered = matches!(app.pointer.hover, Hover::Agent(h) if h == diff_hit);
     let pad_v = if flush { 4.0 } else { 5.0 };
     let box_h =
         lines.len() as f32 * MINI_DIFF_LINE_H + if truncated { 18.0 } else { 0.0 } + pad_v * 2.0;
+    let surface = if hovered {
+        ui::hover_over(ui::soft_surface(p), p)
+    } else {
+        ui::soft_surface(p)
+    };
     let well = if flush {
         frame.rect_clipped(
             Rect::new(rect.x + 1.0, y, (rect.w - 2.0).max(0.0), 1.0),
             0.0,
-            ui::soft_divider(p),
+            if hovered {
+                ui::hairline(p)
+            } else {
+                ui::soft_divider(p)
+            },
             clip,
         );
         let w = Rect::new(rect.x + 1.0, y + 1.0, (rect.w - 2.0).max(20.0), box_h);
-        frame.rect_clipped(w, ui::RADIUS_SURFACE - 2.0, ui::soft_surface(p), clip);
+        frame.rect_clipped(w, ui::RADIUS_SURFACE - 2.0, surface, clip);
         w
     } else {
         let w = Rect::new(rect.x + 10.0, y + 1.0, (rect.w - 20.0).max(30.0), box_h);
@@ -591,8 +609,12 @@ fn draw_mini_diff_box(
             frame,
             w,
             RADIUS_ROW + 2.0,
-            ui::soft_divider(p),
-            ui::soft_surface(p),
+            if hovered {
+                p.accent.alpha(0.42)
+            } else {
+                ui::soft_divider(p)
+            },
+            surface,
             clip,
         );
         w
@@ -627,7 +649,15 @@ fn draw_mini_diff_box(
     }
     if truncated {
         let foot = Rect::new(well.x + 10.0, ly + 1.0, text_w, 16.0);
-        ui_text_small(frame, app, foot.x, foot, "查看完整 Diff 对比 ›", p.text_dim, well);
+        ui_text_small(
+            frame,
+            app,
+            foot.x,
+            foot,
+            "查看完整 Diff 对比 ›",
+            if hovered { p.accent } else { p.text_dim },
+            well,
+        );
     }
     app.hits.agent.push(well.intersect(clip), diff_hit);
     if flush {

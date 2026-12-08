@@ -357,7 +357,7 @@ pub(crate) fn collect_context_window_snapshot(app: &mut App) -> ContextWindowSna
                     }
                 }
             }
-            EntryKind::Plan { .. } | EntryKind::Notice { .. } => {}
+            EntryKind::Plan { .. } | EntryKind::Notice { .. } | EntryKind::GoalTurn { .. } => {}
         }
     }
     if cur_turn_tokens > 0 && turn_idx > 0 {

@@ -280,6 +280,8 @@ pub(super) fn draw(
             clip,
         );
     }
+    // 1. 先压入整行折叠热区，再压入右上角复制按钮热区，避免逆序命中测试遮蔽复制键
+    app.hits.agent.push(head.intersect(clip), hit);
     let cy = head.y + head.h / 2.0;
 
     // 2. 终端语义图标与右侧折叠/状态/复制/退出码胶囊
@@ -304,7 +306,7 @@ pub(super) fn draw(
         } else {
             Direction::Right
         },
-        p.text_dim,
+        if hovered { p.text } else { p.text_dim },
         clip,
     );
 
@@ -364,7 +366,6 @@ pub(super) fn draw(
     } else {
         ui_text_small(frame, app, text_x, head, &txt, title_col, clip);
     }
-    app.hits.agent.push(head.intersect(clip), hit);
 
     // 3. 展开态等宽终端井区（Shell 语法着色 `$ cmd` + 语义着色终端输出）
     let mut y = head.bottom() + 4.0;

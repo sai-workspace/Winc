@@ -35,6 +35,24 @@ const STARTER_CARDS: [(&str, &str); 3] = [
     ),
 ];
 
+/// 统一计算时间线、顶部吸顶提问条与悬浮状态 HUD 共享的居中阅读列水平区间 `(col_x, content_w)`。
+///
+/// 参数:
+/// - `app`: 应用状态（用于判断是否需要为左侧多轮跳转轨道预留避让留白）
+/// - `rect`: 时间线可视区域
+///
+/// 返回:
+/// - `(列左边界, 列宽)`
+pub(super) fn column_span_for_timeline(app: &App, rect: Rect) -> (f32, f32) {
+    let usable = Rect::new(rect.x, rect.y, (rect.w - 6.0).max(80.0), rect.h);
+    let min_pad = if should_reserve_rail_clearance(&app.agent.transcript.entries, rect) {
+        RAIL_CLEARANCE_PAD
+    } else {
+        14.0
+    };
+    ui::column_span(usable, min_pad)
+}
+
 /// 在给定矩形 `rect` 中绘制居中阅读列时间线（或极简空态工作区）与圆形回到底部按钮。
 ///
 /// 参数:
@@ -55,14 +73,8 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     }
 
     // 1. 预留极细滚动条宽度后计算与输入台完全对齐的居中阅读列（多轮宽屏时兼顾左侧跳转轨道避让）
+    let (col_x, content_w) = column_span_for_timeline(app, rect);
     let entry_snapshot = app.agent.transcript.entries.clone();
-    let usable = Rect::new(rect.x, rect.y, (rect.w - 6.0).max(80.0), rect.h);
-    let min_pad = if should_reserve_rail_clearance(&entry_snapshot, rect) {
-        RAIL_CLEARANCE_PAD
-    } else {
-        14.0
-    };
-    let (col_x, content_w) = ui::column_span(usable, min_pad);
 
     // 2. 预热 Markdown 排版与 PNG 解码纹理，再逐项测量高度并记录每轮用户气泡的精确纵向锚点
     let units = group_entries(&entry_snapshot, &app.agent.transcript, &app.agent.fold_state);
@@ -146,7 +158,7 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         );
         let hovered = hover == Some(AgentHit::HeaderAutoFollow);
         let bg = if hovered {
-            p.hover
+            ui::hover_over(ui::elevated_surface(p), p)
         } else {
             ui::elevated_surface(p)
         };
@@ -181,11 +193,17 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         max_scroll,
     );
 
-    // 5. 极细原生圆角滚动条（顶部自动避让吸顶消息条，保留拖拽轨道与滑块命中区）
+    // 5. 极细原生圆角滚动条（仅在窄屏吸顶条贴近滚动条时下移避让，宽屏下吸顶条收拢至正文列宽不遮挡滚动条）
     if max_scroll > 1.0 && rect.h > sticky_h + 32.0 {
-        let track_top = rect.y + sticky_h + 6.0;
+        let track_x = rect.right() - SCROLLBAR_THUMB - 3.0;
+        let sticky_near_track = sticky_h > 0.0 && (col_x + content_w) >= track_x - 6.0;
+        let track_top = if sticky_near_track {
+            rect.y + sticky_h + 6.0
+        } else {
+            rect.y + 6.0
+        };
         let track = Rect::new(
-            rect.right() - SCROLLBAR_THUMB - 3.0,
+            track_x,
             track_top,
             SCROLLBAR_THUMB,
             (rect.bottom() - 6.0 - track_top).max(0.0),
@@ -279,7 +297,7 @@ fn draw_empty_welcome(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         let conn_r = Rect::new(left_x, y, content_w, 36.0);
         let hovered = hover == Some(AgentHit::EmptyConnectCta);
         let bg = if hovered {
-            p.hover
+            ui::hover_over(ui::elevated_surface(p), p)
         } else {
             ui::elevated_surface(p)
         };
@@ -297,7 +315,7 @@ fn draw_empty_welcome(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             (conn_r.right() - 12.0, conn_r.y + 18.0),
             6.0,
             Direction::Right,
-            p.text_dim,
+            if hovered { p.text } else { p.text_dim },
             conn_r,
         );
         app.hits.agent.push(conn_r, AgentHit::EmptyConnectCta);
@@ -387,6 +405,7 @@ pub(super) fn draw_queue_strip(app: &mut App, frame: &mut Frame<'_>, rect: Rect)
             ui::elevated_surface(p),
             rect,
         );
+        app.hits.agent.queued_rects.push((row.intersect(rect), idx));
         let rcy = row.y + row.h / 2.0;
 
         let tag = format!("排队 {}", idx + 1);

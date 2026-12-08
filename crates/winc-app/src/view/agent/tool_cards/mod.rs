@@ -4,6 +4,7 @@
 //! - 代理提问卡 (`question`)：结构化题干、回答状态胶囊与用户选中结果展示；
 //! - 专属语义卡 (`specialty`)：子代理、MCP、网络检索/抓取、删除/移动、技能、模式切换与 Jev 路由审计。
 
+mod code_mode;
 mod command;
 mod diff_card;
 mod explore;
@@ -20,7 +21,7 @@ pub(in crate::view::agent) use read_parse::is_explore_or_read_tool;
 use cpui_render::{Frame, Rect};
 use serde_json::Value;
 use winc_agent::acp::{ToolDiff, ToolImage};
-use winc_agent::transcript::is_question_tool;
+use winc_agent::transcript::{is_code_mode_tool, is_question_tool};
 
 use crate::app::App;
 use crate::icons;
@@ -45,6 +46,7 @@ pub(in crate::view::agent) struct ToolViewArgs<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ToolCardKind {
     EditedFiles,
+    CodeMode,
     Command,
     Question,
     Delete,
@@ -66,6 +68,9 @@ pub(super) fn classify_tool(args: &ToolViewArgs<'_>) -> ToolCardKind {
     }
     if is_question_tool(args.name, args.kind) {
         return ToolCardKind::Question;
+    }
+    if is_code_mode_tool(args.name, args.kind) {
+        return ToolCardKind::CodeMode;
     }
     let k = args.kind.trim().to_ascii_lowercase();
     let n = args.name.trim().to_ascii_lowercase();
@@ -145,6 +150,7 @@ pub(in crate::view::agent) fn measure_tool_height(
 ) -> f32 {
     match classify_tool(args) {
         ToolCardKind::EditedFiles => diff_card::measure_height(app, frame, args, content_w),
+        ToolCardKind::CodeMode => code_mode::measure_height(app, frame, args, content_w),
         ToolCardKind::Command => command::measure_height(app, frame, args, content_w),
         ToolCardKind::Question => question::measure_height(app, frame, args, content_w),
         ToolCardKind::ReadSearch => explore::measure_height(app, frame, args, content_w),
@@ -169,6 +175,7 @@ pub(in crate::view::agent) fn draw_tool(
 ) {
     match classify_tool(args) {
         ToolCardKind::EditedFiles => diff_card::draw(app, frame, args, rect, clip),
+        ToolCardKind::CodeMode => code_mode::draw(app, frame, args, rect, clip),
         ToolCardKind::Command => command::draw(app, frame, args, rect, clip),
         ToolCardKind::Question => question::draw(app, frame, args, rect, clip),
         ToolCardKind::ReadSearch => explore::draw(app, frame, args, rect, clip),

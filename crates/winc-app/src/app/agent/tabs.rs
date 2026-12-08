@@ -168,6 +168,8 @@ impl App {
             prompt_queue: std::mem::take(&mut self.agent.prompt_queue),
             pending_prompts: std::mem::take(&mut self.agent.in_flight_prompts),
             current_goal: self.agent.current_goal.take(),
+            async_turn_last_event: self.agent.async_turn_last_event.take(),
+            async_turn_saw_usage: std::mem::take(&mut self.agent.async_turn_saw_usage),
             changed_files: std::mem::take(&mut self.agent.changed_files),
             context_history: std::mem::take(&mut self.agent.context_history),
             context_requests: self.agent.context_requests,
@@ -250,6 +252,8 @@ impl App {
         self.agent.prompt_queue = slot.prompt_queue;
         self.agent.in_flight_prompts = slot.pending_prompts;
         self.agent.current_goal = slot.current_goal;
+        self.agent.async_turn_last_event = slot.async_turn_last_event;
+        self.agent.async_turn_saw_usage = slot.async_turn_saw_usage;
         self.agent.changed_files = slot.changed_files;
         self.agent.context_history = slot.context_history;
         self.agent.context_requests = slot.context_requests;
@@ -700,6 +704,8 @@ impl App {
         self.agent.last_system_prompt = None;
         self.agent.pending_context_refresh = false;
         self.agent.current_goal = None;
+        self.agent.async_turn_last_event = None;
+        self.agent.async_turn_saw_usage = false;
         self.agent.pinned_hud_tab = None;
         self.agent.transcript = Transcript::new();
         self.agent.transcript.default_thought_display = if self.agent.thought_compact {

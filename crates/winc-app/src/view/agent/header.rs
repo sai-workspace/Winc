@@ -68,12 +68,15 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         if dock_rect.x > left_x + 76.0 {
             let hovered = hover == Some(AgentHit::HeaderDockSide);
             if app.agent.dock_left {
-                let fill = if hovered {
-                    p.hover
-                } else {
-                    ui::neutral_selected(p, p.editor_bg)
-                };
-                frame.rect_clipped(dock_rect, RADIUS_ROW, fill, bar);
+                frame.rect_clipped(
+                    dock_rect,
+                    RADIUS_ROW,
+                    ui::neutral_selected(p, p.editor_bg),
+                    bar,
+                );
+                if hovered {
+                    frame.rect_clipped(dock_rect, RADIUS_ROW, p.hover, bar);
+                }
             } else {
                 draw_button(frame, p, dock_rect, bar, hovered, false);
             }
@@ -454,7 +457,8 @@ fn draw_single_title_switcher(
     let pill_w = measured.clamp(min_w, safe_avail);
     let pill = Rect::new(left_x, tab_y, pill_w, TAB_HEIGHT);
 
-    // 1. 复刻左侧编辑区激活标签胶囊底色（下拉展开时略微加深区分）
+    // 1. 复刻左侧编辑区激活标签胶囊底色（下拉展开或鼠标悬停时叠加轻微加深反馈）
+    let switcher_hov = hover == Some(AgentHit::HeaderThreadSwitcher);
     let pill_surface = if session_open {
         ui::neutral_selected(p, p.editor_bg)
     } else {
@@ -463,14 +467,10 @@ fn draw_single_title_switcher(
     if session_open {
         frame.rect_clipped(pill, crate::theme::RADIUS_TAB, pill_surface, bar);
     } else {
-        draw_tab_fill(
-            frame,
-            p,
-            pill,
-            true,
-            hover == Some(AgentHit::HeaderThreadSwitcher),
-            bar,
-        );
+        draw_tab_fill(frame, p, pill, true, switcher_hov, bar);
+    }
+    if switcher_hov {
+        frame.rect_clipped(pill, crate::theme::RADIUS_TAB, p.hover, bar);
     }
 
     // 2. 左侧前置图标（运行/等待状态圆点或星芒图标）
@@ -480,10 +480,24 @@ fn draw_single_title_switcher(
     } else if app.agent.busy {
         agent_icons::status_dot(frame, lead_pos, 2.8, p.accent, pill);
     } else {
-        icons::sparkle(frame, lead_pos, p.text_dim, pill);
+        icons::sparkle(
+            frame,
+            lead_pos,
+            if session_open || switcher_hov {
+                p.text_muted
+            } else {
+                p.text_dim
+            },
+            pill,
+        );
     }
 
     // 3. 右侧内嵌关闭按钮 `×`（对齐左侧编辑区 `tab_close` / `draw_tab_close`）与历史切换下拉箭头 `∨`
+    let chev_color = if session_open || switcher_hov {
+        p.text_muted
+    } else {
+        p.text_dim
+    };
     let (title_right, close_rect) = if show_close {
         let cr = tab_close(pill);
         icons::chevron(
@@ -491,11 +505,7 @@ fn draw_single_title_switcher(
             (cr.x - 8.0, cy + 0.5),
             5.2,
             Direction::Down,
-            if session_open || hover == Some(AgentHit::HeaderThreadSwitcher) {
-                p.text_muted
-            } else {
-                p.text_dim
-            },
+            chev_color,
             pill,
         );
         draw_tab_close(frame, p, cr, hover == Some(AgentHit::HeaderClose), pill);
@@ -506,7 +516,7 @@ fn draw_single_title_switcher(
             (pill.right() - 9.0, cy + 0.5),
             5.2,
             Direction::Down,
-            p.text_dim,
+            chev_color,
             pill,
         );
         (pill.right() - 18.0, None)

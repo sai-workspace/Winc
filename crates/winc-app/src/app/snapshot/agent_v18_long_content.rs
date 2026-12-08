@@ -268,3 +268,195 @@ fn composer_unified_winc_design_light_and_dark() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn composer_and_history_edit_soft_wrap_never_scrolls_first_line_off() {
+    let (mut app, dir) = build_v18_app("agent-v18-soft-wrap-first-line", false);
+    app.focus = Focus::Agent(crate::app::AgentFocus::Composer);
+
+    // 1. 逐字追加超长单行，从 1 行软折行进入第 2、3、4 行期间，首行绝对不能滚出视口
+    let mut saw_two_lines = false;
+    let mut saw_three_lines = false;
+    let mut text = String::new();
+    for step in 0..160 {
+        text.push_str(if step % 3 == 0 { "输入" } else { "test" });
+        app.agent.composer.set_text(&text);
+        app.agent.composer.set_caret(text.len(), false);
+        paint(&mut app);
+
+        let wrapped_rows = app
+            .agent
+            .composer
+            .view
+            .rows
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0) as usize
+            + 1;
+        if wrapped_rows <= 5 {
+            assert!(
+                app.agent.composer.view.scroll <= 0.01,
+                "第 {wrapped_rows} 行尚未达到上限时不应滚动滚走首行：scroll={}, area={:?}",
+                app.agent.composer.view.scroll,
+                app.agent.composer.view.area
+            );
+            assert!(
+                app.agent.composer.view.area.h + 0.01 >= wrapped_rows as f32 * 20.0,
+                "输入区高度应完整容纳全部 {wrapped_rows} 行：area_h={}",
+                app.agent.composer.view.area.h
+            );
+        }
+        if wrapped_rows == 2 && !saw_two_lines {
+            saw_two_lines = true;
+            shoot_v18(&mut app, "agent-v18-composer-wrap-two-lines-light");
+        }
+        if wrapped_rows == 3 {
+            saw_three_lines = true;
+            break;
+        }
+    }
+    assert!(saw_two_lines && saw_three_lines, "应成功覆盖 2 行与 3 行软折行场景");
+
+    // 2. 模拟中文输入法 IME 预编辑文本跨行折入第 2 行，同样不得触发首行滚走
+    let single_line = "这是一个接近单行边界的中文输入法测试段落用于校验组字折行";
+    app.agent.composer.set_text(single_line);
+    app.agent.composer.set_caret(single_line.len(), false);
+    app.ime.field_preedit = "shurufa_zuziceshi_changhang_kuahang_yanzheng".into();
+    paint(&mut app);
+    assert!(
+        app.agent.composer.view.scroll <= 0.01,
+        "IME 预编辑跨入第 2 行时首行不得消失：scroll={}, area={:?}",
+        app.agent.composer.view.scroll,
+        app.agent.composer.view.area
+    );
+    app.ime.field_preedit.clear();
+
+    // 3. 验证历史消息就地编辑卡片从第 1 行软折行到第 2、3 行时同样保持 scroll == 0
+    app.agent.composer.set_text("");
+    app.agent.transcript.push_user("初始用户提问".into(), Vec::new());
+    let uid = app.agent.transcript.entries.last().unwrap().id;
+    app.begin_agent_history_edit(uid);
+    let long_edit = "历史消息就地编辑超长单行验证，".repeat(12);
+    if let Some(st) = &mut app.agent.history_edit {
+        st.field.set_text(&long_edit);
+        st.field.set_caret(long_edit.len(), false);
+    }
+    paint(&mut app);
+    let edit_scroll = app
+        .agent
+        .history_edit
+        .as_ref()
+        .map_or(0.0, |st| st.field.view.scroll);
+    let edit_rows = app
+        .agent
+        .history_edit
+        .as_ref()
+        .and_then(|st| st.field.view.rows.iter().copied().max())
+        .unwrap_or(0) as usize
+        + 1;
+    assert!(edit_rows >= 2, "就地编辑卡片应触发至少 2 行折行，实际={edit_rows}");
+    if edit_rows <= 6 {
+        assert!(
+            edit_scroll <= 0.01,
+            "就地编辑卡片未超出最大行数时首行不得滚走：rows={edit_rows}, scroll={edit_scroll}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn expanded_long_thought_shows_bottom_collapse_button_and_collapses_cleanly() {
+    let (mut app, dir) = build_v18_app("agent-v18-long-thought-collapse", false);
+
+    // 1. 短思考块（3 行）展开时不额外渲染底部「收起思考」按钮，避免冗余噪音
+    app.agent.transcript.push_user("请分析短思考和长思考的折叠表现".into(), Vec::new());
+    app.agent
+        .transcript
+        .append_thought("第一行思考摘要\n第二行思考摘要\n第三行思考摘要");
+    app.agent.transcript.finish_open_thoughts();
+    let short_id = app.agent.transcript.entries.last().unwrap().id;
+    app.agent.expanded_thoughts.insert(short_id);
+    paint(&mut app);
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::ThoughtCollapse(short_id))
+            .is_none(),
+        "短思考展开后不应出现底部重复收起按钮"
+    );
+
+    // 2. 构造正在流式输出且强制展开的超长思考（模拟顶部折叠头已滚出视口），验证底部出现「收起思考 ⌃」按钮
+    app.agent.expanded_thoughts.remove(&short_id);
+    app.agent.busy = true;
+    app.agent.auto_follow = true;
+    let long_thought = (1..=42)
+        .map(|i| {
+            format!(
+                "{i}. path traversal and boundary audit note verifying expanded streaming thought collapse behavior across long multi-paragraph reasoning."
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    app.agent.transcript.append_thought(&long_thought);
+    let long_id = app.agent.transcript.entries.last().unwrap().id;
+    if let Some(entry) = app.agent.transcript.entries.last_mut()
+        && let winc_agent::transcript::EntryKind::Thought { display, .. } = &mut entry.kind
+    {
+        *display = winc_agent::transcript::ThoughtDisplay::Expanded;
+    }
+    app.agent.expanded_thoughts.insert(long_id);
+    paint(&mut app);
+
+    let collapse_r = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::ThoughtCollapse(long_id))
+        .expect("超长展开思考必须在底部渲染可点击的收起思考按钮");
+    assert!(
+        collapse_r.w >= 64.0 && collapse_r.h >= 20.0,
+        "底部收起思考按钮尺寸应清晰可点：{collapse_r:?}"
+    );
+    shoot_v18(&mut app, "agent-v18-long-thought-bottom-collapse-light");
+
+    // 3. 切换深色主题同样可稳定渲染底部收起思考按钮
+    app.set_theme(winit::window::Theme::Dark);
+    paint(&mut app);
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::ThoughtCollapse(long_id))
+            .is_some(),
+        "深色主题下底部收起思考按钮应正常渲染"
+    );
+    shoot_v18(&mut app, "agent-v18-long-thought-bottom-collapse-dark");
+
+    // 4. 点击底部「收起思考 ⌃」按钮后立即收起思考块（同步清掉 expanded_thoughts 与 ThoughtDisplay::Expanded）
+    app.handle_agent_hit_click(
+        AgentHit::ThoughtCollapse(long_id),
+        collapse_r.x + 12.0,
+        collapse_r.y + 10.0,
+    );
+    paint(&mut app);
+    assert!(
+        !app.agent.expanded_thoughts.contains(&long_id),
+        "点击底部收起后 expanded_thoughts 必须移除该思考条目"
+    );
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::ThoughtCollapse(long_id))
+            .is_none(),
+        "收起后底部收起按钮应立即消失"
+    );
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::ThoughtToggle(long_id))
+            .is_some(),
+        "收起后应恢复单行可点击思考摘要头"
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}

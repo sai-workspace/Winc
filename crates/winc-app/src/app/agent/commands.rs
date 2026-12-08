@@ -73,6 +73,7 @@ impl App {
             "/context" => self.open_agent_context_window(),
             "/system-prompt" => self.request_agent_system_prompt(),
             "/prompt-config" | "/prompt" => self.handle_agent_prompt_config_command(rest),
+            "/codemode" | "/code-mode" => self.handle_agent_codemode_command(rest),
             "/goal" => {
                 if rest.is_empty() {
                     self.open_agent_goal_modal();
@@ -256,6 +257,17 @@ impl App {
         }
         // 2. 打开内置提示词配置弹窗
         self.open_agent_prompt_config_modal();
+    }
+
+    /// 【Winc Agent】【设置页入口】从「设置 → AI」关闭设置浮层并打开 Code Mode 沙箱配置面板（`/codemode`）。
+    pub(crate) fn open_agent_codemode_from_settings(&mut self) {
+        // 1. 关闭全屏设置浮层并确保 Agent 工作区已打开
+        self.close_settings();
+        if !self.agent.open {
+            self.open_agent();
+        }
+        // 2. 打开 Code Mode 持久 JS 沙箱配置弹窗
+        self.open_agent_codemode_modal();
     }
 
     /// 【Winc Agent】【设置页入口】从「设置 → AI」关闭设置浮层并请求当前会话的只读系统提示词审查（`/system-prompt`）。

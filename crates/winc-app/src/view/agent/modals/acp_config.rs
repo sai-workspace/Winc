@@ -129,6 +129,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         Hover::Agent(h) => Some(h),
         _ => None,
     };
+    let (mx, my) = app.mouse_position();
 
     let Some(mut modal) = app.agent.modal.take() else {
         return;
@@ -274,11 +275,17 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                 let bg = if pill.selected {
                     ui::tinted_surface(p.popup_bg, p.accent, if p.dark { 0.24 } else { 0.14 })
                 } else if hov {
-                    ui::elevated_surface(p)
+                    ui::hover_over(ui::composer_surface(p), p)
                 } else {
                     ui::composer_surface(p)
                 };
-                let bd = if pill.selected { p.accent } else { ui::hairline(p) };
+                let bd = if pill.selected {
+                    p.accent
+                } else if hov {
+                    p.accent.alpha(0.55)
+                } else {
+                    ui::hairline(p)
+                };
                 let fg = if pill.selected { p.accent } else { p.text };
                 ui::draw_bordered_card(frame, r, 6.0, bd, bg, view_r);
                 let dot_col = if pill.available {
@@ -348,7 +355,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                     go_lbl,
                     ButtonRole::Normal,
                     true,
-                    hover == Some(go_hit),
+                    hover == Some(go_hit) && go_r.contains(mx, my),
                 );
                 app.hits.agent.push(go_r.intersect(view_r), go_hit);
             }

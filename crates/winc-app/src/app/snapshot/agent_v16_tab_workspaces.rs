@@ -237,3 +237,150 @@ fn windows_workspace_path_normalization_matches_prefix_slash_and_case_variants()
         r"D:\work\12月\12.5-DEPLOYC-19701",
     ));
 }
+
+#[test]
+fn workspace_picker_scrolls_content_without_switching_selection_and_pins_add_button_at_top() {
+    use crate::app::agent::{AgentHit, AgentModal};
+    use winc_agent::acp::SessionSummary;
+
+    let ws_root = make_ws_dir("agent-v16-picker-root");
+    let mut app = app_with(&ws_root, false);
+    app.agent.open = true;
+    app.agent.activated = true;
+
+    // 1. 构造 12 个工作区（当前根目录 + 11 个历史会话目录），触发搜索框与可滚动列表
+    app.agent.recent_sessions = (1..=11)
+        .map(|i| SessionSummary {
+            session_id: format!("ws-hist-{i}"),
+            cwd: ws_root.join(format!("repo-{i:02}")).to_string_lossy().into_owned(),
+            title: format!("历史项目 {i}"),
+            updated_at: format!("2026-12-09T05:{i:02}:00Z"),
+            backend: "builtin".into(),
+        })
+        .collect();
+
+    app.open_agent_workspace_picker();
+    paint(&mut app);
+
+    // 2. 验证「加入工作区」固定位于顶栏（位于搜索框与首个列表项上方），且列表不含底部假条目
+    if let Some(AgentModal::Picker(pk)) = app.agent.modal.as_ref() {
+        assert_eq!(pk.items.len(), 12, "工作区列表应仅包含真实工作区条目");
+        assert_eq!(pk.selected, 0, "默认选中当前激活工作区");
+        assert!(
+            pk.max_scroll > 50.0,
+            "12 个工作区应产生可滚动高度，实际 max_scroll={}",
+            pk.max_scroll
+        );
+    } else {
+        panic!("应已打开工作区选择器浮层");
+    }
+
+    let add_rect = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::PickerAddWorkspace)
+        .expect("工作区浮层顶栏应固定渲染「+ 加入工作区」按钮");
+    let search_rect = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::PickerSearchField)
+        .expect("超过 6 个工作区时应渲染搜索输入框");
+    let first_item_rect = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::PickerItem(0))
+        .expect("首项工作区应在初始视口内可见");
+    assert!(
+        add_rect.bottom() <= search_rect.y + 1.0 && add_rect.bottom() <= first_item_rect.y,
+        "「+ 加入工作区」应常驻顶栏而非藏在列表底部: add={add_rect:?}, search={search_rect:?}"
+    );
+    assert!(AgentHit::PickerAddWorkspace.is_modal_hit());
+    assert!(AgentHit::PickerAddWorkspace.is_pointer());
+    assert!(AgentHit::PickerAddWorkspace.has_tooltip());
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::PickerItem(11)).is_none(),
+        "未滚动时第 12 项应位于视口之外"
+    );
+
+    // 3. 在浮层内向下滚动滚轮：应平滑推进内容偏移 scroll 并露出靠后条目，同时保持 selected 不变
+    let card = app.hits.agent.modal_card.expect("应记录浮层卡片矩形");
+    let wheel_pos = (card.x + card.w / 2.0, first_item_rect.y + 20.0);
+    assert!(app.agent_wheel(wheel_pos, 0.0, -140.0, true));
+    paint(&mut app);
+
+    let scroll_after_wheel = match app.agent.modal.as_ref() {
+        Some(AgentModal::Picker(pk)) => {
+            assert_eq!(
+                pk.selected, 0,
+                "鼠标滚轮应滚动列表内容而非切换选中条目"
+            );
+            assert!(
+                pk.scroll > 100.0,
+                "滚轮向下后列表 scroll 应显著递增，实际={}",
+                pk.scroll
+            );
+            pk.scroll
+        }
+        _ => panic!("滚轮操作不应关闭工作区选择器"),
+    };
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::PickerItem(0)).is_none(),
+        "向下滚过首行后第 0 项不应再注册在视口热区内"
+    );
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::PickerItem(9)).is_some(),
+        "向下滚动后靠后的工作区条目应进入可见视口"
+    );
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::PickerAddWorkspace).is_some(),
+        "列表滚动后顶栏「+ 加入工作区」按钮仍应保持常驻可见"
+    );
+
+    // 4. 拖动右侧滚动条到底部：继续仅更新 scroll 不改动 selected
+    let track = app.hits.agent.modal_scrollbar_track;
+    assert!(track.h > 20.0, "长列表应绘制可拖拽滚动条");
+    let (_, grab) = app
+        .agent_modal_scrollbar_at(track.x + 1.0, track.bottom() - 2.0, 12.0)
+        .expect("应命中浮层滚动条轨道");
+    app.drag_agent_modal_scrollbar(track.bottom() - 2.0, grab);
+    paint(&mut app);
+    if let Some(AgentModal::Picker(pk)) = app.agent.modal.as_ref() {
+        assert_eq!(pk.selected, 0, "拖拽滚动条不应篡改选中条目");
+        assert!(
+            pk.scroll >= scroll_after_wheel,
+            "拖至轨道底部后滚动位置应不小于此前位置"
+        );
+    }
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::PickerItem(11)).is_some(),
+        "拖至滚动条底部后末尾工作区应完整可见"
+    );
+
+    // 5. 键盘向下切换选中项时应同步推进 selected 并自动将新选中项滚回视口
+    assert!(app.step_agent_modal_cursor(1));
+    paint(&mut app);
+    if let Some(AgentModal::Picker(pk)) = app.agent.modal.as_ref() {
+        assert_eq!(pk.selected, 1, "键盘 ArrowDown 应将选中项从 0 切换至 1");
+        assert!(
+            pk.scroll <= 38.5,
+            "键盘导航后应将第 1 项滚回可见视口顶部附近，实际 scroll={}",
+            pk.scroll
+        );
+    }
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::PickerItem(1)).is_some(),
+        "键盘切换至第 1 项后该行应在视口内可见"
+    );
+
+    // 6. 搜索无匹配项时顶栏「+ 加入工作区」依然常驻可见，便于直接浏览本地目录
+    if let Some(AgentModal::Picker(pk)) = app.agent.modal.as_mut() {
+        pk.filter.set_text("no-such-workspace-xyz");
+    }
+    paint(&mut app);
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::PickerAddWorkspace).is_some(),
+        "空匹配状态下顶栏「+ 加入工作区」按钮仍应保持可见"
+    );
+
+    let _ = std::fs::remove_dir_all(&ws_root);
+}

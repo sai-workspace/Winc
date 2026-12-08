@@ -185,7 +185,7 @@ impl App {
             }
             AgentHit::HeaderNewThread => self.new_agent_thread(),
             AgentHit::HeaderTree => self.execute_agent_input_text("/tree".into()),
-            AgentHit::HeaderGoal => self.open_agent_goal_modal(),
+            AgentHit::HeaderGoal | AgentHit::GoalTurnBadge(_) => self.open_agent_goal_modal(),
             AgentHit::HeaderDockSide => self.toggle_agent_dock_side(),
             AgentHit::HideWelcomeEditor => self.set_agent_hide_welcome(true),
             AgentHit::HeaderShowWelcome => self.set_agent_hide_welcome(false),
@@ -334,12 +334,21 @@ impl App {
                 self.request_redraw();
             }
             AgentHit::ThoughtToggle(entry_id) => {
-                if !self.agent.expanded_thoughts.remove(&entry_id) {
+                let was_model_expanded = self.collapse_expanded_thought_display(entry_id);
+                let removed = self.agent.expanded_thoughts.remove(&entry_id);
+                if !removed && !was_model_expanded {
                     self.agent.expanded_thoughts.insert(entry_id);
                 }
+                self.agent.timeline_scroll_target = None;
                 self.request_redraw();
             }
-            AgentHit::ToolToggle(entry_id) => {
+            AgentHit::ThoughtCollapse(entry_id) => {
+                self.agent.expanded_thoughts.remove(&entry_id);
+                self.collapse_expanded_thought_display(entry_id);
+                self.agent.timeline_scroll_target = None;
+                self.request_redraw();
+            }
+            AgentHit::ToolToggle(entry_id) | AgentHit::ToolCollapse(entry_id) => {
                 if !self.agent.expanded_tools.remove(&entry_id) {
                     self.agent.expanded_tools.insert(entry_id);
                 }
@@ -495,6 +504,7 @@ impl App {
             AgentHit::UserImageOpen(entry_id, idx) => self.open_user_bubble_image(entry_id, idx),
             AgentHit::ComposerPickWorkspace => self.open_agent_workspace_picker(),
             AgentHit::ComposerGitBranch => {}
+            AgentHit::ComposerCodeMode => self.open_agent_codemode_modal(),
             AgentHit::ComposerPickMode => self.open_agent_picker(super::AgentPickerKind::Mode),
             AgentHit::ComposerPickModel => self.open_agent_picker(super::AgentPickerKind::Model),
             AgentHit::ComposerPickEffort => self.open_agent_picker(super::AgentPickerKind::Effort),
@@ -533,6 +543,7 @@ impl App {
                 self.open_agent_route_hub();
             }
             AgentHit::PickerSearchField
+            | AgentHit::PickerAddWorkspace
             | AgentHit::PickerEffortOption(_)
             | AgentHit::PickerContextOption(_)
             | AgentHit::PickerContextCustomToggle
@@ -675,6 +686,7 @@ impl App {
             }
             AgentHit::AcpConfig(action) => self.handle_agent_acp_hit(action, x, y),
             AgentHit::PromptConfig(action) => self.handle_agent_prompt_config_hit(action, x, y),
+            AgentHit::CodeMode(action) => self.handle_agent_codemode_hit(action, x, y),
             AgentHit::ImageViewer(action) => self.handle_agent_image_viewer_hit(action, x, y),
             AgentHit::UserBubble(_)
             | AgentHit::UserEdit(_)

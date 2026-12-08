@@ -11,7 +11,8 @@ use winc_typeset::{Item, LaidBlock};
 use super::icons as agent_icons;
 use super::ui;
 use crate::app::agent::AgentHit;
-use crate::app::agent::hits::AssistantTextBox;
+use crate::app::agent::hits::{AgentHits, AssistantTextBox};
+use crate::app::agent::path_links::decode_local_path_url;
 use crate::app::agent::typeset_cache::CODE_BLOCK_HEADER_H;
 use crate::app::preview::markdown::laid::line_box;
 use crate::app::{App, Hover};
@@ -66,6 +67,10 @@ pub(super) fn draw_assistant_entry(
                 ui::soft_surface(p),
                 clip,
             );
+            app.hits
+                .agent
+                .code_block_rects
+                .push((card_r.intersect(clip), cid));
 
             let hdr = Rect::new(
                 card_r.x + 1.0,
@@ -152,6 +157,11 @@ pub(super) fn draw_assistant_entry(
                 block_start,
                 sel_range,
                 p.selection,
+                p.editor_bg,
+                p.accent,
+                p.dark,
+                hover,
+                &mut app.hits.agent,
                 clip,
             );
         }
@@ -200,6 +210,29 @@ pub(super) fn draw_assistant_entry(
     }
 }
 
+/// 单个可点击本地路径片段在当前排版块内的几何与悬停元信息。
+struct PathLinkSpan {
+    /// 相对当前排版块原点的链接包围盒。
+    local_rect: Rect,
+    /// 与该链接对应的 `Style::CODE` 胶囊 `Item::Fill` 下标（显式非代码链接为 `None`）。
+    fill_idx: Option<usize>,
+    /// 本帧是否处于鼠标悬停态。
+    hovered: bool,
+}
+
+/// 判断排版块中的 `Item::Fill` 是否属于指定路径链接的代码胶囊底框。
+fn is_code_pill_for_link(fill_rect: Rect, radius: f32, link_rect: Rect) -> bool {
+    if radius < 3.0 {
+        return false;
+    }
+    let cx = fill_rect.x + fill_rect.w * 0.5;
+    let cy = fill_rect.y + fill_rect.h * 0.5;
+    cx >= link_rect.x - 3.0
+        && cx <= link_rect.right() + 3.0
+        && cy >= link_rect.y - 3.0
+        && cy <= link_rect.bottom() + 3.0
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_laid_block(
     frame: &mut Frame<'_>,
@@ -209,13 +242,77 @@ fn draw_laid_block(
     block_start: usize,
     selection: Option<(usize, usize)>,
     selection_color: Color,
+    surface: Color,
+    accent: Color,
+    dark: bool,
+    hover: Option<AgentHit>,
+    hits: &mut AgentHits,
     clip: Rect,
 ) {
     if top + block.height < clip.y || top > clip.bottom() {
         return;
     }
     let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
+
+    // 1. 收集当前块内全部本地路径链接热区（多行折行路径共享同一 file_idx 以便同步悬停与点击）
+    let mut path_spans: Vec<PathLinkSpan> = Vec::new();
+    let mut seen_urls: Vec<(&str, usize)> = Vec::new();
     for item in &block.items {
+        if let Item::Link { rect, url, .. } = item
+            && let Some((path, line)) = decode_local_path_url(url)
+        {
+            let file_idx = match seen_urls.iter().find(|(u, _)| *u == url.as_ref()) {
+                Some(&(_, idx)) => idx,
+                None => {
+                    let idx = hits.file_targets.len();
+                    hits.file_targets.push((path, line));
+                    seen_urls.push((url.as_ref(), idx));
+                    idx
+                }
+            };
+            let hit = AgentHit::ToolOpenFile(file_idx);
+            let hit_r = at(rect).intersect(clip);
+            if hit_r.w > 0.0 && hit_r.h > 0.0 {
+                hits.push(hit_r, hit);
+            }
+            path_spans.push(PathLinkSpan {
+                local_rect: *rect,
+                fill_idx: None,
+                hovered: hover == Some(hit),
+            });
+        }
+    }
+
+    // 2. 匹配各路径链接对应的行内代码底框索引，并在需要时预绘非代码显式链接的悬停淡蓝胶囊
+    let hover_pill_bg = ui::tinted_surface(surface, accent, if dark { 0.22 } else { 0.13 });
+    if !path_spans.is_empty() {
+        for (item_idx, item) in block.items.iter().enumerate() {
+            if let Item::Fill { rect, radius, .. } = item {
+                for span in &mut path_spans {
+                    if span.fill_idx.is_none()
+                        && is_code_pill_for_link(*rect, *radius, span.local_rect)
+                    {
+                        span.fill_idx = Some(item_idx);
+                        break;
+                    }
+                }
+            }
+        }
+        for span in &path_spans {
+            if span.hovered && span.fill_idx.is_none() {
+                let pill = Rect::new(
+                    left + span.local_rect.x - 2.0,
+                    top + span.local_rect.y + 1.0,
+                    span.local_rect.w + 4.0,
+                    (span.local_rect.h - 2.0).max(12.0),
+                );
+                frame.rect_clipped(pill, 4.0, hover_pill_bg, clip);
+            }
+        }
+    }
+
+    // 3. 绘制正文、背景与矢量图元：本地路径常态不绘灰底胶囊（纯强调色等宽样式），悬停绘淡蓝胶囊
+    for (item_idx, item) in block.items.iter().enumerate() {
         match item {
             Item::Text {
                 x,
@@ -249,7 +346,13 @@ fn draw_laid_block(
                 color,
                 radius,
             } => {
-                frame.rect_clipped(at(rect), *radius, *color, clip);
+                if let Some(span) = path_spans.iter().find(|s| s.fill_idx == Some(item_idx)) {
+                    if span.hovered {
+                        frame.rect_clipped(at(rect), *radius, hover_pill_bg, clip);
+                    }
+                } else {
+                    frame.rect_clipped(at(rect), *radius, *color, clip);
+                }
             }
             Item::Corners { rect, color, radii } => {
                 frame.rect_corners(at(rect), *radii, *color, clip);

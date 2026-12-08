@@ -716,6 +716,8 @@ pub enum MenuCommand {
     AgentInlineEdit,
     /// 提取当前文件 LSP 诊断错误并在 Agent 中触发修复。
     AgentFixDiagnostics,
+    /// Agent 界面各区域专属右键上下文菜单命令。
+    Agent(crate::app::agent::context_menu::AgentMenuCommand),
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件原本就是 CR 时才列出。
@@ -1058,6 +1060,7 @@ impl MenuCommand {
             MenuCommand::AgentSendSelection => t!("cmd-send-selection-to-agent"),
             MenuCommand::AgentInlineEdit => t!("cmd-agent-inline-edit"),
             MenuCommand::AgentFixDiagnostics => t!("cmd-fix-diagnostics-with-agent"),
+            MenuCommand::Agent(cmd) => cmd.label(),
             MenuCommand::ImageWidth(percent) => match percent {
                 25 => "25%",
                 50 => "50%",
@@ -1173,6 +1176,15 @@ impl MenuCommand {
             MenuCommand::Paste => Action::Paste,
             MenuCommand::PastePlain => Action::MarkdownPastePlain,
             MenuCommand::SelectAll => Action::SelectAll,
+            MenuCommand::Agent(crate::app::agent::context_menu::AgentMenuCommand::Undo) => {
+                Action::Undo
+            }
+            MenuCommand::Agent(crate::app::agent::context_menu::AgentMenuCommand::Redo) => {
+                Action::Redo
+            }
+            MenuCommand::Agent(crate::app::agent::context_menu::AgentMenuCommand::NewThread) => {
+                Action::NewAgentThread
+            }
             MenuCommand::TerminalFind => Action::FindInTerminal,
             MenuCommand::TerminalClear => Action::ClearTerminal,
             MenuCommand::TerminalMaximize => Action::MaximizeTerminal,
@@ -1297,8 +1309,8 @@ pub enum MenuTarget {
     Picture,
     /// Markdown 预览（分栏右边，或只看预览时整个编辑区），可带有点中的链接。
     Markdown(Option<MarkdownMenuLink>),
-    /// Agent 助手回复正文（拖选复制 / 全选整条回复）。
-    AgentText,
+    /// Agent 界面各区域（标签、侧栏、时间线全元素、输入框、排队条与悬浮 HUD）右键上下文菜单。
+    Agent(crate::app::agent::context_menu::AgentMenuTarget),
     /// 差异标签里的文字：`true` 是右侧（工作区，可以编辑），`false` 是左侧。
     Diff(DocumentId, bool),
     /// 差异标签中两侧的行号栏、逐行追溯一栏。

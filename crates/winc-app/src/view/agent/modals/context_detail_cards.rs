@@ -108,7 +108,7 @@ pub(super) fn draw_piece_accordion_card(
     let bg = if is_open {
         ui::tinted_surface(surface, p.text, if p.dark { 0.035 } else { 0.025 })
     } else if head_hov {
-        p.hover
+        ui::hover_over(surface, p)
     } else {
         surface
     };
@@ -128,7 +128,7 @@ pub(super) fn draw_piece_accordion_card(
         } else {
             icons::Direction::Right
         },
-        p.text_dim,
+        if head_hov { p.text } else { p.text_dim },
         clip,
     );
 
@@ -243,11 +243,14 @@ pub(super) fn draw_category_item_card(
     let bg = if is_open {
         ui::tinted_surface(surface, p.text, if p.dark { 0.035 } else { 0.025 })
     } else if head_hov {
-        p.hover
+        ui::hover_over(surface, p)
     } else {
         surface
     };
     ui::draw_bordered_card(frame, card_r, 7.0, ui::soft_divider(p), bg, clip);
+    if is_open && head_hov {
+        frame.rect_clipped(head_r.inset(1.0, 1.0), 6.0, p.hover, clip);
+    }
 
     let cy = head_r.y + head_r.h / 2.0;
     icons::chevron(
@@ -259,7 +262,7 @@ pub(super) fn draw_category_item_card(
         } else {
             icons::Direction::Right
         },
-        p.text_dim,
+        if head_hov { p.text } else { p.text_dim },
         clip,
     );
     frame.rect_clipped(Rect::new(head_r.x + 22.0, cy - 3.0, 6.0, 6.0), 1.6, accent, clip);

@@ -3,6 +3,8 @@
 //! 本模块不直接引用任何 `crate::view` 类型，与 Winc 的逻辑/绘制分层严格一致。
 
 pub mod acp_panel;
+pub mod async_turn;
+pub mod codemode_panel;
 pub mod commands;
 pub mod completion;
 pub mod composer;
@@ -11,6 +13,7 @@ pub mod composer_paste;
 pub mod connect;
 pub mod context_collect;
 pub mod context_detail;
+pub mod context_menu;
 pub mod context_treemap;
 pub mod context_window;
 pub mod event_updates;
@@ -27,6 +30,7 @@ pub mod modals;
 pub mod model_context;
 pub mod model_logos;
 pub mod panel_motion;
+pub mod path_links;
 pub mod pointer;
 pub mod prompt_config_panel;
 pub mod scroll_fx;
@@ -314,6 +318,8 @@ pub struct AgentState {
     pub(crate) sidebar_backend_filter: Option<String>,
     /// 统一 `WorkerRuntime` 托管的并行/异构 Worker 快照列表（展示于右上角 Worker HUD）。
     pub(crate) managed_workers: Vec<winc_agent::WorkerDetailSnapshot>,
+    /// 缓存的内置内核 Code Mode 暴露模式（避免绘制帧频繁读盘 `models.json`）。
+    pub(crate) cached_code_mode: winc_agent::kernel::tools::exposure::ToolMode,
 }
 
 impl Default for AgentState {
@@ -440,6 +446,7 @@ impl Default for AgentState {
             sidebar_filter: TextField::default(),
             sidebar_backend_filter: None,
             managed_workers: Vec::new(),
+            cached_code_mode: winc_agent::kernel::tools::exposure::ToolMode::Direct,
         }
     }
 }
@@ -551,6 +558,7 @@ impl App {
             self.state.agent_hide_welcome = true;
         }
         self.ensure_agent_started();
+        self.refresh_cached_agent_code_mode();
         if self.agent.recent_sessions.is_empty() {
             self.sync_multi_backend_sessions();
         }
@@ -622,6 +630,7 @@ impl App {
             self.agent.motion = None;
             self.agent.grow = None;
             self.ensure_agent_started();
+        self.refresh_cached_agent_code_mode();
         }
         self.relayout();
     }
@@ -651,5 +660,29 @@ impl App {
     /// 当前是否正处于「Agent 已打开且自动隐藏空欢迎面板」状态（打开任意文件后自动恢复编辑区）。
     pub(crate) fn agent_hiding_welcome(&self) -> bool {
         self.agent.open && self.agent.hide_welcome_editor && self.editor.active.is_none()
+    }
+
+    /// 若指定思考条目在转录模型中处于 `ThoughtDisplay::Expanded`，将其降回 `Collapsed` 并返回 `true`。
+    ///
+    /// 参数:
+    /// - `entry_id`: 思考条目 ID
+    ///
+    /// 返回:
+    /// - 原先模型态是否为强制展开态
+    pub(in crate::app::agent) fn collapse_expanded_thought_display(&mut self, entry_id: u64) -> bool {
+        use winc_agent::transcript::{EntryKind, ThoughtDisplay};
+        if let Some(entry) = self
+            .agent
+            .transcript
+            .entries
+            .iter_mut()
+            .find(|e| e.id == entry_id)
+            && let EntryKind::Thought { display, .. } = &mut entry.kind
+            && *display == ThoughtDisplay::Expanded
+        {
+            *display = ThoughtDisplay::Collapsed;
+            return true;
+        }
+        false
     }
 }

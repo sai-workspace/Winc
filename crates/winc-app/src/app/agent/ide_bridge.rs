@@ -306,12 +306,20 @@ impl App {
             self.agent.maximized = false;
             self.state.agent_maximized = false;
         }
-        let candidate = PathBuf::from(raw_path);
+        let candidate = super::path_links::expand_tilde_path(raw_path);
         let path = if candidate.is_absolute() {
             candidate
         } else {
             PathBuf::from(self.agent_cwd()).join(candidate)
         };
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "Agent 本地路径跳转在非文件场景下判断目录以便调用本机文件管理器"
+        )]
+        if path.is_dir() {
+            self.reveal_in_file_manager(&path);
+            return;
+        }
         if !self.may_be_file(&path) {
             self.flash(format!("无法定位文件：{}", path.display()));
             return;
@@ -359,8 +367,9 @@ impl App {
         self.request_redraw();
     }
 
-    /// Agent 修改工作区磁盘文件后唤醒 Winc 自动重载未脏文档与 Git 改动状态。
+    /// Agent 修改工作区磁盘文件后唤醒 Winc 自动重载未脏文档、刷新路径链接探测并更新 Git 改动状态。
     pub(crate) fn sync_agent_workspace_changes(&mut self) {
+        self.agent.markdown_cache.bump_probe_epoch();
         self.files_changed();
         self.request_redraw();
     }

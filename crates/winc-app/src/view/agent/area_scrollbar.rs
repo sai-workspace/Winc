@@ -106,7 +106,7 @@ pub(super) fn draw_area_scrollbar(
     bar: Scrollbar,
     clip: Rect,
 ) -> (Rect, Rect, f32) {
-    let visible_lines = (visible_h / AREA_LINE).floor().max(1.0) as usize;
+    let visible_lines = ((visible_h + 0.01) / AREA_LINE).floor().max(1.0) as usize;
     let max_scroll = total_lines.saturating_sub(visible_lines) as f32 * AREA_LINE;
     if max_scroll <= 0.5 || track.h < 12.0 {
         return (Rect::default(), Rect::default(), 0.0);
@@ -149,7 +149,7 @@ pub(super) fn draw_composer_overflow_rail(
     surface: Color,
 ) {
     let show_rail = total_lines > default_cap || app.agent.composer_expanded;
-    let visible_lines = (area.h / AREA_LINE).floor().max(1.0) as usize;
+    let visible_lines = ((area.h + 0.01) / AREA_LINE).floor().max(1.0) as usize;
     let max_scroll = total_lines.saturating_sub(visible_lines) as f32 * AREA_LINE;
     let scroll = app.agent.composer.view.scroll;
 

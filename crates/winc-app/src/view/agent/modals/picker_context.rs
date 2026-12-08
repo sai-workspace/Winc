@@ -79,10 +79,17 @@ pub(super) fn draw_context_limit_section(
     let custom_hov = hover == Some(AgentHit::PickerContextCustomToggle);
     let custom_active = picker.context_custom_open || view.active_custom_label.is_some();
     if custom_active {
+        let alpha = if custom_hov {
+            if p.dark { 0.26 } else { 0.17 }
+        } else if p.dark {
+            0.16
+        } else {
+            0.10
+        };
         frame.rect_clipped(
             custom_r,
             5.0,
-            ui::tinted_surface(p.popup_bg, p.accent, if p.dark { 0.16 } else { 0.10 }),
+            ui::tinted_surface(p.popup_bg, p.accent, alpha),
             area,
         );
     } else if custom_hov {

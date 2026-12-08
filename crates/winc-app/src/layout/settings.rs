@@ -386,6 +386,8 @@ pub enum Setting {
     AgentConnect,
     /// 打开 Agent 内置提示词配置面板（`/prompt-config`）。
     AgentPromptConfig,
+    /// 打开 Agent Code Mode 持久 JS 沙箱配置面板（`/codemode`）。
+    AgentCodeMode,
     /// 打开当前会话的系统提示词与工具暴露只读审查面板（`/system-prompt`）。
     AgentSystemPrompt,
     /// 「请求头」一组中名为该值的请求头（`ai.headers` 中的一项），右侧填写值。
@@ -632,6 +634,7 @@ impl Setting {
             | S::ImportSettings
             | S::AgentConnect
             | S::AgentPromptConfig
+            | S::AgentCodeMode
             | S::AgentSystemPrompt => return None,
             // 提示词保存在单独的文件中。
             S::AiCommitPrompt => return None,
@@ -806,6 +809,7 @@ impl Setting {
             Setting::AgentBridgeWincAi => t!("settings-agent-bridge-winc-ai"),
             Setting::AgentConnect => t!("settings-agent-connect"),
             Setting::AgentPromptConfig => t!("settings-agent-prompt-config"),
+            Setting::AgentCodeMode => t!("settings-agent-codemode"),
             Setting::AgentSystemPrompt => t!("settings-agent-system-prompt"),
             Setting::LatexPath => t!("settings-latex-path"),
             Setting::TerminalModule => t!("settings-terminal-module"),
@@ -973,6 +977,7 @@ impl Setting {
             Setting::AgentBridgeWincAi => Some(t!("settings-agent-bridge-winc-ai-desc")),
             Setting::AgentConnect => Some(t!("settings-agent-connect-desc")),
             Setting::AgentPromptConfig => Some(t!("settings-agent-prompt-config-desc")),
+            Setting::AgentCodeMode => Some(t!("settings-agent-codemode-desc")),
             Setting::AgentSystemPrompt => Some(t!("settings-agent-system-prompt-desc")),
             Setting::LatexPath => Some(t!("settings-latex-path-desc")),
             Setting::LatexFocus => Some(t!("settings-latex-focus-desc")),

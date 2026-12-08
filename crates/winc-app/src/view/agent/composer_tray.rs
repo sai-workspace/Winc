@@ -7,6 +7,7 @@ use cpui_render::{Font, Frame, Rect};
 use super::icons as agent_icons;
 use super::ui;
 use crate::app::App;
+use crate::app::agent::codemode_panel::composer_codemode_badge;
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::icons::{self, Direction};
 use crate::theme::RADIUS_ROW;
@@ -84,6 +85,39 @@ pub(super) fn draw_env_tray_bar(
             .agent
             .push(auto_r, AgentHit::ComposerToggleAutoAttach);
         right_edge = auto_r.x - 8.0;
+    }
+
+    // 1.5 右侧紧邻文件开关：内置内核启用 Code Mode 时展示极简可点击状态徽标（Direct 模式隐藏保持零噪点）
+    if let Some(badge) = composer_codemode_badge(app.current_agent_code_mode()) {
+        let cm_w = (frame.measure(font, badge) + 26.0).round();
+        if right_edge - cm_w >= bar.x + 76.0 {
+            let cm_r = Rect::new((right_edge - cm_w).round(), bar.y + 3.0, cm_w, bar.h - 6.0);
+            let cm_open = matches!(app.agent.modal.as_ref(), Some(AgentModal::CodeMode(_)));
+            let cm_hov = hover == Some(AgentHit::ComposerCodeMode);
+            let bg = if cm_open {
+                ui::tinted_surface(ui::soft_surface(p), p.accent, if p.dark { 0.24 } else { 0.16 })
+            } else if cm_hov {
+                ui::tinted_surface(ui::soft_surface(p), p.accent, if p.dark { 0.20 } else { 0.14 })
+            } else {
+                ui::tinted_surface(ui::soft_surface(p), p.accent, if p.dark { 0.12 } else { 0.08 })
+            };
+            let bd = ui::tinted_surface(
+                ui::soft_surface(p),
+                p.accent,
+                if cm_hov || cm_open {
+                    if p.dark { 0.48 } else { 0.38 }
+                } else if p.dark {
+                    0.34
+                } else {
+                    0.26
+                },
+            );
+            ui::draw_bordered_card(frame, cm_r, RADIUS_ROW, bd, bg, bar);
+            agent_icons::code_sandbox(frame, (cm_r.x + 9.5, cy), p.accent, cm_r);
+            ui_text_small(frame, app, cm_r.x + 18.0, cm_r, badge, p.accent, cm_r);
+            app.hits.agent.push(cm_r, AgentHit::ComposerCodeMode);
+            right_edge = cm_r.x - 6.0;
+        }
     }
 
     // 2. 左侧：可点击工作区目录 + 克制 1px 竖分割线 + Git 分支（去除不可点击的「本机」噪音）

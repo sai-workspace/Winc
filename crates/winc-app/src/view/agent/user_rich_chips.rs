@@ -143,12 +143,17 @@ pub(super) fn draw_more_attach_chip(
     let p = &*palette;
     let hit = AgentHit::UserBubbleToggle(entry_id);
     let hov = hover == Some(hit);
+    let chip_fill = if hov {
+        ui::tinted_surface(ui::elevated_surface(p), p.accent, if p.dark { 0.18 } else { 0.10 })
+    } else {
+        ui::elevated_surface(p)
+    };
     ui::draw_bordered_card(
         frame,
         rect,
         6.0,
         if hov { p.accent } else { ui::hairline(p) },
-        if hov { p.hover } else { ui::elevated_surface(p) },
+        chip_fill,
         clip,
     );
     let lbl = format!("+{count} 项");

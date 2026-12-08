@@ -230,13 +230,27 @@ pub(super) fn draw_list(
         let act_r = Rect::new(right_edge - act_w, cy - 11.0, act_w, 22.0);
         let act_hov = hover == Some(act_hit);
         let (act_bg, act_bd, act_fg) = if rec.is_default_provider && on_local {
+            let bg_a = if act_hov {
+                if p.dark { 0.28 } else { 0.18 }
+            } else if p.dark {
+                0.20
+            } else {
+                0.12
+            };
+            let bd_a = if act_hov {
+                if p.dark { 0.54 } else { 0.42 }
+            } else if p.dark {
+                0.42
+            } else {
+                0.30
+            };
             (
-                ui::tinted_surface(p.popup_bg, p.accent, if p.dark { 0.20 } else { 0.12 }),
-                ui::tinted_surface(p.popup_bg, p.accent, if p.dark { 0.42 } else { 0.30 }),
+                ui::tinted_surface(p.popup_bg, p.accent, bg_a),
+                ui::tinted_surface(p.popup_bg, p.accent, bd_a),
                 p.accent,
             )
         } else if act_hov {
-            (ui::elevated_surface(p), ui::hairline(p), p.text)
+            (ui::hover_over(p.popup_bg, p), ui::hairline(p), p.text)
         } else {
             (p.popup_bg, ui::soft_divider(p), p.text_muted)
         };
@@ -548,7 +562,11 @@ fn draw_preset_sections(
             let added = st.is_preset_added(spec.id);
             let hit = AgentHit::Connect(ConnectHit::PickPreset(preset_idx));
             let hov = hover == Some(hit);
-            let bg = if hov { p.hover } else { ui::soft_surface(p) };
+            let bg = if hov {
+                ui::hover_over(ui::soft_surface(p), p)
+            } else {
+                ui::soft_surface(p)
+            };
             let bd = if hov { ui::hairline(p) } else { ui::soft_divider(p) };
             ui::draw_bordered_card(frame, tile, 8.0, bd, bg, view_r);
 

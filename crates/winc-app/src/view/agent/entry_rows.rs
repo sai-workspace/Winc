@@ -75,7 +75,7 @@ fn measure_user_gallery(
 
 /// 估算用户消息气泡总高度（含多行文本与真实附图网格/单图预览）。
 pub(super) fn measure_user_entry(
-    app: &App,
+    app: &mut App,
     frame: &mut Frame<'_>,
     entry: &Entry,
     images: &[winc_agent::transcript::ImageChip],
@@ -183,11 +183,13 @@ pub(super) fn draw_user_entry(
         clip,
     );
 
+    // 1.4 始终登记用户气泡热区（供右键菜单复制/重用/分叉编辑；空闲内置内核额外点亮编辑铅笔入口）
+    app.hits
+        .agent
+        .push(bubble.intersect(clip), AgentHit::UserBubble(entry.id));
+
     // 1.5 内置内核空闲态支持编辑历史用户消息：在气泡左侧绘制克制的编辑铅笔入口
     if app.can_edit_agent_history() {
-        app.hits
-            .agent
-            .push(bubble.intersect(clip), AgentHit::UserBubble(entry.id));
         let edit_r = Rect::new(
             (bubble.x - 30.0).max(rect.x),
             (bubble.bottom() - 31.0).max(bubble.y + (bubble.h - 24.0) / 2.0),
@@ -318,6 +320,55 @@ pub(super) fn draw_user_entry(
     }
 }
 
+/// 思考块顶部触发行高度、正文单行高度与底部收起按钮尺寸常数（测量与绘制严格共用）。
+const THOUGHT_HEAD_H: f32 = 24.0;
+const THOUGHT_LINE_H: f32 = 17.5;
+/// 展开态折行数达到该阈值时在正文下方附带独立「收起思考 ⌃」快捷按钮，避免超长思考需回滚顶部。
+const THOUGHT_BOTTOM_COLLAPSE_MIN_LINES: usize = 8;
+const THOUGHT_BOTTOM_BAR_GAP: f32 = 6.0;
+const THOUGHT_BOTTOM_BAR_H: f32 = 22.0;
+
+/// 测量单条思考过程条目占用的逻辑高度（与 [`draw_thought_entry`] 共用折行与底部收起按钮高度）。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `entry`: 思考条目
+/// - `elapsed`: 思考耗时
+/// - `display`: 思考块展示模式
+/// - `content_w`: 阅读列宽度
+///
+/// 返回:
+/// - 思考条目所需逻辑像素高度
+pub(super) fn measure_thought_entry(
+    app: &App,
+    frame: &mut Frame<'_>,
+    entry: &Entry,
+    elapsed: Option<std::time::Duration>,
+    display: ThoughtDisplay,
+    content_w: f32,
+) -> f32 {
+    let body_trimmed = entry.text.trim();
+    let is_streaming =
+        elapsed.is_none() && (app.agent.busy || app.agent.async_turn_last_event.is_some());
+    if is_streaming && body_trimmed.is_empty() {
+        return 0.0;
+    }
+    let expanded =
+        app.agent.expanded_thoughts.contains(&entry.id) || display == ThoughtDisplay::Expanded;
+    if !expanded || body_trimmed.is_empty() {
+        return THOUGHT_HEAD_H;
+    }
+    let inner_w = (content_w - 22.0).max(40.0);
+    let lines = wrap_text_lines(frame, body_trimmed, app.fonts.ui_small, inner_w);
+    let body_h = (lines.len().max(1) as f32 * THOUGHT_LINE_H).max(8.0);
+    if lines.len() >= THOUGHT_BOTTOM_COLLAPSE_MIN_LINES {
+        THOUGHT_HEAD_H + 4.0 + body_h + THOUGHT_BOTTOM_BAR_GAP + THOUGHT_BOTTOM_BAR_H + 4.0
+    } else {
+        THOUGHT_HEAD_H + 4.0 + body_h + 6.0
+    }
+}
+
 /// 绘制带单行正文预览的可展开思考条（折叠态单行 `已思考 0.9s · 单行摘要… ›`，点击展开完整思考正文）。
 ///
 /// 参数:
@@ -348,7 +399,8 @@ pub(super) fn draw_thought_entry(
         || display == ThoughtDisplay::Expanded;
     let body_trimmed = entry.text.trim();
     let has_body = !body_trimmed.is_empty();
-    let is_streaming = elapsed.is_none() && app.agent.busy;
+    let is_streaming =
+        elapsed.is_none() && (app.agent.busy || app.agent.async_turn_last_event.is_some());
     if is_streaming && !has_body {
         return;
     }
@@ -426,18 +478,61 @@ pub(super) fn draw_thought_entry(
         return;
     }
 
+    if has_body {
+        app.hits.agent.thought_rects.push((rect.intersect(clip), entry.id));
+    }
     let inner_w = (rect.w - 22.0).max(40.0);
     let lines = wrap_text_lines(frame, body_trimmed, app.fonts.ui_small, inner_w);
     let body_top = head.bottom() + 4.0;
-    let body_h = (lines.len().max(1) as f32 * 17.5).max(8.0);
+    let body_h = (lines.len().max(1) as f32 * THOUGHT_LINE_H).max(8.0);
     let guide = Rect::new(rect.x + 6.0, body_top + 2.0, 1.5, (body_h - 4.0).max(4.0));
     frame.rect_clipped(guide, 1.0, ui::soft_divider(p), clip);
 
     let mut y = body_top;
     for line in &lines {
-        let row = Rect::new(rect.x + 16.0, y, inner_w, 17.5);
+        let row = Rect::new(rect.x + 16.0, y, inner_w, THOUGHT_LINE_H);
         ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
-        y += 17.5;
+        y += THOUGHT_LINE_H;
+    }
+
+    // 2. 展开后行数较长时在底部补充紧凑「收起思考 ⌃」按钮，无需回滚至顶部折叠头即可收起
+    if lines.len() >= THOUGHT_BOTTOM_COLLAPSE_MIN_LINES {
+        let collapse_hit = AgentHit::ThoughtCollapse(entry.id);
+        let collapse_hov = hover == Some(collapse_hit);
+        let collapse_label = "收起思考";
+        let lbl_w = frame.measure(font, collapse_label);
+        let btn_w = (lbl_w + 26.0).min((rect.w - 12.0).max(48.0));
+        let btn_r = Rect::new(
+            (rect.x + 12.0).round(),
+            (y + THOUGHT_BOTTOM_BAR_GAP).round(),
+            btn_w,
+            THOUGHT_BOTTOM_BAR_H,
+        );
+        let btn_bg = if collapse_hov {
+            ui::hover_over(ui::soft_surface(p), p)
+        } else {
+            ui::soft_surface(p)
+        };
+        ui::draw_bordered_card(frame, btn_r, RADIUS_ROW, ui::hairline(p), btn_bg, clip);
+        let btn_ink = if collapse_hov { p.text } else { p.text_muted };
+        ui_text_small(
+            frame,
+            app,
+            btn_r.x + 8.0,
+            btn_r,
+            collapse_label,
+            btn_ink,
+            btn_r.intersect(clip),
+        );
+        icons::chevron(
+            frame,
+            (btn_r.right() - 9.0, btn_r.y + btn_r.h / 2.0 + 0.5),
+            4.6,
+            Direction::Up,
+            btn_ink,
+            btn_r.intersect(clip),
+        );
+        app.hits.agent.push(btn_r.intersect(clip), collapse_hit);
     }
 }
 
@@ -476,6 +571,10 @@ pub(super) fn draw_notice_entry(
         (ui::hairline(p), ui::soft_surface(p), p.text_muted)
     };
     ui::draw_bordered_card(frame, rect, ui::RADIUS_SURFACE, border, bg, clip);
+    app.hits
+        .agent
+        .notice_rects
+        .push((rect.intersect(clip), entry_id, is_error));
     let cy = rect.y + 17.0;
     if is_error {
         icons::error(frame, (rect.x + 14.0, cy), p.error, clip);

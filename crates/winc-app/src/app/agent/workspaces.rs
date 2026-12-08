@@ -9,9 +9,6 @@ use super::App;
 use crate::app::Focus;
 use crate::app::workspace::files::Pick;
 
-/// 选择器中触发「浏览本机新文件夹」的保留项 ID。
-pub(crate) const WORKSPACE_PICK_NEW_ID: &str = "__winc_agent_pick_workspace__";
-
 /// 侧栏与输入台工作区切换器共用的工作区条目描述。
 #[derive(Debug, Clone)]
 pub(crate) struct AgentWorkspaceItem {
@@ -213,6 +210,54 @@ impl App {
         self.new_agent_thread_with_workspace(Some(canonical));
     }
 
+    /// 判断指定工作区目录是否可从 Agent 左侧项目列表移除（仅允许移除手动登记且非当前编辑器根目录/活跃工作区的目录）。
+    ///
+    /// 参数:
+    /// - `path`: 目标工作区路径
+    ///
+    /// 返回:
+    /// - 可移除时返回 `true`
+    pub(crate) fn can_remove_agent_workspace(&self, path: &Path) -> bool {
+        let target = path.to_string_lossy();
+        let active = self.agent_cwd();
+        if workspace_paths_match(&target, &active) {
+            return false;
+        }
+        if let Some(root) = self.editor.root()
+            && workspace_paths_match(&target, &root.to_string_lossy())
+        {
+            return false;
+        }
+        self.agent
+            .workspaces
+            .iter()
+            .any(|p| workspace_paths_match(&p.to_string_lossy(), &target))
+    }
+
+    /// 从 Agent 手动工作区列表中移除指定目录并同步清理折叠/持久化状态。
+    ///
+    /// 参数:
+    /// - `path`: 待移除的工作区目录
+    pub(crate) fn remove_agent_workspace(&mut self, path: &Path) {
+        if !self.can_remove_agent_workspace(path) {
+            return;
+        }
+        let target = path.to_string_lossy();
+        self.agent
+            .workspaces
+            .retain(|p| !workspace_paths_match(&p.to_string_lossy(), &target));
+        self.state
+            .agent_workspaces
+            .retain(|p| !workspace_paths_match(&p.to_string_lossy(), &target));
+        let key = normalize_ws_key(&target);
+        self.agent.collapsed_workspaces.remove(&key);
+        self.agent.expanded_all_workspaces.remove(&key);
+        let name = workspace_basename(path);
+        self.agent
+            .push_toast(format!("已从项目列表移除：{name}"), false);
+        self.request_redraw();
+    }
+
     /// 打开输入台顶部工作区胶囊对应的锚定工作区切换浮层。
     pub(crate) fn open_agent_workspace_picker(&mut self) {
         let mut items: Vec<AgentPickerItem> = Vec::new();
@@ -255,15 +300,6 @@ impl App {
                 break;
             }
         }
-
-        // 3. 底部固定提供「选择其他文件夹…」入口
-        items.push(AgentPickerItem {
-            id: WORKSPACE_PICK_NEW_ID.into(),
-            label: "+ 选择本地文件夹…".into(),
-            detail: "浏览并切换或加入新的工作区目录".into(),
-            badge: String::new(),
-            active: false,
-        });
 
         let selected = items.iter().position(|i| i.active).unwrap_or(0);
         self.agent.modal = Some(AgentModal::Picker(AgentPickerState::new(

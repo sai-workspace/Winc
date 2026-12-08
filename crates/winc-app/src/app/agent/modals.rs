@@ -17,7 +17,6 @@ use winc_agent::transcript::{QuestionAnswer, QuestionRecord, QuestionRecordItem}
 
 use super::connect::ConnectModalState;
 pub(crate) use super::tree_view::{TreeDisplayRow, TreeViewerState};
-use super::workspaces::WORKSPACE_PICK_NEW_ID;
 use super::App;
 use crate::app::Focus;
 use crate::field::TextField;
@@ -130,6 +129,7 @@ pub(crate) enum AgentModal {
     Jev(super::jev_panel::JevModalState),
     AcpConfig(super::acp_panel::AcpConfigModalState),
     PromptConfig(super::prompt_config_panel::PromptConfigModalState),
+    CodeMode(super::codemode_panel::CodeModeModalState),
     ImageViewer(super::image_viewer::ImageViewerState),
     WorkerDetail(super::worker_hud::WorkerDetailModalState),
 }
@@ -446,19 +446,12 @@ impl App {
         let Some(AgentModal::Picker(picker)) = self.agent.modal.take() else {
             return;
         };
-        let q = picker.filter.text().trim().to_ascii_lowercase();
         let target_idx = filtered_idx.unwrap_or(picker.selected);
         let chosen = picker
-            .items
-            .into_iter()
-            .filter(|i| {
-                q.is_empty()
-                    || i.label.to_ascii_lowercase().contains(&q)
-                    || i.detail.to_ascii_lowercase().contains(&q)
-                    || i.id.to_ascii_lowercase().contains(&q)
-                    || i.badge.to_ascii_lowercase().contains(&q)
-            })
-            .nth(target_idx);
+            .filtered_indices()
+            .get(target_idx)
+            .and_then(|&orig_idx| picker.items.get(orig_idx))
+            .cloned();
         if let Some(item) = chosen {
             match picker.kind {
                 AgentPickerKind::Model => self.apply_agent_config_option("model", &item.id),
@@ -483,11 +476,7 @@ impl App {
                     }
                 }
                 AgentPickerKind::Workspace => {
-                    if item.id == WORKSPACE_PICK_NEW_ID {
-                        self.trigger_agent_switch_workspace_dialog();
-                    } else {
-                        self.switch_agent_workspace(std::path::PathBuf::from(item.id));
-                    }
+                    self.switch_agent_workspace(std::path::PathBuf::from(item.id));
                 }
             }
         }
@@ -703,6 +692,7 @@ impl App {
             Some(AgentModal::Jev(st)) => Some(st.focused_field_mut()),
             Some(AgentModal::AcpConfig(st)) => st.focused_field_mut(),
             Some(AgentModal::PromptConfig(st)) => Some(st.focused_field_mut()),
+            Some(AgentModal::CodeMode(st)) if st.yield_focused => Some(&mut st.yield_ms),
             _ => {
                 if let Some(el) = &mut self.agent.elicitation
                     && el.editing_custom

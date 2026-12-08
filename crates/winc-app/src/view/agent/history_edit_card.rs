@@ -7,7 +7,6 @@ use super::area_scrollbar::{HISTORY_SB_RESERVE, draw_area_edge_fades, draw_area_
 use super::composer::{THUMB_CARD_SIZE, draw_image_thumbs_strip};
 use super::composer_rich::build_composer_field_highlights;
 use super::icons as agent_icons;
-use super::markdown::wrap_text_lines;
 use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Focus, Hover};
@@ -18,7 +17,13 @@ use crate::view::{
     AREA_LINE, center, draw_area_field_highlighted, truncate_end, ui_text_small, wrap_area_field,
 };
 
-/// 测量当前历史用户消息就地编辑卡片的逻辑高度（与底部输入台排版参数一致）。
+/// 历史消息就地编辑卡片内各垂直区域的共用尺寸常数（测量与绘制严格一致，消除折行首行滚动截断）。
+const HISTORY_TOP_PAD: f32 = 10.0;
+const HISTORY_TOOLBAR_H: f32 = 38.0;
+const HISTORY_AREA_BOTTOM_GAP: f32 = 4.0;
+const HISTORY_MAX_LINES: usize = 6;
+
+/// 测量当前历史用户消息就地编辑卡片的逻辑高度（与绘制共用 `wrap_area_field` 与排版边距）。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -28,34 +33,28 @@ use crate::view::{
 /// 返回:
 /// - 就地编辑卡片所需逻辑高度
 pub(super) fn measure_history_edit_height(
-    app: &App,
+    app: &mut App,
     frame: &mut Frame<'_>,
     content_w: f32,
 ) -> f32 {
-    let Some(edit) = app.agent.history_edit.as_ref() else {
+    let Some(mut edit) = app.agent.history_edit.take() else {
         return 72.0;
     };
-    let text_w = (content_w - 28.0).max(60.0);
-    let raw = edit.field.text();
-    let lines = if raw.is_empty() {
-        1
-    } else {
-        let mut total = 0usize;
-        for seg in raw.split('\n') {
-            if seg.is_empty() {
-                total += 1;
-            } else {
-                total += wrap_text_lines(frame, seg, app.fonts.ui, text_w).len().max(1);
-            }
-        }
-        total.clamp(1, 6)
-    };
+    let focused = app.focus == Focus::Agent(crate::app::AgentFocus::HistoryEdit);
+    let full_text_w = (content_w - 28.0).max(40.0);
+    let mut wrap = wrap_area_field(app, frame, full_text_w, &mut edit.field, focused);
+    if wrap.lines() > HISTORY_MAX_LINES {
+        let sb_w = (full_text_w - HISTORY_SB_RESERVE).max(40.0);
+        wrap = wrap_area_field(app, frame, sb_w, &mut edit.field, focused);
+    }
+    let lines = wrap.lines().clamp(1, HISTORY_MAX_LINES);
     let img_h = if edit.images.is_empty() {
         0.0
     } else {
         THUMB_CARD_SIZE + 8.0
     };
-    10.0 + img_h + lines as f32 * AREA_LINE + 44.0
+    app.agent.history_edit = Some(edit);
+    HISTORY_TOP_PAD + img_h + lines as f32 * AREA_LINE + HISTORY_AREA_BOTTOM_GAP + HISTORY_TOOLBAR_H
 }
 
 /// 在历史用户气泡原位置绘制复用底部输入台风格的就地编辑卡片。
@@ -83,9 +82,9 @@ pub(super) fn draw_history_edit_card(
     let focused = app.focus == Focus::Agent(crate::app::AgentFocus::HistoryEdit);
     let fill = ui::composer_surface(p);
     // 1. 复用与底部输入台一致的 12px 单层圆角编辑卡片壳体
-    ui::draw_composer_card(frame, rect, focused, p, clip);
+    ui::draw_composer_card(frame, rect, p, clip);
 
-    let mut y = rect.y + 10.0;
+    let mut y = rect.y + HISTORY_TOP_PAD;
 
     // 2. 复用底部输入台的真实图片缩略图条（支持点击看原图与右上角 `×` 同步移除占位文本）
     if !edit.images.is_empty() {
@@ -103,8 +102,8 @@ pub(super) fn draw_history_edit_card(
     }
 
     // 3. 复用多行 `draw_area_field_highlighted` 文本编辑区（高亮 `@file` / `#skill` + 溢出滚动条与渐隐）
-    let toolbar_h = 38.0;
-    let area_h = (rect.bottom() - toolbar_h - 4.0 - y).max(AREA_LINE);
+    let toolbar_h = HISTORY_TOOLBAR_H;
+    let area_h = (rect.bottom() - toolbar_h - HISTORY_AREA_BOTTOM_GAP - y).max(AREA_LINE);
     let full_text_w = (rect.w - 28.0).max(40.0);
     let image_labels: Vec<String> = edit.images.iter().map(|img| img.label.clone()).collect();
     let highlights = build_composer_field_highlights(
@@ -115,7 +114,7 @@ pub(super) fn draw_history_edit_card(
         &[],
         &edit.committed_atoms,
     );
-    let visible_lines = (area_h / AREA_LINE).floor().max(1.0) as usize;
+    let visible_lines = ((area_h + 0.01) / AREA_LINE).floor().max(1.0) as usize;
     let mut area_w = full_text_w;
     let mut wrap = wrap_area_field(app, frame, area_w, &mut edit.field, focused);
     if wrap.lines() > visible_lines {
@@ -176,7 +175,11 @@ pub(super) fn draw_history_edit_card(
     let send_r = Rect::new((tb.right() - send_size).round(), tb.y, send_size, send_size);
     let send_hov = hover == Some(AgentHit::HistoryEditSubmit);
     if ready {
-        let send_bg = if send_hov { p.accent } else { p.accent_fill };
+        let send_bg = if send_hov {
+            p.accent_fill.alpha(0.85)
+        } else {
+            p.accent_fill
+        };
         frame.rect_clipped(send_r, send_radius, send_bg, clip);
         agent_icons::send_arrow(frame, center(send_r), p.text_on_accent, send_r.intersect(clip));
         app.hits
@@ -194,7 +197,11 @@ pub(super) fn draw_history_edit_card(
         cancel_r,
         send_radius,
         ui::hairline(p),
-        if cancel_hov { p.hover } else { ui::soft_surface(p) },
+        if cancel_hov {
+            ui::hover_over(ui::soft_surface(p), p)
+        } else {
+            ui::soft_surface(p)
+        },
         clip,
     );
     icons::close(
@@ -216,7 +223,11 @@ pub(super) fn draw_history_edit_card(
         plus_r,
         plus_size / 2.0,
         ui::hairline(p),
-        if plus_hov { p.hover } else { ui::soft_surface(p) },
+        if plus_hov {
+            ui::hover_over(ui::soft_surface(p), p)
+        } else {
+            ui::soft_surface(p)
+        },
         clip,
     );
     icons::plus(

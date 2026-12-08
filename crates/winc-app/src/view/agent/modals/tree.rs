@@ -80,24 +80,20 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let tog_r = Rect::new(filter_bar.right() - tog_w, filter_bar.y + 1.0, tog_w, 22.0);
     let tog_hov = hover == Some(AgentHit::TreeToggleAllTools);
     let tog_bg = if show_all_tools {
-        ui::tinted_surface(p.popup_bg, p.accent, 0.14)
+        ui::tinted_surface(p.popup_bg, p.accent, if tog_hov { 0.22 } else { 0.14 })
     } else if tog_hov {
-        p.hover
+        ui::hover_over(ui::soft_surface(p), p)
     } else {
         ui::soft_surface(p)
     };
-    ui::draw_bordered_card(
-        frame,
-        tog_r,
-        RADIUS_ROW + 1.0,
-        if show_all_tools {
-            p.accent.alpha(0.35)
-        } else {
-            ui::soft_divider(p)
-        },
-        tog_bg,
-        filter_bar,
-    );
+    let tog_bd = if show_all_tools {
+        p.accent.alpha(if tog_hov { 0.55 } else { 0.35 })
+    } else if tog_hov {
+        ui::hairline(p)
+    } else {
+        ui::soft_divider(p)
+    };
+    ui::draw_bordered_card(frame, tog_r, RADIUS_ROW + 1.0, tog_bd, tog_bg, filter_bar);
     ui_text_small(
         frame,
         app,
@@ -399,9 +395,11 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         btn_label,
         ButtonRole::Primary,
         can_confirm,
-        hover == Some(AgentHit::TreeConfirm),
+        can_confirm && hover == Some(AgentHit::TreeConfirm),
     );
-    app.hits.agent.push(confirm_r, AgentHit::TreeConfirm);
+    if can_confirm {
+        app.hits.agent.push(confirm_r, AgentHit::TreeConfirm);
+    }
 }
 
 /// 绘制贯通连续的 1px 矢量树形分支连线（祖先持续竖线 `│`、同列直干、分叉肘线 `├─`/`└─` 与向下子干）。

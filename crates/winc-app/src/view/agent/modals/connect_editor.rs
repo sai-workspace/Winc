@@ -43,6 +43,7 @@ pub(super) fn draw_editor(
         Hover::Agent(h) => Some(h),
         _ => None,
     };
+    let (mx, my) = app.mouse_position();
 
     // 1. 顶部子标题行：返回按钮 + 供应商标题 + 说明 + 状态胶囊
     let head_h = 28.0;
@@ -56,7 +57,7 @@ pub(super) fn draw_editor(
         "← 列表",
         ButtonRole::Normal,
         true,
-        hover == Some(back_hit),
+        hover == Some(back_hit) && back_r.contains(mx, my),
     );
     app.hits.agent.push(back_r, back_hit);
 
@@ -234,7 +235,11 @@ pub(super) fn draw_editor(
     let def_r = Rect::new(view_r.x, y, content_w, 24.0);
     if def_r.bottom() >= view_r.y && def_r.y <= view_r.bottom() {
         let def_hit = AgentHit::Connect(ConnectHit::ToggleSetDefault);
-        let cb = Rect::new(def_r.x, def_r.y + 4.0, 15.0, 15.0);
+        let def_hov = hover == Some(def_hit);
+        if def_hov {
+            frame.rect_clipped(def_r, 6.0, p.hover, view_r);
+        }
+        let cb = Rect::new(def_r.x + 2.0, def_r.y + 4.0, 15.0, 15.0);
         let cb_bg = if ed.set_default {
             p.accent
         } else {
@@ -242,6 +247,8 @@ pub(super) fn draw_editor(
         };
         let cb_bd = if ed.set_default {
             p.accent
+        } else if def_hov {
+            p.accent.alpha(0.75)
         } else {
             ui::hairline(p)
         };
@@ -261,7 +268,7 @@ pub(super) fn draw_editor(
             cb.right() + 8.0,
             def_r,
             "保存后设为默认模型并将默认启动路由设为本地供应商",
-            p.text_muted,
+            if def_hov { p.text } else { p.text_muted },
             view_r,
         );
         app.hits.agent.push(def_r.intersect(view_r), def_hit);
@@ -370,7 +377,7 @@ pub(super) fn draw_editor(
         "取消",
         ButtonRole::Normal,
         true,
-        hover == Some(cancel_hit),
+        hover == Some(cancel_hit) && cancel_r.contains(mx, my),
     );
     app.hits.agent.push(cancel_r, cancel_hit);
 

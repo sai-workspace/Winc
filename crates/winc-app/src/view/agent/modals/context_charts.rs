@@ -17,6 +17,23 @@ use crate::view::agent::icons as agent_icons;
 use crate::view::agent::ui;
 use crate::view::truncate_end;
 
+/// 悬停在 Treemap 区块或网格分类上时生成的即时浮层详卡数据（由 `context_window::draw` 在最顶层绘制）。
+#[derive(Clone, Debug)]
+pub(super) struct HoveredChartCallout {
+    /// 悬停目标的锚定矩形（窗口逻辑坐标）
+    pub(super) anchor: Rect,
+    /// 所属上下文分类（用于同步高亮图例与明细行）
+    pub(super) category: ContextCategory,
+    /// 对应 `snapshot.items` 下标（细粒度单条目区块存在，汇总区块为 `None`）
+    pub(super) item_index: Option<usize>,
+    /// 完整未截断的区块标题
+    pub(super) label: String,
+    /// 占用 Token 数
+    pub(super) tokens: u64,
+    /// 占总上下文窗口百分比（0.0..=100.0）
+    pub(super) share_pct: f64,
+}
+
 /// 单个上下文语义分类在当前深浅主题下的整套视觉色板。
 #[derive(Clone, Copy)]
 pub(super) struct CategoryStyle {
@@ -100,6 +117,9 @@ pub(super) fn category_style(p: &Palette, surface: Color, cat: ContextCategory) 
 /// - `area`: 图表外框矩形
 /// - `surface`: 所在浮卡表面底色
 /// - `clip`: 裁剪区域
+///
+/// 返回:
+/// - 若鼠标当前正悬停于某个图表区块或网格分类，返回供顶层绘制的 [`HoveredChartCallout`]
 pub(super) fn draw_context_visualization(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -107,7 +127,7 @@ pub(super) fn draw_context_visualization(
     area: Rect,
     surface: Color,
     clip: Rect,
-) {
+) -> Option<HoveredChartCallout> {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let hover = match app.pointer.hover {
@@ -119,17 +139,17 @@ pub(super) fn draw_context_visualization(
     match ctx.view_mode {
         ContextViewMode::Treemap => {
             if area.w < 24.0 || area.h < 24.0 {
-                return;
+                return None;
             }
-            draw_treemap_body(app, frame, p, ctx, area, surface, hover, clip);
+            draw_treemap_body(app, frame, p, ctx, area, surface, hover, clip)
         }
         ContextViewMode::Grid => {
             ui::draw_bordered_card(frame, area, 8.0, ui::soft_divider(p), surface, clip);
             let inner = area.inset(5.0, 5.0);
             if inner.w < 24.0 || inner.h < 24.0 {
-                return;
+                return None;
             }
-            draw_waffle_grid_body(app, frame, p, ctx, inner, surface, hover, clip);
+            draw_waffle_grid_body(app, frame, p, ctx, inner, surface, hover, clip)
         }
     }
 }
@@ -145,11 +165,12 @@ fn draw_treemap_body(
     surface: Color,
     hover: Option<AgentHit>,
     clip: Rect,
-) {
+) -> Option<HoveredChartCallout> {
     let snap = &ctx.snapshot;
     let raw_ratio = snap.used_ratio();
     let free_tokens = snap.free_tokens();
     let gap = 5.0_f32;
+    let mut callout: Option<HoveredChartCallout> = None;
 
     // 1. 对齐 Magpie `tilesOf` 非线性宽度映射 `share^0.35`，低占比时保留清晰可读区域
     let used_frac = if snap.used_tokens == 0 || snap.items.is_empty() {
@@ -174,13 +195,28 @@ fn draw_treemap_body(
         )
     };
 
-    // 2. 绘制左侧所有已用分类 Treemap 区块，并记录点击与悬停提示
+    // 2. 绘制左侧所有已用分类 Treemap 区块：支持直接悬停提亮/柔光抬升、邻块柔化及明细行/图例反向联动
     if used_rect.w >= 12.0 {
         let tiles = build_treemap_tiles(&snap.items, used_rect);
         let title_font = Font::ui(11.0).bold();
         let sub_font = Font::ui(10.0);
         let title_m = frame.metrics(title_font);
         let sub_m = frame.metrics(sub_font);
+
+        let hovered_tile_idx = match hover {
+            Some(AgentHit::ContextTile(idx)) => Some(idx),
+            _ => None,
+        };
+        let hovered_row_idx = match hover {
+            Some(AgentHit::ContextRow(idx)) => Some(idx),
+            _ => None,
+        };
+        let hovered_cat = match hover {
+            Some(AgentHit::ContextDetail(ContextDetailHit::OpenCategory(cat))) => Some(cat),
+            _ => None,
+        };
+        let any_spotlight =
+            hovered_tile_idx.is_some() || hovered_row_idx.is_some() || hovered_cat.is_some();
 
         for tile in tiles {
             let tr = tile.rect.inset(1.5, 1.5);
@@ -189,16 +225,28 @@ fn draw_treemap_body(
             }
             let tile_idx = app.hits.agent.context_tile_tips.len();
             let hit = AgentHit::ContextTile(tile_idx);
-            let is_hov = hover == Some(hit);
-            let dimmed = ctx.filter.is_some_and(|want| want != tile.category);
+            let is_direct_hov = hovered_tile_idx == Some(tile_idx);
+            let is_linked_hov = hovered_row_idx.is_some_and(|ri| {
+                tile.item_index == Some(ri)
+                    || (tile.item_index.is_none()
+                        && snap.items.get(ri).is_some_and(|it| it.category == tile.category))
+            }) || hovered_cat == Some(tile.category);
+            let is_hov = is_direct_hov || is_linked_hov;
+            let filter_dimmed = ctx.filter.is_some_and(|want| want != tile.category);
+            let hover_dimmed = any_spotlight && !is_hov;
+            let dimmed = filter_dimmed || hover_dimmed;
             let st = category_style(p, surface, tile.category);
 
-            let bg = if dimmed {
-                ui::tinted_surface(surface, st.accent, if p.dark { 0.07 } else { 0.045 })
+            let bg = if is_hov {
+                ui::tinted_surface(surface, st.accent, if p.dark { 0.30 } else { 0.21 })
+            } else if dimmed {
+                ui::tinted_surface(surface, st.accent, if p.dark { 0.075 } else { 0.05 })
             } else {
                 st.tile_bg
             };
-            let border = if is_hov || ctx.filter == Some(tile.category) {
+            let border = if is_hov {
+                st.accent
+            } else if ctx.filter == Some(tile.category) {
                 st.tile_border_hot
             } else if dimmed {
                 ui::soft_divider(p)
@@ -207,15 +255,25 @@ fn draw_treemap_body(
             };
 
             let radius = 6.0_f32.min(tr.w * 0.45).min(tr.h * 0.45);
-            ui::draw_bordered_card(frame, tr, radius, border, bg, inner.intersect(clip));
+            let draw_clip = inner.intersect(clip);
+            if is_hov && tr.w > 6.0 && tr.h > 6.0 {
+                let covered = frame.covered(tr, radius);
+                let glow = st.accent.alpha(if p.dark { 0.32 } else { 0.20 });
+                frame.within(clip, |frame| {
+                    frame.shadow(tr, radius, 8.0, 1.5, glow, Some(covered));
+                });
+            }
+            ui::draw_bordered_card(frame, tr, radius, border, bg, draw_clip);
 
             let pad_x = 7.0;
             let pad_y = 6.0;
             let text_w = tr.w - pad_x * 2.0;
             let tile_clip = tr.inset(1.0, 1.0).intersect(clip);
             if text_w >= 26.0 && tr.h >= 22.0 {
-                let t_col = if dimmed {
-                    st.tile_title.alpha(0.45)
+                let t_col = if is_hov {
+                    if p.dark { p.text } else { st.tile_title }
+                } else if dimmed {
+                    st.tile_title.alpha(0.52)
                 } else {
                     st.tile_title
                 };
@@ -230,8 +288,10 @@ fn draw_treemap_body(
                         tile.category.label()
                     );
                     let sub_shown = truncate_end(frame, &sub_raw, 10.0, text_w);
-                    let s_col = if dimmed {
-                        st.tile_sub.alpha(0.42)
+                    let s_col = if is_hov {
+                        st.tile_title.alpha(0.92)
+                    } else if dimmed {
+                        st.tile_sub.alpha(0.46)
                     } else {
                         st.tile_sub
                     };
@@ -245,6 +305,16 @@ fn draw_treemap_body(
             } else {
                 0.0
             };
+            if is_direct_hov {
+                callout = Some(HoveredChartCallout {
+                    anchor: tr,
+                    category: tile.category,
+                    item_index: tile.item_index,
+                    label: tile.label.clone(),
+                    tokens: tile.tokens,
+                    share_pct: pct,
+                });
+            }
             let tip = format!(
                 "{} · {} tokens（{}，占总窗口 {:.2}%）· 点击查看详细内容",
                 tile.label,
@@ -310,6 +380,8 @@ fn draw_treemap_body(
         let b2 = b1 + lbl_m.descent + 2.5 + sub_m.ascent;
         frame.text(sub_font, (badge_r.x + 4.0, b2), &sub_txt, p.text_dim, hatch_clip);
     }
+
+    callout
 }
 
 /// 在可视化容器内绘制 Magpie 400 格单元网格（宽屏 50×8、紧凑 40×10 / 25×16，每格代表 1/400 窗口；点击色块可查看该分类全文）。
@@ -323,7 +395,7 @@ fn draw_waffle_grid_body(
     surface: Color,
     hover: Option<AgentHit>,
     clip: Rect,
-) {
+) -> Option<HoveredChartCallout> {
     // 1. 调用 Magpie 最大余数法生成精确 400 格语义分类归属
     let cell_cats = build_waffle_cells(&ctx.snapshot);
     let (cols, rows) = if inner.w > 480.0 {
@@ -418,6 +490,109 @@ fn draw_waffle_grid_body(
             );
         }
     }
+
+    // 悬停在网格分类色块上时回传即时浮层详卡（锚定于图表底部中央偏左）
+    let cat = hovered_cat?;
+    let tokens = ctx.snapshot.category_tokens(cat);
+    if tokens == 0 {
+        return None;
+    }
+    let share_pct = if ctx.snapshot.window_tokens > 0 {
+        (tokens as f64 / ctx.snapshot.window_tokens as f64) * 100.0
+    } else {
+        0.0
+    };
+    Some(HoveredChartCallout {
+        anchor: Rect::new(inner.x + inner.w * 0.25, inner.y, inner.w * 0.5, inner.h),
+        category: cat,
+        item_index: None,
+        label: cat.label().to_owned(),
+        tokens,
+        share_pct,
+    })
+}
+
+/// 在上下文浮层最顶层绘制 0ms 即时响应的图表悬停详情浮卡（完整名称、分类、精确 Token 与窗口占比）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `p`: 当前主题调色板
+/// - `callout`: 悬停区块元信息
+/// - `surface`: 外层浮卡表面色
+/// - `bounds`: 上下文弹窗主体外框（用于防越界钳位与裁剪）
+pub(super) fn draw_chart_hover_callout(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    callout: &HoveredChartCallout,
+    surface: Color,
+    bounds: Rect,
+) {
+    let st = category_style(p, surface, callout.category);
+    let title_font = Font::ui(11.5).bold();
+    let sub_font = Font::ui(10.5);
+    let tm = frame.metrics(title_font);
+    let sm = frame.metrics(sub_font);
+
+    let tok_str = format!("{} tokens", format_ctx_tokens(callout.tokens));
+    let sub_left = format!(
+        "{} · 占总窗口 {:.2}%",
+        callout.category.label(),
+        callout.share_pct
+    );
+    let sub_right = "点击查看详情";
+
+    let max_pop_w = (bounds.w - 28.0).clamp(180.0, 340.0);
+    let tok_w = frame.measure(title_font, &tok_str);
+    let title_max = (max_pop_w - tok_w - 36.0).max(60.0);
+    let shown_title = truncate_end(frame, &callout.label, 11.5, title_max);
+    let title_w = frame.measure(title_font, &shown_title);
+    let row1_w = 10.0 + 6.0 + title_w + 14.0 + tok_w;
+    let row2_w = frame.measure(sub_font, &sub_left) + 14.0 + frame.measure(sub_font, sub_right);
+    let pop_w = (row1_w.max(row2_w) + 20.0).clamp(196.0, max_pop_w);
+    let pop_h = 44.0_f32;
+
+    // 优先紧贴目标区块下方展开，底部空间不足时自动翻至区块上方并钳位在弹窗水平边界内
+    let ideal_x = callout.anchor.x + (callout.anchor.w - pop_w) * 0.5;
+    let pop_x = ideal_x
+        .clamp(bounds.x + 12.0, (bounds.right() - pop_w - 12.0).max(bounds.x + 12.0))
+        .round();
+    let below_y = callout.anchor.bottom() + 6.0;
+    let pop_y = if below_y + pop_h <= bounds.bottom() - 10.0 {
+        below_y.round()
+    } else {
+        (callout.anchor.y - pop_h - 6.0).max(bounds.y + 8.0).round()
+    };
+
+    let pop_r = Rect::new(pop_x, pop_y, pop_w, pop_h);
+    let pop_bg = ui::elevated_surface(p);
+    let shadow = p.shadow.alpha(if p.dark { 0.48 } else { 0.24 });
+    ui::draw_elevated_card(frame, pop_r, 7.0, st.tile_border_hot, pop_bg, shadow, bounds);
+
+    // 1. 首行：7×7 分类圆角色标 + 完整标题 + 右对齐精确 Token 数
+    let r1_y = pop_r.y + 7.0;
+    let r1_base = r1_y + tm.ascent;
+    let dot_y = r1_y + (tm.ascent + tm.descent - 7.0) * 0.5;
+    frame.rect_clipped(Rect::new(pop_r.x + 10.0, dot_y, 7.0, 7.0), 2.0, st.accent, pop_r);
+    frame.text(title_font, (pop_r.x + 22.0, r1_base), &shown_title, p.text, pop_r);
+    frame.text(
+        title_font,
+        (pop_r.right() - 10.0 - tok_w, r1_base),
+        &tok_str,
+        st.tile_title,
+        pop_r,
+    );
+
+    // 2. 次行：分类名与窗口占比 + 右侧操作提示
+    let r2_base = r1_base + tm.descent + 5.0 + sm.ascent;
+    frame.text(sub_font, (pop_r.x + 10.0, r2_base), &sub_left, p.text_dim, pop_r);
+    let sr_w = frame.measure(sub_font, sub_right);
+    frame.text(
+        sub_font,
+        (pop_r.right() - 10.0 - sr_w, r2_base),
+        sub_right,
+        p.text_dim.alpha(0.85),
+        pop_r,
+    );
 }
 
 /// 绘制图表下方的一行分类图例（支持点击筛选）以及右对齐 `[Treemap | Grid]` 视图切换胶囊。
@@ -435,6 +610,7 @@ pub(super) fn draw_legend_and_view_toggle(
     ctx: &ContextWindowModalState,
     row: Rect,
     surface: Color,
+    linked_cat: Option<ContextCategory>,
     clip: Rect,
 ) {
     let palette = std::sync::Arc::clone(&app.palette);
@@ -505,14 +681,22 @@ pub(super) fn draw_legend_and_view_toggle(
         let hit = AgentHit::ContextDetail(ContextDetailHit::OpenCategory(cat));
         let active = ctx.filter == Some(cat);
         let hov = hover == Some(hit);
+        let linked = linked_cat == Some(cat);
+        let st = category_style(p, surface, cat);
         let hit_r = Rect::new(cx - 2.5, row.y + 3.0, item_w + 5.0, row.h - 6.0);
-        if active || hov {
+        if linked {
+            frame.rect_clipped(
+                hit_r,
+                4.0,
+                ui::tinted_surface(surface, st.accent, if p.dark { 0.20 } else { 0.12 }),
+                clip,
+            );
+        } else if active || hov {
             frame.rect_clipped(hit_r, 4.0, p.hover, clip);
         }
 
-        let st = category_style(p, surface, cat);
         frame.rect_clipped(Rect::new(cx, cy - 3.25, 6.5, 6.5), 1.6, st.accent, clip);
-        let l_col = if active { p.text } else { p.text_muted };
+        let l_col = if active || linked { p.text } else { p.text_muted };
         frame.text(font, (cx + 10.5, baseline), lbl, l_col, clip);
         frame.text(font, (cx + 10.5 + lbl_w + 3.0, baseline), &tok_s, p.text_dim, clip);
         app.hits.agent.push(hit_r.intersect(clip), hit);

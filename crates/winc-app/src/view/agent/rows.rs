@@ -6,12 +6,12 @@
 use std::sync::Arc;
 
 use cpui_render::{Frame, Rect};
-use winc_agent::transcript::{Entry, EntryKind, ThoughtDisplay};
+use winc_agent::transcript::{Entry, EntryKind};
 use winc_preview::image::{decode_bytes, load_full};
 
 use super::entry_rows::{
-    draw_notice_entry, draw_thought_entry, draw_user_entry, measure_user_entry,
-    user_image_cache_key,
+    draw_notice_entry, draw_thought_entry, draw_user_entry, measure_thought_entry,
+    measure_user_entry, user_image_cache_key,
 };
 use super::markdown::{draw_assistant_entry, wrap_text_lines};
 use super::tool_cards::{
@@ -60,7 +60,7 @@ pub(super) fn group_entries<'a>(
     let mut turn_start = 0usize;
     while turn_start < entries.len() {
         let mut turn_end = turn_start + 1;
-        while turn_end < entries.len() && !matches!(entries[turn_end].kind, EntryKind::User { .. }) {
+        while turn_end < entries.len() && !entries[turn_end].kind.is_turn_start() {
             turn_end += 1;
         }
         let slice = &entries[turn_start..turn_end];
@@ -68,34 +68,48 @@ pub(super) fn group_entries<'a>(
         let (turn_diffs, anchor_rel_idx) =
             collect_turn_changed_files(slice, has_next_turn, transcript);
 
-        if let Some(fold) = inspect_turn_work(slice, has_next_turn, transcript) {
-            let body_start = usize::from(matches!(slice[0].kind, EntryKind::User { .. }));
-            if body_start == 1 {
-                units.push(RenderUnit::Single(&slice[0]));
+        if let Some(plan) = inspect_turn_work(slice, has_next_turn, transcript) {
+            let mut cursor = 0usize;
+            for fold in [plan.leading, plan.trailing].into_iter().flatten() {
+                if fold.start_idx > cursor {
+                    let sub_anchor = anchor_rel_idx.and_then(|a| {
+                        (a >= cursor && a < fold.start_idx).then_some(a - cursor)
+                    });
+                    emit_slice_units(
+                        &mut units,
+                        &slice[cursor..fold.start_idx],
+                        &mut prev_plan,
+                        sub_anchor,
+                        &turn_diffs,
+                    );
+                }
+                let expanded = fold_state.is_turn_work_expanded(fold.turn_id);
+                units.push(RenderUnit::TurnWorkToggle {
+                    turn_id: fold.turn_id,
+                    label: fold.label,
+                    expanded,
+                });
+                let folded_slice = &slice[fold.start_idx..fold.end_idx];
+                if expanded {
+                    emit_slice_units(&mut units, folded_slice, &mut prev_plan, None, &[]);
+                } else if let Some(last_plan) = folded_slice.iter().rev().find_map(|e| match &e.kind {
+                    EntryKind::Plan { items, .. } => Some(items.as_slice()),
+                    _ => None,
+                }) {
+                    prev_plan = Some(last_plan);
+                }
+                cursor = fold.end_idx;
             }
-            let expanded = fold_state.is_turn_work_expanded(fold.turn_id);
-            units.push(RenderUnit::TurnWorkToggle {
-                turn_id: fold.turn_id,
-                label: fold.label,
-                expanded,
-            });
-            let pre_slice = &slice[body_start..fold.final_asst_idx];
-            if expanded {
-                emit_slice_units(&mut units, pre_slice, &mut prev_plan, None, &[]);
-            } else if let Some(last_plan) = pre_slice.iter().rev().find_map(|e| match &e.kind {
-                EntryKind::Plan { items, .. } => Some(items.as_slice()),
-                _ => None,
-            }) {
-                prev_plan = Some(last_plan);
+            if cursor < slice.len() {
+                let sub_anchor = anchor_rel_idx.and_then(|a| (a >= cursor).then_some(a - cursor));
+                emit_slice_units(
+                    &mut units,
+                    &slice[cursor..],
+                    &mut prev_plan,
+                    sub_anchor,
+                    &turn_diffs,
+                );
             }
-            let post_anchor = anchor_rel_idx.and_then(|a| a.checked_sub(fold.final_asst_idx));
-            emit_slice_units(
-                &mut units,
-                &slice[fold.final_asst_idx..],
-                &mut prev_plan,
-                post_anchor,
-                &turn_diffs,
-            );
         } else {
             emit_slice_units(&mut units, slice, &mut prev_plan, anchor_rel_idx, &turn_diffs);
         }
@@ -267,11 +281,13 @@ pub(super) fn prepare_unit_assets(
             EntryKind::Assistant { .. } => {
                 let p = Arc::clone(&app.palette);
                 let text = entry.text.clone();
+                let cwd = std::path::PathBuf::from(app.agent_cwd());
                 let cache = &mut app.agent.markdown_cache;
                 let base = app.fonts.ui;
                 cache.get_or_layout(
                     entry.id,
                     &text,
+                    &cwd,
                     content_w,
                     base,
                     frame,
@@ -399,7 +415,7 @@ pub(super) fn prepare_unit_assets(
 /// 返回:
 /// - 单元逻辑高度
 pub(super) fn measure_unit_height(
-    app: &App,
+    app: &mut App,
     frame: &mut Frame<'_>,
     unit: &RenderUnit<'_>,
     content_w: f32,
@@ -425,22 +441,7 @@ pub(super) fn measure_unit_height(
             }
             EntryKind::Thought {
                 elapsed, display, ..
-            } => {
-                let is_streaming = elapsed.is_none() && app.agent.busy;
-                if is_streaming && entry.text.trim().is_empty() {
-                    return 0.0;
-                }
-                let expanded = app.agent.expanded_thoughts.contains(&entry.id)
-                    || *display == ThoughtDisplay::Expanded;
-                if !expanded || entry.text.trim().is_empty() {
-                    24.0
-                } else {
-                    let inner_w = (content_w - 22.0).max(60.0);
-                    let lines =
-                        wrap_text_lines(frame, entry.text.trim(), app.fonts.ui_small, inner_w);
-                    24.0 + lines.len().max(1) as f32 * 17.5 + 10.0
-                }
-            }
+            } => measure_thought_entry(app, frame, entry, *elapsed, *display, content_w),
             EntryKind::Tool {
                 name,
                 title,
@@ -495,6 +496,7 @@ pub(super) fn measure_unit_height(
                 let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui_small, inner_w);
                 16.0 + lines.len().max(1) as f32 * 18.0
             }
+            EntryKind::GoalTurn { .. } => super::goal_turn_row::GOAL_TURN_ROW_H,
         },
     }
 }
@@ -576,6 +578,10 @@ pub(super) fn draw_unit(
                     expanded: *expanded,
                     image_collapsed: *image_collapsed,
                 };
+                app.hits
+                    .agent
+                    .tool_rects
+                    .push((box_rect.intersect(clip), entry.id));
                 draw_tool(app, frame, &args, box_rect, clip);
             }
             EntryKind::Assistant { done_line } => {
@@ -586,6 +592,25 @@ pub(super) fn draw_unit(
             }
             EntryKind::Notice { is_error } => {
                 draw_notice_entry(app, frame, entry.id, &entry.text, *is_error, box_rect, clip);
+            }
+            EntryKind::GoalTurn {
+                round,
+                tokens_used,
+                token_budget,
+                time_used_seconds,
+            } => {
+                super::goal_turn_row::draw_goal_turn_entry(
+                    app,
+                    frame,
+                    entry.id,
+                    *round,
+                    &entry.text,
+                    *tokens_used,
+                    *token_budget,
+                    *time_used_seconds,
+                    box_rect,
+                    clip,
+                );
             }
         },
     }

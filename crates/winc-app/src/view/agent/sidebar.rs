@@ -350,6 +350,10 @@ pub(super) fn draw_thread_rail(
                 if f_hov {
                     frame.rect_clipped(folder_r, RADIUS_ROW + 2.0, p.hover, list_rect);
                 }
+                // 1. 先压入整行折叠命中区（含右侧折叠箭头），再压入内嵌新建按钮，避免箭头区域产生悬停死区
+                app.hits
+                    .agent
+                    .push(folder_r.intersect(list_rect), toggle_hit);
                 let fcy = folder_r.y + folder_r.h / 2.0;
                 agent_icons::folder_outline(
                     frame,
@@ -359,9 +363,16 @@ pub(super) fn draw_thread_rail(
                 );
                 let mut right_edge = folder_r.right() - 18.0;
                 if f_hov {
+                    let plus_hov = hover == Some(new_ws_hit);
                     let plus_r = Rect::new(right_edge - 18.0, fcy - 9.0, 18.0, 18.0);
-                    draw_button(frame, p, plus_r, folder_r, hover == Some(new_ws_hit), false);
-                    icons::plus(frame, center(plus_r), 7.5, p.text_muted, plus_r);
+                    draw_button(frame, p, plus_r, folder_r, plus_hov, false);
+                    icons::plus(
+                        frame,
+                        center(plus_r),
+                        7.5,
+                        if plus_hov { p.text } else { p.text_muted },
+                        plus_r,
+                    );
                     app.hits
                         .agent
                         .push(plus_r.intersect(list_rect), new_ws_hit);
@@ -391,18 +402,9 @@ pub(super) fn draw_thread_rail(
                     } else {
                         Direction::Right
                     },
-                    p.text_dim,
+                    if f_hov { p.text_muted } else { p.text_dim },
                     folder_r,
                 );
-                let toggle_area = Rect::new(
-                    folder_r.x,
-                    folder_r.y,
-                    (folder_r.w - if f_hov { 36.0 } else { 0.0 }).max(20.0),
-                    folder_r.h,
-                );
-                app.hits
-                    .agent
-                    .push(toggle_area.intersect(list_rect), toggle_hit);
             }
             y += GROUP_ROW_H;
 
@@ -592,16 +594,16 @@ fn draw_compact_thread_row(
 
     let mut right_edge = item.right() - 6.0;
     if row.status != ThreadStatusKind::Inactive && (hovered || row.is_active) {
+        let close_hov = hover == Some(AgentHit::ThreadClose(idx));
         let close_r = Rect::new(right_edge - 17.0, cy - 8.5, 17.0, 17.0);
-        draw_button(
+        draw_button(frame, p, close_r, item, close_hov, false);
+        icons::close(
             frame,
-            p,
-            close_r,
+            center(close_r),
+            5.4,
+            if close_hov { p.text } else { p.text_dim },
             item,
-            hover == Some(AgentHit::ThreadClose(idx)),
-            false,
         );
-        icons::close(frame, center(close_r), 5.4, p.text_dim, item);
         app.hits
             .agent
             .push(close_r.intersect(clip), AgentHit::ThreadClose(idx));

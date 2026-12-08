@@ -7,6 +7,7 @@ use std::sync::Arc;
 use cpui_render::Rect;
 
 use super::acp_panel::AcpConfigHit;
+use super::codemode_panel::CodeModeHit;
 use super::connect::ConnectHit;
 use super::context_detail::ContextDetailHit;
 use super::image_viewer::ImageViewerHit;
@@ -76,8 +77,12 @@ pub enum AgentHit {
     ToggleFilesStrip,
     /// 折叠或展开时间线中第 `item_id` 条思考块。
     ThoughtToggle(u64),
+    /// 收起时间线中第 `item_id` 条超长展开思考块的底部快捷按钮。
+    ThoughtCollapse(u64),
     /// 折叠或展开时间线中第 `item_id` 条工具块。
     ToolToggle(u64),
+    /// 收起展开工具卡片的底部独立快捷操作（避免与顶部标题栏悬停态联动）。
+    ToolCollapse(u64),
     /// 展开或收起时间线中第 `item_id` 条工具卡片的完整长输出（突破默认少量预览）。
     ToolOutputExpand(u64),
     /// 为读取/搜索工具卡片增量多展开一步（如 `+40 行`）。
@@ -90,6 +95,8 @@ pub enum AgentHit {
     TurnChangesToggle(u64),
     /// 展开或收起已完成回合最终答复前的全部工作过程（`worked 22s` 折叠条）。
     TurnWorkToggle(u64),
+    /// 时间线中长程目标（Goal）每轮起点胶囊（点击打开 `/goal` 管理弹窗）。
+    GoalTurnBadge(u64),
     /// 展开或收起时间线中第 `entry_id` 条内联计划更新行的完整步骤清单。
     PlanEntryToggle(u64),
     /// 折叠或展开时间线中第 `group_id` 组批量只读探索摘要。
@@ -172,6 +179,8 @@ pub enum AgentHit {
     ComposerPickWorkspace,
     /// 输入台顶条 Git 当前分支信息展示项（悬停查看完整分支名）。
     ComposerGitBranch,
+    /// 输入台顶条 Code Mode 活跃状态徽标（点击打开 `/codemode` 配置弹窗）。
+    ComposerCodeMode,
     /// 打开执行模式选择器（`/mode`）。
     ComposerPickMode,
     /// 打开模型选择器（`/model`）。
@@ -202,6 +211,8 @@ pub enum AgentHit {
     PickerBackendTab(usize),
     /// 模型选择器顶部栏：打开 `/connect` 新增供应商。
     PickerAddProvider,
+    /// 工作区选择器顶部固定入口：浏览并加入/切换新的本地工作区目录。
+    PickerAddWorkspace,
     /// 模型选择器底部栏：点击切换第 `idx` 个思考强度档位。
     PickerEffortOption(usize),
     /// 模型选择器底部栏：点击切换内置内核第 `idx` 个上下文上限预设档位。
@@ -276,6 +287,8 @@ pub enum AgentHit {
     AcpConfig(AcpConfigHit),
     /// `/prompt-config` 内置提示词配置弹窗交互动作。
     PromptConfig(PromptConfigHit),
+    /// `/codemode` 持久 JS 沙箱配置弹窗交互动作。
+    CodeMode(CodeModeHit),
     /// 内置图片查看器浮层交互控件。
     ImageViewer(ImageViewerHit),
     /// `Ctrl/Cmd+K` 内联快速编辑：采纳或执行。
@@ -314,6 +327,7 @@ impl AgentHit {
                 | Self::PickerSearchField
                 | Self::PickerBackendTab(_)
                 | Self::PickerAddProvider
+                | Self::PickerAddWorkspace
                 | Self::PickerEffortOption(_)
                 | Self::PickerContextOption(_)
                 | Self::PickerContextCustomToggle
@@ -351,6 +365,7 @@ impl AgentHit {
                 | Self::JevResetDefaults
                 | Self::AcpConfig(_)
                 | Self::PromptConfig(_)
+                | Self::CodeMode(_)
                 | Self::ImageViewer(_)
                 | Self::WorkerPermAllow(_)
                 | Self::WorkerPermDeny
@@ -373,12 +388,14 @@ impl AgentHit {
                 | Self::PickerItemClose(_)
                 | Self::PinnedHudTab(_)
                 | Self::PickerAddProvider
+                | Self::PickerAddWorkspace
                 | Self::PickerContextOption(_)
                 | Self::PickerContextCustomToggle
                 | Self::InspectorCopy
                 | Self::HeaderNewThread
                 | Self::HeaderTree
                 | Self::HeaderGoal
+                | Self::GoalTurnBadge(_)
                 | Self::HeaderDockSide
                 | Self::HideWelcomeEditor
                 | Self::HeaderShowWelcome
@@ -389,7 +406,9 @@ impl AgentHit {
                 | Self::SidebarWorkspaceNewThread(_)
                 | Self::ComposerPickWorkspace
                 | Self::ComposerGitBranch
+                | Self::ComposerCodeMode
                 | Self::ToolOutputExpand(_)
+                | Self::ToolOpenFile(_)
                 | Self::PlanEntryToggle(_)
                 | Self::TurnWorkToggle(_)
                 | Self::TreeToggleAllTools
@@ -412,7 +431,6 @@ impl AgentHit {
                 | Self::ComposerPickModel
                 | Self::ComposerPickEffort
                 | Self::ComposerContextMeter
-                | Self::ContextTile(_)
                 | Self::ContextRow(_)
                 | Self::ContextViewMode(_)
                 | Self::ContextDetail(
@@ -451,6 +469,8 @@ impl AgentHit {
                 | Self::SkillsSearchField
                 | Self::JevField(_)
                 | Self::AcpConfig(AcpConfigHit::Field(_))
+                | Self::PromptConfig(PromptConfigHit::Field(_))
+                | Self::CodeMode(CodeModeHit::YieldField)
                 | Self::ImageViewer(ImageViewerHit::Stage)
                 | Self::PickerSearchField
                 | Self::PickerContextInput
@@ -516,6 +536,16 @@ pub(crate) struct AgentHits {
     pub(crate) inline_edit_card: Option<Rect>,
     /// 代码块编号与源码内容映射，供 `CodeCopy` / `CodeInsert` 即时取用。
     pub(crate) code_blocks: Vec<(u64, Arc<str>)>,
+    /// 本帧可见的代码块卡片几何外框 `(矩形, 代码块 ID)`，供右键菜单精准定位代码块。
+    pub(crate) code_block_rects: Vec<(Rect, u64)>,
+    /// 本帧可见的工具卡片几何外框 `(矩形, 条目 ID)`，供展开态与折叠态右键操作。
+    pub(crate) tool_rects: Vec<(Rect, u64)>,
+    /// 本帧可见的思考条与展开思考正文几何外框 `(矩形, 条目 ID)`。
+    pub(crate) thought_rects: Vec<(Rect, u64)>,
+    /// 本帧可见的系统通知与错误卡片几何外框 `(矩形, 条目 ID, 是否错误)`。
+    pub(crate) notice_rects: Vec<(Rect, u64, bool)>,
+    /// 本帧可见的待发排队消息行几何外框 `(矩形, 排队索引)`。
+    pub(crate) queued_rects: Vec<(Rect, usize)>,
     /// 助手回复编号与 Markdown 原文映射。
     pub(crate) assistant_texts: Vec<(u64, Arc<str>)>,
     /// 本帧可见的助手正文几何外框列表（按时间线由上到下顺序记录）。
@@ -534,6 +564,8 @@ pub(crate) struct AgentHits {
     pub(crate) overview_targets: Vec<f32>,
     /// 本帧顶部悬浮用户消息条对应的目标内容纵向锚点（`content_top`，逻辑像素）。
     pub(crate) sticky_prompt_target: Option<f32>,
+    /// 本帧顶部悬浮用户消息条对应的源用户消息 `Entry::id`（供右键分叉编辑与复制）。
+    pub(crate) sticky_prompt_entry_id: Option<u64>,
     /// 本帧顶部吸顶用户消息条的完整纯文本内容（供悬停查看完整提问）。
     pub(crate) sticky_prompt_text: Option<String>,
     /// 本帧顶部吸顶用户消息条占据的高度（逻辑像素，`0.0` 表示未展示，供右上角 HUD 避让）。
@@ -569,6 +601,11 @@ impl AgentHits {
         self.pinned_hud_card = None;
         self.inline_edit_card = None;
         self.code_blocks.clear();
+        self.code_block_rects.clear();
+        self.tool_rects.clear();
+        self.thought_rects.clear();
+        self.notice_rects.clear();
+        self.queued_rects.clear();
         self.assistant_texts.clear();
         self.assistant_boxes.clear();
         self.image_keys.clear();
@@ -578,6 +615,7 @@ impl AgentHits {
         self.context_tile_tips.clear();
         self.overview_targets.clear();
         self.sticky_prompt_target = None;
+        self.sticky_prompt_entry_id = None;
         self.sticky_prompt_text = None;
         self.sticky_prompt_height = 0.0;
         self.toast_anchor_y = 0.0;

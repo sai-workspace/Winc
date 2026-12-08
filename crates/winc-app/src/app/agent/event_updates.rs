@@ -8,6 +8,7 @@ use winc_agent::todo::{extract_plan_items_from_tool, is_todo_tool};
 use winc_agent::transcript::short_id;
 
 use super::App;
+use super::async_turn::is_terminal_tool_status;
 
 impl App {
     /// 将单条流式 `SessionUpdate` 写入当前前台标签的对话流、计划与改动文件状态。
@@ -20,6 +21,9 @@ impl App {
                 self.agent.transcript.append_user_chunk(&text, images);
             }
             SessionUpdate::AgentThoughtChunk(text) => {
+                if !self.agent.connecting && !text.is_empty() {
+                    self.mark_foreground_async_turn_activity();
+                }
                 if !self.agent.connecting && self.agent.transcript.turn_started.is_none() {
                     self.agent.transcript.begin_turn();
                 }
@@ -27,6 +31,9 @@ impl App {
             }
             SessionUpdate::AgentMessageChunk(text) => {
                 if !self.agent.connecting {
+                    if !text.is_empty() {
+                        self.mark_foreground_async_turn_activity();
+                    }
                     if self.agent.transcript.turn_started.is_none() {
                         self.agent.transcript.begin_turn();
                     }
@@ -50,9 +57,15 @@ impl App {
                         self.agent.todo_call_ids.insert(call_id);
                     }
                     if let Some(items) = extract_plan_items_from_tool(&name, raw_input.as_ref()) {
+                        if !items.is_empty() {
+                            self.mark_foreground_async_turn_activity();
+                        }
                         self.agent.transcript.update_plan(items);
                     }
                     return;
+                }
+                if !is_terminal_tool_status(&status) {
+                    self.mark_foreground_async_turn_activity();
                 }
                 self.agent.record_tool_diffs(&diffs);
                 let has_diffs = !diffs.is_empty();
@@ -102,9 +115,18 @@ impl App {
                     let tool_name = name.as_deref().unwrap_or("update_steps");
                     if let Some(items) = extract_plan_items_from_tool(tool_name, raw_input.as_ref())
                     {
+                        if !items.is_empty() {
+                            self.mark_foreground_async_turn_activity();
+                        }
                         self.agent.transcript.update_plan(items);
                     }
                     return;
+                }
+                let is_terminal = status.as_deref().is_some_and(is_terminal_tool_status);
+                if !is_terminal {
+                    self.mark_foreground_async_turn_activity();
+                } else {
+                    self.refresh_foreground_async_turn_after_tool();
                 }
                 self.agent.record_tool_diffs(&diffs);
                 let has_diffs = !diffs.is_empty();
@@ -138,9 +160,14 @@ impl App {
                 }
             }
             SessionUpdate::ToolCallOutputDelta { call_id, chunk } => {
-                self.agent.transcript.append_tool_output_delta(&call_id, &chunk);
+                if self.agent.transcript.append_tool_output_delta(&call_id, &chunk) {
+                    self.mark_foreground_async_turn_activity();
+                }
             }
             SessionUpdate::Plan(items) => {
+                if !items.is_empty() {
+                    self.mark_foreground_async_turn_activity();
+                }
                 self.agent.transcript.update_plan(items);
             }
             SessionUpdate::AvailableCommands(cmds) => {
@@ -189,6 +216,7 @@ impl App {
                 if size > 0 {
                     self.agent.transcript.context_window = size;
                 }
+                self.note_foreground_async_turn_usage();
                 if used > 0 {
                     self.agent.context_requests = self.agent.context_requests.saturating_add(1);
                     if self.agent.context_history.last().copied() != Some(used) {
@@ -201,6 +229,32 @@ impl App {
             }
             SessionUpdate::GoalUpdated(goal) => {
                 self.agent.current_goal = goal;
+            }
+            SessionUpdate::GoalTurnStarted {
+                round,
+                objective,
+                tokens_used,
+                token_budget,
+                time_used_seconds,
+            } => {
+                // 1. 若上一轮异步续跑尚未到达静默结算窗口，立即收尾上一轮再写入新一轮起点标记
+                if !self.agent.connecting
+                    && !self.agent.busy
+                    && self.agent.async_turn_last_event.is_some()
+                {
+                    self.finish_foreground_async_turn();
+                }
+                self.agent.transcript.push_goal_turn(
+                    round,
+                    objective,
+                    tokens_used,
+                    token_budget,
+                    time_used_seconds,
+                );
+                // 2. 即刻激活新一轮异步计时与活动指示，在首字返回前即可明确感知新轮次启动
+                if !self.agent.connecting {
+                    self.mark_foreground_async_turn_activity();
+                }
             }
         }
     }
@@ -229,14 +283,23 @@ impl App {
                 slot.transcript.append_user_chunk(&text, images);
             }
             SessionUpdate::AgentThoughtChunk(text) => {
+                if !slot.connecting && !text.is_empty() {
+                    Self::mark_slot_async_turn_activity(slot);
+                }
                 if !slot.connecting && slot.transcript.turn_started.is_none() {
                     slot.transcript.begin_turn();
                 }
                 slot.transcript.append_thought(&text);
             }
             SessionUpdate::AgentMessageChunk(text) => {
-                if !slot.connecting && slot.transcript.turn_started.is_none() {
-                    slot.transcript.begin_turn();
+                if !slot.connecting {
+                    if !text.is_empty() {
+                        Self::mark_slot_async_turn_activity(slot);
+                    }
+                    if slot.transcript.turn_started.is_none() {
+                        slot.transcript.begin_turn();
+                    }
+                    slot.background.on_agent_message_chunk(&text);
                 }
                 slot.transcript.append_assistant(&text);
             }
@@ -254,9 +317,15 @@ impl App {
                 if is_todo_tool(&name) {
                     slot.todo_call_ids.insert(call_id);
                     if let Some(items) = extract_plan_items_from_tool(&name, raw_input.as_ref()) {
+                        if !items.is_empty() {
+                            Self::mark_slot_async_turn_activity(slot);
+                        }
                         slot.transcript.update_plan(items);
                     }
                     return;
+                }
+                if !is_terminal_tool_status(&status) {
+                    Self::mark_slot_async_turn_activity(slot);
                 }
                 for d in &diffs {
                     if let Some(prev) = slot.changed_files.iter_mut().find(|x| x.path == d.path) {
@@ -266,16 +335,30 @@ impl App {
                     }
                 }
                 let id = slot.transcript.upsert_tool(
-                    call_id,
-                    Some(name),
-                    Some(title),
-                    Some(kind),
-                    Some(status),
-                    raw_input,
+                    call_id.clone(),
+                    Some(name.clone()),
+                    Some(title.clone()),
+                    Some(kind.clone()),
+                    Some(status.clone()),
+                    raw_input.clone(),
                     output,
                     diffs,
                 );
                 slot.transcript.attach_tool_images(id, images);
+                if let Some(snap) = slot.transcript.tool_snapshot(&call_id) {
+                    slot.subagents.update(snap);
+                }
+                if !slot.connecting {
+                    let _ = slot.background.on_tool_event(
+                        &call_id,
+                        id,
+                        Some(&name),
+                        Some(&title),
+                        Some(&kind),
+                        Some(&status),
+                        raw_input.as_ref(),
+                    );
+                }
             }
             SessionUpdate::ToolCallUpdate {
                 call_id,
@@ -293,9 +376,18 @@ impl App {
                 {
                     let tname = name.as_deref().unwrap_or("update_steps");
                     if let Some(items) = extract_plan_items_from_tool(tname, raw_input.as_ref()) {
+                        if !items.is_empty() {
+                            Self::mark_slot_async_turn_activity(slot);
+                        }
                         slot.transcript.update_plan(items);
                     }
                     return;
+                }
+                let is_terminal = status.as_deref().is_some_and(is_terminal_tool_status);
+                if !is_terminal {
+                    Self::mark_slot_async_turn_activity(slot);
+                } else {
+                    Self::refresh_slot_async_turn_after_tool(slot);
                 }
                 for d in &diffs {
                     if let Some(prev) = slot.changed_files.iter_mut().find(|x| x.path == d.path) {
@@ -305,14 +397,42 @@ impl App {
                     }
                 }
                 let id = slot.transcript.upsert_tool(
-                    call_id, name, title, kind, status, raw_input, output, diffs,
+                    call_id.clone(),
+                    name.clone(),
+                    title.clone(),
+                    kind.clone(),
+                    status.clone(),
+                    raw_input.clone(),
+                    output,
+                    diffs,
                 );
                 slot.transcript.attach_tool_images(id, images);
+                if let Some(snap) = slot.transcript.tool_snapshot(&call_id) {
+                    slot.subagents.update(snap);
+                }
+                if !slot.connecting {
+                    let _ = slot.background.on_tool_event(
+                        &call_id,
+                        id,
+                        name.as_deref(),
+                        title.as_deref(),
+                        kind.as_deref(),
+                        status.as_deref(),
+                        raw_input.as_ref(),
+                    );
+                }
             }
             SessionUpdate::ToolCallOutputDelta { call_id, chunk } => {
-                slot.transcript.append_tool_output_delta(&call_id, &chunk);
+                if slot.transcript.append_tool_output_delta(&call_id, &chunk) {
+                    Self::mark_slot_async_turn_activity(slot);
+                }
             }
-            SessionUpdate::Plan(items) => slot.transcript.update_plan(items),
+            SessionUpdate::Plan(items) => {
+                if !items.is_empty() {
+                    Self::mark_slot_async_turn_activity(slot);
+                }
+                slot.transcript.update_plan(items);
+            }
             SessionUpdate::SessionTitle(title) => {
                 if !title.trim().is_empty() {
                     slot.transcript.title = Some(title);
@@ -323,6 +443,7 @@ impl App {
                 if size > 0 {
                     slot.transcript.context_window = size;
                 }
+                Self::note_slot_async_turn_usage(slot);
                 if used > 0 {
                     slot.context_requests = slot.context_requests.saturating_add(1);
                     if slot.context_history.last().copied() != Some(used) {
@@ -334,6 +455,34 @@ impl App {
                 }
             }
             SessionUpdate::GoalUpdated(g) => slot.current_goal = g,
+            SessionUpdate::GoalTurnStarted {
+                round,
+                objective,
+                tokens_used,
+                token_budget,
+                time_used_seconds,
+            } => {
+                if !slot.connecting
+                    && !slot.busy
+                    && slot.async_turn_last_event.take().is_some()
+                {
+                    slot.async_turn_saw_usage = false;
+                    let label = slot.turn_done_model_label();
+                    slot.transcript.finish_turn(&label, "end_turn", None);
+                    slot.background.on_prompt_finished("end_turn");
+                    slot.turn_started_at = None;
+                }
+                slot.transcript.push_goal_turn(
+                    round,
+                    objective,
+                    tokens_used,
+                    token_budget,
+                    time_used_seconds,
+                );
+                if !slot.connecting {
+                    Self::mark_slot_async_turn_activity(slot);
+                }
+            }
             SessionUpdate::ConfigOptions(opts) if !opts.is_empty() => slot.config_options = opts,
             SessionUpdate::CurrentMode(m) => slot.current_mode = m,
             SessionUpdate::AvailableCommands(cmds) => slot.available_commands = cmds,
@@ -368,8 +517,11 @@ impl App {
         let model_label = slot.turn_done_model_label();
         slot.pending_prompts.retain(|id| *id != prompt_id);
         slot.busy = !slot.pending_prompts.is_empty();
+        slot.async_turn_last_event = None;
+        slot.async_turn_saw_usage = false;
         slot.transcript
             .finish_turn(&model_label, stop_reason, usage);
+        slot.background.on_prompt_finished(stop_reason);
         if let Some(u) = usage {
             slot.last_turn_usage = Some(u.clone());
         }
@@ -448,7 +600,11 @@ impl App {
 
     /// 当前台标签处于空闲且已就绪时，自动出队发送下一条排队提示词。
     pub(super) fn drain_queued_agent_prompts_if_idle(&mut self) {
-        if self.agent.busy || self.agent.connecting || self.agent.transcript.session_id.is_none() {
+        if self.agent.busy
+            || self.agent.async_turn_last_event.is_some()
+            || self.agent.connecting
+            || self.agent.transcript.session_id.is_none()
+        {
             return;
         }
         if let Some(next) = self.agent.prompt_queue.pop_front() {

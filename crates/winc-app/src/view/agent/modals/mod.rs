@@ -7,6 +7,7 @@
 //! - `Ctrl/Cmd+K` 编辑器内联快速编辑悬浮条
 
 pub(super) mod acp_config;
+pub(super) mod codemode;
 pub(super) mod connect;
 pub(super) mod connect_editor;
 pub(super) mod connect_editor_models;
@@ -21,6 +22,7 @@ pub(super) mod inline_edit;
 pub(super) mod inspector;
 pub(super) mod jev;
 pub(super) mod picker;
+pub(super) mod picker_chrome;
 pub(super) mod picker_context;
 pub(super) mod prompt_config;
 pub(super) mod route_hub;
@@ -76,6 +78,7 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         ModalKind::Jev => jev::draw(app, frame, card),
         ModalKind::AcpConfig => acp_config::draw(app, frame, card),
         ModalKind::PromptConfig => prompt_config::draw(app, frame, card),
+        ModalKind::CodeMode => codemode::draw(app, frame, card),
         ModalKind::ImageViewer => image_viewer::draw(app, frame, card),
         ModalKind::WorkerDetail => worker_detail::draw(app, frame, card),
         ModalKind::Picker => unreachable!(),
@@ -120,6 +123,7 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
         ModalKind::Jev => (560.0, 546.0, None),
         ModalKind::AcpConfig => (640.0, 552.0, None),
         ModalKind::PromptConfig => (640.0, 560.0, None),
+        ModalKind::CodeMode => (560.0, 476.0, None),
         ModalKind::WorkerDetail => (580.0, 486.0, Some(AgentHit::PinnedHudTab(2))),
         ModalKind::Context | ModalKind::Picker | ModalKind::ImageViewer => unreachable!(),
     };
@@ -247,6 +251,7 @@ enum ModalKind {
     Jev,
     AcpConfig,
     PromptConfig,
+    CodeMode,
     ImageViewer,
     WorkerDetail,
 }
@@ -263,6 +268,7 @@ fn modal_tag(app: &App) -> Option<ModalKind> {
         AgentModal::Jev(_) => Some(ModalKind::Jev),
         AgentModal::AcpConfig(_) => Some(ModalKind::AcpConfig),
         AgentModal::PromptConfig(_) => Some(ModalKind::PromptConfig),
+        AgentModal::CodeMode(_) => Some(ModalKind::CodeMode),
         AgentModal::ImageViewer(_) => Some(ModalKind::ImageViewer),
         AgentModal::WorkerDetail(_) => Some(ModalKind::WorkerDetail),
     }

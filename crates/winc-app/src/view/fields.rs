@@ -227,7 +227,8 @@ pub(crate) fn draw_area_field_highlighted(
     // 纵向滚动：光标或文字变了，光标（组字文字的末尾）所在的行露在区域里；都没变时保持
     // 滚轮设定的滚动量。滚动量不超出文字范围。
     let caret_row = pre_end.0;
-    let visible = (area.h / AREA_LINE).floor().max(1.0) as u32;
+    // 预留 0.01px 浮点容差，避免 `card.bottom() - pad - y` 产生如 `39.999996` 的微误差而被 `floor()` 误判少一行
+    let visible = ((area.h + 0.01) / AREA_LINE).floor().max(1.0) as u32;
     let last_row = row_starts.len() as u32 - 1;
     let follow = (field.caret(), display.len());
     let mut scroll = field.view.scroll;

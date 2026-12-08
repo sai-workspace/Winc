@@ -220,6 +220,7 @@ impl Setting {
             | Setting::ImportSettings
             | Setting::AgentConnect
             | Setting::AgentPromptConfig
+            | Setting::AgentCodeMode
             | Setting::AgentSystemPrompt => SettingControl::Button,
         }
     }

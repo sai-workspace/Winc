@@ -98,6 +98,28 @@ fn context_window_visual_treemap_grid_and_interactive_filters() {
     dark_app.open_agent_context_window_with_snapshot(sample_context_snapshot_for_test());
     shoot_ctx(&mut dark_app, "agent-v5-context-dark");
 
+    // 5. 鼠标悬停至 Treemap 首个区块：立即呈现浮层详卡、聚光提亮、邻块柔化及图例/明细行联动高亮
+    let tile0 = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::ContextTile(0))
+        .expect("Treemap 首个区块应存在可悬停热区");
+    app.on_mouse_move(tile0.x + tile0.w / 2.0, tile0.y + tile0.h / 2.0);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+    shoot_ctx(&mut app, "agent-v5-context-treemap-hover-light");
+
+    let dark_tile0 = dark_app
+        .hits
+        .agent
+        .hit_rect(AgentHit::ContextTile(0))
+        .expect("暗色 Treemap 首个区块应存在可悬停热区");
+    dark_app.on_mouse_move(dark_tile0.x + dark_tile0.w / 2.0, dark_tile0.y + dark_tile0.h / 2.0);
+    assert_eq!(
+        dark_app.pointer.cursor_icon,
+        winit::window::CursorIcon::Pointer
+    );
+    shoot_ctx(&mut dark_app, "agent-v5-context-treemap-hover-dark");
+
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dark_dir);
 }

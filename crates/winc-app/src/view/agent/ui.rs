@@ -96,18 +96,16 @@ pub(super) fn draw_elevated_card(
 
 /// 【Winc Agent】【一体化输入台壳体】绘制与 Winc 卡片语言统一的单层圆角输入卡：
 /// 1. 浅色采用极克制贴面微影（`blur=6, dy=1.5`），深色几乎无黑影，消除“漂浮灰晕”；
-/// 2. 聚焦态仅温和提亮单层 1px 外描边并在内缘叠加极轻强调柔光，彻底消除双层套壳线框冲突。
+/// 2. 统一采用中性 1px 细描边 `hairline(p)`，聚焦时不额外绘制蓝色聚焦线框。
 ///
 /// 参数:
 /// - `frame`: 当前渲染帧
 /// - `rect`: 输入台单层卡片外框
-/// - `focused`: 输入框当前是否持有键盘焦点
 /// - `p`: 当前主题调色板
 /// - `clip`: 外部裁剪区域
 pub(super) fn draw_composer_card(
     frame: &mut Frame<'_>,
     rect: Rect,
-    focused: bool,
     p: &Palette,
     clip: Rect,
 ) {
@@ -125,12 +123,7 @@ pub(super) fn draw_composer_card(
     frame.within(clip, |frame| {
         frame.shadow(rect, radius, 6.0, 1.5, shadow_col, Some(covered));
     });
-    let border = if focused {
-        p.accent.alpha(if p.dark { 0.68 } else { 0.62 })
-    } else {
-        hairline(p)
-    };
-    draw_bordered_card(frame, rect, radius, border, fill, clip);
+    draw_bordered_card(frame, rect, radius, hairline(p), fill, clip);
 }
 
 /// 在一体化输入卡内部顶部绘制无缝衔接顶角的环境上下文微区分区与 1px 底部分割线。
@@ -284,6 +277,18 @@ pub(super) fn soft_divider(p: &Palette) -> Color {
 /// - 混合后的表面色
 pub(super) fn tinted_surface(base: Color, tint: Color, strength: f32) -> Color {
     over(base, tint.alpha(strength))
+}
+
+/// 将半透明悬停洗色 `p.hover` 叠加到不透明基色 `base` 上，防止传入 `draw_bordered_card` 时透出下层边框色。
+///
+/// 参数:
+/// - `base`: 容器原本的不透明底色
+/// - `p`: 当前主题调色板
+///
+/// 返回:
+/// - 合成后的不透明悬停底色
+pub(super) fn hover_over(base: Color, p: &Palette) -> Color {
+    over(base, p.hover)
 }
 
 /// 按后端规范标识返回克制的微徽标底色与文字色（供侧栏与顶栏多内核标签共享）。

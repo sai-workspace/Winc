@@ -3,12 +3,15 @@
 //! 按消息 ID 与内容长度缓存解析结果与排版块，确保流式增量与 60fps 滚动时零重复全量重排。
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::path::Path;
 use std::sync::Arc;
 
 use cpui_render::{Color, Frame};
 use winc_preview::markdown::Block;
 use winc_typeset::{Colors, Cx, Env, LaidBlock, Memo};
 
+use super::path_links::{PathProbeCache, enrich_markdown_blocks};
 use crate::theme::PROSE_FONT;
 
 /// 代码块顶部操作栏高度（逻辑像素，展示语言标签与复制/插入按钮）。
@@ -20,6 +23,8 @@ pub(crate) struct CachedMarkdownEntry {
     pub(crate) width_bits: u32,
     pub(crate) dark: bool,
     pub(crate) base_size_bits: u32,
+    pub(crate) cwd_hash: u64,
+    pub(crate) probe_epoch: u64,
     /// `(纵坐标偏移, 横坐标偏移, 已排版块)`，与绘制层严格一一对齐。
     pub(crate) blocks: Vec<(f32, f32, Arc<LaidBlock>)>,
     /// 各块文本在当前消息展平字符流中的起始字符偏移（供精确字符拖选与高亮使用）。
@@ -47,21 +52,29 @@ pub(crate) struct CodeBlockMeta {
 pub(crate) struct AgentMarkdownCache {
     pub(crate) entries: HashMap<u64, CachedMarkdownEntry>,
     pub(crate) memo: Memo,
+    pub(crate) path_probe: PathProbeCache,
 }
 
 impl AgentMarkdownCache {
-    /// 清空全部已缓存的消息排版结果。
+    /// 清空全部已缓存的消息排版结果与本地路径探测状态。
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
         self.memo = Memo::default();
+        self.path_probe.invalidate();
     }
 
-    /// 取得或按当前主题/宽度重排指定 `entry_id` 的助手 Markdown 正文。
+    /// 刷新路径探测纪元号（磁盘文件增删后触发已缓存消息按需重验可点击路径）。
+    pub(crate) fn bump_probe_epoch(&mut self) {
+        self.path_probe.invalidate();
+    }
+
+    /// 取得或按当前主题/宽度/工作区重排指定 `entry_id` 的助手 Markdown 正文。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn get_or_layout(
         &mut self,
         entry_id: u64,
         text: &str,
+        cwd: &Path,
         width: f32,
         base_size: f32,
         frame: &mut Frame<'_>,
@@ -74,24 +87,30 @@ impl AgentMarkdownCache {
     ) -> &CachedMarkdownEntry {
         let w_bits = width.max(80.0).round().to_bits();
         let b_bits = base_size.round().to_bits();
+        let mut cwd_hasher = std::collections::hash_map::DefaultHasher::new();
+        cwd.hash(&mut cwd_hasher);
+        let cwd_hash = cwd_hasher.finish();
+        let probe_epoch = self.path_probe.epoch;
         let valid = self.entries.get(&entry_id).is_some_and(|e| {
             e.source_len == text.len()
                 && e.width_bits == w_bits
                 && e.dark == dark
                 && e.base_size_bits == b_bits
+                && e.cwd_hash == cwd_hash
+                && e.probe_epoch == probe_epoch
         });
         if valid {
             return self.entries.get(&entry_id).expect("checked above");
         }
 
         self.memo.prepare(winc_typeset::memo_key(|h| {
-            use std::hash::Hash;
             w_bits.hash(h);
             b_bits.hash(h);
             dark.hash(h);
         }));
 
-        let parsed = winc_preview::markdown::parse(text);
+        let mut parsed = winc_preview::markdown::parse(text);
+        enrich_markdown_blocks(&mut parsed.blocks, cwd, &mut self.path_probe);
         let empty_images = HashMap::new();
         let empty_toggled = HashSet::new();
         let no_image_path = |_: &str| None;
@@ -178,6 +197,8 @@ impl AgentMarkdownCache {
             width_bits: w_bits,
             dark,
             base_size_bits: b_bits,
+            cwd_hash,
+            probe_epoch,
             blocks,
             block_starts,
             total_chars,

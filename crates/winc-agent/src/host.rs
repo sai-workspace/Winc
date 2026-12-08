@@ -38,7 +38,7 @@ static SHARED_RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
 fn runtime() -> Result<&'static Runtime> {
     let res = SHARED_RUNTIME.get_or_init(|| {
         RuntimeBuilder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(4)
             .thread_name("winc-agent-rt")
             .enable_all()
             .build()

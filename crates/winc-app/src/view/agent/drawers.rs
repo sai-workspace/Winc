@@ -198,15 +198,11 @@ fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             } else {
                 ButtonRole::Normal
             };
-            draw_action_button(
-                app,
-                frame,
-                btn,
-                &opt.name,
-                role,
-                true,
-                hover == Some(hit) || selected,
-            );
+            let is_hov = hover == Some(hit);
+            draw_action_button(app, frame, btn, &opt.name, role, true, is_hov);
+            if selected && !is_hov && role != ButtonRole::Primary {
+                frame.rect_clipped(btn, RADIUS_ROW, p.hover, card);
+            }
             app.hits.agent.push(btn.intersect(rect), hit);
             bx += btn_w + PERMISSION_BTN_GAP;
         }
@@ -226,15 +222,11 @@ fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             } else {
                 ButtonRole::Normal
             };
-            draw_action_button(
-                app,
-                frame,
-                btn,
-                &opt.name,
-                role,
-                true,
-                hover == Some(hit) || selected,
-            );
+            let is_hov = hover == Some(hit);
+            draw_action_button(app, frame, btn, &opt.name, role, true, is_hov);
+            if selected && !is_hov && role != ButtonRole::Primary {
+                frame.rect_clipped(btn, RADIUS_ROW, p.hover, card);
+            }
             app.hits.agent.push(btn.intersect(rect), hit);
             y += 30.0;
         }
@@ -369,10 +361,14 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         let row = Rect::new(card.x + 14.0, y, (card.w - 28.0).max(30.0), 25.0);
         let hit = AgentHit::ElicitationOption(idx);
         let chosen = selections.contains(&idx);
+        let row_hov = hover == Some(hit);
         if chosen {
             frame.rect_clipped(row, RADIUS_ROW + 2.0, ui::neutral_selected(p, fill), card);
+            if row_hov {
+                frame.rect_clipped(row, RADIUS_ROW + 2.0, p.hover, card);
+            }
         } else {
-            draw_button(frame, p, row, card, hover == Some(hit), false);
+            draw_button(frame, p, row, card, row_hov, false);
         }
         icons::checkbox(
             frame,

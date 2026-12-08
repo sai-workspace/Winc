@@ -504,6 +504,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                     | Setting::ImportSettings
                     | Setting::AgentConnect
                     | Setting::AgentPromptConfig
+                    | Setting::AgentCodeMode
                     | Setting::AgentSystemPrompt
             ) =>
         {
@@ -512,6 +513,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                 Setting::ImportSettings => t!("settings-import-button"),
                 Setting::AgentConnect => t!("settings-agent-connect-button"),
                 Setting::AgentPromptConfig => t!("settings-agent-prompt-config-button"),
+                Setting::AgentCodeMode => t!("settings-agent-codemode-button"),
                 Setting::AgentSystemPrompt => t!("settings-agent-system-prompt-button"),
                 _ => unreachable!(),
             };

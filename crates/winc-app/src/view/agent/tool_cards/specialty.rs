@@ -121,7 +121,7 @@ pub(super) fn draw(
         } else {
             Direction::Right
         },
-        p.text_dim,
+        if hovered { p.text } else { p.text_dim },
         clip,
     );
 

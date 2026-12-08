@@ -7,7 +7,10 @@
 
 use cpui_render::{Color, Font, Frame, Rect, Stroke};
 
-use super::context_charts::{category_style, draw_context_visualization, draw_legend_and_view_toggle};
+use super::context_charts::{
+    HoveredChartCallout, category_style, draw_chart_hover_callout, draw_context_visualization,
+    draw_legend_and_view_toggle,
+};
 use super::draw_modal_scrollbar;
 use crate::app::agent::context_window::{
     ContextCategory, ContextWindowModalState, format_ctx_tokens,
@@ -57,10 +60,18 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         // 3. 中部上下文分布图（Treemap / 400 格单元网格）与下方分类图例 + 视图切换器
         let chart_h = (card.h * 0.245).clamp(96.0, 158.0).round();
         let chart_r = Rect::new(inner_x, kpi_r.bottom() + 8.0, inner_w, chart_h);
-        draw_context_visualization(app, frame, ctx, chart_r, surface, card);
+        let hover_callout = draw_context_visualization(app, frame, ctx, chart_r, surface, card);
 
         let legend_r = Rect::new(inner_x, chart_r.bottom() + 8.0, inner_w, 26.0);
-        draw_legend_and_view_toggle(app, frame, ctx, legend_r, surface, card);
+        draw_legend_and_view_toggle(
+            app,
+            frame,
+            ctx,
+            legend_r,
+            surface,
+            hover_callout.as_ref().map(|c| c.category),
+            card,
+        );
 
         // 4. 中部分隔线
         let div1_y = legend_r.bottom() + 8.0;
@@ -78,8 +89,22 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         let content_h = (footer_r.y - 6.0 - content_top).max(60.0);
         let content_r = Rect::new(inner_x, content_top, inner_w, content_h);
 
-        draw_breakdown_section(app, frame, p, ctx, content_r, surface, card);
+        draw_breakdown_section(
+            app,
+            frame,
+            p,
+            ctx,
+            content_r,
+            surface,
+            hover_callout.as_ref(),
+            card,
+        );
         draw_session_footer(frame, p, ctx, footer_r, surface, card);
+
+        // 6. 顶层即时悬停详情浮卡（在明细列表与图例之上绘制，确保零遮挡）
+        if let Some(callout) = hover_callout.as_ref() {
+            draw_chart_hover_callout(frame, p, callout, surface, card);
+        }
     }
     app.agent.modal = Some(modal);
 }
@@ -98,38 +123,41 @@ fn draw_context_header(
         Hover::Agent(h) => Some(h),
         _ => None,
     };
+    let (mx, my) = app.mouse_position();
     let snap = &ctx.snapshot;
     let cy = rect.y + rect.h / 2.0;
 
-    // 1. 左侧标题「上下文窗口」+ 下拉折叠小箭头（点击收起浮层）
+    // 1. 左侧标题「上下文窗口」+ 下拉折叠小箭头（点击收起浮层，按坐标隔离与右侧关闭键悬停态）
     let title_font = Font::ui(13.5).bold();
     let tm = frame.metrics(title_font);
     let title_base = cy + (tm.ascent - tm.descent) / 2.0;
     let title = "上下文窗口";
     let title_w = frame.measure(title_font, title);
+    let collapse_r = Rect::new(rect.x - 4.0, rect.y + 2.0, title_w + 24.0, rect.h - 4.0);
+    let title_hov = hover == Some(AgentHit::ModalClose) && collapse_r.contains(mx, my);
+    draw_button(frame, p, collapse_r, clip, title_hov, false);
     frame.text(title_font, (rect.x, title_base), title, p.text, clip);
     icons::chevron(
         frame,
         (rect.x + title_w + 10.0, cy + 0.5),
         6.5,
         icons::Direction::Down,
-        p.text_dim,
+        if title_hov { p.text } else { p.text_dim },
         clip,
     );
-    let collapse_r = Rect::new(rect.x - 4.0, rect.y + 2.0, title_w + 24.0, rect.h - 4.0);
     app.hits.agent.push(collapse_r.intersect(clip), AgentHit::ModalClose);
 
     // 2. 右侧关闭按钮
     let close_r = Rect::new(rect.right() - 24.0, cy - 12.0, 24.0, 24.0);
-    draw_button(
+    let close_hov = hover == Some(AgentHit::ModalClose) && close_r.contains(mx, my);
+    draw_button(frame, p, close_r, clip, close_hov, false);
+    icons::close(
         frame,
-        p,
-        close_r,
+        center(close_r),
+        7.5,
+        if close_hov { p.text } else { p.text_dim },
         clip,
-        hover == Some(AgentHit::ModalClose),
-        false,
     );
-    icons::close(frame, center(close_r), 7.5, p.text_dim, clip);
     app.hits.agent.push(close_r.intersect(clip), AgentHit::ModalClose);
 
     // 3. 绿色「● 已计数」或中性「● 估算」状态胶囊
@@ -320,7 +348,8 @@ fn draw_kpi_row(
     }
 }
 
-/// 绘制「内容」分类筛选条与可滚动上下文明细列表（支持默认前 8 项折叠与完整展开滚动）。
+/// 绘制「内容」分类筛选条与可滚动上下文明细列表（支持默认前 8 项折叠、完整展开滚动及图表悬停联动高亮）。
+#[allow(clippy::too_many_arguments)]
 fn draw_breakdown_section(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -328,6 +357,7 @@ fn draw_breakdown_section(
     ctx: &mut ContextWindowModalState,
     rect: Rect,
     surface: Color,
+    linked_callout: Option<&HoveredChartCallout>,
     clip: Rect,
 ) {
     let hover = match app.pointer.hover {
@@ -459,12 +489,24 @@ fn draw_breakdown_section(
         let st = category_style(p, surface, item.category);
         let cy = row_r.y + row_r.h / 2.0;
         let row_hit = AgentHit::ContextRow(idx);
-        let is_hov = hover == Some(row_hit);
-        if is_hov {
+        let is_direct_hov = hover == Some(row_hit);
+        let is_linked_hov = linked_callout.is_some_and(|c| match c.item_index {
+            Some(target_idx) => target_idx == idx,
+            None => c.category == item.category,
+        });
+        let is_hov = is_direct_hov || is_linked_hov;
+        if is_direct_hov {
             frame.rect_clipped(
                 Rect::new(row_r.x - 4.0, row_r.y + 1.0, row_r.w + 8.0, row_r.h - 2.0),
                 5.0,
                 p.hover,
+                list_clip,
+            );
+        } else if is_linked_hov {
+            frame.rect_clipped(
+                Rect::new(row_r.x - 4.0, row_r.y + 1.0, row_r.w + 8.0, row_r.h - 2.0),
+                5.0,
+                ui::tinted_surface(surface, st.accent, if p.dark { 0.16 } else { 0.10 }),
                 list_clip,
             );
         }

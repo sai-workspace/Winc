@@ -15,8 +15,8 @@ use crate::app::{App, Focus, Hover};
 use crate::theme::SCROLLBAR_THUMB;
 use crate::view::agent::ui;
 use crate::view::{
-    AREA_LINE, ButtonRole, draw_action_button, draw_area_field, draw_bar_field, draw_button,
-    truncate_end, ui_text_small, wrap_area_field,
+    AREA_LINE, ButtonRole, draw_action_button, draw_area_field, draw_bar_field, truncate_end,
+    ui_text_small, wrap_area_field,
 };
 
 /// 绘制 `/prompt-config`（`/prompt`）内置提示词配置模态窗口。
@@ -153,11 +153,18 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                 frame,
                 cr,
                 5.0,
-                if hov { p.accent } else { ui::soft_divider(p) },
-                if hov { p.hover } else { ui::elevated_surface(p) },
+                if hov {
+                    p.accent.alpha(0.75)
+                } else {
+                    ui::soft_divider(p)
+                },
+                if hov {
+                    ui::hover_over(ui::elevated_surface(p), p)
+                } else {
+                    ui::elevated_surface(p)
+                },
                 body,
             );
-            draw_button(frame, p, cr, body, hov, false);
             ui_text_small(
                 frame,
                 app,

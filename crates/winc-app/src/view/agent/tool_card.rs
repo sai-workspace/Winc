@@ -426,6 +426,10 @@ pub(super) fn draw_tool_images(
     }
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
+    let hover = match app.pointer.hover {
+        Hover::Agent(h) => Some(h),
+        _ => None,
+    };
     for (i, img) in images.iter().enumerate() {
         let key = img
             .path
@@ -434,6 +438,7 @@ pub(super) fn draw_tool_images(
         let idx = app.hits.agent.image_keys.len();
         app.hits.agent.image_keys.push(key.clone());
         let img_hit = AgentHit::ImagePreview(idx);
+        let img_hov = hover == Some(img_hit);
         if let Some(cached) = app.agent.image_cache.get(&key) {
             let frame_r = Rect::new(
                 rect.x + 10.0,
@@ -442,16 +447,14 @@ pub(super) fn draw_tool_images(
                 cached.height as f32 + 4.0,
             );
             let target = frame_r.inset(2.0, 2.0);
-            let visible = target.intersect(clip);
+            let visible = frame_r.intersect(clip);
             if visible.w > 0.0 && visible.h > 0.0 {
-                ui::draw_bordered_card(
-                    frame,
-                    frame_r,
-                    RADIUS_ROW + 2.0,
-                    ui::hairline(p),
-                    p.editor_bg,
-                    clip,
-                );
+                let border = if img_hov {
+                    p.accent.alpha(0.75)
+                } else {
+                    ui::hairline(p)
+                };
+                ui::draw_bordered_card(frame, frame_r, RADIUS_ROW + 2.0, border, p.editor_bg, clip);
                 frame.pixels(
                     (target.x, target.y),
                     cached.pixels.width,
@@ -464,7 +467,18 @@ pub(super) fn draw_tool_images(
             y += cached.height as f32 + 14.0;
         } else {
             let row = Rect::new(rect.x + 10.0, y, (rect.w - 20.0).max(20.0), 22.0);
-            ui_text_small(frame, app, row.x, row, "内联图像附件", p.text_muted, clip);
+            if img_hov {
+                frame.rect_clipped(row, RADIUS_ROW, p.hover, clip);
+            }
+            ui_text_small(
+                frame,
+                app,
+                row.x + 4.0,
+                row,
+                "内联图像附件",
+                if img_hov { p.accent } else { p.text_muted },
+                clip,
+            );
             app.hits.agent.push(row.intersect(clip), img_hit);
             y += 24.0;
         }

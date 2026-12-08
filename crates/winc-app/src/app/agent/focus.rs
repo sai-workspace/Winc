@@ -86,6 +86,7 @@ impl App {
                 Some(AgentModal::Jev(st)) => st.status_note = None,
                 Some(AgentModal::AcpConfig(st)) => st.status_note = None,
                 Some(AgentModal::PromptConfig(st)) => st.status_note = None,
+                Some(AgentModal::CodeMode(st)) => st.status_note = None,
                 Some(AgentModal::Connect(st)) => {
                     st.status_note = None;
                     if let Some(ed) = &mut st.editor {
@@ -140,12 +141,15 @@ impl App {
         }
 
         // 2. 焦点在 Agent 各类输入框时：优先处理弹窗 Ctrl/Cmd+S 保存、图片粘贴与跨区文本复制
-        if focus == AgentFocus::Modal
-            && action == Save
-            && matches!(self.agent.modal, Some(AgentModal::PromptConfig(_)))
-        {
-            self.save_agent_prompt_config_modal();
-            return true;
+        if focus == AgentFocus::Modal && action == Save {
+            if matches!(self.agent.modal, Some(AgentModal::PromptConfig(_))) {
+                self.save_agent_prompt_config_modal();
+                return true;
+            }
+            if matches!(self.agent.modal, Some(AgentModal::CodeMode(_))) {
+                self.save_agent_codemode_modal();
+                return true;
+            }
         }
         if !matches!(
             action,

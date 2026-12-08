@@ -1060,31 +1060,24 @@ impl App {
     /// 列表、在文件中查找的对话框和辅助栏的「搜索」标签，以及输入条。右键点在这些部件上时
     /// 不弹出下方部件的菜单。
     pub(in crate::app) fn blocks_context_menu(&self, x: f32, y: f32) -> bool {
-        match self.target_at(x, y) {
-            Target::Agent(crate::app::agent::pointer::AgentPointerTarget::PanelBody)
-                if self.hits.agent.timeline_rect.contains(x, y)
-                    && (self.has_agent_text_selection()
-                        || self.assistant_text_pos_at(x, y, true).is_some()) =>
-            {
-                false
-            }
+        matches!(
+            self.target_at(x, y),
             Target::Blocked
-            | Target::Notice(_)
-            | Target::NoticeButton(_)
-            | Target::NoticeClose(_)
-            | Target::Change(_)
-            | Target::Merge(_)
-            | Target::Conflict(_)
-            | Target::Suggest(_)
-            | Target::SelectionTool(_)
-            | Target::MarkdownToc(_)
-            | Target::SearchDialog(_)
-            | Target::SearchDock(_)
-            | Target::Agent(_)
-            | Target::Prompt
-            | Target::Search => true,
-            _ => false,
-        }
+                | Target::Notice(_)
+                | Target::NoticeButton(_)
+                | Target::NoticeClose(_)
+                | Target::Change(_)
+                | Target::Merge(_)
+                | Target::Conflict(_)
+                | Target::Suggest(_)
+                | Target::SelectionTool(_)
+                | Target::MarkdownToc(_)
+                | Target::SearchDialog(_)
+                | Target::SearchDock(_)
+                | Target::Agent(_)
+                | Target::Prompt
+                | Target::Search
+        )
     }
 }
 
