@@ -162,6 +162,7 @@ impl App {
     pub(crate) fn refresh_cached_agent_code_mode(&mut self) {
         let path = self.agent_models_path();
         self.agent.cached_code_mode = load_tool_policy(path.as_deref()).mode;
+        self.agent.code_mode_loaded = true;
     }
 
     /// 处理 `/codemode`（与 `/code-mode` 别名）斜杠命令：

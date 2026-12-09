@@ -9,7 +9,10 @@ use super::icons as agent_icons;
 use super::overview_rail::{
     RAIL_CLEARANCE_PAD, draw_overview_rail, should_reserve_rail_clearance,
 };
-use super::rows::{RenderUnit, draw_unit, group_entries, measure_unit_height, prepare_unit_assets};
+use super::rows::{
+    RenderUnit, agent_markdown_roots_hash, draw_unit, group_entries, measure_unit_height,
+    prepare_unit_assets,
+};
 use super::sticky_prompt::{UserBubbleSpan, draw_sticky_prompt};
 use super::ui;
 use crate::app::agent::AgentHit;
@@ -78,8 +81,9 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
 
     // 2. 预热 Markdown 排版与 PNG 解码纹理，再逐项测量高度并记录每轮用户气泡的精确纵向锚点
     let units = group_entries(&entry_snapshot, &app.agent.transcript, &app.agent.fold_state);
+    let roots_hash = agent_markdown_roots_hash(app);
     for unit in &units {
-        prepare_unit_assets(app, frame, unit, content_w);
+        prepare_unit_assets(app, frame, unit, content_w, roots_hash);
     }
 
     let top_pad = if super::pinned::has_floating_hud(app) {

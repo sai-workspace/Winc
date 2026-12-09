@@ -46,16 +46,27 @@ impl App {
                 .as_ref()
                 .is_some_and(|h| !h.is_backend_started(&active_backend));
         if need_start {
+            // 1. 单次读取 models.json 同时获取共享 ACP 配置与 Code Mode 策略，避免首次打开重复读盘 3 次
+            let acp_cfg = if cfg!(test) {
+                winc_agent::acp::AcpConfig::default()
+            } else if let Some(path) = self.agent_models_path()
+                && let Some(doc) = winc_agent::kernel::config_store::read_models_file(&path)
+            {
+                self.agent.cached_code_mode = doc.tools.map_or(
+                    winc_agent::kernel::tools::exposure::ToolMode::Direct,
+                    |t| t.mode,
+                );
+                self.agent.code_mode_loaded = true;
+                doc.acp.unwrap_or_default()
+            } else {
+                self.agent.code_mode_loaded = true;
+                winc_agent::acp::AcpConfig::default()
+            };
             let spec = if host_empty {
-                self.config.agent_backend.clone().or_else(|| {
-                    if cfg!(test) {
-                        None
-                    } else {
-                        let path = self.agent_models_path();
-                        winc_agent::kernel::config_store::load_acp_config(path.as_deref())
-                            .default_backend
-                    }
-                })
+                self.config
+                    .agent_backend
+                    .clone()
+                    .or_else(|| acp_cfg.default_backend.clone())
             } else {
                 Some(self.agent.active_backend_spec.clone())
             };
@@ -63,7 +74,7 @@ impl App {
             self.agent.connecting = true;
             self.agent.last_cwd = Some(cwd.clone());
             if let Some(host) = self.agent.host.as_mut() {
-                match host.ensure_backend(cwd, spec.as_deref(), launch) {
+                match host.ensure_backend_with_config(cwd, spec.as_deref(), launch, &acp_cfg) {
                     Ok((_, resolved, newly_started)) => {
                         self.agent.active_backend = resolved.label.clone();
                         self.agent.active_backend_spec = resolved.raw_cmd;
@@ -451,7 +462,8 @@ impl App {
             format!("已在新标签打开 {badge}（原有标签已保留）")
         };
         self.agent.push_toast(msg, false);
-        self.sync_multi_backend_sessions();
+        self.rebuild_recent_sessions_from_cache();
+        self.request_async_session_discovery(false);
         self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();
     }

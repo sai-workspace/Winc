@@ -10,7 +10,9 @@ use std::time::Instant;
 use super::*;
 use crate::app::agent::AgentHit;
 use crate::app::agent::context_menu::{AgentMenuCommand, AgentMenuTarget};
-use crate::app::agent::path_links::{PathProbeCache, enrich_markdown_blocks};
+use crate::app::agent::path_links::{
+    PathProbeCache, enrich_markdown_blocks, enrich_markdown_blocks_with_roots,
+};
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 
 fn build_v21_app(name: &str, dark: bool) -> (App, PathBuf) {
@@ -240,4 +242,258 @@ fn path_detection_handles_large_markdown_with_bounded_probes_and_fast_skip() {
     assert!(found_cargo, "工作区顶层行内代码 `Cargo.toml` 应被零 stat 顶层表快速命中");
 
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn cross_repo_relative_paths_mentioned_dirs_and_trailing_line_hints_open_cleanly() {
+    let (mut app, ws_a) = build_v21_app("agent-v21-cross-ws-a", false);
+    let repo_b = sample_folder("agent-v21-cross-repo-b");
+    let ws_c = sample_folder("agent-v21-cross-ws-c");
+
+    // 1. 复现真实跨仓库场景：当前工作区仅含补丁文件，目标源码位于回复提及的外部目录 repo_b
+    let patch_file = ws_a.join("1209-MOJITOX-11925-v2.patch");
+    std::fs::write(&patch_file, "--- a/file\n+++ b/file\n").unwrap();
+
+    let java_rel = "zui_src/liquid/src/com/android/systemui/liquid/clock/LiquidGaussianClockTextView.java";
+    let java_abs = repo_b.join(java_rel);
+    std::fs::create_dir_all(java_abs.parent().unwrap()).unwrap();
+    let java_body: String = (1..=470)
+        .map(|n| format!("// line {n}\n"))
+        .collect();
+    std::fs::write(&java_abs, &java_body).unwrap();
+
+    let ws_c_file = ws_c.join("pkg/extra_mod.rs");
+    std::fs::create_dir_all(ws_c_file.parent().unwrap()).unwrap();
+    std::fs::write(&ws_c_file, "pub fn from_ws_c() {}\n").unwrap();
+    app.agent.workspaces.push(ws_c.clone());
+
+    let repo_b_str = repo_b.to_string_lossy().to_string();
+    let reply1 = format!(
+        "## 结论\n\n\
+         `1209-MOJITOX-11925-v2.patch` 只解决冒号不居中；改动仅 1 个文件，且已应用到 `{repo_b_str}`（分支 `mojito_a17_qssi_mp261120`）。\n\n\
+         ## Patch 实现\n\n\
+         文件：\n\
+         `{java_rel}`（工作区 L416-461）\n\n\
+         补丁前缀 `b/{java_rel}` 与另一工作区 `pkg/extra_mod.rs` 也应可点击。"
+    );
+
+    app.agent.transcript.push_user("了解这个 patch".into(), Vec::new());
+    app.agent.transcript.begin_turn();
+    app.agent.transcript.append_assistant(&reply1);
+    app.agent.transcript.finish_turn("DeepSeek-V4.1-Flash", "end_turn", None);
+    paint(&mut app);
+
+    // 2. 验证：补丁文件、绝对目录 repo_b、跨目录相对路径+括号行号 L416、b/ 前缀及已登记工作区相对路径全部命中
+    let targets = app.hits.agent.file_targets.clone();
+    assert!(
+        targets.iter().any(|(p, l)| p.ends_with("1209-MOJITOX-11925-v2.patch") && l.is_none()),
+        "当前工作区补丁文件应命中，实际={targets:?}"
+    );
+    assert!(
+        targets.iter().any(|(p, l)| p == &repo_b_str && l.is_none()),
+        "回复提及的真实绝对目录 repo_b 应识别为可打开目录，实际={targets:?}"
+    );
+    let java_idx = targets
+        .iter()
+        .position(|(p, l)| p.ends_with("LiquidGaussianClockTextView.java") && *l == Some(416))
+        .unwrap_or_else(|| {
+            panic!("跨目录长相对路径及紧邻（工作区 L416-461）行号应一并识别，实际={targets:?}")
+        });
+    assert!(
+        targets.iter().any(|(p, l)| p.ends_with("LiquidGaussianClockTextView.java") && l.is_none()),
+        "带 b/ 补丁前缀的相对路径也应回退解析成功，实际={targets:?}"
+    );
+    assert!(
+        targets.iter().any(|(p, _)| p.ends_with("extra_mod.rs")),
+        "已登记的其余工作区中的相对路径应可回退命中，实际={targets:?}"
+    );
+
+    // 3. 点击跨目录相对路径链接：应直接在左侧编辑器打开 repo_b 下的真实源码并精准跳转至第 416 行
+    let java_rect = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::ToolOpenFile(java_idx))
+        .expect("LiquidGaussianClockTextView.java 应注册点击热区");
+    click(&mut app, (java_rect.x + 8.0, java_rect.y + java_rect.h / 2.0));
+    let opened = app.editor.active().expect("点击跨目录路径后应在编辑器中打开目标文件");
+    assert!(
+        opened
+            .path
+            .as_ref()
+            .is_some_and(|p| p.ends_with("LiquidGaussianClockTextView.java")),
+        "应打开 LiquidGaussianClockTextView.java，实际={:?}",
+        opened.path
+    );
+    let caret_line = opened.text().pos_to_line_col(opened.selection.head).0;
+    assert_eq!(caret_line, 415, "应精准定位到 1-based 第 416 行（0-based 第 415 行）");
+
+    // 4. 后续轮次即便未重复写出 repo_b，凭借会话级已验证目录记忆仍能继续识别相对路径
+    app.agent.maximized = true;
+    app.agent.transcript.push_user("继续查看实现细节".into(), Vec::new());
+    app.agent.transcript.begin_turn();
+    app.agent
+        .transcript
+        .append_assistant(&format!("后续分析见 `{java_rel}`（第 12 行）。"));
+    app.agent.transcript.finish_turn("DeepSeek-V4.1-Flash", "end_turn", None);
+    paint(&mut app);
+    assert!(
+        app.hits
+            .agent
+            .file_targets
+            .iter()
+            .any(|(p, l)| p.ends_with("LiquidGaussianClockTextView.java") && *l == Some(12)),
+        "后续轮次未重复绝对目录时，应借由会话目录记忆继续识别相对路径与中文括号行号，实际={:?}",
+        app.hits.agent.file_targets
+    );
+
+    let _ = std::fs::remove_dir_all(ws_a);
+    let _ = std::fs::remove_dir_all(repo_b);
+    let _ = std::fs::remove_dir_all(ws_c);
+}
+
+#[test]
+fn multi_workspace_prose_slashes_and_redraws_issue_zero_redundant_stats() {
+    // 1. 构造 4 个工作区（主工作区 + 3 个额外工作区），仅在第 3 个额外工作区放入真实目标文件
+    let ws_main = sample_folder("agent-v21-perf-main");
+    let ws_e1 = sample_folder("agent-v21-perf-e1");
+    let ws_e2 = sample_folder("agent-v21-perf-e2");
+    let ws_e3 = sample_folder("agent-v21-perf-e3");
+    let target_rel = "mod_x/target_perf.rs";
+    let target_abs = ws_e3.join(target_rel);
+    std::fs::create_dir_all(target_abs.parent().unwrap()).unwrap();
+    std::fs::write(&target_abs, "pub fn fast_path() {}\n").unwrap();
+
+    let extra_roots = vec![ws_e1.clone(), ws_e2.clone(), ws_e3.clone()];
+    let prose = format!(
+        "请核对 read/write、PC/移动端、UTF-8/GBK、true/false、O(1)/O(N)、foo/bar/baz.rs、\
+         a/fake_root/item.rs、/v1/responses、/api/v1/users、/nonexistent/a/b.txt 与普通标识符 `TextPaint`、`Grep -i`。\n\n\
+         唯一真实跨工作区文件：`{target_rel}`（L1）。"
+    );
+
+    // 2. 首次多工作区探测：全部伪斜杠与不存在绝对根段必须被顶层内存集零 stat 拦截，仅真实文件发出 1 次 metadata
+    let mut cache = PathProbeCache::default();
+    let mut parsed = winc_preview::markdown::parse(&prose);
+    enrich_markdown_blocks_with_roots(&mut parsed.blocks, &ws_main, &extra_roots, &mut cache);
+
+    let target_str = target_abs.to_string_lossy().to_string();
+    let found_target = parsed.blocks.iter().any(|b| match b {
+        winc_preview::markdown::Block::Paragraph(inl) => {
+            inl.links.iter().any(|u| u.contains(&target_str))
+        }
+        _ => false,
+    });
+    assert!(found_target, "额外工作区中的真实文件必须被准确识别");
+
+    let max_expected_stats = if cfg!(windows) { 4 } else { 1 };
+    assert!(
+        cache.stat_calls <= max_expected_stats,
+        "多工作区伪斜杠与不存在根路径不应触发冗余 metadata（期望 <= {max_expected_stats}，实际 {}）",
+        cache.stat_calls
+    );
+    assert!(
+        cache.read_dir_calls <= 5,
+        "每个根目录顶层条目缓存 15 秒内至多 read_dir 一次，实际={}",
+        cache.read_dir_calls
+    );
+
+    // 3. 第二次探测同一文本：全部命中探测缓存与顶层目录缓存，新增 stat 与 read_dir 严格为 0
+    let stats_after_first = cache.stat_calls;
+    let reads_after_first = cache.read_dir_calls;
+    let mut parsed2 = winc_preview::markdown::parse(&prose);
+    enrich_markdown_blocks_with_roots(&mut parsed2.blocks, &ws_main, &extra_roots, &mut cache);
+    assert_eq!(
+        cache.stat_calls, stats_after_first,
+        "重复探测相同文本不应新增任何 metadata 系统调用"
+    );
+    assert_eq!(
+        cache.read_dir_calls, reads_after_first,
+        "重复探测相同工作区不应新增任何 read_dir 系统调用"
+    );
+
+    // 4. 端到端渲染帧：连续重绘、暗色主题切换与列宽缩放均复用缓存/AST，严格 0 新增文件系统调用
+    let (mut app, ws_gui) = build_v21_app("agent-v21-perf-gui", false);
+    app.agent.workspaces.push(ws_e1.clone());
+    app.agent.workspaces.push(ws_e2.clone());
+    app.agent.workspaces.push(ws_e3.clone());
+    app.agent.transcript.push_user("压测渲染热路径".into(), Vec::new());
+    app.agent.transcript.begin_turn();
+    app.agent.transcript.append_assistant(&prose);
+    app.agent
+        .transcript
+        .finish_turn("DeepSeek-V4.1-Flash", "end_turn", None);
+    paint(&mut app);
+
+    let entry_id = app
+        .agent
+        .transcript
+        .entries
+        .iter()
+        .rev()
+        .find(|e| matches!(e.kind, winc_agent::transcript::EntryKind::Assistant { .. }))
+        .expect("应存在助手回复条目")
+        .id;
+    let width_bits_before = app
+        .agent
+        .markdown_cache
+        .entries
+        .get(&entry_id)
+        .expect("首帧后应写入 Markdown 排版缓存")
+        .width_bits;
+    let gui_stats_0 = app.agent.markdown_cache.path_probe.stat_calls;
+    let gui_reads_0 = app.agent.markdown_cache.path_probe.read_dir_calls;
+
+    // 连续重绘 8 帧（模拟 60fps 滚动/悬停）：走 is_fresh 零分配快路径
+    for _ in 0..8 {
+        paint(&mut app);
+    }
+    assert_eq!(
+        app.agent.markdown_cache.path_probe.stat_calls, gui_stats_0,
+        "缓存命中连续重绘不得新增任何 metadata 调用"
+    );
+    assert_eq!(
+        app.agent.markdown_cache.path_probe.read_dir_calls, gui_reads_0,
+        "缓存命中连续重绘不得新增任何 read_dir 调用"
+    );
+
+    // 切换明暗主题并改变停靠宽度触发真实重排：应复用 parsed_blocks，0 新增 stat/read_dir
+    app.set_theme(winit::window::Theme::Dark);
+    app.agent.hide_welcome_editor = false;
+    app.agent.maximized = false;
+    app.agent.width = 460.0;
+    app.relayout();
+    paint(&mut app);
+
+    let width_bits_after = app
+        .agent
+        .markdown_cache
+        .entries
+        .get(&entry_id)
+        .expect("缩放后排版缓存仍应存在")
+        .width_bits;
+    assert_ne!(
+        width_bits_after, width_bits_before,
+        "测试用例应实际触发阅读列宽变化以验证 AST 复用路径"
+    );
+    assert_eq!(
+        app.agent.markdown_cache.path_probe.stat_calls, gui_stats_0,
+        "主题切换与窗口缩放复用已增强 AST，不得重新探测磁盘"
+    );
+    assert_eq!(
+        app.agent.markdown_cache.path_probe.read_dir_calls, gui_reads_0,
+        "主题切换与窗口缩放复用已增强 AST，不得重新遍历目录"
+    );
+    assert!(
+        app.hits
+            .agent
+            .file_targets
+            .iter()
+            .any(|(p, l)| p.ends_with("target_perf.rs") && *l == Some(1)),
+        "缩放复用 AST 后可点击本地路径与行号仍须完整保留"
+    );
+
+    let _ = std::fs::remove_dir_all(ws_main);
+    let _ = std::fs::remove_dir_all(ws_e1);
+    let _ = std::fs::remove_dir_all(ws_e2);
+    let _ = std::fs::remove_dir_all(ws_e3);
+    let _ = std::fs::remove_dir_all(ws_gui);
 }

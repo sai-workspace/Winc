@@ -7,8 +7,8 @@ use std::time::Instant;
 
 use winc_agent::Transcript;
 use winc_agent::acp::{
-    AcpCommand, ConfigOption, ImagePayload, ModeInfo, SessionSummary, SlashCommandInfo,
-    SystemPromptSnapshot, ThreadGoal, ToolDiff, TurnUsage,
+    AcpCommand, ConfigOption, ImagePayload, ModeInfo, SlashCommandInfo, SystemPromptSnapshot,
+    ThreadGoal, ToolDiff, TurnUsage,
 };
 use winc_agent::background::BackgroundTracker;
 use winc_agent::subagent::Tracker as SubagentTracker;
@@ -504,49 +504,6 @@ impl App {
             });
         }
         tabs
-    }
-
-    /// 合并所有在线后端上报列表与本机多后端磁盘历史会话。
-    pub(crate) fn sync_multi_backend_sessions(&mut self) {
-        let active_backend = self.active_agent_backend_id();
-        let mut merged = winc_agent::discover_all_backend_sessions(
-            winc_agent::DEFAULT_MAX_SESSIONS_PER_BACKEND,
-        );
-        // 1. 叠加每个在线后端实时上报的会话列表（保留各自真实后端标识）
-        let mut backends: Vec<String> = self
-            .agent
-            .host_sessions_by_backend
-            .keys()
-            .cloned()
-            .collect();
-        backends.sort();
-        for backend_id in backends {
-            if let Some(list) = self.agent.host_sessions_by_backend.get(&backend_id) {
-                merged = winc_agent::merge_backend_sessions(list, &backend_id, merged);
-            }
-        }
-        // 2. 若当前后端尚未上报，仍保留磁盘多后端发现全集
-        if self.agent.host_sessions_by_backend.is_empty() {
-            let empty: [SessionSummary; 0] = [];
-            merged = winc_agent::merge_backend_sessions(&empty, &active_backend, merged);
-        }
-        self.agent.recent_sessions = merged;
-    }
-
-    /// 刷新全部内核/ACP 的历史会话列表，并同步通知所有已完成握手的在线后端上报最新会话。
-    pub(crate) fn refresh_agent_sessions(&mut self) {
-        self.sync_multi_backend_sessions();
-        if let Some(host) = &self.agent.host {
-            let mut queried = false;
-            for backend in &self.agent.initialized_backends {
-                if host.send_to(backend, AcpCommand::ListSessions { cwd: None }) {
-                    queried = true;
-                }
-            }
-            if !queried {
-                host.send(AcpCommand::ListSessions { cwd: None });
-            }
-        }
     }
 
     /// 返回当前选中的模型原始标识（优先 `config_options` 中 `model` 项的 `current_value`，供图标与路由识别）。

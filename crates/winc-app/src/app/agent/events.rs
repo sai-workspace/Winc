@@ -39,6 +39,9 @@ impl App {
                 AgentHostEvent::ModelLogoFetched { query_key, result } => {
                     self.agent.model_logos.on_fetched(query_key, result);
                 }
+                AgentHostEvent::DiscoveredSessions(list) => {
+                    self.handle_discovered_disk_sessions(list);
+                }
             }
         }
         if any_changed {
@@ -115,7 +118,7 @@ impl App {
                 }
 
                 if let Some(host) = &self.agent.host {
-                    let _ = host.send_to(&backend, AcpCommand::ListSessions { cwd: None });
+                    // 优先派发 NewSession / LoadSession 尽快完成首会话就绪，避免排在 ListSessions 之后被慢盘拖累
                     for (pending_sid, cwd) in requests {
                         if let Some(sid) = pending_sid {
                             let _ = host.send_to(
@@ -128,6 +131,10 @@ impl App {
                         } else {
                             let _ = host.send_to(&backend, AcpCommand::NewSession { cwd });
                         }
+                    }
+                    // 内置内核会话已由后台头尾截取扫描器异步发现，跳过重型 ListSessions 防止卡死内核命令循环
+                    if backend != "builtin" {
+                        let _ = host.send_to(&backend, AcpCommand::ListSessions { cwd: None });
                     }
                 }
             }
@@ -199,7 +206,7 @@ impl App {
                             },
                         );
                     }
-                    self.refresh_agent_sessions();
+                    self.request_async_session_discovery(false);
                     return;
                 }
 
@@ -282,7 +289,7 @@ impl App {
                     );
                 }
                 self.apply_agent_preferred_settings();
-                self.refresh_agent_sessions();
+                self.request_async_session_discovery(false);
                 if std::mem::take(&mut self.agent.pending_system_prompt_inspect) {
                     self.request_agent_system_prompt();
                 }
@@ -290,7 +297,7 @@ impl App {
             }
             AcpEvent::SessionsListed(list) => {
                 self.agent.host_sessions_by_backend.insert(backend, list);
-                self.sync_multi_backend_sessions();
+                self.rebuild_recent_sessions_from_cache();
             }
             AcpEvent::Update { session_id, update } => {
                 let is_fg = is_active_backend

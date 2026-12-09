@@ -460,3 +460,114 @@ fn expanded_long_thought_shows_bottom_collapse_button_and_collapses_cleanly() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn composer_mention_highlight_persists_during_ime_preedit_and_soft_wrap() {
+    let (mut app, dir) = build_v18_app("agent-v18-ime-mention-highlight", false);
+    app.focus = Focus::Agent(crate::app::AgentFocus::Composer);
+    app.blink.visible = false;
+
+    let sample_rect = |app: &App, r: Rect| -> Vec<u32> {
+        let img = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let x0 = ((r.x * SCALE).round() as usize).min(img.width as usize);
+        let x1 = ((r.right() * SCALE).round() as usize).min(img.width as usize);
+        let y0 = ((r.y * SCALE).round() as usize).min(img.height as usize);
+        let y1 = ((r.bottom() * SCALE).round() as usize).min(img.height as usize);
+        let mut out = Vec::with_capacity((x1.saturating_sub(x0)) * (y1.saturating_sub(y0)));
+        for py in y0..y1 {
+            let row = py * img.width as usize;
+            out.extend_from_slice(&img.pixels[row + x0..row + x1]);
+        }
+        out
+    };
+
+    // 1. 基线渲染：输入框包含 `@1209-MOJITOX-11925-v2.patch 了解这个patch`（无 IME 组字）
+    let mention = "@1209-MOJITOX-11925-v2.patch";
+    let base_text = format!("{mention} 了解这个patch");
+    app.agent.composer.set_text(&base_text);
+    app.agent.composer.set_caret(base_text.len(), false);
+    app.agent.composer_committed_atoms.push(mention.into());
+    paint(&mut app);
+
+    let area = app.agent.composer.view.area;
+    let mention_w = app.agent.composer.view.x_of(mention.len());
+    assert!(mention_w > 40.0, "文件引用宽度应有效测量: {mention_w}");
+    let pill_rect = Rect::new(area.x, area.y + 1.5, mention_w, 17.0);
+    let baseline_pill_pixels = sample_rect(&app, pill_rect);
+    let surface_bg = app.palette.editor_bg;
+    let count_tinted = |pxs: &[u32]| {
+        pxs.iter()
+            .filter(|&&px| !near(px, surface_bg) && ((px & 0xff) as i32 - ((px >> 16) & 0xff) as i32) >= 6)
+            .count()
+    };
+    let baseline_tinted = count_tinted(&baseline_pill_pixels);
+    assert!(
+        baseline_tinted > 50,
+        "基线态下 @file 胶囊应呈现明显的强调色底色与文字着色，实际着色像素={baseline_tinted}"
+    );
+
+    // 2. 在末尾继续输入中文 IME 组字：@file 胶囊像素必须与基线逐像素完全一致，不得失效闪烁
+    app.ime.field_preedit = "zhe'ge'xiu'gai".into();
+    paint(&mut app);
+    let ime_after_pill_pixels = sample_rect(&app, pill_rect);
+    assert_eq!(
+        ime_after_pill_pixels, baseline_pill_pixels,
+        "IME 组字在 @file 之后时，@file 胶囊样式与文字着色必须保持逐像素不变"
+    );
+
+    // 3. 将光标移至 @file 之前并开启 IME 组字：@file 胶囊应随组字右移且保持着色
+    app.agent.composer.set_caret(0, false);
+    app.ime.field_preedit = "qianzhui".into();
+    paint(&mut app);
+    let shifted_area = app.agent.composer.view.area;
+    let shifted_probe = Rect::new(
+        shifted_area.x + 24.0,
+        shifted_area.y + 1.5,
+        (shifted_area.w - 24.0).max(20.0),
+        17.0,
+    );
+    let shifted_tinted = count_tinted(&sample_rect(&app, shifted_probe));
+    assert!(
+        shifted_tinted > 50,
+        "IME 组字在 @file 之前时，右移后的 @file 胶囊仍应保留着色，实际着色像素={shifted_tinted}"
+    );
+
+    // 4. 光标位于 @file 内部开启 IME 组字：不得崩溃且前段原令牌保持高亮
+    app.agent.composer.set_caret(6, false);
+    app.ime.field_preedit = "zhong".into();
+    paint(&mut app);
+    let inside_probe = Rect::new(shifted_area.x, shifted_area.y + 1.5, 42.0, 17.0);
+    assert!(
+        count_tinted(&sample_rect(&app, inside_probe)) > 10,
+        "光标在令牌内部组字时前段原令牌仍应保留高亮"
+    );
+
+    // 5. 文本继续输入并软折行至多行且同时处于 IME 组字态：首行 @file 胶囊依然稳定可见
+    let wrapped_text = format!(
+        "{mention} 了解这个patch并分析它在锁屏场景下的所有状态机分支与回归风险点"
+    );
+    app.agent.composer.set_text(&wrapped_text);
+    app.agent.composer.set_caret(wrapped_text.len(), false);
+    app.ime.field_preedit = "zui'hou'bu'chong".into();
+    paint(&mut app);
+    let wrapped_area = app.agent.composer.view.area;
+    let wrapped_rows = app
+        .agent
+        .composer
+        .view
+        .rows
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(0)
+        + 1;
+    assert!(wrapped_rows >= 2, "长输入叠加 IME 组字应触发至少 2 行软折行");
+    let wrapped_pill = Rect::new(wrapped_area.x, wrapped_area.y + 1.5, mention_w, 17.0);
+    assert!(
+        count_tinted(&sample_rect(&app, wrapped_pill)) > 50,
+        "多行软折行且处于 IME 组字态时，首行 @file 胶囊样式不得失效"
+    );
+    app.ime.field_preedit.clear();
+
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -4,14 +4,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cpui_render::{Color, Frame};
 use winc_preview::markdown::Block;
 use winc_typeset::{Colors, Cx, Env, LaidBlock, Memo};
 
-use super::path_links::{PathProbeCache, enrich_markdown_blocks};
+use super::path_links::{PathProbeCache, enrich_markdown_blocks_with_roots};
 use crate::theme::PROSE_FONT;
 
 /// 代码块顶部操作栏高度（逻辑像素，展示语言标签与复制/插入按钮）。
@@ -34,6 +34,31 @@ pub(crate) struct CachedMarkdownEntry {
     pub(crate) total_height: f32,
     /// 代码块原文及起止坐标，供「复制 / 插入编辑器」交互按钮命中。
     pub(crate) code_blocks: Vec<CodeBlockMeta>,
+    /// 已完成本地路径注记的 Markdown AST 块（仅宽屏缩放/主题切换时直接复用，零重复解析与磁盘探测）。
+    parsed_blocks: Vec<Block>,
+}
+
+/// 零堆分配计算 `cwd` 与有序去重额外根目录的组合指纹（用于每帧排版缓存快判）。
+///
+/// 参数:
+/// - `cwd`: 当前活跃工作区根目录
+/// - `extra`: 有序去重的额外工作区根目录迭代器
+///
+/// 返回:
+/// - 与根目录列表顺序和内容对应的 64 位哈希值
+pub(crate) fn hash_path_roots<'a>(
+    cwd: &Path,
+    extra: impl IntoIterator<Item = &'a Path>,
+) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    cwd.hash(&mut hasher);
+    let mut count = 0usize;
+    for root in extra {
+        root.hash(&mut hasher);
+        count += 1;
+    }
+    count.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// 助手回复中抽取出的独立代码块元信息。
@@ -68,6 +93,40 @@ impl AgentMarkdownCache {
         self.path_probe.invalidate();
     }
 
+    /// 零堆分配检查指定消息排版缓存是否与当前文本长度、列宽、字号、主题、工作区指纹及探测纪元完全一致。
+    ///
+    /// 参数:
+    /// - `entry_id`: 助手消息条目 ID
+    /// - `source_len`: 消息源文本字节长度
+    /// - `width`: 居中阅读列逻辑宽度
+    /// - `base_size`: 正文字号（逻辑像素）
+    /// - `dark`: 当前是否为暗色主题
+    /// - `cwd_hash`: 由 [`hash_path_roots`] 计算的工作区根目录指纹
+    ///
+    /// 返回:
+    /// - 缓存完全新鲜可直接跳过重排时返回 `true`
+    pub(crate) fn is_fresh(
+        &self,
+        entry_id: u64,
+        source_len: usize,
+        width: f32,
+        base_size: f32,
+        dark: bool,
+        cwd_hash: u64,
+    ) -> bool {
+        let w_bits = width.max(80.0).round().to_bits();
+        let b_bits = base_size.round().to_bits();
+        let probe_epoch = self.path_probe.epoch;
+        self.entries.get(&entry_id).is_some_and(|e| {
+            e.source_len == source_len
+                && e.width_bits == w_bits
+                && e.dark == dark
+                && e.base_size_bits == b_bits
+                && e.cwd_hash == cwd_hash
+                && e.probe_epoch == probe_epoch
+        })
+    }
+
     /// 取得或按当前主题/宽度/工作区重排指定 `entry_id` 的助手 Markdown 正文。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn get_or_layout(
@@ -75,6 +134,7 @@ impl AgentMarkdownCache {
         entry_id: u64,
         text: &str,
         cwd: &Path,
+        extra_roots: &[PathBuf],
         width: f32,
         base_size: f32,
         frame: &mut Frame<'_>,
@@ -87,19 +147,9 @@ impl AgentMarkdownCache {
     ) -> &CachedMarkdownEntry {
         let w_bits = width.max(80.0).round().to_bits();
         let b_bits = base_size.round().to_bits();
-        let mut cwd_hasher = std::collections::hash_map::DefaultHasher::new();
-        cwd.hash(&mut cwd_hasher);
-        let cwd_hash = cwd_hasher.finish();
+        let cwd_hash = hash_path_roots(cwd, extra_roots.iter().map(PathBuf::as_path));
         let probe_epoch = self.path_probe.epoch;
-        let valid = self.entries.get(&entry_id).is_some_and(|e| {
-            e.source_len == text.len()
-                && e.width_bits == w_bits
-                && e.dark == dark
-                && e.base_size_bits == b_bits
-                && e.cwd_hash == cwd_hash
-                && e.probe_epoch == probe_epoch
-        });
-        if valid {
+        if self.is_fresh(entry_id, text.len(), width, base_size, dark, cwd_hash) {
             return self.entries.get(&entry_id).expect("checked above");
         }
 
@@ -109,8 +159,26 @@ impl AgentMarkdownCache {
             dark.hash(h);
         }));
 
-        let mut parsed = winc_preview::markdown::parse(text);
-        enrich_markdown_blocks(&mut parsed.blocks, cwd, &mut self.path_probe);
+        // 1. 若仅列宽/字号/明暗主题变化而文本长度、工作区指纹与探测纪元未变，直接复用已增强 AST，零重解析与零磁盘探测
+        let reused_blocks = self.entries.remove(&entry_id).and_then(|old| {
+            (old.source_len == text.len()
+                && old.cwd_hash == cwd_hash
+                && old.probe_epoch == probe_epoch)
+                .then_some(old.parsed_blocks)
+        });
+        let parsed_blocks = match reused_blocks {
+            Some(blocks) => blocks,
+            None => {
+                let mut parsed = winc_preview::markdown::parse(text);
+                enrich_markdown_blocks_with_roots(
+                    &mut parsed.blocks,
+                    cwd,
+                    extra_roots,
+                    &mut self.path_probe,
+                );
+                parsed.blocks
+            }
+        };
         let empty_images = HashMap::new();
         let empty_toggled = HashSet::new();
         let no_image_path = |_: &str| None;
@@ -144,14 +212,14 @@ impl AgentMarkdownCache {
             depth: 0,
         };
 
-        let mut blocks = Vec::with_capacity(parsed.blocks.len());
-        let mut block_starts = Vec::with_capacity(parsed.blocks.len());
+        let mut blocks = Vec::with_capacity(parsed_blocks.len());
+        let mut block_starts = Vec::with_capacity(parsed_blocks.len());
         let mut total_chars = 0usize;
         let mut code_blocks = Vec::new();
         let mut y = 0.0f32;
         let lay_width = width.max(80.0);
 
-        for block in &parsed.blocks {
+        for block in &parsed_blocks {
             let mut out = winc_typeset::Out::default();
             cx.text.clear();
             cx.chars = 0;
@@ -204,6 +272,7 @@ impl AgentMarkdownCache {
             total_chars,
             total_height: y.max(base_size * 1.4),
             code_blocks,
+            parsed_blocks,
         };
         self.entries.insert(entry_id, entry);
         self.entries.get(&entry_id).expect("just inserted")

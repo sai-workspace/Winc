@@ -262,6 +262,40 @@ fn is_read_group_candidate(entry: &Entry) -> bool {
     is_explore_or_read_tool(name, kind)
 }
 
+/// 回退解析相对路径时最多额外纳入的已登记工作区根目录数（1 个编辑器根目录 + 最多 3 个侧栏工作区）。
+const MAX_EXTRA_WORKSPACE_ROOTS: usize = 4;
+
+/// 零堆分配计算当前活跃工作区与最多 4 个额外工作区的组合指纹（每帧仅需调用一次）。
+///
+/// 参数:
+/// - `app`: 应用状态
+///
+/// 返回:
+/// - 供 `AgentMarkdownCache::is_fresh` 快速比对的 64 位根目录指纹
+pub(super) fn agent_markdown_roots_hash(app: &App) -> u64 {
+    let cwd = app.agent_cwd_cow();
+    let cwd_ref = cwd.as_ref();
+    let mut extras = [std::path::Path::new(""); MAX_EXTRA_WORKSPACE_ROOTS];
+    let mut count = 0usize;
+    if let Some(root) = app.editor.root()
+        && root != cwd_ref
+    {
+        extras[count] = root;
+        count += 1;
+    }
+    for ws in &app.agent.workspaces {
+        if count >= MAX_EXTRA_WORKSPACE_ROOTS {
+            break;
+        }
+        let p = ws.as_path();
+        if p != cwd_ref && !extras[..count].contains(&p) {
+            extras[count] = p;
+            count += 1;
+        }
+    }
+    crate::app::agent::typeset_cache::hash_path_roots(cwd_ref, extras[..count].iter().copied())
+}
+
 /// 预先确保助手正文 Markdown 排版与等比缩放后的内联工具图片像素缓存就绪。
 ///
 /// 参数:
@@ -269,25 +303,57 @@ fn is_read_group_candidate(entry: &Entry) -> bool {
 /// - `frame`: 当前渲染帧
 /// - `unit`: 待预热的渲染单元
 /// - `content_w`: 居中阅读列宽度
+/// - `roots_hash`: 本帧预计算的当前工作区与额外工作区组合指纹
 pub(super) fn prepare_unit_assets(
     app: &mut App,
     frame: &mut Frame<'_>,
     unit: &RenderUnit<'_>,
     content_w: f32,
+    roots_hash: u64,
 ) {
     let scale = frame.scale().max(1.0);
     match unit {
         RenderUnit::Single(entry) => match &entry.kind {
             EntryKind::Assistant { .. } => {
+                // 1. 缓存命中快路径：零文本克隆、零路径向量分配、零磁盘探测
+                if entry.text.trim().is_empty()
+                    || app.agent.markdown_cache.is_fresh(
+                        entry.id,
+                        entry.text.len(),
+                        content_w,
+                        app.fonts.ui,
+                        app.palette.dark,
+                        roots_hash,
+                    )
+                {
+                    return;
+                }
+                // 2. 仅在缓存未命中时准备文本与有序去重的额外工作区回退根列表（与指纹计算顺序严格一致）
                 let p = Arc::clone(&app.palette);
                 let text = entry.text.clone();
-                let cwd = std::path::PathBuf::from(app.agent_cwd());
+                let cwd = app.agent_cwd_cow().into_owned();
+                let mut extra_roots: Vec<std::path::PathBuf> =
+                    Vec::with_capacity(MAX_EXTRA_WORKSPACE_ROOTS);
+                if let Some(root) = app.editor.root()
+                    && root != cwd.as_path()
+                {
+                    extra_roots.push(root.to_path_buf());
+                }
+                for ws in &app.agent.workspaces {
+                    if extra_roots.len() >= MAX_EXTRA_WORKSPACE_ROOTS {
+                        break;
+                    }
+                    if ws.as_path() != cwd.as_path() && !extra_roots.iter().any(|r| r == ws) {
+                        extra_roots.push(ws.clone());
+                    }
+                }
                 let cache = &mut app.agent.markdown_cache;
                 let base = app.fonts.ui;
                 cache.get_or_layout(
                     entry.id,
                     &text,
                     &cwd,
+                    &extra_roots,
                     content_w,
                     base,
                     frame,

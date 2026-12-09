@@ -31,9 +31,12 @@ pub mod model_context;
 pub mod model_logos;
 pub mod panel_motion;
 pub mod path_links;
+mod path_links_cache;
+mod path_links_parse;
 pub mod pointer;
 pub mod prompt_config_panel;
 pub mod scroll_fx;
+mod session_sync;
 pub mod sessions;
 pub mod skills_panel;
 pub mod tabs;
@@ -151,6 +154,10 @@ pub struct AgentState {
     pub(crate) parallel_sessions: HashMap<String, ThreadSlot>,
     /// 合并本机多后端与各在线宿主后的历史会话清单。
     pub(crate) recent_sessions: Vec<SessionSummary>,
+    /// 最近一次后台异步扫描得到的本机多后端磁盘历史会话缓存。
+    pub(crate) discovered_disk_sessions: Vec<SessionSummary>,
+    /// 上一次后台磁盘会话扫描完成时间戳（供建连阶段冷却去抖）。
+    pub(crate) last_disk_session_scan: Option<Instant>,
     /// 各在线后端最近一次上报的原始会话清单（按后端规范标识分桶保存）。
     pub(crate) host_sessions_by_backend: HashMap<String, Vec<SessionSummary>>,
     /// 建连后需要恢复的历史会话 ID。
@@ -320,6 +327,8 @@ pub struct AgentState {
     pub(crate) managed_workers: Vec<winc_agent::WorkerDetailSnapshot>,
     /// 缓存的内置内核 Code Mode 暴露模式（避免绘制帧频繁读盘 `models.json`）。
     pub(crate) cached_code_mode: winc_agent::kernel::tools::exposure::ToolMode,
+    /// 是否已完成过 `cached_code_mode` 的首次磁盘读取（避免每次开关面板重复读盘）。
+    pub(crate) code_mode_loaded: bool,
 }
 
 impl Default for AgentState {
@@ -365,6 +374,8 @@ impl Default for AgentState {
             transcript,
             parallel_sessions: HashMap::new(),
             recent_sessions: Vec::new(),
+            discovered_disk_sessions: Vec::new(),
+            last_disk_session_scan: None,
             host_sessions_by_backend: HashMap::new(),
             pending_resume: None,
             pending_resume_cwd: None,
@@ -447,6 +458,7 @@ impl Default for AgentState {
             sidebar_backend_filter: None,
             managed_workers: Vec::new(),
             cached_code_mode: winc_agent::kernel::tools::exposure::ToolMode::Direct,
+            code_mode_loaded: false,
         }
     }
 }
@@ -558,9 +570,11 @@ impl App {
             self.state.agent_hide_welcome = true;
         }
         self.ensure_agent_started();
-        self.refresh_cached_agent_code_mode();
+        if !self.agent.code_mode_loaded {
+            self.refresh_cached_agent_code_mode();
+        }
         if self.agent.recent_sessions.is_empty() {
-            self.sync_multi_backend_sessions();
+            self.request_async_session_discovery(false);
         }
         if !was_open {
             self.agent.motion = self
@@ -630,7 +644,12 @@ impl App {
             self.agent.motion = None;
             self.agent.grow = None;
             self.ensure_agent_started();
-        self.refresh_cached_agent_code_mode();
+            if !self.agent.code_mode_loaded {
+                self.refresh_cached_agent_code_mode();
+            }
+            if self.agent.recent_sessions.is_empty() {
+                self.request_async_session_discovery(false);
+            }
         }
         self.relayout();
     }

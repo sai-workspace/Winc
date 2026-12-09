@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// 分支探测缓存有效期（兼顾终端切分支自动刷新与高频渲染零系统调用）。
-const CACHE_TTL: Duration = Duration::from_millis(500);
+/// 分支探测缓存有效期（兼顾终端切分支自动刷新与高频渲染零系统调用；切换工作区时主动失效）。
+const CACHE_TTL: Duration = Duration::from_secs(2);
 /// 内存缓存最大目录槽位数（超限时清空防增长）。
 const MAX_CACHE_ENTRIES: usize = 32;
 

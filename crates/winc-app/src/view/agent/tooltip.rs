@@ -156,8 +156,8 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         }
         AgentHit::ToolOpenFile(idx) => match app.hits.agent.file_targets.get(idx) {
             Some((path, Some(line))) => format!("打开文件：{path}:{line}"),
-            Some((path, None)) => format!("打开文件：{path}"),
-            None => "在编辑器中打开该文件".to_owned(),
+            Some((path, None)) => format!("打开路径：{path}"),
+            None => "打开目标路径".to_owned(),
         },
         AgentHit::PlanEntryToggle(_) => "展开或收起该步骤快照的完整任务列表".to_owned(),
         AgentHit::TreeToggleAllTools => "切换是否显示全部工具调用节点".to_owned(),

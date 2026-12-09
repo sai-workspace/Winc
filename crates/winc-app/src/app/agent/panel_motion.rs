@@ -87,7 +87,7 @@ impl App {
         self.agent.activated = true;
         self.ensure_agent_started();
         if self.agent.recent_sessions.is_empty() {
-            self.sync_multi_backend_sessions();
+            self.request_async_session_discovery(false);
         }
         self.set_sidebar_view(crate::layout::SidebarView::Agent);
         self.request_redraw();

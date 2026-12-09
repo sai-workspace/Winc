@@ -43,6 +43,7 @@ mod agent_v19_codemode;
 mod agent_v20_context_menus;
 mod agent_v21_path_links;
 mod agent_v22_hover;
+mod agent_v23_startup_perf;
 mod editor;
 #[cfg(unix)]
 mod git;

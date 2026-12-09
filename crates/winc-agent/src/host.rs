@@ -4,25 +4,23 @@
 //! 跨内核切换标签页时不销毁既有后端会话。
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock, mpsc as std_mpsc};
 
 use anyhow::Result;
 use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
 use tokio::sync::mpsc as tokio_mpsc;
 
-use crate::acp::backend::{BackendHandle, ResolvedAcpSpec, resolve_acp_spec};
-use crate::acp::{AcpCommand, AcpEvent};
-use crate::connection_test::{ConnectionTestResult, test_provider_connection};
-use crate::model_logos::{
-    ModelLogoFetchResult, fetch_model_logo_svg, fetch_provider_logo_svg,
+use crate::acp::backend::{
+    BackendHandle, ResolvedAcpSpec, resolve_acp_spec, resolve_acp_spec_with_config,
 };
+use crate::acp::{AcpCommand, AcpConfig, AcpEvent, SessionSummary};
+use crate::backend_id::canonical_backend_id;
+use crate::connection_test::ConnectionTestResult;
 use crate::kernel::BuiltinLaunchConfig;
 use crate::kernel::ai::WireApi;
-use crate::kernel::discovery::{
-    DiscoveredModel, DiscoveredProviderResult, ProtocolChoice, build_manual_model_entry,
-    fetch_provider_models,
-};
-use crate::session_discovery::canonical_backend_id;
+use crate::kernel::discovery::{DiscoveredModel, DiscoveredProviderResult};
+use crate::model_logos::ModelLogoFetchResult;
 use crate::{
     WorkerDetailSnapshot, WorkerHostBridge, WorkerRpcRequest, WorkerRpcResponse,
     WorkerRuntimeEvent, WorkerRuntimeHandle,
@@ -31,14 +29,15 @@ use sai_core::WorkerRuntimeConfig;
 
 static SHARED_RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
 
-/// 惰性初始化共享异步运行时（首次启动 Agent 或网络探测时创建，不影响 Winc IDE 冷启动耗时）。
+/// 惰性初始化共享异步运行时（按 CPU 核数自适应 2..=4 工作线程，首次启动 Agent 或网络探测时创建）。
 ///
 /// 返回:
 /// - 全局共享 Tokio 多线程运行时引用
-fn runtime() -> Result<&'static Runtime> {
+pub(crate) fn runtime() -> Result<&'static Runtime> {
     let res = SHARED_RUNTIME.get_or_init(|| {
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
         RuntimeBuilder::new_multi_thread()
-            .worker_threads(4)
+            .worker_threads(threads)
             .thread_name("winc-agent-rt")
             .enable_all()
             .build()
@@ -114,26 +113,74 @@ pub enum AgentHostEvent {
         /// 拉取成功时返回图标标识与 SVG 文本，未命中或离线时为 `None`
         result: Option<ModelLogoFetchResult>,
     },
+    /// 后台异步扫描本机多后端历史会话完成
+    DiscoveredSessions(Vec<SessionSummary>),
+}
+
+/// 进程池中托管的单个实时后端驱动（支持后台异步非阻塞启动或直连句柄）。
+enum BackendDriver {
+    /// 后台 `spawn_blocking` 启动中的非阻塞命令转发通道（UI 主线程零等待 TLS 与进程拉起）
+    Queued(tokio_mpsc::UnboundedSender<AcpCommand>),
+    /// 仅记录下发指令的轻量内存测试桩通道（供上层离线单测验证协议顺序）
+    Recording(std_mpsc::Sender<AcpCommand>),
+    /// 同步直连句柄（供单元测试桩等无运行时直连场景复用）
+    #[cfg(test)]
+    Direct(BackendHandle),
+}
+
+impl BackendDriver {
+    fn send(&self, cmd: AcpCommand) {
+        match self {
+            Self::Queued(tx) => {
+                let _ = tx.send(cmd);
+            }
+            Self::Recording(tx) => {
+                let _ = tx.send(cmd);
+            }
+            #[cfg(test)]
+            Self::Direct(handle) => handle.send(cmd),
+        }
+    }
+
+    fn shutdown_async(self, rt: &Runtime) {
+        match self {
+            Self::Queued(tx) => {
+                let _ = tx.send(AcpCommand::Shutdown);
+            }
+            Self::Recording(tx) => {
+                let _ = tx.send(AcpCommand::Shutdown);
+            }
+            #[cfg(test)]
+            Self::Direct(handle) => {
+                rt.spawn(async move {
+                    handle.shutdown().await;
+                });
+            }
+        }
+        let _ = rt;
+    }
 }
 
 /// 进程池中托管的单个实时后端实例。
 struct ManagedBackend {
     spec: ResolvedAcpSpec,
     epoch: u64,
-    handle: BackendHandle,
+    driver: BackendDriver,
 }
 
 /// 运行期多后端并发宿主管理器（维护按规范后端 ID 索引的进程池、当前前台后端与 Winc 唤醒闭包）。
 pub struct AgentHost {
-    tx: std_mpsc::Sender<AgentHostEvent>,
+    pub(crate) tx: std_mpsc::Sender<AgentHostEvent>,
     rx: std_mpsc::Receiver<AgentHostEvent>,
-    wake: Arc<dyn Fn() + Send + Sync>,
+    pub(crate) wake: Arc<dyn Fn() + Send + Sync>,
     next_epoch: u64,
     backends: HashMap<String, ManagedBackend>,
     active_backend: String,
     launch: BuiltinLaunchConfig,
     /// 惰性初始化的统一无头 Worker 编排运行时（仅在首次启动 Agent 时拉起，零冷启动开销）
     worker_runtime: Option<WorkerRuntimeHandle>,
+    /// 多后端磁盘会话扫描在途防重入标志
+    pub(crate) discovery_in_flight: Arc<AtomicBool>,
 }
 
 impl AgentHost {
@@ -156,6 +203,7 @@ impl AgentHost {
             active_backend: "builtin".into(),
             launch: BuiltinLaunchConfig::default(),
             worker_runtime: None,
+            discovery_in_flight: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -362,8 +410,43 @@ impl AgentHost {
         spec: Option<&str>,
         launch: BuiltinLaunchConfig,
     ) -> Result<(u64, ResolvedAcpSpec, bool)> {
-        // 1. 解析目标后端规格并命中已有同规格实例直接复用
         let resolved = resolve_acp_spec(spec, self.current_spec());
+        self.ensure_resolved_backend(cwd, resolved, launch)
+    }
+
+    /// 【宿主桥接】【使用已加载配置按需复用或启动目标后端】复用调用方已读取的 `AcpConfig`，
+    /// 避免在首次打开面板路径上重复读取与解析 `models.json`。
+    ///
+    /// 参数:
+    /// - `cwd`: 目标工作区目录
+    /// - `spec`: 可选后端别名或自定义命令串
+    /// - `launch`: 内置内核启动配置
+    /// - `acp_config`: 调用方已加载的共享 `AcpConfig`
+    ///
+    /// 返回:
+    /// - `(实例代际编号, 解析后的规格, 是否本次新拉起)`
+    ///
+    /// # Errors
+    ///
+    /// 当 Tokio 运行时初始化失败时返回错误。
+    pub fn ensure_backend_with_config(
+        &mut self,
+        cwd: String,
+        spec: Option<&str>,
+        launch: BuiltinLaunchConfig,
+        acp_config: &AcpConfig,
+    ) -> Result<(u64, ResolvedAcpSpec, bool)> {
+        let resolved = resolve_acp_spec_with_config(spec, self.current_spec(), acp_config);
+        self.ensure_resolved_backend(cwd, resolved, launch)
+    }
+
+    /// 按已解析规格复用或后台非阻塞拉起目标后端。
+    fn ensure_resolved_backend(
+        &mut self,
+        cwd: String,
+        resolved: ResolvedAcpSpec,
+        launch: BuiltinLaunchConfig,
+    ) -> Result<(u64, ResolvedAcpSpec, bool)> {
         let backend_id = resolved.label.clone();
         if let Some(existing) = self.backends.get(&backend_id)
             && existing.spec.raw_cmd == resolved.raw_cmd
@@ -375,7 +458,6 @@ impl AgentHost {
             return Ok((epoch, spec_out, false));
         }
 
-        // 2. 池中尚无该后端或命令串已变化时，仅拉起该后端并保留池内其他后端
         let (epoch, started_spec) = self.spawn_backend_entry(cwd, resolved, launch)?;
         Ok((epoch, started_spec, true))
     }
@@ -393,7 +475,7 @@ impl AgentHost {
     ///
     /// # Errors
     ///
-    /// 当 Tokio 运行时或目标后端进程启动失败时返回错误。
+    /// 当 Tokio 运行时初始化失败时返回错误。
     pub fn start_backend(
         &mut self,
         cwd: String,
@@ -404,7 +486,8 @@ impl AgentHost {
         self.spawn_backend_entry(cwd, resolved, launch)
     }
 
-    /// 内部公共启动逻辑：为单个规范后端分配新代际并建立 Tokio -> std 事件桥接泵。
+    /// 内部公共启动逻辑：在后台 `spawn_blocking` 线程构造 HTTP TLS 客户端或拉起外部 ACP 子进程，
+    /// 保证调用方（GUI 主线程）零阻塞返回并可立即排队投递协议命令。
     fn spawn_backend_entry(
         &mut self,
         cwd: String,
@@ -415,31 +498,68 @@ impl AgentHost {
         let _guard = rt.enter();
         let backend_id = resolved.label.clone();
 
-        // 1. 分配单调代际号并建立异步事件桥接通道
+        // 1. 分配单调代际号并建立非阻塞命令队列与异步事件桥接通道
         self.next_epoch = self.next_epoch.wrapping_add(1).max(1);
         let epoch = self.next_epoch;
         let (acp_tx, mut acp_rx) = tokio_mpsc::unbounded_channel::<AcpEvent>();
+        let (cmd_tx, mut cmd_rx) = tokio_mpsc::unbounded_channel::<AcpCommand>();
         let out_tx = self.tx.clone();
         let wake = self.wake.clone();
         let pump_backend = backend_id.clone();
 
-        // 2. 先拉起目标后端，确保启动失败时不影响同 ID 既有存活实例；内置内核自动挂载统一 WorkerRuntime 桥接
-        let handle = if resolved.is_builtin {
-            let mut effective_launch = launch.clone();
-            if effective_launch.worker_bridge.is_none() {
-                let wr = self.ensure_worker_runtime(&launch)?;
-                effective_launch.worker_bridge = Some(Arc::new(wr) as Arc<dyn WorkerHostBridge>);
+        // 2. 内置内核仅在主线程做 O(1) WorkerRuntime 句柄挂载，将 `HttpLlmClient::new()`（TLS/证书初始化）
+        //    与外置子进程 `Command::spawn` 全部下沉到后台 `spawn_blocking` 线程执行
+        let mut effective_launch = launch.clone();
+        if resolved.is_builtin && effective_launch.worker_bridge.is_none() {
+            let wr = self.ensure_worker_runtime(&launch)?;
+            effective_launch.worker_bridge = Some(Arc::new(wr) as Arc<dyn WorkerHostBridge>);
+        }
+        let rt_handle = rt.handle().clone();
+        let spawn_spec = resolved.clone();
+        let acp_tx_spawn = acp_tx.clone();
+        let acp_tx_err = acp_tx;
+        rt.spawn(async move {
+            let enter_handle = rt_handle.clone();
+            let started = rt_handle
+                .spawn_blocking(move || {
+                    let _enter = enter_handle.enter();
+                    if spawn_spec.is_builtin {
+                        BackendHandle::spawn_builtin(
+                            cwd,
+                            Vec::new(),
+                            effective_launch,
+                            acp_tx_spawn,
+                        )
+                    } else {
+                        BackendHandle::spawn_external_with_env(
+                            spawn_spec.program,
+                            spawn_spec.args,
+                            cwd,
+                            Vec::new(),
+                            acp_tx_spawn,
+                        )
+                    }
+                })
+                .await;
+            let handle = match started {
+                Ok(Ok(handle)) => handle,
+                Ok(Err(err)) => {
+                    let _ = acp_tx_err.send(AcpEvent::Error(format!("启动 Agent 后端失败：{err}")));
+                    return;
+                }
+                Err(err) => {
+                    let _ = acp_tx_err.send(AcpEvent::Error(format!("后台启动 Agent 后端异常：{err}")));
+                    return;
+                }
+            };
+            while let Some(cmd) = cmd_rx.recv().await {
+                if matches!(cmd, AcpCommand::Shutdown) {
+                    break;
+                }
+                handle.send(cmd);
             }
-            BackendHandle::spawn_builtin(cwd, Vec::new(), effective_launch, acp_tx)?
-        } else {
-            BackendHandle::spawn_external_with_env(
-                resolved.program.clone(),
-                resolved.args.clone(),
-                cwd,
-                Vec::new(),
-                acp_tx,
-            )?
-        };
+            handle.shutdown().await;
+        });
 
         rt.spawn(async move {
             while let Some(ev) = acp_rx.recv().await {
@@ -463,12 +583,10 @@ impl AgentHost {
             ManagedBackend {
                 spec: resolved.clone(),
                 epoch,
-                handle,
+                driver: BackendDriver::Queued(cmd_tx),
             },
         ) {
-            rt.spawn(async move {
-                prev.handle.shutdown().await;
-            });
+            prev.driver.shutdown_async(rt);
         }
         self.launch = launch;
         self.active_backend = backend_id;
@@ -481,7 +599,7 @@ impl AgentHost {
     /// - `cmd`: 待投递的 ACP 协议命令
     pub fn send(&self, cmd: AcpCommand) {
         if let Some(backend) = self.backends.get(&self.active_backend) {
-            backend.handle.send(cmd);
+            backend.driver.send(cmd);
         }
     }
 
@@ -496,7 +614,7 @@ impl AgentHost {
     pub fn send_to(&self, backend_id: &str, cmd: AcpCommand) -> bool {
         let key = canonical_backend_id(backend_id);
         if let Some(backend) = self.backends.get(&key) {
-            backend.handle.send(cmd);
+            backend.driver.send(cmd);
             true
         } else {
             false
@@ -512,13 +630,11 @@ impl AgentHost {
         if let Some(prev) = self.backends.remove(&key)
             && let Ok(rt) = runtime()
         {
-            rt.spawn(async move {
-                prev.handle.shutdown().await;
-            });
+            prev.driver.shutdown_async(rt);
         }
     }
 
-    /// 非阻塞排出所有待处理宿主事件（保留池中任意在线后端匹配当前代际的 ACP 事件及 `/connect` 事件）。
+    /// 非阻塞排出所有待处理宿主事件（保留池中任意在线后端匹配当前代际的 ACP 事件及后台任务事件）。
     ///
     /// 返回:
     /// - 有效的宿主事件列表
@@ -538,182 +654,31 @@ impl AgentHost {
                 AgentHostEvent::Connect(_)
                 | AgentHostEvent::Worker(_)
                 | AgentHostEvent::WorkerActionResult { .. }
-                | AgentHostEvent::ModelLogoFetched { .. } => events.push(ev),
+                | AgentHostEvent::ModelLogoFetched { .. }
+                | AgentHostEvent::DiscoveredSessions(_) => events.push(ev),
             }
         }
         events
     }
 
-    /// 在后台异步执行 `/connect` 模型列表拉取与元数据补全。
-    ///
-    /// # Errors
-    ///
-    /// 当后台异步运行时初始化失败时返回错误。
-    pub fn fetch_connect_models(
-        &self,
-        request_id: u64,
-        provider_id: String,
-        base_url: String,
-        api_key: String,
-        protocol: ProtocolChoice,
-    ) -> Result<()> {
-        let rt = runtime()?;
-        let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
-        rt.spawn(async move {
-            let result = fetch_provider_models(&provider_id, &base_url, &api_key, protocol)
-                .await
-                .map_err(|e| e.to_string());
-            if out_tx
-                .send(AgentHostEvent::Connect(ConnectDiscoveryEvent::Fetched {
-                    request_id,
-                    result,
-                }))
-                .is_ok()
-            {
-                (wake)();
-            }
-        });
-        Ok(())
-    }
-
-    /// 在后台异步补全手工输入的单模型公开目录元数据。
-    ///
-    /// # Errors
-    ///
-    /// 当后台异步运行时初始化失败时返回错误。
-    pub fn enrich_manual_model(
-        &self,
-        request_id: u64,
-        provider_id: String,
-        base_url: String,
-        api: WireApi,
-        model_id: String,
-    ) -> Result<()> {
-        let rt = runtime()?;
-        let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
-        rt.spawn(async move {
-            let model = build_manual_model_entry(&model_id).await;
-            if out_tx
-                .send(AgentHostEvent::Connect(
-                    ConnectDiscoveryEvent::ManualEnriched {
-                        request_id,
-                        provider_id,
-                        base_url,
-                        api,
-                        model,
-                    },
-                ))
-                .is_ok()
-            {
-                (wake)();
-            }
-        });
-        Ok(())
-    }
-
-    /// 【宿主桥接】【异步测试模型连接】在后台异步发起一次极简多协议推理探测并回传延迟或错误信息。
-    ///
-    /// 参数:
-    /// - `request_id`: 单调递增测试请求编号
-    /// - `provider_id`: 供应商 ID
-    /// - `base_url`: 接口基础地址
-    /// - `api_key`: API Key 或环境变量占位
-    /// - `api`: 目标线协议
-    /// - `model_id`: 待测试模型 ID
-    ///
-    /// 返回:
-    /// - 任务派发成功返回 `Ok(())`
-    ///
-    /// # Errors
-    ///
-    /// 当后台异步运行时初始化失败时返回错误。
-    pub fn test_connect_model(
-        &self,
-        request_id: u64,
-        provider_id: String,
-        base_url: String,
-        api_key: String,
-        api: WireApi,
-        model_id: String,
-    ) -> Result<()> {
-        let rt = runtime()?;
-        let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
-        rt.spawn(async move {
-            let result =
-                test_provider_connection(&provider_id, &base_url, &api_key, api, &model_id).await;
-            if out_tx
-                .send(AgentHostEvent::Connect(ConnectDiscoveryEvent::Tested {
-                    request_id,
-                    result,
-                }))
-                .is_ok()
-            {
-                (wake)();
-            }
-        });
-        Ok(())
-    }
-
-    /// 【宿主桥接】【异步获取模型图标】在后台查询本地磁盘缓存与 `models.dev` 获取模型 SVG 图标。
-    ///
-    /// 参数:
-    /// - `query_key`: 规范化查询键
-    /// - `raw_model_id`: 原始模型 ID
-    /// - `display_name`: 界面模型展示名称
-    /// - `backend_id`: 当前规范后端标识
-    ///
-    /// 返回:
-    /// - 任务派发成功返回 `Ok(())`
-    ///
-    /// # Errors
-    ///
-    /// 当后台异步运行时初始化失败时返回错误。
-    pub fn fetch_model_logo(
-        &self,
-        query_key: String,
-        raw_model_id: String,
-        display_name: String,
-        backend_id: String,
-    ) -> Result<()> {
-        let rt = runtime()?;
-        let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
-        rt.spawn(async move {
-            let result = fetch_model_logo_svg(&raw_model_id, &display_name, &backend_id).await;
-            if out_tx
-                .send(AgentHostEvent::ModelLogoFetched { query_key, result })
-                .is_ok()
-            {
-                (wake)();
-            }
-        });
-        Ok(())
-    }
-
-    /// 【宿主桥接】【异步获取供应商图标】在后台查询本地缓存与 `models.dev` 获取供应商 SVG 图标。
-    pub fn fetch_provider_logo(
-        &self,
-        query_key: String,
-        provider_id: String,
-        display_name: String,
-        base_url: String,
-    ) -> Result<()> {
-        let rt = runtime()?;
-        let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
-        rt.spawn(async move {
-            let result = fetch_provider_logo_svg(&provider_id, &display_name, &base_url).await;
-            if out_tx
-                .send(AgentHostEvent::ModelLogoFetched { query_key, result })
-                .is_ok()
-            {
-                (wake)();
-            }
-        });
-        Ok(())
+    /// 向宿主进程池注入仅记录协议指令的离线测试桩后端（供上层测试验证事件下发顺序）。
+    #[doc(hidden)]
+    pub fn inject_recording_backend(&mut self, backend_id: &str) -> std_mpsc::Receiver<AcpCommand> {
+        let key = canonical_backend_id(backend_id);
+        let spec = resolve_acp_spec_with_config(Some(&key), "builtin", &AcpConfig::default());
+        self.next_epoch = self.next_epoch.wrapping_add(1).max(1);
+        let epoch = self.next_epoch;
+        let (tx, rx) = std_mpsc::channel();
+        self.backends.insert(
+            key.clone(),
+            ManagedBackend {
+                spec,
+                epoch,
+                driver: BackendDriver::Recording(tx),
+            },
+        );
+        self.active_backend = key;
+        rx
     }
 
     /// 优雅关闭进程池中的所有后端实例与统一 Worker 运行时。
@@ -726,11 +691,9 @@ impl AgentHost {
             return;
         }
         if let Ok(rt) = runtime() {
-            rt.spawn(async move {
-                for entry in drained {
-                    entry.handle.shutdown().await;
-                }
-            });
+            for entry in drained {
+                entry.driver.shutdown_async(rt);
+            }
         }
     }
 }

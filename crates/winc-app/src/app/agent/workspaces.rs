@@ -56,6 +56,30 @@ impl App {
         self.default_agent_cwd()
     }
 
+    /// 无堆分配返回当前活跃标签页绑定的工作区目录（仅在未配置任何目录时回退查询进程目录）。
+    ///
+    /// 返回:
+    /// - 优先借用 `workspace_override`、`editor.root()` 或活动文档父目录，否则返回当前进程目录
+    pub(crate) fn agent_cwd_cow(&self) -> std::borrow::Cow<'_, Path> {
+        if let Some(ov) = &self.agent.workspace_override
+            && !ov.as_os_str().is_empty()
+        {
+            return std::borrow::Cow::Borrowed(ov.as_path());
+        }
+        if let Some(root) = self.editor.root() {
+            return std::borrow::Cow::Borrowed(root);
+        }
+        if let Some(doc_dir) = self
+            .editor
+            .active()
+            .and_then(|d| d.path.as_deref())
+            .and_then(|p| p.parent())
+        {
+            return std::borrow::Cow::Borrowed(doc_dir);
+        }
+        std::borrow::Cow::Owned(std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+    }
+
     /// 返回当前 Agent 工作区所在的 Git 分支信息（非 Git 目录返回 `None`）。
     ///
     /// 返回:

@@ -1,0 +1,260 @@
+//! 【宿主桥接】【AgentHost 后台异步任务派发】
+//! 承接无需阻塞 GUI 主线程的异步后台任务：
+//! 1. `/connect` 供应商模型列表拉取、单模型元数据补全与端到端连接测试；
+//! 2. `models.dev` 模型/供应商 SVG 图标后台下载；
+//! 3. 防重入合并的多后端磁盘历史会话异步扫描（`discover_sessions_async`）。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::Result;
+
+use crate::connection_test::test_provider_connection;
+use crate::host::{AgentHost, AgentHostEvent, ConnectDiscoveryEvent, runtime};
+use crate::kernel::ai::WireApi;
+use crate::kernel::discovery::{
+    ProtocolChoice, build_manual_model_entry, fetch_provider_models,
+};
+use crate::model_logos::{fetch_model_logo_svg, fetch_provider_logo_svg};
+use crate::session_scan::discover_all_backend_sessions_fast;
+
+/// 确保异常或提前退出时自动复位 `discovery_in_flight` 原子标志的 RAII 守卫。
+struct InFlightGuard(Arc<AtomicBool>);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+impl AgentHost {
+    /// 返回当前是否已有在途的多后端磁盘会话扫描任务。
+    pub fn is_session_discovery_in_flight(&self) -> bool {
+        self.discovery_in_flight.load(Ordering::Acquire)
+    }
+
+    /// 【宿主桥接】【后台异步发现多后端历史会话】在 Tokio 阻塞线程池执行头尾截取快速扫描，
+    /// 并发触发自动合并去重，完成后通过 `AgentHostEvent::DiscoveredSessions` 唤醒 GUI 主线程。
+    ///
+    /// 参数:
+    /// - `builtin_sessions_dir`: 可选便携版内置会话目录（为空时扫描默认全局目录）
+    /// - `max_per_backend`: 每个后端最多返回的会话数
+    ///
+    /// 返回:
+    /// - 本次实际派发新任务返回 `Ok(true)`；已有在途任务自动合并跳过返回 `Ok(false)`
+    ///
+    /// # Errors
+    ///
+    /// 当后台异步运行时初始化失败时返回错误。
+    pub fn discover_sessions_async(
+        &self,
+        builtin_sessions_dir: Option<PathBuf>,
+        max_per_backend: usize,
+    ) -> Result<bool> {
+        if self
+            .discovery_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Ok(false);
+        }
+
+        let rt = match runtime() {
+            Ok(rt) => rt,
+            Err(err) => {
+                self.discovery_in_flight.store(false, Ordering::Release);
+                return Err(err);
+            }
+        };
+        let out_tx = self.tx.clone();
+        let wake = self.wake.clone();
+        let flag = Arc::clone(&self.discovery_in_flight);
+        rt.spawn_blocking(move || {
+            let _guard = InFlightGuard(flag);
+            let sessions = discover_all_backend_sessions_fast(
+                builtin_sessions_dir.as_deref(),
+                max_per_backend,
+            );
+            if out_tx
+                .send(AgentHostEvent::DiscoveredSessions(sessions))
+                .is_ok()
+            {
+                (wake)();
+            }
+        });
+        Ok(true)
+    }
+
+    /// 在后台异步执行 `/connect` 模型列表拉取与元数据补全。
+    ///
+    /// # Errors
+    ///
+    /// 当后台异步运行时初始化失败时返回错误。
+    pub fn fetch_connect_models(
+        &self,
+        request_id: u64,
+        provider_id: String,
+        base_url: String,
+        api_key: String,
+        protocol: ProtocolChoice,
+    ) -> Result<()> {
+        let rt = runtime()?;
+        let out_tx = self.tx.clone();
+        let wake = self.wake.clone();
+        rt.spawn(async move {
+            let result = fetch_provider_models(&provider_id, &base_url, &api_key, protocol)
+                .await
+                .map_err(|e| e.to_string());
+            if out_tx
+                .send(AgentHostEvent::Connect(ConnectDiscoveryEvent::Fetched {
+                    request_id,
+                    result,
+                }))
+                .is_ok()
+            {
+                (wake)();
+            }
+        });
+        Ok(())
+    }
+
+    /// 在后台异步补全手工输入的单模型公开目录元数据。
+    ///
+    /// # Errors
+    ///
+    /// 当后台异步运行时初始化失败时返回错误。
+    pub fn enrich_manual_model(
+        &self,
+        request_id: u64,
+        provider_id: String,
+        base_url: String,
+        api: WireApi,
+        model_id: String,
+    ) -> Result<()> {
+        let rt = runtime()?;
+        let out_tx = self.tx.clone();
+        let wake = self.wake.clone();
+        rt.spawn(async move {
+            let model = build_manual_model_entry(&model_id).await;
+            if out_tx
+                .send(AgentHostEvent::Connect(
+                    ConnectDiscoveryEvent::ManualEnriched {
+                        request_id,
+                        provider_id,
+                        base_url,
+                        api,
+                        model,
+                    },
+                ))
+                .is_ok()
+            {
+                (wake)();
+            }
+        });
+        Ok(())
+    }
+
+    /// 【宿主桥接】【异步测试模型连接】在后台异步发起一次极简多协议推理探测并回传延迟或错误信息。
+    ///
+    /// 参数:
+    /// - `request_id`: 单调递增测试请求编号
+    /// - `provider_id`: 供应商 ID
+    /// - `base_url`: 接口基础地址
+    /// - `api_key`: API Key 或环境变量占位
+    /// - `api`: 目标线协议
+    /// - `model_id`: 待测试模型 ID
+    ///
+    /// 返回:
+    /// - 任务派发成功返回 `Ok(())`
+    ///
+    /// # Errors
+    ///
+    /// 当后台异步运行时初始化失败时返回错误。
+    pub fn test_connect_model(
+        &self,
+        request_id: u64,
+        provider_id: String,
+        base_url: String,
+        api_key: String,
+        api: WireApi,
+        model_id: String,
+    ) -> Result<()> {
+        let rt = runtime()?;
+        let out_tx = self.tx.clone();
+        let wake = self.wake.clone();
+        rt.spawn(async move {
+            let result =
+                test_provider_connection(&provider_id, &base_url, &api_key, api, &model_id).await;
+            if out_tx
+                .send(AgentHostEvent::Connect(ConnectDiscoveryEvent::Tested {
+                    request_id,
+                    result,
+                }))
+                .is_ok()
+            {
+                (wake)();
+            }
+        });
+        Ok(())
+    }
+
+    /// 【宿主桥接】【异步获取模型图标】在后台查询本地磁盘缓存与 `models.dev` 获取模型 SVG 图标。
+    ///
+    /// 参数:
+    /// - `query_key`: 规范化查询键
+    /// - `raw_model_id`: 原始模型 ID
+    /// - `display_name`: 界面模型展示名称
+    /// - `backend_id`: 当前规范后端标识
+    ///
+    /// 返回:
+    /// - 任务派发成功返回 `Ok(())`
+    ///
+    /// # Errors
+    ///
+    /// 当后台异步运行时初始化失败时返回错误。
+    pub fn fetch_model_logo(
+        &self,
+        query_key: String,
+        raw_model_id: String,
+        display_name: String,
+        backend_id: String,
+    ) -> Result<()> {
+        let rt = runtime()?;
+        let out_tx = self.tx.clone();
+        let wake = self.wake.clone();
+        rt.spawn(async move {
+            let result = fetch_model_logo_svg(&raw_model_id, &display_name, &backend_id).await;
+            if out_tx
+                .send(AgentHostEvent::ModelLogoFetched { query_key, result })
+                .is_ok()
+            {
+                (wake)();
+            }
+        });
+        Ok(())
+    }
+
+    /// 【宿主桥接】【异步获取供应商图标】在后台查询本地缓存与 `models.dev` 获取供应商 SVG 图标。
+    pub fn fetch_provider_logo(
+        &self,
+        query_key: String,
+        provider_id: String,
+        display_name: String,
+        base_url: String,
+    ) -> Result<()> {
+        let rt = runtime()?;
+        let out_tx = self.tx.clone();
+        let wake = self.wake.clone();
+        rt.spawn(async move {
+            let result = fetch_provider_logo_svg(&provider_id, &display_name, &base_url).await;
+            if out_tx
+                .send(AgentHostEvent::ModelLogoFetched { query_key, result })
+                .is_ok()
+            {
+                (wake)();
+            }
+        });
+        Ok(())
+    }
+}

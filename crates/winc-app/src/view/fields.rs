@@ -10,6 +10,8 @@ pub(super) const AREA_LINE: f32 = 20.0;
 pub(super) struct AreaWrap {
     /// 排版用的文字：输入法组字中的文字插在光标处。
     display: String,
+    /// 输入法组字文字插入点在 `field.text()` 中的字节偏移。
+    preedit_at: usize,
     /// 组字中的文字的字节数。
     preedit: usize,
     /// 每个显示行的起点（`display` 里的字节偏移）。
@@ -18,6 +20,10 @@ pub(super) struct AreaWrap {
     preedit_span: ((u32, f32), (u32, f32)),
     /// 光标的位置：（行，x）。组字时位于输入法在组字文字中的光标处，输入法要求隐藏时为 `None`。
     caret: Option<(u32, f32)>,
+    /// `display` 坐标系下全部字素边界（含组字文字），用于 IME 组字期间稳定绘制内联高亮。
+    display_boundaries: Vec<Boundary>,
+    /// `display` 坐标系下各软折行行尾 `(行号, display字节偏移, 行尾x)`，避免折行末字符漏画高亮。
+    display_ends: Vec<(u32, usize, f32)>,
     /// 每个字素边界的（输入框文字里的字节偏移，x），见 [`FieldView::stops`]。
     stops: Vec<(usize, f32)>,
     /// 每个边界在第几个显示行，见 [`FieldView::rows`]。
@@ -77,6 +83,7 @@ pub(crate) fn wrap_area_field(
     ends.clear();
     let (mut x, mut row) = (0.0, 0u32);
     let mut all = vec![Boundary { pos: 0, x, row }];
+    let mut display_ends: Vec<(u32, usize, f32)> = Vec::new();
     // 每个显示行的起点（排版文字里的字节偏移）。
     let mut row_starts = vec![0];
     // 当前行中最近一个可折行的边界在 `all` 中的下标，以及上一个字素的最后一个字符。
@@ -105,6 +112,7 @@ pub(crate) fn wrap_area_field(
             let last = all.len() - 1;
             let at = opportunity.filter(|&i| all[i].x > 0.0).unwrap_or(last);
             let shift = all[at].x;
+            display_ends.push((row, all[at].pos, shift));
             if !in_preedit(all[at].pos) {
                 ends.push((row, to_field(all[at].pos), shift));
             }
@@ -143,10 +151,13 @@ pub(crate) fn wrap_area_field(
     }
     AreaWrap {
         display,
+        preedit_at: caret,
         preedit: pl,
         row_starts,
         preedit_span: (pre_start, pre_end),
         caret: caret_at,
+        display_boundaries: all,
+        display_ends,
         stops,
         rows,
         ends,
@@ -215,10 +226,13 @@ pub(crate) fn draw_area_field_highlighted(
     let p = &*app.palette;
     let AreaWrap {
         display,
+        preedit_at,
         preedit: pl,
         row_starts,
         preedit_span: (pre_start, pre_end),
         caret,
+        display_boundaries,
+        display_ends,
         stops,
         rows,
         ends,
@@ -270,24 +284,38 @@ pub(crate) fn draw_area_field_highlighted(
         return focused.then(|| Rect::new(area.x, area.y + 2.0, 2.0, 16.0));
     }
 
-    // 1. 内联语义高亮圆角底色（仅在无 IME 组字时绘制，严格与字素边界对齐）
-    let active_highlights: &[FieldHighlight] = if pl == 0 { highlights } else { &[] };
-    if !active_highlights.is_empty() {
-        let mut start = 0;
+    // 1. 内联语义高亮圆角底色（支持 IME 组字与软折行，按 `display` 字素边界精确对齐）
+    let display_highlights = remap_highlights_for_display(highlights, preedit_at, pl, display.len());
+    if !display_highlights.is_empty() {
+        let mut b_start = 0;
         for r in 0..=last_row {
-            let end = start + view.rows[start..].partition_point(|&row| row <= r);
-            let in_row = &view.stops[start..end];
-            start = end;
-            let (Some(first), Some(last)) = (in_row.first(), in_row.last()) else {
+            let b_end = b_start
+                + display_boundaries[b_start..].partition_point(|b| b.row <= r);
+            let in_row = &display_boundaries[b_start..b_end];
+            b_start = b_end;
+            let (Some(first), Some(last_b)) = (in_row.first(), in_row.last()) else {
                 continue;
             };
             let line = band(r);
             if line.bottom() <= area.y || line.y >= area.bottom() {
                 continue;
             }
-            let x_at = |pos: usize| in_row.iter().find(|s| s.0 >= pos).map_or(last.1, |s| s.1);
-            for hl in active_highlights {
-                let (a, b) = (hl.start.max(first.0), hl.end.min(last.0));
+            let (row_end_pos, row_end_x) = display_ends
+                .iter()
+                .find(|&&(er, _, _)| er == r)
+                .map_or((last_b.pos, last_b.x), |&(_, pos, x)| (pos, x));
+            let x_at = |pos: usize| {
+                if pos >= row_end_pos {
+                    row_end_x
+                } else {
+                    in_row
+                        .iter()
+                        .find(|b| b.pos >= pos)
+                        .map_or(row_end_x, |b| b.x)
+                }
+            };
+            for hl in &display_highlights {
+                let (a, b) = (hl.start.max(first.pos), hl.end.min(row_end_pos));
                 if a >= b {
                     continue;
                 }
@@ -335,34 +363,46 @@ pub(crate) fn draw_area_field_highlighted(
         }
     }
 
-    // 3. 文字：每个显示行一段；存在内联高亮时按字素边界坐标分段着色，确保光标像素零偏移。
+    // 3. 文字：每个显示行一段；存在内联高亮时按 `display` 字素边界坐标分段着色，确保光标与组字像素零偏移。
     let color = if focused { p.text } else { p.text_muted };
-    let mut stop_cursor = 0;
+    let mut b_cursor = 0;
     for (r, &start) in row_starts.iter().enumerate() {
-        let stop_end = stop_cursor + view.rows[stop_cursor..].partition_point(|&row| row <= r as u32);
-        let in_row = &view.stops[stop_cursor..stop_end];
-        stop_cursor = stop_end;
+        let row_u32 = r as u32;
+        let b_end = b_cursor
+            + display_boundaries[b_cursor..].partition_point(|b| b.row <= row_u32);
+        let in_row = &display_boundaries[b_cursor..b_end];
+        b_cursor = b_end;
 
         let end = row_starts.get(r + 1).copied().unwrap_or(display.len());
         let segment = display[start..end].trim_end_matches('\n');
-        let line = band(r as u32);
+        let line = band(row_u32);
         if line.bottom() <= area.y || line.y >= area.bottom() {
             continue;
         }
-        if active_highlights.is_empty() {
+        if display_highlights.is_empty() {
             ui_text(frame, app, area.x, line, segment, color, area);
             continue;
         }
         let seg_end = start + segment.len();
+        let (row_end_pos, row_end_x) = display_ends
+            .iter()
+            .find(|&&(er, _, _)| er == row_u32)
+            .map_or_else(
+                || in_row.last().map_or((seg_end, 0.0), |b| (b.pos, b.x)),
+                |&(_, pos, x)| (pos, x),
+            );
         let x_at = |pos: usize| {
-            in_row
-                .iter()
-                .find(|s| s.0 >= pos)
-                .or_else(|| in_row.last())
-                .map_or(0.0, |s| s.1)
+            if pos >= row_end_pos {
+                row_end_x
+            } else {
+                in_row
+                    .iter()
+                    .find(|b| b.pos >= pos)
+                    .map_or(row_end_x, |b| b.x)
+            }
         };
         let mut cursor = start;
-        for hl in active_highlights {
+        for hl in &display_highlights {
             let ov_start = hl.start.max(cursor);
             let ov_end = hl.end.min(seg_end);
             if ov_start >= ov_end {
@@ -400,6 +440,77 @@ pub(crate) fn draw_area_field_highlighted(
     }
     let (row, x) = caret.unwrap_or(pre_end);
     focused.then(|| Rect::new(area.x + x, band(row).y + 2.0, 2.0, 16.0))
+}
+
+/// 将 `field.text()` 字节坐标系下的内联高亮映射至包含 IME 组字文本的 `display` 字节坐标系。
+///
+/// 参数:
+/// - `highlights`: 按 `start` 升序排列的原始无重叠高亮切片（`field.text()` 字节偏移）
+/// - `preedit_at`: IME 组字插入点在 `field.text()` 中的字节偏移
+/// - `preedit_len`: IME 组字文本字节数（`0` 表示未处于组字状态）
+/// - `display_len`: 拼接后 `display` 字符串的总字节数
+///
+/// 返回:
+/// - 映射到 `display` 字节坐标系后的有序无重叠高亮向量
+fn remap_highlights_for_display(
+    highlights: &[FieldHighlight],
+    preedit_at: usize,
+    preedit_len: usize,
+    display_len: usize,
+) -> Vec<FieldHighlight> {
+    if highlights.is_empty() {
+        return Vec::new();
+    }
+    if preedit_len == 0 {
+        return highlights
+            .iter()
+            .copied()
+            .filter_map(|mut hl| {
+                hl.end = hl.end.min(display_len);
+                (hl.start < hl.end).then_some(hl)
+            })
+            .collect();
+    }
+    let mut mapped = Vec::with_capacity(highlights.len() + 1);
+    for &hl in highlights {
+        if hl.start >= hl.end {
+            continue;
+        }
+        // 1. 位于组字插入点左侧的高亮字节区间不变
+        if hl.end <= preedit_at {
+            let end = hl.end.min(display_len);
+            if hl.start < end {
+                mapped.push(FieldHighlight { end, ..hl });
+            }
+        // 2. 位于组字插入点右侧的高亮整体后移 `preedit_len` 字节
+        } else if hl.start >= preedit_at {
+            let start = (hl.start + preedit_len).min(display_len);
+            let end = (hl.end + preedit_len).min(display_len);
+            if start < end {
+                mapped.push(FieldHighlight { start, end, ..hl });
+            }
+        // 3. 光标落在高亮内部组字时跳过组字片段，保留两侧原令牌着色
+        } else {
+            let left_end = preedit_at.min(display_len);
+            if hl.start < left_end {
+                mapped.push(FieldHighlight {
+                    start: hl.start,
+                    end: left_end,
+                    ..hl
+                });
+            }
+            let right_start = (preedit_at + preedit_len).min(display_len);
+            let right_end = (hl.end + preedit_len).min(display_len);
+            if right_start < right_end {
+                mapped.push(FieldHighlight {
+                    start: right_start,
+                    end: right_end,
+                    ..hl
+                });
+            }
+        }
+    }
+    mapped
 }
 
 /// 输入光标的宽度（逻辑像素）。

@@ -10,17 +10,21 @@
     clippy::doc_markdown
 )]
 
+pub mod backend_id;
 pub mod connection_test;
 pub mod host;
+mod host_tasks;
 pub mod image_bridge;
 pub mod model_logos;
 pub mod provider_store;
+pub mod session_scan;
 
 pub use sai_core::{
     acp, background, completion, kernel, paths, prefs, session_discovery, subagent, todo,
     transcript, worker,
 };
 
+pub use backend_id::{backend_display_badge, canonical_backend_id, merge_backend_sessions};
 pub use connection_test::{ConnectionTestResult, test_provider_connection};
 pub use host::{AgentHost, AgentHostEvent, ConnectDiscoveryEvent};
 pub use model_logos::ModelLogoFetchResult;
@@ -29,10 +33,14 @@ pub use sai_core::{
     DecodedRaster, DiscoveryRoots, NormalizedImage, QueuedMode, ToolLabelStyle, Transcript,
     UserPrefs, WincAiBridge, WorkerDetailSnapshot, WorkerHostBridge, WorkerPermissionPolicy,
     WorkerRpcRequest, WorkerRpcResponse, WorkerRuntimeEvent, WorkerRuntimeHandle, WorkerSummary,
-    WorkerTranscriptLine, backend_display_badge, canonical_backend_id, decode_base64,
-    discover_all_backend_sessions, discover_sessions_from_roots, encode_base64,
-    merge_backend_sessions,
+    WorkerTranscriptLine, decode_base64, discover_sessions_from_roots, encode_base64,
 };
+pub use session_scan::{discover_all_backend_sessions_fast, scan_builtin_sessions_fast};
+
+/// 高速发现本机全部后端的历史会话（兼容既有无参签名，内部使用头尾截取扫描避免全量读盘）。
+pub fn discover_all_backend_sessions(max_per_backend: usize) -> Vec<acp::SessionSummary> {
+    discover_all_backend_sessions_fast(None, max_per_backend)
+}
 
 /// 确保已注册 `winc-preview` 栅格解码桥后，将原始图片规范化为各视觉模型安全接受的尺寸与体积。
 ///
