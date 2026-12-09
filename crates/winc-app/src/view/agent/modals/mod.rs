@@ -7,6 +7,7 @@
 //! - `Ctrl/Cmd+K` 编辑器内联快速编辑悬浮条
 
 pub(super) mod acp_config;
+pub(super) mod btw;
 pub(super) mod codemode;
 pub(super) mod connect;
 pub(super) mod connect_editor;
@@ -84,6 +85,7 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         ModalKind::CodeMode => codemode::draw(app, frame, card),
         ModalKind::ImageViewer => image_viewer::draw(app, frame, card),
         ModalKind::WorkerDetail => worker_detail::draw(app, frame, card),
+        ModalKind::Btw => btw::draw(app, frame, card),
         ModalKind::Picker => unreachable!(),
     }
 }
@@ -129,6 +131,7 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
         ModalKind::PromptConfig => (640.0, 560.0, None),
         ModalKind::CodeMode => (560.0, 476.0, None),
         ModalKind::WorkerDetail => (580.0, 486.0, Some(AgentHit::PinnedHudTab(2))),
+        ModalKind::Btw => (620.0, 500.0, None),
         ModalKind::Context | ModalKind::Picker | ModalKind::ImageViewer => unreachable!(),
     };
     let card_w = target_w.min((scope.w - 24.0).max(260.0)).min((win.w - 24.0).max(260.0));
@@ -259,6 +262,7 @@ enum ModalKind {
     CodeMode,
     ImageViewer,
     WorkerDetail,
+    Btw,
 }
 
 fn modal_tag(app: &App) -> Option<ModalKind> {
@@ -277,6 +281,7 @@ fn modal_tag(app: &App) -> Option<ModalKind> {
         AgentModal::CodeMode(_) => Some(ModalKind::CodeMode),
         AgentModal::ImageViewer(_) => Some(ModalKind::ImageViewer),
         AgentModal::WorkerDetail(_) => Some(ModalKind::WorkerDetail),
+        AgentModal::Btw(_) => Some(ModalKind::Btw),
     }
 }
 

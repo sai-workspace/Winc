@@ -4,6 +4,7 @@
 
 pub mod acp_panel;
 pub mod async_turn;
+pub mod btw_panel;
 pub mod codemode_panel;
 pub mod commands;
 pub mod completion;
@@ -40,6 +41,7 @@ pub mod scroll_fx;
 mod session_sync;
 pub mod sessions;
 pub mod skills_panel;
+pub mod subagent_view;
 pub mod tabs;
 mod tabs_ops;
 pub mod tabs_query;
@@ -329,6 +331,10 @@ pub struct AgentState {
     pub(crate) sidebar_backend_filter: Option<String>,
     /// 统一 `WorkerRuntime` 托管的并行/异构 Worker 快照列表（展示于右上角 Worker HUD）。
     pub(crate) managed_workers: Vec<winc_agent::WorkerDetailSnapshot>,
+    /// 自增 `/btw` 旁路追问请求序号。
+    pub(crate) next_btw_id: u64,
+    /// 当前切入的子 Agent / Worker 实时工作视图状态（`None` 表示处于主会话视图）。
+    pub(crate) child_view: Option<subagent_view::ChildAgentViewState>,
     /// 缓存的内置内核 Code Mode 暴露模式（避免绘制帧频繁读盘 `models.json`）。
     pub(crate) cached_code_mode: winc_agent::kernel::tools::exposure::ToolMode,
     /// 是否已完成过 `cached_code_mode` 的首次磁盘读取（避免每次开关面板重复读盘）。
@@ -462,6 +468,8 @@ impl Default for AgentState {
             sidebar_filter: TextField::default(),
             sidebar_backend_filter: None,
             managed_workers: Vec::new(),
+            next_btw_id: 1,
+            child_view: None,
             cached_code_mode: winc_agent::kernel::tools::exposure::ToolMode::Direct,
             code_mode_loaded: false,
         }
@@ -598,6 +606,7 @@ impl App {
             return;
         }
         let from = self.agent_shown();
+        self.cancel_agent_btw_request_only();
         self.agent.open = false;
         self.agent.modal = None;
         self.agent.completion_menu = None;

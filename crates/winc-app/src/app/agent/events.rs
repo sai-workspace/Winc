@@ -595,6 +595,23 @@ impl App {
                     }
                 }
             }
+            AcpEvent::BtwDelta {
+                btw_id,
+                text,
+                is_thought,
+                ..
+            } => {
+                self.handle_agent_btw_delta(&backend, btw_id, text, is_thought);
+            }
+            AcpEvent::BtwFinished {
+                btw_id,
+                usage,
+                error,
+                cancelled,
+                ..
+            } => {
+                self.handle_agent_btw_finished(&backend, btw_id, usage, error, cancelled);
+            }
             AcpEvent::Error(msg) => {
                 if is_active_backend {
                     self.agent.connecting = false;

@@ -8,6 +8,7 @@ use winc_agent::transcript::format_duration;
 use super::icons as agent_icons;
 use super::markdown::wrap_text_lines;
 use super::ui;
+use crate::app::agent::subagent_view::{ChildViewHit, ResolvedChildTarget};
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
@@ -175,7 +176,28 @@ pub(super) fn draw_hud_popover(
         agent_icons::subagent_nodes(frame, (row.x + 10.0, cy), p.accent, card);
 
         let mut right_x = row.right() - 6.0;
-        if item.hit.is_some() {
+        let mut view_pill_rect: Option<(Rect, AgentHit)> = None;
+        if let Some(vhit) = item.view_hit {
+            let vw = ui::measure_pill_w(app, frame, "视图");
+            let vhov = hover == Some(vhit);
+            let vr = Rect::new(right_x - vw, row.y + (row.h - 18.0) / 2.0, vw, 18.0);
+            let (vbg, vbd, vfg) = if vhov {
+                (
+                    ui::tinted_surface(p.popup_bg, p.accent, 0.22),
+                    Some(p.accent.alpha(0.55)),
+                    p.accent,
+                )
+            } else {
+                (
+                    ui::tinted_surface(p.popup_bg, p.accent, 0.10),
+                    Some(p.accent.alpha(0.28)),
+                    p.accent,
+                )
+            };
+            let _ = ui::draw_pill_badge(app, frame, vr.x, cy, "视图", vbg, vbd, vfg, card);
+            view_pill_rect = Some((vr, vhit));
+            right_x -= vw + 6.0;
+        } else if item.hit.is_some() {
             icons::chevron(
                 frame,
                 (right_x - 3.0, cy),
@@ -209,6 +231,9 @@ pub(super) fn draw_hud_popover(
         }
         if let Some(hit) = item.hit {
             app.hits.agent.push(row.intersect(timeline_rect), hit);
+        }
+        if let Some((vr, vhit)) = view_pill_rect {
+            app.hits.agent.push(vr.intersect(timeline_rect), vhit);
         }
         y += row_h;
     }
@@ -375,6 +400,7 @@ struct LiveWorkerRow {
     urgent: bool,
     animated: bool,
     hit: Option<AgentHit>,
+    view_hit: Option<AgentHit>,
 }
 
 /// 汇总当前全部活跃 Worker（统一 `WorkerRuntime` 托管 Worker、子代理、内置后台任务及并行标签）。
@@ -410,15 +436,36 @@ fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
             urgent: w.pending_permission.is_some(),
             animated: w.busy && w.pending_permission.is_none(),
             hit: Some(AgentHit::WorkerDetailOpen(idx)),
+            view_hit: Some(AgentHit::ChildView(ChildViewHit::OpenWorker(idx))),
         });
     }
-    for agent in app.agent.subagents.agents.iter().filter(|a| !a.phase.finished()) {
+    for agent in &app.agent.subagents.agents {
+        let resolved = app.resolve_subagent_view_source(agent.entry_id);
+        // 已归入托管 Worker 列表的子代理不再重复展示
+        if matches!(resolved, Some(ResolvedChildTarget::Worker(_))) {
+            continue;
+        }
+        let inspectable = matches!(resolved, Some(ResolvedChildTarget::LocalSubagent(_)));
+        let running = !agent.phase.finished();
+        if !running && !inspectable {
+            continue;
+        }
+        let open_hit = AgentHit::ChildView(ChildViewHit::OpenSubagent(agent.entry_id));
         out.push(LiveWorkerRow {
             label: agent.headline_styled(winc_agent::transcript::ToolLabelStyle::Zh),
-            badge: "子代理".into(),
+            badge: if running {
+                "子代理".into()
+            } else {
+                "子代理 · 已完成".into()
+            },
             urgent: false,
-            animated: true,
-            hit: Some(AgentHit::ToolToggle(agent.entry_id)),
+            animated: running,
+            hit: Some(if inspectable {
+                open_hit
+            } else {
+                AgentHit::ToolToggle(agent.entry_id)
+            }),
+            view_hit: inspectable.then_some(open_hit),
         });
     }
     for task in app.agent.background.running_tasks() {
@@ -428,6 +475,7 @@ fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
             urgent: false,
             animated: true,
             hit: Some(AgentHit::ToolToggle(task.entry_id)),
+            view_hit: None,
         });
     }
     for (idx, tab) in app.agent_open_tabs().into_iter().enumerate() {
@@ -450,6 +498,7 @@ fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
                 urgent: waiting,
                 animated: !waiting,
                 hit: Some(AgentHit::AgentTab(idx)),
+                view_hit: None,
             });
         }
     }

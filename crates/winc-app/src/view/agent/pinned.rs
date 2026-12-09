@@ -34,7 +34,16 @@ fn count_live_workers(app: &App) -> (usize, usize, usize, usize, usize) {
         .subagents
         .agents
         .iter()
-        .filter(|a| !a.phase.finished())
+        .filter(|a| {
+            let res = app.resolve_subagent_view_source(a.entry_id);
+            if matches!(
+                res,
+                Some(crate::app::agent::subagent_view::ResolvedChildTarget::Worker(_))
+            ) {
+                return false;
+            }
+            !a.phase.finished() || res.is_some()
+        })
         .count();
     let active_bg = app.agent.background.running_tasks().len();
     let active_tabs = app

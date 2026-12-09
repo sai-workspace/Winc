@@ -2,6 +2,7 @@
 
 pub(crate) mod activity;
 pub(crate) mod area_scrollbar;
+pub(crate) mod child_view_banner;
 pub(crate) mod composer;
 pub(crate) mod composer_popup;
 pub(crate) mod composer_rich;
@@ -91,8 +92,39 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
 
         app.hits.agent.main_area = main_area;
 
-        // 3. 右侧主工作区垂直排布：顶栏（含多标签）-> 全高居中时间线（右上角叠加悬浮状态面板）-> 抽屉 -> 排队条 -> 悬浮输入台
+        // 3. 右侧主工作区垂直排布：顶栏（含多标签）-> 子视图模式或主对话时间线
         let header_bottom = header::draw_header(app, frame, main_area);
+        if app.agent.child_view.is_some() {
+            app.sync_active_child_view();
+        }
+        if app.agent.child_view.is_some() {
+            let banner_h = child_view_banner::measure_banner_height(app);
+            let foot_h = child_view_banner::measure_footer_height(app);
+            let avail_h = (main_area.bottom() - header_bottom).max(0.0);
+            let b_h = banner_h.min(avail_h);
+            let f_h = foot_h.min((avail_h - b_h).max(0.0));
+            let banner_rect = Rect::new(main_area.x, header_bottom, main_area.w, b_h);
+            let foot_rect = Rect::new(
+                main_area.x,
+                (main_area.bottom() - f_h).max(banner_rect.bottom()),
+                main_area.w,
+                f_h,
+            );
+            let child_timeline_rect = Rect::new(
+                main_area.x,
+                banner_rect.bottom(),
+                main_area.w,
+                (foot_rect.y - banner_rect.bottom()).max(0.0),
+            );
+            app.hits.agent.composer_card = None;
+            child_view_banner::draw_banner(app, frame, banner_rect);
+            app.with_child_view_timeline(|app| {
+                timeline::draw_timeline(app, frame, child_timeline_rect);
+            });
+            child_view_banner::draw_footer(app, frame, foot_rect);
+            app.hits.agent.toast_anchor_y = child_timeline_rect.bottom();
+            return;
+        }
 
         let composer_h = composer::measure_composer_height(app, frame, main_area.w, main_area.h);
         let queue_h = timeline::measure_queue_height(app);
@@ -191,6 +223,7 @@ fn modal_already_shows_note(app: &App, toast_msg: &str) -> bool {
         Some(AgentModal::Jev(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         Some(AgentModal::PromptConfig(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         Some(AgentModal::CodeMode(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
+        Some(AgentModal::Btw(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         _ => None,
     };
     note.is_some_and(|n| n.trim() == toast_msg.trim())

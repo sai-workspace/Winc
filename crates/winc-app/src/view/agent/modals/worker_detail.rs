@@ -5,6 +5,7 @@
 use cpui_render::{Color, Frame, Rect};
 
 use super::{draw_modal_header, draw_modal_scrollbar};
+use crate::app::agent::subagent_view::ChildViewHit;
 use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Hover};
 use crate::theme::{Palette, RADIUS_ROW, SCROLLBAR_THUMB};
@@ -28,12 +29,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         return;
     };
 
-    let Some(snap) = app
+    let Some((worker_idx, snap)) = app
         .agent
         .managed_workers
         .iter()
-        .find(|w| w.summary.worker_id == worker_id)
-        .cloned()
+        .enumerate()
+        .find(|(_, w)| w.summary.worker_id == worker_id)
+        .map(|(i, w)| (i, w.clone()))
     else {
         let _ = draw_modal_header(app, frame, card, "Worker 详情（已关闭）");
         return;
@@ -302,17 +304,18 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         foot_y += 20.0;
     }
 
-    // 6. 底部控制按钮：合并 Worktree / Squash 合并 / 停止 / 关闭（按真实字号自适应宽度，窄宽下不重叠）
+    // 6. 底部控制按钮：切换工作视图 / 合并 Worktree / Squash 合并 / 停止 / 关闭（按真实字号自适应宽度，窄宽下不重叠）
     let btn_h = 26.0;
     let btn_gap = 6.0;
     let show_merge = snap.summary.worktree_branch.is_some() && !snap.busy;
     let show_stop = snap.busy;
+    let view_nat = ui::action_button_w(app, frame, "工作视图", 76.0);
     let merge_nat = ui::action_button_w(app, frame, "合并 Worktree", 96.0);
     let sq_nat = ui::action_button_w(app, frame, "Squash 合并", 88.0);
     let stop_nat = ui::action_button_w(app, frame, "停止", 58.0);
     let close_nat = ui::action_button_w(app, frame, "关闭清理", 78.0);
 
-    let mut nat_all = Vec::new();
+    let mut nat_all = vec![view_nat];
     if show_merge {
         nat_all.push(merge_nat);
         nat_all.push(sq_nat);
@@ -325,6 +328,26 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let mut fi = 0usize;
 
     let mut lx = body.x;
+    let view_w = fitted[fi];
+    fi += 1;
+    let view_r = Rect::new(lx, foot_y, view_w, btn_h);
+    let view_hit = AgentHit::ChildView(ChildViewHit::OpenWorker(worker_idx));
+    draw_action_button(
+        app,
+        frame,
+        view_r,
+        "工作视图",
+        if show_merge {
+            ButtonRole::Normal
+        } else {
+            ButtonRole::Primary
+        },
+        true,
+        hover == Some(view_hit),
+    );
+    app.hits.agent.push(view_r, view_hit);
+    lx += view_w + btn_gap;
+
     if show_merge {
         let merge_w = fitted[fi];
         fi += 1;

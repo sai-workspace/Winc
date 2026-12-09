@@ -87,6 +87,16 @@ impl App {
                     st.scroll = (st.scroll - dy).max(0.0);
                     self.request_redraw();
                 }
+                AgentModal::Btw(st) => {
+                    let max = st.max_scroll.max(
+                        (self.hits.agent.modal_scroll_content
+                            - self.hits.agent.modal_scroll_viewport)
+                            .max(0.0),
+                    );
+                    st.scroll = (st.scroll - dy).clamp(0.0, max);
+                    st.auto_follow = st.scroll >= max - 2.0;
+                    self.request_redraw();
+                }
                 AgentModal::Tree(tree) => {
                     let total = tree.display_rows().len();
                     let steps = take_discrete_steps(
@@ -192,12 +202,22 @@ impl App {
             return true;
         }
 
-        // 4. 主对话时间线平滑滚轮滚动
+        // 4. 主对话或子 Agent 视图时间线滚动
         if self.agent.open
             && self.layout.agent.w > 0.0
             && self.layout.agent.contains(x, y)
             && self.hits.agent.timeline_rect.contains(x, y)
         {
+            if let Some(cv) = &mut self.agent.child_view {
+                let max = cv.max_scroll;
+                if max > 0.0 {
+                    let next = (cv.scroll - dy).clamp(0.0, max);
+                    cv.scroll = next;
+                    cv.auto_follow = next >= max - 2.0;
+                    self.request_redraw();
+                }
+                return true;
+            }
             let max = self.agent.timeline_max_scroll;
             if max > 0.0 {
                 if smooth_glide {
@@ -252,6 +272,13 @@ impl App {
     /// 参数:
     /// - `content_top`: 目标条目在时间线内容坐标系中的顶部纵坐标（逻辑像素）
     fn glide_agent_timeline_to(&mut self, content_top: f32) {
+        if let Some(cv) = &mut self.agent.child_view {
+            let max_scroll = cv.max_scroll.max(0.0);
+            cv.auto_follow = false;
+            cv.scroll = (content_top - 12.0).clamp(0.0, max_scroll);
+            self.request_redraw();
+            return;
+        }
         // 1. 将目标偏移夹紧到合法可滚区间
         let max_scroll = self.agent.timeline_max_scroll.max(0.0);
         let target = (content_top - 12.0).clamp(0.0, max_scroll);
@@ -328,24 +355,55 @@ impl App {
         }
         let track = self.hits.agent.scrollbar_track;
         let hit_left = (track.right() - hit_margin.max(12.0)).min(track.x - 4.0);
+        let (cur_scroll, max_scroll) = match &self.agent.child_view {
+            Some(cv) => (cv.scroll, cv.max_scroll),
+            None => (self.agent.timeline_scroll, self.agent.timeline_max_scroll),
+        };
         if track.w <= 0.0
             || track.h <= 0.0
             || x < hit_left
             || x > track.right() + 4.0
             || y < track.y
             || y > track.bottom()
-            || self.agent.timeline_max_scroll <= 0.0
+            || max_scroll <= 0.0
         {
             return None;
         }
-        let content = self.agent.timeline_max_scroll + track.h;
-        let thumb = crate::layout::scrollbar_thumb(track, self.agent.timeline_scroll, content)?;
+        let content = max_scroll + track.h;
+        let thumb = crate::layout::scrollbar_thumb(track, cur_scroll, content)?;
         let grab = if (thumb.y..=thumb.bottom()).contains(&y) {
             y - thumb.y
         } else {
             thumb.h / 2.0
         };
         Some((crate::layout::Scrollbar::AgentTimeline, grab))
+    }
+
+    /// 根据鼠标拖拽纵坐标 `y` 更新主对话或子 Agent 时间线滚动条位置。
+    pub(in crate::app) fn drag_agent_timeline_scrollbar(&mut self, y: f32, grab: f32) {
+        let track = self.hits.agent.scrollbar_track;
+        let thumb = self.hits.agent.scrollbar_thumb;
+        if track.h <= 0.0 || thumb.h <= 0.0 {
+            return;
+        }
+        let travel = (track.h - thumb.h).max(1.0);
+        let frac = ((y - grab - track.y) / travel).clamp(0.0, 1.0);
+        if let Some(cv) = &mut self.agent.child_view {
+            if cv.max_scroll > 0.0 {
+                cv.scroll = (frac * cv.max_scroll).clamp(0.0, cv.max_scroll);
+                cv.auto_follow = cv.scroll >= cv.max_scroll - 2.0;
+                self.request_redraw();
+            }
+            return;
+        }
+        if self.agent.timeline_max_scroll > 0.0 {
+            self.agent.timeline_scroll_target = None;
+            self.agent.timeline_scroll =
+                (frac * self.agent.timeline_max_scroll).clamp(0.0, self.agent.timeline_max_scroll);
+            self.agent.auto_follow =
+                self.agent.timeline_scroll >= self.agent.timeline_max_scroll - 2.0;
+            self.request_redraw();
+        }
     }
 
     /// 判断坐标 `(x, y)` 是否命中当前打开的 Agent 浮层滚动条轨道（支持点击跳转与拖拽）。
@@ -455,6 +513,10 @@ impl App {
             }
             AgentModal::WorkerDetail(st) => {
                 st.scroll = target_px;
+            }
+            AgentModal::Btw(st) => {
+                st.scroll = target_px;
+                st.auto_follow = target_px >= max_px - 2.0;
             }
             AgentModal::Tree(tree) => {
                 let total = tree.display_rows().len();
@@ -594,6 +656,8 @@ impl App {
         if self.agent.busy
             || self.agent.async_turn_last_event.is_some()
             || self.agent.connecting
+            || matches!(self.agent.modal, Some(AgentModal::Btw(ref st)) if st.running)
+            || self.agent.managed_workers.iter().any(|w| w.busy)
         {
             return true;
         }

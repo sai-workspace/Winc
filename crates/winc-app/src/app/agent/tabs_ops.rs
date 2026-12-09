@@ -46,6 +46,7 @@ impl App {
         let Some(slot) = self.agent.parallel_sessions.remove(key) else {
             return;
         };
+        self.agent.child_view = None;
         let old_key = self.agent.active_tab_key.clone();
         if !self.park_foreground_thread() {
             self.agent.tab_order.retain(|k| k != &old_key);
@@ -101,6 +102,7 @@ impl App {
         }
 
         // 2. 关闭当前前台标签：先取消自身在途任务，再优先切到相邻的另一已打开标签（支持跨内核）
+        self.agent.child_view = None;
         let closing_backend = self.active_agent_backend_id();
         let closing_connecting = self.agent.connecting && self.agent.transcript.session_id.is_none();
         if self.agent.busy

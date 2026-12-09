@@ -81,6 +81,7 @@ fn sample_workers() -> Vec<WorkerDetailSnapshot> {
                 status: Some("running".into()),
             },
         ],
+        transcript: std::sync::Arc::new(winc_agent::Transcript::new()),
     };
 
     let w2 = WorkerDetailSnapshot {
@@ -121,6 +122,7 @@ fn sample_workers() -> Vec<WorkerDetailSnapshot> {
             text: "已完成隔离 Worktree 改动并通过单元测试。".into(),
             status: None,
         }],
+        transcript: std::sync::Arc::new(winc_agent::Transcript::new()),
     };
     vec![w1, w2]
 }

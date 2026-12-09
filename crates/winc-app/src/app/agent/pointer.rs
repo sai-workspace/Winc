@@ -173,6 +173,9 @@ impl App {
 
     /// 派发并执行具体 [`AgentHit`] 控件点击。
     pub(in crate::app) fn handle_agent_hit_click(&mut self, hit: AgentHit, x: f32, y: f32) {
+        if self.agent.child_view.is_some() && self.handle_child_view_timeline_toggle(hit) {
+            return;
+        }
         match hit {
             AgentHit::AgentTab(idx) => {
                 self.activate_agent_tab_at(idx);
@@ -731,6 +734,8 @@ impl App {
             | AgentHit::WorkerClose => {
                 self.handle_agent_worker_hit(hit);
             }
+            AgentHit::Btw(action) => self.handle_agent_btw_hit(action, x, y),
+            AgentHit::ChildView(action) => self.handle_agent_child_view_hit(action),
         }
     }
 }

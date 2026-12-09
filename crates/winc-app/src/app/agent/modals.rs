@@ -133,6 +133,7 @@ pub(crate) enum AgentModal {
     CodeMode(super::codemode_panel::CodeModeModalState),
     ImageViewer(super::image_viewer::ImageViewerState),
     WorkerDetail(super::worker_hud::WorkerDetailModalState),
+    Btw(super::btw_panel::BtwModalState),
 }
 
 impl App {
@@ -661,8 +662,15 @@ impl App {
 
     /// 关闭当前激活的 Agent 模态弹窗并将焦点还给输入框。
     pub(crate) fn close_agent_modal(&mut self) -> bool {
+        if matches!(self.agent.modal, Some(AgentModal::Btw(_))) {
+            self.cancel_agent_btw_request_only();
+        }
         if self.agent.modal.take().is_some() {
-            self.focus = Focus::Agent(super::AgentFocus::Composer);
+            self.focus = Focus::Agent(if self.agent.child_view.is_some() {
+                super::AgentFocus::Panel
+            } else {
+                super::AgentFocus::Composer
+            });
             self.request_redraw();
             return true;
         }
@@ -695,6 +703,7 @@ impl App {
             Some(AgentModal::AcpConfig(st)) => st.focused_field_mut(),
             Some(AgentModal::PromptConfig(st)) => Some(st.focused_field_mut()),
             Some(AgentModal::CodeMode(st)) if st.yield_focused => Some(&mut st.yield_ms),
+            Some(AgentModal::Btw(st)) => Some(&mut st.input),
             _ => {
                 if let Some(el) = &mut self.agent.elicitation
                     && el.editing_custom

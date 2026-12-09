@@ -70,6 +70,7 @@ impl App {
                 self.open_agent_picker(AgentPickerKind::Session);
             }
             "/tree" => self.request_agent_tree_snapshot(),
+            "/btw" => self.handle_agent_btw_command(rest),
             "/context" => self.open_agent_context_window(),
             "/system-prompt" => self.request_agent_system_prompt(),
             "/prompt-config" | "/prompt" => self.handle_agent_prompt_config_command(rest),

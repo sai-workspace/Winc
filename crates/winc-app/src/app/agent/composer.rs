@@ -148,7 +148,25 @@ impl App {
     pub(crate) fn agent_steer_now(&mut self) {
         let raw_draft = self.agent.composer.text().to_string();
         let raw_text = expand_pasted_placeholders(&raw_draft, &self.agent.pasted_blocks);
-        if raw_text.trim().is_empty()
+        let trimmed = raw_text.trim();
+        if self.agent.attached_images.is_empty()
+            && self.agent.attached_contexts.is_empty()
+            && (trimmed.eq_ignore_ascii_case("/btw")
+                || trimmed
+                    .get(..4)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("/btw"))
+                    && trimmed.as_bytes().get(4).is_some_and(u8::is_ascii_whitespace))
+        {
+            let cmd = trimmed.to_owned();
+            self.agent.composer.set_text("");
+            self.agent.pasted_blocks.clear();
+            self.agent.next_paste_seq = 0;
+            self.agent.composer_expanded = false;
+            self.agent.completion_menu = None;
+            self.execute_agent_input_text(cmd);
+            return;
+        }
+        if trimmed.is_empty()
             && self.agent.attached_images.is_empty()
             && self.agent.attached_contexts.is_empty()
         {
@@ -452,6 +470,10 @@ impl App {
                                 self.save_agent_codemode_modal();
                                 return;
                             }
+                            Some(AgentModal::Btw(_)) => {
+                                self.submit_agent_btw_input();
+                                return;
+                            }
                             _ => {}
                         }
                     }
@@ -537,6 +559,8 @@ impl App {
                 Key::Named(NamedKey::Escape) => {
                     if self.has_agent_text_selection() {
                         self.clear_agent_text_selection();
+                    } else if self.exit_child_agent_view() {
+                        // 已从子 Agent 视图返回主会话
                     } else if !self.close_agent_modal() {
                         self.focus = Focus::Editor;
                     }
@@ -548,15 +572,25 @@ impl App {
                     let _ = self.select_all_agent_assistant_entry();
                 }
                 Key::Named(NamedKey::PageUp) => {
-                    self.agent.auto_follow = false;
-                    self.agent.timeline_scroll = (self.agent.timeline_scroll - 260.0).max(0.0);
+                    if let Some(cv) = &mut self.agent.child_view {
+                        cv.auto_follow = false;
+                        cv.scroll = (cv.scroll - 260.0).max(0.0);
+                    } else {
+                        self.agent.auto_follow = false;
+                        self.agent.timeline_scroll = (self.agent.timeline_scroll - 260.0).max(0.0);
+                    }
                     self.request_redraw();
                 }
                 Key::Named(NamedKey::PageDown) => {
-                    self.agent.timeline_scroll = (self.agent.timeline_scroll + 260.0)
-                        .min(self.agent.timeline_max_scroll);
-                    self.agent.auto_follow =
-                        self.agent.timeline_scroll >= self.agent.timeline_max_scroll - 2.0;
+                    if let Some(cv) = &mut self.agent.child_view {
+                        cv.scroll = (cv.scroll + 260.0).min(cv.max_scroll);
+                        cv.auto_follow = cv.scroll >= cv.max_scroll - 2.0;
+                    } else {
+                        self.agent.timeline_scroll = (self.agent.timeline_scroll + 260.0)
+                            .min(self.agent.timeline_max_scroll);
+                        self.agent.auto_follow =
+                            self.agent.timeline_scroll >= self.agent.timeline_max_scroll - 2.0;
+                    }
                     self.request_redraw();
                 }
                 _ => {}
@@ -606,6 +640,7 @@ impl App {
                 AgentModal::AcpConfig(st) => st.contains_field_point(x, y),
                 AgentModal::PromptConfig(st) => st.contains_field_point(x, y),
                 AgentModal::CodeMode(st) => st.contains_field_point(x, y),
+                AgentModal::Btw(st) => st.contains_field_point(x, y),
                 _ => false,
             };
             return hit.then_some(Focus::Agent(super::AgentFocus::Modal));

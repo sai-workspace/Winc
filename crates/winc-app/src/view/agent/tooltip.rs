@@ -341,6 +341,28 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         AgentHit::HistoryEditRemoveImage(_) => "移除该图片及其占位文本".to_owned(),
         AgentHit::HistoryEditCancel => "取消编辑 (Esc)".to_owned(),
         AgentHit::HistoryEditSubmit => "切换分支节点并发送新消息 (Enter)".to_owned(),
+        AgentHit::Btw(act) => match act {
+            crate::app::agent::btw_panel::BtwHit::Copy => "复制当前旁路追问回答正文".to_owned(),
+            crate::app::agent::btw_panel::BtwHit::Stop => {
+                "中止当前旁路追问（不影响运行中的主回合）".to_owned()
+            }
+            _ => return None,
+        },
+        AgentHit::ChildView(act) => match act {
+            crate::app::agent::subagent_view::ChildViewHit::Back => {
+                "退出子 Agent 视图并返回主会话 (Esc)".to_owned()
+            }
+            crate::app::agent::subagent_view::ChildViewHit::OpenWorker(_) => {
+                "切换至该托管 Worker 的实时工作渲染视图".to_owned()
+            }
+            crate::app::agent::subagent_view::ChildViewHit::OpenSubagent(_) => {
+                "切换至该子代理的工作渲染视图".to_owned()
+            }
+            crate::app::agent::subagent_view::ChildViewHit::OpenWorkerDetail => {
+                "打开 Worker 元信息与 Worktree 控制摘要".to_owned()
+            }
+            _ => return None,
+        },
         _ => return None,
     };
     Some(text)

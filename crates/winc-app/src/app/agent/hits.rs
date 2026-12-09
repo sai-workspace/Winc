@@ -7,12 +7,14 @@ use std::sync::Arc;
 use cpui_render::Rect;
 
 use super::acp_panel::AcpConfigHit;
+use super::btw_panel::BtwHit;
 use super::codemode_panel::CodeModeHit;
 use super::connect::ConnectHit;
 use super::context_detail::ContextDetailHit;
 use super::image_viewer::ImageViewerHit;
 use super::memory_panel::MemoryModalHit;
 use super::prompt_config_panel::PromptConfigHit;
+use super::subagent_view::ChildViewHit;
 
 /// Agent 界面中的可点击与可悬停控件标识。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -312,6 +314,10 @@ pub enum AgentHit {
     WorkerCancel,
     /// Worker 详情浮卡：关闭并清理当前 Worker 及其 Worktree。
     WorkerClose,
+    /// `/btw` 旁路追问浮卡交互控件。
+    Btw(BtwHit),
+    /// 子 Agent / Worker 工作视图切换与顶栏控制动作。
+    ChildView(ChildViewHit),
 }
 
 impl AgentHit {
@@ -376,6 +382,8 @@ impl AgentHit {
                 | Self::WorkerMerge(_)
                 | Self::WorkerCancel
                 | Self::WorkerClose
+                | Self::Btw(_)
+                | Self::ChildView(ChildViewHit::OpenWorker(_))
         )
     }
 
@@ -455,6 +463,13 @@ impl AgentHit {
                         | ImageViewerHit::ActualSize
                         | ImageViewerHit::OpenExternal
                 )
+                | Self::Btw(BtwHit::Copy | BtwHit::Stop)
+                | Self::ChildView(
+                    ChildViewHit::Back
+                        | ChildViewHit::OpenWorker(_)
+                        | ChildViewHit::OpenSubagent(_)
+                        | ChildViewHit::OpenWorkerDetail
+                )
         )
     }
 
@@ -475,6 +490,7 @@ impl AgentHit {
                 | Self::AcpConfig(AcpConfigHit::Field(_))
                 | Self::PromptConfig(PromptConfigHit::Field(_))
                 | Self::CodeMode(CodeModeHit::YieldField)
+                | Self::Btw(BtwHit::Input)
                 | Self::ImageViewer(ImageViewerHit::Stage)
                 | Self::PickerSearchField
                 | Self::PickerContextInput

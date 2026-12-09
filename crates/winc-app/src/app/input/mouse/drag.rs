@@ -573,24 +573,7 @@ impl App {
             Drag::Scrollbar {
                 bar: Scrollbar::AgentTimeline,
                 grab,
-            } => {
-                let track = self.hits.agent.scrollbar_track;
-                let thumb = self.hits.agent.scrollbar_thumb;
-                if track.h > 0.0 && thumb.h > 0.0 && self.agent.timeline_max_scroll > 0.0 {
-                    self.agent.timeline_scroll_target = None;
-                    self.agent.timeline_scroll = scroll_for_thumb(
-                        track.y,
-                        track.h,
-                        thumb.h,
-                        y,
-                        grab,
-                        self.agent.timeline_max_scroll,
-                    );
-                    self.agent.auto_follow =
-                        self.agent.timeline_scroll >= self.agent.timeline_max_scroll - 2.0;
-                    self.request_redraw();
-                }
-            }
+            } => self.drag_agent_timeline_scrollbar(y, grab),
             Drag::Scrollbar {
                 bar: Scrollbar::AgentSidebar,
                 grab,

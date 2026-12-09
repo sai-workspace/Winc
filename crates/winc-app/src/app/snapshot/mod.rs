@@ -45,6 +45,7 @@ mod agent_v20_context_menus;
 mod agent_v21_path_links;
 mod agent_v22_hover;
 mod agent_v23_startup_perf;
+mod agent_v24_btw_and_subagent_view;
 mod editor;
 #[cfg(unix)]
 mod git;

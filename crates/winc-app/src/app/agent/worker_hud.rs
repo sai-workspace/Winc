@@ -37,6 +37,7 @@ impl App {
                         self.agent.modal = None;
                     }
                 }
+                self.sync_active_child_view();
             }
             WorkerRuntimeEvent::PermissionRequested { worker_id, request } => {
                 // 刷新快照并在右上角给予温和轻提示，引导用户点击 HUD 审批
@@ -82,6 +83,7 @@ impl App {
         } else {
             self.agent.push_toast(message, !ok);
         }
+        self.sync_active_child_view();
         self.request_redraw();
     }
 
