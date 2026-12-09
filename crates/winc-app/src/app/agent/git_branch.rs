@@ -29,7 +29,7 @@ pub(crate) struct AgentGitBranch {
     pub(crate) is_worktree: bool,
 }
 
-type CacheEntry = (Instant, Option<AgentGitBranch>);
+type CacheEntry = (Instant, Option<AgentGitBranch>, bool);
 
 fn branch_cache() -> &'static Mutex<HashMap<String, CacheEntry>> {
     static CACHE: OnceLock<Mutex<HashMap<String, CacheEntry>>> = OnceLock::new();
@@ -60,21 +60,44 @@ pub(crate) fn cached_git_branch_for_dir(dir: &Path) -> Option<AgentGitBranch> {
         return None;
     }
 
-    // 1. 优先命中短时内存缓存，避免 60/120fps 重绘期间重复访问文件系统
-    if let Ok(guard) = branch_cache().lock()
-        && let Some((checked_at, cached)) = guard.get(&key)
-        && checked_at.elapsed() < CACHE_TTL
+    // 1. 优先命中内存缓存；若缓存已过期但存在历史结果，后台非阻塞刷新并先返回旧值，杜绝每 2s 绘制掉帧
+    let mut need_async_refresh = false;
+    if let Ok(mut guard) = branch_cache().lock()
+        && let Some((checked_at, cached, refreshing)) = guard.get_mut(&key)
     {
-        return cached.clone();
+        let out = cached.clone();
+        if checked_at.elapsed() < CACHE_TTL {
+            return out;
+        }
+        if !*refreshing {
+            *refreshing = true;
+            need_async_refresh = true;
+        }
+        if need_async_refresh {
+            let bg_key = key.clone();
+            let bg_dir = dir.to_path_buf();
+            let _ = std::thread::Builder::new()
+                .name("winc-git-branch".into())
+                .spawn(move || {
+                    let probed = probe_git_branch(&bg_dir);
+                    if let Ok(mut g) = branch_cache().lock() {
+                        if g.len() >= MAX_CACHE_ENTRIES && !g.contains_key(&bg_key) {
+                            g.clear();
+                        }
+                        g.insert(bg_key, (Instant::now(), probed, false));
+                    }
+                });
+        }
+        return out;
     }
 
-    // 2. 缓存失效或未命中时直接读取 `.git/HEAD` 并回填缓存
+    // 2. 首次探测该工作区时同步填充一次基线，后续全部走内存命中 + 后台增量刷新
     let probed = probe_git_branch(dir);
     if let Ok(mut guard) = branch_cache().lock() {
         if guard.len() >= MAX_CACHE_ENTRIES && !guard.contains_key(&key) {
             guard.clear();
         }
-        guard.insert(key, (Instant::now(), probed.clone()));
+        guard.insert(key, (Instant::now(), probed.clone(), false));
     }
     probed
 }

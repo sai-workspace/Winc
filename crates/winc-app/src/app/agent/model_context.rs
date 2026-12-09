@@ -57,6 +57,8 @@ pub(crate) struct AgentPickerState {
     pub(crate) context_input: TextField,
     /// 模型配置浮层：自定义上下文上限输入校验错误提示。
     pub(crate) context_error: Option<String>,
+    /// 模型配置浮层：打开时缓存的「本地供应商 | ACP 后端」路由标签（避免每帧读盘 `models.json` 与遍历 `$PATH`）。
+    pub(crate) route_tabs: Vec<super::sessions::AgentRouteTab>,
 }
 
 impl AgentPickerState {
@@ -90,6 +92,7 @@ impl AgentPickerState {
             context_focus: false,
             context_input: TextField::default(),
             context_error: None,
+            route_tabs: Vec::new(),
         }
     }
 

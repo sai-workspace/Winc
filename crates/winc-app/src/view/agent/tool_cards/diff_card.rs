@@ -301,9 +301,6 @@ fn draw_expanded_diff_card(
         let path_diff_idx = app.hits.agent.tool_diffs.len();
         app.hits.agent.tool_diffs.push(diff.clone());
         let path_diff_hit = AgentHit::ToolDiffOpen(path_diff_idx);
-        let box_diff_idx = app.hits.agent.tool_diffs.len();
-        app.hits.agent.tool_diffs.push(diff.clone());
-        let box_diff_hit = AgentHit::ToolDiffOpen(box_diff_idx);
 
         let path_hov = hover == Some(path_diff_hit);
         let head_hov = hover == Some(hit);
@@ -375,6 +372,9 @@ fn draw_expanded_diff_card(
 
         let mut cy = rect.y + EXPANDED_HEADER_H;
         if is_open {
+            let box_diff_idx = app.hits.agent.tool_diffs.len();
+            app.hits.agent.tool_diffs.push(diff.clone());
+            let box_diff_hit = AgentHit::ToolDiffOpen(box_diff_idx);
             cy = draw_mini_diff_box(app, frame, diff, 16, rect, cy, box_diff_hit, true, clip);
         }
         cy

@@ -12,7 +12,7 @@ mod shortcut;
 mod target;
 mod text_drag;
 
-use target::*;
+pub(in crate::app) use target::Target;
 
 use std::time::Instant;
 

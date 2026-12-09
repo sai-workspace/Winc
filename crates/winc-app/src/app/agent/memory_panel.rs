@@ -2,6 +2,7 @@
 //! 专职负责读取、检索、新建、编辑、跨作用域迁移、删除项目记忆与全局记忆，并管理
 //! `models.json -> memory` 的压缩后自动记忆提炼开关与内置内核 `__reload_memory__` 热重载。
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 
 use cpui_render::Rect;
@@ -113,6 +114,9 @@ pub(crate) struct MemoryEditorForm {
     pub(crate) body: TextField,
 }
 
+/// 按 `(query, scope_filter, memories_rev)` 缓存的记忆筛选结果下标。
+type MemoryFilterCacheEntry = (String, MemoryScopeFilter, u64, Vec<usize>);
+
 /// `/memory` 桌面端跨会话记忆管理浮层状态机。
 pub(crate) struct MemoryModalState {
     pub(crate) cwd: String,
@@ -134,6 +138,10 @@ pub(crate) struct MemoryModalState {
     pub(crate) list_area: Rect,
     /// 本帧右侧详情/编辑区矩形（用于按鼠标指针所在栏分发滚轮滚动）。
     pub(crate) detail_area: Rect,
+    /// 记忆列表变更版本号（重载/保存/删除时递增以失效 BM25 筛选缓存）。
+    pub(crate) memories_rev: u64,
+    /// 按 `(query, scope_filter, memories_rev)` 缓存的筛选下标，消除每帧重复全目录 BM25 读盘。
+    filtered_cache: RefCell<Option<MemoryFilterCacheEntry>>,
 }
 
 impl MemoryModalState {
@@ -159,51 +167,61 @@ impl MemoryModalState {
         resolve_project_memory_dir(&self.memories_dir, trimmed).map(|(id, _)| id.label)
     }
 
-    /// 计算当前作用域筛选 + 搜索关键词匹配到的记忆原数组下标（非空查询按 BM25 优先排序）。
+    /// 计算当前作用域筛选 + 搜索关键词匹配到的记忆原数组下标（命中缓存时 O(1) 返回，零磁盘 BM25 重扫）。
     pub(crate) fn filtered_indices(&self) -> Vec<usize> {
         let q = self.filter.text().trim();
-        if q.is_empty() {
-            return self
-                .memories
+        if let Some((cq, cscope, crev, cached)) = self.filtered_cache.borrow().as_ref()
+            && cq == q
+            && *cscope == self.scope_filter
+            && *crev == self.memories_rev
+        {
+            return cached.clone();
+        }
+        let out = if q.is_empty() {
+            self.memories
                 .iter()
                 .enumerate()
                 .filter(|(_, item)| self.scope_filter.matches(item))
                 .map(|(idx, _)| idx)
-                .collect();
-        }
-        let cwd_opt = (!self.cwd.trim().is_empty()).then_some(self.cwd.as_str());
-        let bm25_hits = search_scoped_memories_bm25(
-            &self.memories_dir,
-            cwd_opt,
-            self.scope_filter.as_scope(),
-            q,
-            self.memories.len().max(1),
-        );
-        let mut out = Vec::new();
-        for (meta, _, _) in bm25_hits {
-            if let Some(pos) = self
-                .memories
-                .iter()
-                .position(|m| m.scope == meta.scope && m.name == meta.name)
-                && self.scope_filter.matches(&self.memories[pos])
-                && !out.contains(&pos)
-            {
-                out.push(pos);
+                .collect()
+        } else {
+            let cwd_opt = (!self.cwd.trim().is_empty()).then_some(self.cwd.as_str());
+            let bm25_hits = search_scoped_memories_bm25(
+                &self.memories_dir,
+                cwd_opt,
+                self.scope_filter.as_scope(),
+                q,
+                self.memories.len().max(1),
+            );
+            let mut out = Vec::new();
+            for (meta, _, _) in bm25_hits {
+                if let Some(pos) = self
+                    .memories
+                    .iter()
+                    .position(|m| m.scope == meta.scope && m.name == meta.name)
+                    && self.scope_filter.matches(&self.memories[pos])
+                    && !out.contains(&pos)
+                {
+                    out.push(pos);
+                }
             }
-        }
-        let needle = q.to_ascii_lowercase();
-        for (idx, item) in self.memories.iter().enumerate() {
-            if !self.scope_filter.matches(item) || out.contains(&idx) {
-                continue;
+            let needle = q.to_ascii_lowercase();
+            for (idx, item) in self.memories.iter().enumerate() {
+                if !self.scope_filter.matches(item) || out.contains(&idx) {
+                    continue;
+                }
+                if item.name.to_ascii_lowercase().contains(&needle)
+                    || item.summary.to_ascii_lowercase().contains(&needle)
+                    || item.scope.as_str().contains(&needle)
+                    || item.scope.label_zh().contains(q)
+                {
+                    out.push(idx);
+                }
             }
-            if item.name.to_ascii_lowercase().contains(&needle)
-                || item.summary.to_ascii_lowercase().contains(&needle)
-                || item.scope.as_str().contains(&needle)
-                || item.scope.label_zh().contains(q)
-            {
-                out.push(idx);
-            }
-        }
+            out
+        };
+        *self.filtered_cache.borrow_mut() =
+            Some((q.to_owned(), self.scope_filter, self.memories_rev, out.clone()));
         out
     }
 
@@ -317,6 +335,8 @@ impl App {
             status_note: None,
             list_area: Rect::new(0.0, 0.0, 0.0, 0.0),
             detail_area: Rect::new(0.0, 0.0, 0.0, 0.0),
+            memories_rev: 1,
+            filtered_cache: RefCell::new(None),
         };
         st.sync_selected_preview();
         self.agent.modal = Some(AgentModal::Memory(st));
@@ -332,6 +352,7 @@ impl App {
             let cwd_opt = (!st.cwd.trim().is_empty()).then_some(st.cwd.as_str());
             st.distill_config = load_memory_distill_config(st.models_path.as_deref());
             st.memories = list_scoped_memory_summaries(&st.memories_dir, cwd_opt, None);
+            st.memories_rev = st.memories_rev.wrapping_add(1);
             st.confirm_delete = None;
             if let Some((sc, name)) = prev {
                 st.focus_by_scope_and_name(sc, &name);
@@ -514,6 +535,7 @@ impl App {
                         st.scope_filter = MemoryScopeFilter::All;
                     }
                     st.memories = list_scoped_memory_summaries(&st.memories_dir, cwd_opt, None);
+                    st.memories_rev = st.memories_rev.wrapping_add(1);
                     st.focus_by_scope_and_name(saved_scope, &key);
                     let msg = format!(
                         "已{}{}记忆「{key}」",
@@ -547,11 +569,11 @@ impl App {
 
     /// 请求删除当前选中记忆（弹出内联二次确认条，不使用原生对话框）。
     pub(crate) fn memory_modal_request_delete(&mut self) {
-        if let Some(AgentModal::Memory(st)) = &mut self.agent.modal {
-            if let Some(item) = st.selected_item() {
-                st.confirm_delete = Some((item.scope, item.name.clone()));
-                st.status_note = None;
-            }
+        if let Some(AgentModal::Memory(st)) = &mut self.agent.modal
+            && let Some(item) = st.selected_item()
+        {
+            st.confirm_delete = Some((item.scope, item.name.clone()));
+            st.status_note = None;
         }
         self.request_redraw();
     }
@@ -567,6 +589,7 @@ impl App {
             match delete_scoped_memory(&st.memories_dir, cwd_opt, Some(scope), &name) {
                 Ok((del_scope, key)) => {
                     st.memories = list_scoped_memory_summaries(&st.memories_dir, cwd_opt, None);
+                    st.memories_rev = st.memories_rev.wrapping_add(1);
                     st.sync_selected_preview();
                     let msg = format!("已删除{}记忆「{key}」", del_scope.label_zh());
                     st.status_note = Some((msg.clone(), false));
@@ -600,7 +623,7 @@ impl App {
             let mut next = st.distill_config.clone();
             next.auto_distill_on_compaction = !next.auto_distill_on_compaction;
             let save_res = match &st.models_path {
-                Some(path) => save_memory_distill_config(path, &next).map(|n| n),
+                Some(path) => save_memory_distill_config(path, &next),
                 None => Ok(next.normalized()),
             };
             match save_res {

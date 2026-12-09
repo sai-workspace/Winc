@@ -159,6 +159,10 @@ pub(super) fn draw_provider_logo_in_box(
                 {
                     app.agent.model_logos.mark_unavailable(query_key.clone());
                 }
+            } else {
+                app.agent
+                    .model_logos
+                    .mark_waiting_in_flight(query_key.clone(), primary);
             }
         }
     }
@@ -247,6 +251,10 @@ fn draw_model_logo_or_sparkle(
                 {
                     app.agent.model_logos.mark_unavailable(query_key.clone());
                 }
+            } else {
+                app.agent
+                    .model_logos
+                    .mark_waiting_in_flight(query_key.clone(), primary);
             }
         }
     }
@@ -278,15 +286,12 @@ fn draw_ready_svg(
     color: Color,
     clip: Rect,
 ) -> bool {
-    let Some((logo_id, svg)) = app.agent.model_logos.ready_svg(query_key, candidates) else {
-        return false;
-    };
     let scale = frame.scale().max(1.0);
     let px_size = (logo_size * scale).round().clamp(12.0, 64.0) as u32;
     let Some(pixels) = app
         .agent
         .model_logos
-        .raster_for(&logo_id, &svg, px_size, color)
+        .raster_for_query(query_key, candidates, px_size, color)
     else {
         return false;
     };

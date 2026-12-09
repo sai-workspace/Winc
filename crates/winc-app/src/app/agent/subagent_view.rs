@@ -38,8 +38,12 @@ pub enum ChildViewHit {
 
 /// 可切入子 Agent 视图的底层数据来源。
 pub(crate) enum ChildAgentViewSource {
-    /// 托管 Worker：实时跟踪 `self.agent.managed_workers` 中同 `worker_id` 的最新 `Transcript`
-    Worker { worker_id: String },
+    /// 托管 Worker：按 `Arc::as_ptr` 缓存最新只读 `Transcript` 副本，仅在快照变更时同步，渲染帧零克隆
+    Worker {
+        worker_id: String,
+        cached_ptr: usize,
+        cached_transcript: Box<Transcript>,
+    },
     /// 本地可读日志子代理：按需读取并增量刷新本地 `agy`/`sai` 只读 `Transcript`
     Subagent {
         entry_id: u64,
@@ -89,7 +93,11 @@ impl ChildAgentViewState {
     /// 构造指向托管 Worker 的子视图状态。
     pub(crate) fn for_worker(worker_id: String) -> Self {
         Self {
-            source: ChildAgentViewSource::Worker { worker_id },
+            source: ChildAgentViewSource::Worker {
+                worker_id,
+                cached_ptr: 0,
+                cached_transcript: Box::new(Transcript::new()),
+            },
             scroll: 0.0,
             max_scroll: 0.0,
             auto_follow: true,
@@ -135,13 +143,14 @@ impl ChildAgentViewState {
 }
 
 impl App {
-    /// 判断指定主时间线工具条目 `entry_id` 是否满足切换子 Agent 视图的条件。
+    /// 供测试按 `entry_id` 判定是否可切入子 Agent 视图（渲染热路径直接走零扫描的 `can_open_subagent_view_for_tool`）。
     ///
     /// 参数:
     /// - `entry_id`: 主时间线中子代理或 Worker 启动工具的条目 ID
     ///
     /// 返回:
     /// - 关联到活跃/历史托管 Worker 或本机可读子日志时返回 `true`
+    #[cfg(test)]
     pub(crate) fn can_open_subagent_view(&self, entry_id: u64) -> bool {
         self.resolve_subagent_view_source(entry_id).is_some()
     }
@@ -168,12 +177,56 @@ impl App {
         None
     }
 
+    /// 在已持有工具入参与输出的绘制热路径中判断该条目能否打开子视图（零 `transcript.entries` 线性扫描）。
+    pub(crate) fn can_open_subagent_view_for_tool(
+        &self,
+        entry_id: u64,
+        raw_input: Option<&serde_json::Value>,
+        output: &str,
+    ) -> bool {
+        if self
+            .find_managed_worker_for_tool_fields(entry_id, raw_input, output)
+            .is_some()
+        {
+            return true;
+        }
+        self.agent
+            .subagents
+            .agents
+            .iter()
+            .find(|a| a.entry_id == entry_id)
+            .is_some_and(|a| self.agent.subagents.can_inspect_agent(a))
+    }
+
     /// 尝试将主时间线某条工具调用记录关联到 `self.agent.managed_workers` 下标。
     fn find_managed_worker_for_entry(&self, entry_id: u64) -> Option<usize> {
         if self.agent.managed_workers.is_empty() {
             return None;
         }
-        // 1. 先按 subagents 记录的 child_id 精确匹配 worker_id / session_id
+        let entry = self
+            .agent
+            .transcript
+            .entries
+            .iter()
+            .find(|e| e.id == entry_id);
+        let (raw_input, output) = match entry.map(|e| &e.kind) {
+            Some(EntryKind::Tool {
+                raw_input, output, ..
+            }) => (raw_input.as_ref(), output.as_str()),
+            _ => (None, ""),
+        };
+        self.find_managed_worker_for_tool_fields(entry_id, raw_input, output)
+    }
+
+    fn find_managed_worker_for_tool_fields(
+        &self,
+        entry_id: u64,
+        raw_input: Option<&serde_json::Value>,
+        output: &str,
+    ) -> Option<usize> {
+        if self.agent.managed_workers.is_empty() {
+            return None;
+        }
         if let Some(agent_id) = self
             .agent
             .subagents
@@ -188,20 +241,6 @@ impl App {
         {
             return Some(idx);
         }
-
-        // 2. 再检查工具输出与入参中是否包含托管 Worker 的 `worker_id`、`session_id` 或显式名称
-        let entry = self
-            .agent
-            .transcript
-            .entries
-            .iter()
-            .find(|e| e.id == entry_id)?;
-        let EntryKind::Tool {
-            raw_input, output, ..
-        } = &entry.kind
-        else {
-            return None;
-        };
         for (idx, w) in self.agent.managed_workers.iter().enumerate() {
             let wid = w.summary.worker_id.as_str();
             if !wid.is_empty() && output.contains(wid) {
@@ -337,7 +376,7 @@ impl App {
     pub(crate) fn collect_switchable_child_views(&self) -> Vec<ChildViewSwitcherItem> {
         let mut out = Vec::new();
         let active_wid = match self.agent.child_view.as_ref().map(|v| &v.source) {
-            Some(ChildAgentViewSource::Worker { worker_id }) => Some(worker_id.as_str()),
+            Some(ChildAgentViewSource::Worker { worker_id, .. }) => Some(worker_id.as_str()),
             _ => None,
         };
         let active_eid = match self.agent.child_view.as_ref().map(|v| &v.source) {
@@ -385,7 +424,7 @@ impl App {
     /// 在渲染前同步当前打开子视图的存活态与本地子日志增量（仅本地运行中子代理按 300ms 节拍刷新）。
     pub(crate) fn sync_active_child_view(&mut self) {
         let need_exit_missing_worker = match self.agent.child_view.as_ref().map(|v| &v.source) {
-            Some(ChildAgentViewSource::Worker { worker_id }) => !self
+            Some(ChildAgentViewSource::Worker { worker_id, .. }) => !self
                 .agent
                 .managed_workers
                 .iter()
@@ -454,22 +493,32 @@ impl App {
     where
         F: FnOnce(&mut Self),
     {
-        self.sync_active_child_view();
         let Some(mut cv) = self.agent.child_view.take() else {
             draw_fn(self);
             return;
         };
 
-        // 1. 取出当前子视图要渲染的 Transcript 与运行态（Worker 克隆快照，Subagent 零拷贝移出）
-        let (mut child_tr, child_busy, is_worker) = match &mut cv.source {
-            ChildAgentViewSource::Worker { worker_id } => {
+        // 1. 取出当前子视图要渲染的 Transcript 与运行态（Worker 仅在 Arc 指针变化时同步，99% 帧零拷贝 swap）
+        let (mut child_tr, child_busy) = match &mut cv.source {
+            ChildAgentViewSource::Worker {
+                worker_id,
+                cached_ptr,
+                cached_transcript,
+            } => {
                 match self
                     .agent
                     .managed_workers
                     .iter()
                     .find(|w| w.summary.worker_id == *worker_id)
                 {
-                    Some(w) => ((*w.transcript).clone(), w.busy, true),
+                    Some(w) => {
+                        let ptr = std::sync::Arc::as_ptr(&w.transcript) as usize;
+                        if *cached_ptr != ptr {
+                            **cached_transcript = (*w.transcript).clone();
+                            *cached_ptr = ptr;
+                        }
+                        (std::mem::take(cached_transcript.as_mut()), w.busy)
+                    }
                     None => {
                         self.agent.markdown_cache.clear();
                         draw_fn(self);
@@ -481,7 +530,7 @@ impl App {
                 transcript,
                 running,
                 ..
-            } => (std::mem::take(transcript.as_mut()), *running, false),
+            } => (std::mem::take(transcript.as_mut()), *running),
         };
 
         // 2. 与主会话前台渲染槽位原子互换，复用全套原生时间线组件渲染
@@ -540,201 +589,16 @@ impl App {
         );
         std::mem::swap(&mut self.agent.expanded_plans, &mut cv.expanded_plans);
 
-        if !is_worker
-            && let ChildAgentViewSource::Subagent { transcript, .. } = &mut cv.source
-        {
-            **transcript = child_tr;
+        match &mut cv.source {
+            ChildAgentViewSource::Worker {
+                cached_transcript, ..
+            } => {
+                **cached_transcript = child_tr;
+            }
+            ChildAgentViewSource::Subagent { transcript, .. } => {
+                **transcript = child_tr;
+            }
         }
         self.agent.child_view = Some(cv);
-    }
-
-    /// 统一分发子 Agent 视图横幅与入口按钮的点击动作。
-    pub(in crate::app) fn handle_agent_child_view_hit(&mut self, hit: ChildViewHit) {
-        match hit {
-            ChildViewHit::Back => {
-                let _ = self.exit_child_agent_view();
-            }
-            ChildViewHit::OpenWorker(idx) => self.open_child_view_for_worker_idx(idx),
-            ChildViewHit::OpenSubagent(eid) => {
-                let _ = self.open_child_view_for_subagent(eid);
-            }
-            ChildViewHit::OpenWorkerDetail => {
-                if let Some(ChildAgentViewSource::Worker { worker_id }) =
-                    self.agent.child_view.as_ref().map(|v| &v.source)
-                    && let Some(idx) = self
-                        .agent
-                        .managed_workers
-                        .iter()
-                        .position(|w| w.summary.worker_id == *worker_id)
-                {
-                    self.open_agent_worker_detail(idx);
-                }
-            }
-            ChildViewHit::StopWorker => {
-                if let Some(ChildAgentViewSource::Worker { worker_id }) =
-                    self.agent.child_view.as_ref().map(|v| &v.source)
-                    && let Some(host) = &self.agent.host
-                {
-                    host.cancel_worker(worker_id.clone());
-                    self.request_redraw();
-                }
-            }
-            ChildViewHit::MergeWorker(squash) => {
-                if let Some(ChildAgentViewSource::Worker { worker_id }) =
-                    self.agent.child_view.as_ref().map(|v| &v.source)
-                    && let Some(host) = &self.agent.host
-                {
-                    host.merge_worker(worker_id.clone(), squash, false);
-                    self.agent.push_toast("正在合并 Worker Worktree 变更...", false);
-                    self.request_redraw();
-                }
-            }
-            ChildViewHit::PermAllow(opt_idx) => {
-                let req = self.active_child_worker_permission().map(|(wid, p)| {
-                    let opt = p.options.get(opt_idx).map(|o| o.option_id.clone());
-                    (wid, p.rpc_id.clone(), opt)
-                });
-                if let (Some((wid, rpc_id, opt_id)), Some(host)) = (req, &self.agent.host) {
-                    host.answer_worker_permission(wid, rpc_id, opt_id);
-                    self.request_redraw();
-                }
-            }
-            ChildViewHit::PermDeny => {
-                let req = self
-                    .active_child_worker_permission()
-                    .map(|(wid, p)| (wid, p.rpc_id.clone()));
-                if let (Some((wid, rpc_id)), Some(host)) = (req, &self.agent.host) {
-                    host.answer_worker_permission(wid, rpc_id, None);
-                    self.request_redraw();
-                }
-            }
-        }
-    }
-
-    fn active_child_worker_permission(
-        &self,
-    ) -> Option<(String, &winc_agent::acp::PermissionRequest)> {
-        let Some(ChildAgentViewSource::Worker { worker_id }) =
-            self.agent.child_view.as_ref().map(|v| &v.source)
-        else {
-            return None;
-        };
-        let w = self
-            .agent
-            .managed_workers
-            .iter()
-            .find(|w| w.summary.worker_id == *worker_id)?;
-        let perm = w.pending_permission.as_ref()?;
-        Some((worker_id.clone(), perm))
-    }
-
-    /// 当处于子 Agent 工作视图时，将时间线内部折叠/展开与复制动作路由到子视图独立状态，避免污染主会话。
-    ///
-    /// 参数:
-    /// - `hit`: 命中的 Agent 控件标识
-    ///
-    /// 返回:
-    /// - 已被子视图消费时返回 `true`，交回主路由处理时返回 `false`
-    pub(in crate::app) fn handle_child_view_timeline_toggle(
-        &mut self,
-        hit: super::AgentHit,
-    ) -> bool {
-        use super::AgentHit;
-        use winc_agent::transcript::ThoughtDisplay;
-
-        let Some(cv) = &mut self.agent.child_view else {
-            return false;
-        };
-        match hit {
-            AgentHit::HeaderAutoFollow => {
-                cv.auto_follow = !cv.auto_follow;
-                if cv.auto_follow {
-                    cv.scroll = cv.max_scroll;
-                }
-            }
-            AgentHit::ThoughtToggle(entry_id) => {
-                let mut was_model_expanded = false;
-                if let ChildAgentViewSource::Subagent { transcript, .. } = &mut cv.source
-                    && let Some(entry) = transcript.entries.iter_mut().find(|e| e.id == entry_id)
-                    && let EntryKind::Thought { display, .. } = &mut entry.kind
-                    && *display == ThoughtDisplay::Expanded
-                {
-                    *display = ThoughtDisplay::Collapsed;
-                    was_model_expanded = true;
-                }
-                let removed = cv.expanded_thoughts.remove(&entry_id);
-                if !removed && !was_model_expanded {
-                    cv.expanded_thoughts.insert(entry_id);
-                }
-            }
-            AgentHit::ThoughtCollapse(entry_id) => {
-                cv.expanded_thoughts.remove(&entry_id);
-                if let ChildAgentViewSource::Subagent { transcript, .. } = &mut cv.source
-                    && let Some(entry) = transcript.entries.iter_mut().find(|e| e.id == entry_id)
-                    && let EntryKind::Thought { display, .. } = &mut entry.kind
-                    && *display == ThoughtDisplay::Expanded
-                {
-                    *display = ThoughtDisplay::Collapsed;
-                }
-            }
-            AgentHit::ToolToggle(entry_id) | AgentHit::ToolCollapse(entry_id) => {
-                if !cv.expanded_tools.remove(&entry_id) {
-                    cv.expanded_tools.insert(entry_id);
-                }
-            }
-            AgentHit::ToolOutputExpand(entry_id) => {
-                if cv.expanded_full_outputs.remove(&entry_id) {
-                    cv.fold_state.reset_to_preview(entry_id);
-                } else {
-                    cv.expanded_full_outputs.insert(entry_id);
-                    cv.fold_state.reveal_all(entry_id);
-                }
-            }
-            AgentHit::ToolOutputStep(entry_id) => cv.fold_state.reveal_step(entry_id),
-            AgentHit::ToolOutputPreview(entry_id) => {
-                cv.expanded_full_outputs.remove(&entry_id);
-                cv.fold_state.reset_to_preview(entry_id);
-            }
-            AgentHit::ToolReadFullFile(entry_id) => {
-                cv.expanded_full_outputs.insert(entry_id);
-                cv.fold_state.enable_full_file(entry_id);
-            }
-            AgentHit::TurnChangesToggle(turn_id) => cv.fold_state.toggle_turn_changes(turn_id),
-            AgentHit::TurnWorkToggle(turn_id) => cv.fold_state.toggle_turn_work(turn_id),
-            AgentHit::PlanEntryToggle(entry_id) => {
-                if !cv.expanded_plans.remove(&entry_id) {
-                    cv.expanded_plans.insert(entry_id);
-                }
-            }
-            AgentHit::ReadGroupToggle(group_id) => {
-                if !cv.expanded_read_groups.remove(&group_id) {
-                    cv.expanded_read_groups.insert(group_id);
-                }
-            }
-            AgentHit::UserBubbleToggle(entry_id) => cv.fold_state.toggle_user_bubble(entry_id),
-            AgentHit::UserBubbleCopy(entry_id) => {
-                let text = match &cv.source {
-                    ChildAgentViewSource::Worker { worker_id } => self
-                        .agent
-                        .managed_workers
-                        .iter()
-                        .find(|w| w.summary.worker_id == *worker_id)
-                        .and_then(|w| w.transcript.entries.iter().find(|e| e.id == entry_id))
-                        .map(|e| e.text.clone()),
-                    ChildAgentViewSource::Subagent { transcript, .. } => transcript
-                        .entries
-                        .iter()
-                        .find(|e| e.id == entry_id)
-                        .map(|e| e.text.clone()),
-                };
-                if let Some(t) = text {
-                    self.copy_agent_text(&t);
-                }
-                return true;
-            }
-            _ => return false,
-        }
-        self.request_redraw();
-        true
     }
 }

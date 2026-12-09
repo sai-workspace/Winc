@@ -4,19 +4,19 @@
 //!   同时供时间线独立卡片及 `read_group` 展开子项复用。
 
 use cpui_render::{Color, Font, Frame, Rect};
-use winc_agent::transcript::ToolLabelStyle;
 
+use super::explore_bar::draw_tui_fold_bar;
+use super::read_cache::{cached_read_header_range_badge, cached_read_preview_with_full_file};
 use super::read_parse::{
-    ExploreKind, build_read_preview_with_full_file, classify_explore_kind, compact_entry_target,
-    compact_parent_dir, explore_verb, extract_read_path, extract_requested_read_range,
-    is_status_failed, is_status_running, read_header_range_badge, search_result_badge,
+    ExploreKind, classify_explore_kind, compact_entry_target, compact_parent_dir, explore_verb,
+    extract_read_path, extract_requested_read_range, is_status_failed, is_status_running,
+    search_result_badge,
 };
 use super::{ToolViewArgs, is_tool_open};
 use crate::app::agent::AgentHit;
-use crate::app::agent::fold_state::{INITIAL_READ_PREVIEW_LINES, READ_REVEAL_STEP};
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::{Palette, RADIUS_ROW};
+use crate::theme::RADIUS_ROW;
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::markdown::wrap_font_lines;
 use crate::view::agent::tool_card::{
@@ -142,7 +142,7 @@ pub(super) fn draw_item(
 
     let meta_badge = if !is_failed {
         if exp_kind == ExploreKind::Read {
-            read_header_range_badge(args.output, args.raw_input)
+            cached_read_header_range_badge(args.entry_id, args.output, args.raw_input)
         } else {
             search_result_badge(args.output, exp_kind, style)
         }
@@ -358,8 +358,14 @@ fn measure_preview_well_height(
     let limit = app.agent.fold_state.effective_limit(args.entry_id, legacy_full);
 
     if exp_kind == ExploreKind::Read
-        && let Some((preview, _)) =
-            build_read_preview_with_full_file(args.output, raw_path.as_deref(), args.raw_input, full_file)
+        && let Some((preview, _)) = cached_read_preview_with_full_file(
+            args.entry_id,
+            args.output,
+            raw_path.as_deref(),
+            args.raw_input,
+            full_file,
+            app.agent.markdown_cache.path_probe.epoch(),
+        )
     {
         let shown = preview.lines.len().min(limit);
         let notice_rows = preview.notices.len().min(2);
@@ -399,8 +405,14 @@ fn draw_preview_well(
     let mono = Font::mono(app.fonts.ui_small);
 
     if exp_kind == ExploreKind::Read
-        && let Some((preview, can_view_full)) =
-            build_read_preview_with_full_file(args.output, raw_path, args.raw_input, full_file)
+        && let Some((preview, can_view_full)) = cached_read_preview_with_full_file(
+            args.entry_id,
+            args.output,
+            raw_path,
+            args.raw_input,
+            full_file,
+            app.agent.markdown_cache.path_probe.epoch(),
+        )
     {
         let total = preview.lines.len();
         let shown = total.min(limit);
@@ -435,26 +447,32 @@ fn draw_preview_well(
             clip,
         );
 
+        let char_w = frame.measure(mono, "0").max(4.0);
+        let ell_w = frame.measure(mono, "…");
         let mut cy = well.y + 6.0;
         for line in preview.lines.iter().take(shown) {
             let row = Rect::new(well.x, cy, well.w, PREVIEW_LINE_H);
-            let baseline = row.y + (row.h + app.fonts.ui_small * 0.72) / 2.0;
-            let no_str = line.line_no.to_string();
-            let no_w = frame.measure(mono, &no_str);
-            frame.text(
-                mono,
-                (sep_x - 6.0 - no_w, baseline),
-                &no_str,
-                p.text_dim.alpha(0.75),
-                clip,
-            );
-            let shown_code = truncate_mono(frame, &line.text, mono, code_w);
-            frame.text(mono, (code_x, baseline), &shown_code, p.text_muted, clip);
+            if row.bottom() >= clip.y && row.y <= clip.bottom() {
+                let baseline = row.y + (row.h + app.fonts.ui_small * 0.72) / 2.0;
+                let no_str = line.line_no.to_string();
+                let no_w = no_str.len() as f32 * char_w;
+                frame.text(
+                    mono,
+                    (sep_x - 6.0 - no_w, baseline),
+                    &no_str,
+                    p.text_dim.alpha(0.75),
+                    clip,
+                );
+                let shown_code = truncate_mono_fast(frame, &line.text, mono, char_w, ell_w, code_w);
+                frame.text(mono, (code_x, baseline), &shown_code, p.text_muted, clip);
+            }
             cy += PREVIEW_LINE_H;
         }
         for notice in notices {
             let row = Rect::new(well.x + 8.0, cy, (well.w - 16.0).max(24.0), PREVIEW_LINE_H);
-            ui_text_small(frame, app, row.x, row, notice, p.text_dim, clip);
+            if row.bottom() >= clip.y && row.y <= clip.bottom() {
+                ui_text_small(frame, app, row.x, row, notice, p.text_dim, clip);
+            }
             cy += PREVIEW_LINE_H;
         }
         draw_tui_fold_bar(
@@ -493,14 +511,16 @@ fn draw_preview_well(
     let mut cy = well.y + 6.0;
     for line in lines.iter().take(shown) {
         let row = Rect::new(well.x + 8.0, cy, inner_w, PREVIEW_LINE_H);
-        let baseline = row.y + (row.h + app.fonts.ui_small * 0.72) / 2.0;
-        let shortened = shorten_workspace_in_text(app, line);
-        if let Some((loc, rest)) = split_match_location(&shortened) {
-            let loc_w = frame.measure(mono, loc);
-            frame.text(mono, (row.x, baseline), loc, p.accent.alpha(0.88), clip);
-            frame.text(mono, (row.x + loc_w, baseline), rest, p.text_muted, clip);
-        } else {
-            frame.text(mono, (row.x, baseline), &shortened, p.text_muted, clip);
+        if row.bottom() >= clip.y && row.y <= clip.bottom() {
+            let baseline = row.y + (row.h + app.fonts.ui_small * 0.72) / 2.0;
+            let shortened = shorten_workspace_in_text(app, line);
+            if let Some((loc, rest)) = split_match_location(&shortened) {
+                let loc_w = frame.measure(mono, loc);
+                frame.text(mono, (row.x, baseline), loc, p.accent.alpha(0.88), clip);
+                frame.text(mono, (row.x + loc_w, baseline), rest, p.text_muted, clip);
+            } else {
+                frame.text(mono, (row.x, baseline), &shortened, p.text_muted, clip);
+            }
         }
         cy += PREVIEW_LINE_H;
     }
@@ -521,178 +541,6 @@ fn draw_preview_well(
     well.bottom() + 6.0
 }
 
-/// 绘制借鉴 `agy-tui/src/ui/rows/fold.rs` 的多按钮行内操作条：
-/// 支持「展开 +40 行（少量增量）」「全部展开」「少量展开（前 16 行）」「查看完整文件」与「收起」。
-#[allow(clippy::too_many_arguments)]
-fn draw_tui_fold_bar(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    entry_id: u64,
-    shown: usize,
-    total: usize,
-    can_view_full: bool,
-    is_full_file: bool,
-    well: Rect,
-    cy: f32,
-    hover: Option<AgentHit>,
-    clip: Rect,
-) {
-    let style = app.agent.prefs.tool_labels;
-    let is_en = style == ToolLabelStyle::Semantic;
-    let bar = Rect::new(well.x + 6.0, cy + 2.0, (well.w - 12.0).max(24.0), 20.0);
-    let font = Font::ui(app.fonts.ui_small);
-    let mut cx = bar.x + 2.0;
-    let mut has_prev = false;
-
-    // 1. 若仍有省略行：先展示静谧省略计数 + 「展开 +40 行」与「全部展开」
-    let omitted = total.saturating_sub(shown);
-    if omitted > 0 {
-        let prefix = if is_en {
-            format!("{omitted} more lines")
-        } else {
-            format!("已省略 {omitted} 行")
-        };
-        let pw = frame.measure(font, &prefix);
-        if cx + pw <= bar.right() {
-            ui_text_small(frame, app, cx, bar, &prefix, p.text_dim, clip);
-            cx += pw;
-            has_prev = true;
-        }
-        if omitted > READ_REVEAL_STEP {
-            let step_lbl = if is_en {
-                format!("Show +{READ_REVEAL_STEP}")
-            } else {
-                format!("展开 +{READ_REVEAL_STEP} 行")
-            };
-            cx = draw_fold_action_link(
-                app,
-                frame,
-                p,
-                bar,
-                cx,
-                has_prev,
-                &step_lbl,
-                AgentHit::ToolOutputStep(entry_id),
-                hover,
-                clip,
-            );
-            has_prev = true;
-        }
-        let all_lbl = if is_en {
-            format!("Show all ({total})")
-        } else {
-            format!("全部展开（共 {total} 行）")
-        };
-        cx = draw_fold_action_link(
-            app,
-            frame,
-            p,
-            bar,
-            cx,
-            has_prev,
-            &all_lbl,
-            AgentHit::ToolOutputExpand(entry_id),
-            hover,
-            clip,
-        );
-        has_prev = true;
-    } else if total > INITIAL_READ_PREVIEW_LINES || is_full_file {
-        // 2. 已展开较多或全文时，提供一键退回「少量展开（前 16 行）」
-        let compact_lbl = if is_en {
-            format!("Compact ({INITIAL_READ_PREVIEW_LINES} lines)")
-        } else {
-            format!("少量展开（前 {INITIAL_READ_PREVIEW_LINES} 行）")
-        };
-        cx = draw_fold_action_link(
-            app,
-            frame,
-            p,
-            bar,
-            cx,
-            has_prev,
-            &compact_lbl,
-            AgentHit::ToolOutputPreview(entry_id),
-            hover,
-            clip,
-        );
-        has_prev = true;
-    }
-
-    // 3. 局部读取且本地完整文件存在更多行时，提供「查看完整文件」
-    if can_view_full {
-        let full_lbl = if is_en { "Full file" } else { "查看完整文件" };
-        cx = draw_fold_action_link(
-            app,
-            frame,
-            p,
-            bar,
-            cx,
-            has_prev,
-            full_lbl,
-            AgentHit::ToolReadFullFile(entry_id),
-            hover,
-            clip,
-        );
-        has_prev = true;
-    }
-
-    // 4. 末尾固定提供「收起」按钮
-    let collapse_lbl = if is_en { "Collapse" } else { "收起" };
-    let _ = draw_fold_action_link(
-        app,
-        frame,
-        p,
-        bar,
-        cx,
-        has_prev,
-        collapse_lbl,
-        AgentHit::ToolCollapse(entry_id),
-        hover,
-        clip,
-    );
-}
-
-/// 在操作条内绘制单个可点击行内文字按钮及前导 ` · ` 分隔符，返回新的右边界横坐标。
-#[allow(clippy::too_many_arguments)]
-fn draw_fold_action_link(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    bar: Rect,
-    mut cx: f32,
-    leading_sep: bool,
-    label: &str,
-    hit: AgentHit,
-    hover: Option<AgentHit>,
-    clip: Rect,
-) -> f32 {
-    let font = Font::ui(app.fonts.ui_small);
-    let sep = if leading_sep { " · " } else { "" };
-    let sep_w = if leading_sep {
-        frame.measure(font, sep)
-    } else {
-        0.0
-    };
-    let lw = frame.measure(font, label);
-    if cx + sep_w + lw > bar.right() + 2.0 {
-        return cx;
-    }
-    if leading_sep {
-        ui_text_small(frame, app, cx, bar, sep, p.text_dim.alpha(0.65), clip);
-        cx += sep_w;
-    }
-    let btn_r = Rect::new(cx - 2.0, bar.y, lw + 4.0, bar.h);
-    let hovered = hover == Some(hit);
-    if hovered {
-        frame.rect_clipped(btn_r, 4.0, p.hover, clip);
-    }
-    let ink = if hovered { p.accent } else { p.text_muted };
-    ui_text_small(frame, app, cx, bar, label, ink, clip);
-    app.hits.agent.push(btn_r.intersect(clip), hit);
-    cx + lw
-}
-
 /// 按细分探索类型绘制对应极简矢量图标。
 fn draw_explore_icon(
     frame: &mut Frame<'_>,
@@ -708,19 +556,36 @@ fn draw_explore_icon(
     }
 }
 
-/// 按等宽字体裁剪超长源码行，避免越出右侧预览边界。
-fn truncate_mono(frame: &mut Frame<'_>, text: &str, font: Font, max_w: f32) -> String {
-    if frame.measure(font, text) <= max_w {
-        return text.to_owned();
+/// 按等宽字体快速裁剪超长源码行：纯 ASCII 走 O(1) 等宽步进直切，含宽字符时按 `frame.advances` 单遍裁剪。
+fn truncate_mono_fast<'a>(
+    frame: &mut Frame<'_>,
+    text: &'a str,
+    font: Font,
+    char_w: f32,
+    ell_w: f32,
+    max_w: f32,
+) -> std::borrow::Cow<'a, str> {
+    if text.is_ascii() {
+        let max_chars = (max_w / char_w).floor().max(0.0) as usize;
+        if text.len() <= max_chars {
+            return std::borrow::Cow::Borrowed(text);
+        }
+        let keep = ((max_w - ell_w).max(0.0) / char_w).floor().max(0.0) as usize;
+        let mut out = String::with_capacity(keep + 3);
+        out.push_str(&text[..keep.min(text.len())]);
+        out.push('…');
+        return std::borrow::Cow::Owned(out);
     }
-    let ell_w = frame.measure(font, "…");
+    if frame.measure(font, text) <= max_w {
+        return std::borrow::Cow::Borrowed(text);
+    }
     let budget = (max_w - ell_w).max(0.0);
+    let chars: Vec<char> = text.chars().collect();
+    let advances = frame.advances(font, &chars);
     let mut out = String::new();
-    let mut w = 0.0;
-    for ch in text.chars() {
-        let mut buf = [0u8; 4];
-        let s = ch.encode_utf8(&mut buf);
-        let cw = frame.measure(font, s);
+    let mut w = 0.0_f32;
+    for (idx, &ch) in chars.iter().enumerate() {
+        let cw = advances.get(idx).copied().unwrap_or(char_w);
         if w + cw > budget {
             break;
         }
@@ -728,7 +593,7 @@ fn truncate_mono(frame: &mut Frame<'_>, text: &str, font: Font, max_w: f32) -> S
         w += cw;
     }
     out.push('…');
-    out
+    std::borrow::Cow::Owned(out)
 }
 
 /// 拆分 grep 输出中的 `path:line:` 前缀，以便着色区分文件定位与代码片段。

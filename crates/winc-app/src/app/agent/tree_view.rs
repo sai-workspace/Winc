@@ -4,9 +4,14 @@
 //!   `is_last_child`、`has_continuation_below`），让单线主干贯通、真实分叉与展开工具组呈现标准树形结构；
 //! - 统一承接键盘上下选择、回车展开/跳转以及滚轮/滚动条游标钳位。
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use winc_agent::acp::{SessionTreeNode, SessionTreeNodeKind, SessionTreeSnapshot};
+
+/// 缓存的树形展示行条目 `(show_all_tools, layout_rev, expanded_len, rows)`。
+type TreeRowsCacheEntry = (bool, u64, usize, Arc<Vec<TreeDisplayRow>>);
 
 /// `/tree` 会话树分支检查器状态。
 pub(crate) struct TreeViewerState {
@@ -22,6 +27,10 @@ pub(crate) struct TreeViewerState {
     pub(crate) show_all_tools: bool,
     /// 已单独点击展开的工具分组 ID 集合（键为该分组首个工具节点的 `id`）。
     pub(crate) expanded_tool_groups: HashSet<String>,
+    /// 折叠态变更版本号（用于在 `toggle_tool_group` / `toggle_all_tools` 后失效拓扑缓存）。
+    layout_rev: u64,
+    /// 缓存的树形展示行序列 `(show_all_tools, layout_rev, expanded_len, Arc<Vec<TreeDisplayRow>>)`。
+    cached_rows: RefCell<Option<TreeRowsCacheEntry>>,
 }
 
 /// 单行树形连线拓扑元数据（驱动 `│`、`├─`、`└─` 与激活路径着色的精确绘制）。
@@ -97,6 +106,8 @@ impl TreeViewerState {
             fork_mode: false,
             show_all_tools: false,
             expanded_tool_groups: HashSet::new(),
+            layout_rev: 0,
+            cached_rows: RefCell::new(None),
         };
         let rows = state.display_rows();
         if let Some(active_pos) = rows.iter().rposition(|row| match row {
@@ -113,11 +124,32 @@ impl TreeViewerState {
         state
     }
 
-    /// 构建当前过滤与折叠态下带有完整父子拓扑连线的树形展示行序列。
+    /// 构建或复用当前过滤与折叠态下带有完整父子拓扑连线的树形展示行序列。
     ///
     /// 返回:
-    /// - 按 DFS 先序排列、含精准连线元数据的展示行列表
-    pub(crate) fn display_rows(&self) -> Vec<TreeDisplayRow> {
+    /// - 按 DFS 先序排列、含精准连线元数据的共享展示行列表 `Arc<Vec<TreeDisplayRow>>`
+    pub(crate) fn display_rows(&self) -> Arc<Vec<TreeDisplayRow>> {
+        let exp_len = self.expanded_tool_groups.len();
+        if let Some((cached_all, cached_rev, cached_exp_len, rows)) =
+            self.cached_rows.borrow().as_ref()
+            && *cached_all == self.show_all_tools
+            && *cached_rev == self.layout_rev
+            && *cached_exp_len == exp_len
+        {
+            return Arc::clone(rows);
+        }
+        let computed = Arc::new(self.compute_display_rows());
+        *self.cached_rows.borrow_mut() = Some((
+            self.show_all_tools,
+            self.layout_rev,
+            exp_len,
+            Arc::clone(&computed),
+        ));
+        computed
+    }
+
+    /// 实际计算当前树拓扑展示行（仅在折叠状态变更时运行一次）。
+    fn compute_display_rows(&self) -> Vec<TreeDisplayRow> {
         let nodes = &self.snapshot.nodes;
         if nodes.is_empty() {
             return Vec::new();
@@ -362,6 +394,7 @@ impl TreeViewerState {
         if !self.expanded_tool_groups.remove(group_id) {
             self.expanded_tool_groups.insert(group_id.to_owned());
         }
+        self.layout_rev = self.layout_rev.wrapping_add(1);
         let len = self.display_rows().len();
         if len > 0 {
             self.selected = self.selected.min(len - 1);
@@ -372,6 +405,7 @@ impl TreeViewerState {
     /// 切换是否全局显示所有工具节点，并重新钳位选中行与滚动位置。
     pub(crate) fn toggle_all_tools(&mut self) {
         self.show_all_tools = !self.show_all_tools;
+        self.layout_rev = self.layout_rev.wrapping_add(1);
         let len = self.display_rows().len();
         if len > 0 {
             self.selected = self.selected.min(len - 1);

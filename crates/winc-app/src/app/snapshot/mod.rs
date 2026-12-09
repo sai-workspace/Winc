@@ -46,6 +46,7 @@ mod agent_v21_path_links;
 mod agent_v22_hover;
 mod agent_v23_startup_perf;
 mod agent_v24_btw_and_subagent_view;
+mod agent_v25_perf_tuning;
 mod editor;
 #[cfg(unix)]
 mod git;

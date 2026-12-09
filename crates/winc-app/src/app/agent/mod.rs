@@ -42,6 +42,7 @@ mod session_sync;
 pub mod sessions;
 pub mod skills_panel;
 pub mod subagent_view;
+mod subagent_view_ops;
 pub mod tabs;
 mod tabs_ops;
 pub mod tabs_query;
@@ -309,8 +310,10 @@ pub struct AgentState {
     pub(crate) markdown_cache: AgentMarkdownCache,
     /// 当前在助手回复正文中拖选的文本选区。
     pub(crate) text_selection: Option<text_select::AgentTextSelection>,
-    /// 本帧内解码的工具图片像素缓存。
+    /// 本帧内解码的工具图片像素缓存（带容量上限防止长会话内存泄漏）。
     pub(crate) image_cache: HashMap<String, AgentDecodedImage>,
+    /// 已解码失败的图片缓存键集合（负向缓存：避免缺失/损坏图片每帧重复触盘或 base64 解码）。
+    pub(crate) image_decode_failed: HashSet<String>,
     /// 来自 `models.dev` 的模型 SVG 图标与着色光栅化缓存。
     pub(crate) model_logos: model_logos::ModelLogoCache,
     /// 面板内轻提示消息 `(文本, 是否错误, 触发时间)`。
@@ -339,6 +342,8 @@ pub struct AgentState {
     pub(crate) cached_code_mode: winc_agent::kernel::tools::exposure::ToolMode,
     /// 是否已完成过 `cached_code_mode` 的首次磁盘读取（避免每次开关面板重复读盘）。
     pub(crate) code_mode_loaded: bool,
+    /// 本轮是否执行过可能修改工作区文件的工具（只读回合结束时不触发全量缓存失效与工作区重载）。
+    pub(crate) turn_touched_workspace: bool,
 }
 
 impl Default for AgentState {
@@ -460,6 +465,7 @@ impl Default for AgentState {
             markdown_cache: AgentMarkdownCache::default(),
             text_selection: None,
             image_cache: HashMap::new(),
+            image_decode_failed: HashSet::new(),
             model_logos: model_logos::ModelLogoCache::default(),
             toast: None,
             next_connect_request_id: 1,
@@ -472,6 +478,7 @@ impl Default for AgentState {
             child_view: None,
             cached_code_mode: winc_agent::kernel::tools::exposure::ToolMode::Direct,
             code_mode_loaded: false,
+            turn_touched_workspace: false,
         }
     }
 }
@@ -611,6 +618,8 @@ impl App {
         self.agent.modal = None;
         self.agent.completion_menu = None;
         self.agent.pending_system_prompt_inspect = false;
+        self.agent.timeline_scroll_target = None;
+        self.agent.thread_list_scroll_target = None;
         self.state.agent_open = false;
         self.agent.motion = self
             .clock(SIDEBAR_ANIMATION)

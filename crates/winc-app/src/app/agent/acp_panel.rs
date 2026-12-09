@@ -5,6 +5,7 @@
 //! 3. 设置桌面端与终端端共享的默认启动后端（`defaultBackend`）；
 //! 4. 支持「保存配置」以及「保存并切换」立即启动/重启目标 ACP 后端。
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 
 use winc_agent::acp::{
@@ -84,6 +85,9 @@ pub(crate) enum AcpPanelRow {
     External(EffectiveAcpBackend),
 }
 
+/// ACP 实时命令预览缓存条目 `(can_edit, entry, launch, preview_cmd, exists_on_path)`。
+type AcpPreviewCacheEntry = (bool, String, String, String, bool);
+
 /// `/acp config` GUI 浮层交互状态。
 pub(crate) struct AcpConfigModalState {
     pub(crate) models_path: PathBuf,
@@ -98,6 +102,10 @@ pub(crate) struct AcpConfigModalState {
     pub(crate) focused: AcpFormField,
     pub(crate) scroll: f32,
     pub(crate) status_note: Option<(String, bool)>,
+    /// 打开面板时缓存的本地供应商数量（避免绘制帧重复读盘 `models.json`）
+    pub(crate) local_provider_count: usize,
+    /// 按 `(can_edit, entry_text, launch_text)` 缓存的实时命令行预览与 `$PATH` 存在性结果
+    preview_cache: RefCell<Option<AcpPreviewCacheEntry>>,
 }
 
 impl AcpConfigModalState {
@@ -111,6 +119,10 @@ impl AcpConfigModalState {
     /// - 初始化完成的 `AcpConfigModalState`
     pub(crate) fn from_path(models_path: PathBuf, prefer_backend_id: Option<&str>) -> Self {
         let config = load_acp_config(Some(&models_path));
+        let local_provider_count =
+            winc_agent::provider_store::load_local_providers_snapshot(Some(&models_path))
+                .providers
+                .len();
         let mut st = Self {
             models_path,
             config,
@@ -124,6 +136,8 @@ impl AcpConfigModalState {
             focused: AcpFormField::EntryCommand,
             scroll: 0.0,
             status_note: None,
+            local_provider_count,
+            preview_cache: RefCell::new(None),
         };
         st.rebuild_rows(prefer_backend_id);
         st
@@ -273,16 +287,33 @@ impl AcpConfigModalState {
         }
     }
 
-    /// 实时组合当前输入框的入口命令与启动命令，返回 `(命令行预览, 入口程序是否存在)`。
+    /// 实时组合当前输入框的入口命令与启动命令，返回 `(命令行预览, 入口程序是否存在)`（相同输入命中缓存，零 `$PATH` 遍历）。
     pub(crate) fn live_command_preview(&self) -> (String, bool) {
-        if !self.can_edit_form() {
+        let can_edit = self.can_edit_form();
+        if !can_edit {
             return ("builtin (进程内 sai-kernel)".into(), true);
         }
-        match combine_entry_and_launch(Some(self.entry_field.text()), Some(self.launch_field.text()))
+        let entry = self.entry_field.text();
+        let launch = self.launch_field.text();
+        if let Some((c_edit, c_entry, c_launch, raw, ok)) = self.preview_cache.borrow().as_ref()
+            && *c_edit == can_edit
+            && c_entry == entry
+            && c_launch == launch
         {
+            return (raw.clone(), *ok);
+        }
+        let (raw, ok) = match combine_entry_and_launch(Some(entry), Some(launch)) {
             Some((prog, _, raw)) => (raw, program_exists(&prog)),
             None => (String::new(), false),
-        }
+        };
+        *self.preview_cache.borrow_mut() = Some((
+            can_edit,
+            entry.to_owned(),
+            launch.to_owned(),
+            raw.clone(),
+            ok,
+        ));
+        (raw, ok)
     }
 
     /// 校验并将当前编辑的后端入口/启动命令写回共享 `models.json`。

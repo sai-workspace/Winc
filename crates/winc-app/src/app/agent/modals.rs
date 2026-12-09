@@ -435,9 +435,11 @@ impl App {
         };
 
         let selected = items.iter().position(|i| i.active).unwrap_or(0);
-        self.agent.modal = Some(AgentModal::Picker(AgentPickerState::new(
-            kind, title, items, selected,
-        )));
+        let mut picker = AgentPickerState::new(kind, title, items, selected);
+        if kind == AgentPickerKind::Model {
+            picker.route_tabs = self.agent_route_tabs();
+        }
+        self.agent.modal = Some(AgentModal::Picker(picker));
         self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.reset_blink();
         self.request_redraw();

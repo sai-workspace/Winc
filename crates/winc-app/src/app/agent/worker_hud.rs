@@ -53,7 +53,9 @@ impl App {
                 );
             }
         }
-        self.request_redraw();
+        if self.agent.open || matches!(self.agent.modal, Some(AgentModal::WorkerDetail(_))) {
+            self.request_redraw();
+        }
     }
 
     /// 【Winc Agent】【消费 Worker 控制动作反馈】将合并/停止/关闭结果显示在详情卡或轻提示中。
@@ -84,7 +86,9 @@ impl App {
             self.agent.push_toast(message, !ok);
         }
         self.sync_active_child_view();
-        self.request_redraw();
+        if self.agent.open || matches!(self.agent.modal, Some(AgentModal::WorkerDetail(_))) {
+            self.request_redraw();
+        }
     }
 
     /// 打开指定下标托管 Worker 的详情查看与控制浮卡。
@@ -102,7 +106,9 @@ impl App {
             scroll: 0.0,
             status_note: None,
         }));
-        self.request_redraw();
+        if self.agent.open || matches!(self.agent.modal, Some(AgentModal::WorkerDetail(_))) {
+            self.request_redraw();
+        }
     }
 
     /// 统一分发右上角 Worker HUD 条目点击与详情浮卡内按钮动作。

@@ -140,9 +140,10 @@ impl App {
             .parallel_sessions
             .iter()
             .find(|(_, slot)| {
-                winc_agent::canonical_backend_id(&slot.backend) == want
-                    && (slot.transcript.session_id.as_deref() == Some(session_id)
-                        || slot.pending_resume.as_deref() == Some(session_id))
+                (slot.transcript.session_id.as_deref() == Some(session_id)
+                    || slot.pending_resume.as_deref() == Some(session_id))
+                    && (slot.backend == want
+                        || winc_agent::canonical_backend_id(&slot.backend) == want)
             })
             .map(|(k, _)| k.clone())
     }

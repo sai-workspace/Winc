@@ -36,11 +36,6 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
 
         let is_model_hub = picker.kind == AgentPickerKind::Model;
         let is_workspace = picker.kind == AgentPickerKind::Workspace;
-        let route_tabs = if is_model_hub {
-            app.agent_route_tabs()
-        } else {
-            Vec::new()
-        };
         let effort_choices: Vec<(String, String, bool)> = if is_model_hub {
             app.agent
                 .config_options
@@ -124,7 +119,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
 
         // 3. 顶部栏：模型浮层渲染路由标签条；工作区浮层固定展示「+ 加入工作区」按钮；其余渲染紧凑标题条
         let mut cursor_y = if is_model_hub {
-            draw_route_tab_bar(app, frame, card, &route_tabs, hover)
+            draw_route_tab_bar(app, frame, card, &picker.route_tabs, hover)
         } else if is_workspace {
             draw_workspace_header(app, frame, card, filtered.len(), visible_rows, hover)
         } else {

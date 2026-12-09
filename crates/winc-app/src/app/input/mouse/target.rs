@@ -248,30 +248,43 @@ impl App {
 
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的悬停目标。
     pub(in crate::app) fn hover_at(&self, x: f32, y: f32) -> Hover {
+        self.hover_at_with_target(x, y).0
+    }
+
+    /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的悬停目标与底层 [`Target`]，供指针样式直接复用。
+    ///
+    /// 参数:
+    /// - `x`: 鼠标逻辑横坐标
+    /// - `y`: 鼠标逻辑纵坐标
+    ///
+    /// 返回:
+    /// - `(悬停目标, 可选已解析的底层命中 Target)`
+    pub(in crate::app) fn hover_at_with_target(&self, x: f32, y: f32) -> (Hover, Option<Target>) {
         let l = &self.layout;
         // 窗口内的提示框和菜单位于最上层，打开期间下方的部件不产生悬停。
         if self.modal_open() {
-            return Hover::None;
+            return (Hover::None, None);
         }
         // 诊断卡片中有选区时指针可以离开卡片，仍指着该诊断。
         if let hover @ Hover::LspDiagnostic(_) = self.pointer.hover
             && self.lsp_tip_holds(TipCard::Diagnostic)
         {
-            return hover;
+            return (hover, None);
         }
 
         // 拖动滚动条时鼠标会经过文件树的行和编辑区，悬停保持在这根滚动条上，下方的内容不高亮。
         // 拖动文件树中的项或标签时没有悬停目标；文件树中高亮的是放置目标目录，而不是鼠标所在的行。
         match self.pointer.drag {
-            Drag::Scrollbar { bar, .. } => return Hover::Scrollbar(bar),
-            Drag::DiffSplit { .. } => return Hover::None,
+            Drag::Scrollbar { bar, .. } => return (Hover::Scrollbar(bar), None),
+            Drag::DiffSplit { .. } => return (Hover::None, None),
             _ if self.tree_dragging().is_some() || self.tab_dragging() => {
-                return Hover::None;
+                return (Hover::None, None);
             }
             _ => {}
         }
 
-        match self.target_at(x, y) {
+        let target = self.target_at(x, y);
+        let hover = match target {
             Target::WindowControl(control) => Hover::WindowControl(control),
             Target::ResizeEdge(direction) => Hover::ResizeEdge(direction),
             Target::Notice(id) => Hover::Notice(id),
@@ -385,7 +398,8 @@ impl App {
             | Target::LogText
             | Target::Editor
             | Target::None => Hover::None,
-        }
+        };
+        (hover, Some(target))
     }
 
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处最上层的可交互目标。
@@ -1045,10 +1059,10 @@ impl App {
         }
         let (x, y) = self.pointer.mouse;
         self.track_markdown_drag_hover(x, y);
-        let hover = self.hover_at(x, y);
+        let (hover, target) = self.hover_at_with_target(x, y);
         if hover != self.pointer.hover {
             self.set_hover(hover);
-            self.update_cursor_icon();
+            self.update_cursor_icon_with_target(target);
         }
         if self.link_modifier() {
             self.update_text_link();
@@ -1083,7 +1097,7 @@ impl App {
 
 /// 窗口中某一点上最上层的可交互目标，见 [`App::target_at`]。
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Target {
+pub(in crate::app) enum Target {
     /// 在文件中查找的对话框中的部位。
     SearchDialog(crate::app::workspace::search_dialog::DialogPart),
     /// 辅助栏的「搜索」标签中的部位。

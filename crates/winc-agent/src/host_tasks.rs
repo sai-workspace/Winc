@@ -68,7 +68,7 @@ impl AgentHost {
             }
         };
         let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
+        let wake = self.wake_coalesced_fn();
         let flag = Arc::clone(&self.discovery_in_flight);
         rt.spawn_blocking(move || {
             let _guard = InFlightGuard(flag);
@@ -101,7 +101,7 @@ impl AgentHost {
     ) -> Result<()> {
         let rt = runtime()?;
         let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
+        let wake = self.wake_coalesced_fn();
         rt.spawn(async move {
             let result = fetch_provider_models(&provider_id, &base_url, &api_key, protocol)
                 .await
@@ -134,7 +134,7 @@ impl AgentHost {
     ) -> Result<()> {
         let rt = runtime()?;
         let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
+        let wake = self.wake_coalesced_fn();
         rt.spawn(async move {
             let model = build_manual_model_entry(&model_id).await;
             if out_tx
@@ -182,7 +182,7 @@ impl AgentHost {
     ) -> Result<()> {
         let rt = runtime()?;
         let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
+        let wake = self.wake_coalesced_fn();
         rt.spawn(async move {
             let result =
                 test_provider_connection(&provider_id, &base_url, &api_key, api, &model_id).await;
@@ -222,7 +222,7 @@ impl AgentHost {
     ) -> Result<()> {
         let rt = runtime()?;
         let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
+        let wake = self.wake_coalesced_fn();
         rt.spawn(async move {
             let result = fetch_model_logo_svg(&raw_model_id, &display_name, &backend_id).await;
             if out_tx
@@ -231,6 +231,51 @@ impl AgentHost {
             {
                 (wake)();
             }
+        });
+        Ok(())
+    }
+
+    /// 【宿主桥接】【后台异步渐进扫描 `@` 工作区文件】避免键入 `@` 在大仓库中阻塞 GUI 主线程。
+    ///
+    /// 参数:
+    /// - `cwd`: 目标工作区根目录
+    /// - `generation`: `CompletionCache::mark_files_scanning` 分配的代际号
+    ///
+    /// 返回:
+    /// - 派发成功返回 `Ok(())`
+    ///
+    /// # Errors
+    ///
+    /// 当后台异步运行时初始化失败时返回错误。
+    pub fn scan_completion_files_async(&self, cwd: String, generation: u64) -> Result<()> {
+        let rt = runtime()?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = self.completion_scan_cancel.lock()
+            && let Some(prev) = guard.replace(Arc::clone(&cancel))
+        {
+            prev.store(true, Ordering::Relaxed);
+        }
+        let out_tx = self.tx.clone();
+        let wake = self.wake_coalesced_fn();
+        rt.spawn_blocking(move || {
+            let cwd_cb = cwd.clone();
+            let _ = sai_core::completion::scan_workspace_files_progressive(
+                &cwd,
+                &cancel,
+                |files, complete| {
+                    if out_tx
+                        .send(AgentHostEvent::CompletionFiles {
+                            cwd: cwd_cb.clone(),
+                            generation,
+                            files,
+                            complete,
+                        })
+                        .is_ok()
+                    {
+                        (wake)();
+                    }
+                },
+            );
         });
         Ok(())
     }
@@ -245,7 +290,7 @@ impl AgentHost {
     ) -> Result<()> {
         let rt = runtime()?;
         let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
+        let wake = self.wake_coalesced_fn();
         rt.spawn(async move {
             let result = fetch_provider_logo_svg(&provider_id, &display_name, &base_url).await;
             if out_tx

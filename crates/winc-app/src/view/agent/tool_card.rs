@@ -1,6 +1,8 @@
 //! 【Winc Agent】【公共工具渲染辅助】提供工具卡片共用的工作区路径精简、控制台输出块与
 //! 等比缩放 PNG 图像预览测量与绘制。
 
+use std::sync::OnceLock;
+
 use cpui_render::{Font, Frame, Rect};
 
 use super::markdown::wrap_text_lines;
@@ -121,7 +123,9 @@ pub(super) fn draw_console_output(
     let mut cy_line = console.y + 6.0;
     for line in lines.iter().take(shown) {
         let row = Rect::new(console.x + 8.0, cy_line, inner_w, 16.0);
-        draw_console_line_with_paths(app, frame, p, font, line, row, hover, clip);
+        if row.bottom() >= clip.y && row.y <= clip.bottom() {
+            draw_console_line_with_paths(app, frame, p, font, line, row, hover, clip);
+        }
         cy_line += 16.0;
     }
     if has_toggle {
@@ -323,11 +327,18 @@ fn parse_console_file_path(token: &str) -> Option<(usize, usize, String, Option<
     if !is_likely_file_path(raw_path) {
         return None;
     }
+    static CACHED_HOME: OnceLock<Option<String>> = OnceLock::new();
     let expanded = if let Some(rest) = raw_path.strip_prefix("~/")
-        && let Ok(home) = std::env::var("HOME")
-        && !home.is_empty()
+        && let Some(home) = CACHED_HOME
+            .get_or_init(|| {
+                std::env::var("HOME")
+                    .ok()
+                    .map(|h| h.trim_end_matches('/').to_owned())
+                    .filter(|h| !h.is_empty())
+            })
+            .as_deref()
     {
-        format!("{}/{rest}", home.trim_end_matches('/'))
+        format!("{home}/{rest}")
     } else {
         raw_path.to_owned()
     };

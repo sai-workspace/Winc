@@ -30,24 +30,20 @@ const TREE_ROW_H: f32 = 30.0;
 /// - `frame`: 当前渲染帧
 /// - `card`: 局部浮层卡片外框
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
-    let (title, show_all_tools, fork_mode, selected, scroll, rows, nodes_snapshot) = {
-        let Some(AgentModal::Tree(tree)) = app.agent.modal.as_ref() else {
-            return;
-        };
-        let title = format!(
-            "会话分支树 · {} 节点 / {} 分支",
-            tree.snapshot.total_entries, tree.snapshot.branch_count
-        );
-        (
-            title,
-            tree.show_all_tools,
-            tree.fork_mode,
-            tree.selected,
-            tree.scroll,
-            tree.display_rows(),
-            tree.snapshot.nodes.clone(),
-        )
+    // 1. 临时移出分支树状态，零克隆直借 `tree.snapshot.nodes` 与已缓存 `display_rows()`
+    let Some(AgentModal::Tree(tree)) = app.agent.modal.take() else {
+        return;
     };
+    let title = format!(
+        "会话分支树 · {} 节点 / {} 分支",
+        tree.snapshot.total_entries, tree.snapshot.branch_count
+    );
+    let show_all_tools = tree.show_all_tools;
+    let fork_mode = tree.fork_mode;
+    let selected = tree.selected;
+    let scroll = tree.scroll;
+    let rows = tree.display_rows();
+    let nodes_snapshot = &tree.snapshot.nodes;
     let top_y = draw_modal_header(app, frame, card, &title);
 
     let palette = std::sync::Arc::clone(&app.palette);
@@ -400,6 +396,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     if can_confirm {
         app.hits.agent.push(confirm_r, AgentHit::TreeConfirm);
     }
+    app.agent.modal = Some(AgentModal::Tree(tree));
 }
 
 /// 绘制贯通连续的 1px 矢量树形分支连线（祖先持续竖线 `│`、同列直干、分叉肘线 `├─`/`└─` 与向下子干）。

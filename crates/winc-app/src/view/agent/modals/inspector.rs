@@ -196,7 +196,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         let mut bar_info = None;
         frame.within(viewport, |frame| {
             let mut ly = viewport.y - ins.scroll;
-            for line in &lines {
+            for line in lines.iter() {
                 if ly + line_h >= viewport.y && ly <= viewport.bottom() {
                     let trimmed = line.trim_start();
                     let col = if trimmed.starts_with("===") || trimmed.starts_with("##") {

@@ -131,15 +131,114 @@ pub fn merge_backend_sessions(
     merged
 }
 
-/// 按更新时间倒序排列会话列表（无法解析时间戳的条目排在末尾）。
+/// 将全部在线后端分桶列表与磁盘发现列表单遍合并去重，并仅执行一次预解析时间戳倒序排序。
+///
+/// 参数:
+/// - `live_by_backend`: 已排序的 `(规范后端标识, 实时会话列表)` 分桶切片
+/// - `discovered`: 本机磁盘异步发现的历史会话列表
+///
+/// 返回:
+/// - 去重补全并按更新时间倒序排列的最终会话清单
+pub fn merge_all_backend_sessions(
+    live_by_backend: &[(&str, &[SessionSummary])],
+    discovered: &[SessionSummary],
+) -> Vec<SessionSummary> {
+    let total_cap = discovered.len()
+        + live_by_backend
+            .iter()
+            .map(|(_, list)| list.len())
+            .sum::<usize>();
+    let mut index_by_key: HashMap<(String, String), usize> = HashMap::with_capacity(total_cap);
+    let mut merged: Vec<SessionSummary> = Vec::with_capacity(total_cap);
+
+    // 1. 先按后端分桶顺序合入在线后端实时列表，确保运行期最新状态优先
+    for &(backend_id, list) in live_by_backend {
+        let fallback_id = canonical_backend_id(backend_id);
+        for item in list {
+            if item.session_id.trim().is_empty() {
+                continue;
+            }
+            let backend = if item.backend.trim().is_empty() {
+                fallback_id.clone()
+            } else {
+                canonical_backend_id(&item.backend)
+            };
+            let key = (backend.clone(), item.session_id.clone());
+            if let Some(&pos) = index_by_key.get(&key) {
+                fill_missing_summary_fields(&mut merged[pos], item);
+                continue;
+            }
+            let mut entry = item.clone();
+            entry.backend = backend;
+            index_by_key.insert(key, merged.len());
+            merged.push(entry);
+        }
+    }
+
+    // 2. 再合入磁盘发现列表，对同键补齐缺失标题/工作区/更新时间
+    for item in discovered {
+        if item.session_id.trim().is_empty() {
+            continue;
+        }
+        let backend = canonical_backend_id(&item.backend);
+        let key = (backend.clone(), item.session_id.clone());
+        if let Some(&pos) = index_by_key.get(&key) {
+            fill_missing_summary_fields(&mut merged[pos], item);
+        } else {
+            let mut entry = item.clone();
+            entry.backend = backend;
+            index_by_key.insert(key, merged.len());
+            merged.push(entry);
+        }
+    }
+
+    // 3. 仅做一次 O(N) 预解析时间戳排序
+    sort_sessions_newest_first(&mut merged);
+    merged
+}
+
+/// 用来源条目的非空字段补全已有合并会话条目的空缺字段。
+fn fill_missing_summary_fields(existing: &mut SessionSummary, incoming: &SessionSummary) {
+    if existing.title.trim().is_empty() && !incoming.title.trim().is_empty() {
+        existing.title = incoming.title.clone();
+    }
+    if existing.cwd.trim().is_empty() && !incoming.cwd.trim().is_empty() {
+        existing.cwd = incoming.cwd.clone();
+    }
+    if existing.updated_at.trim().is_empty() && !incoming.updated_at.trim().is_empty() {
+        existing.updated_at = incoming.updated_at.clone();
+    }
+}
+
+/// 按更新时间倒序排列会话列表（预先 O(N) 解析全部时间戳，原地轮换零克隆）。
 pub(crate) fn sort_sessions_newest_first(list: &mut [SessionSummary]) {
-    list.sort_by(|a, b| {
-        let ta = parse_sort_timestamp(&a.updated_at);
-        let tb = parse_sort_timestamp(&b.updated_at);
+    let n = list.len();
+    if n <= 1 {
+        return;
+    }
+    // 1. 预解析全部时间戳并对索引排序，避免比较器内重复解析 RFC3339
+    let mut order: Vec<(i64, usize)> = list
+        .iter()
+        .enumerate()
+        .map(|(idx, s)| (parse_sort_timestamp(&s.updated_at), idx))
+        .collect();
+    order.sort_by(|&(ta, ia), &(tb, ib)| {
         tb.cmp(&ta)
-            .then_with(|| b.updated_at.cmp(&a.updated_at))
-            .then_with(|| a.session_id.cmp(&b.session_id))
+            .then_with(|| list[ib].updated_at.cmp(&list[ia].updated_at))
+            .then_with(|| list[ia].session_id.cmp(&list[ib].session_id))
     });
+    // 2. 构造原下标 -> 目标槽位映射并执行 O(N) 原地轮换，零 SessionSummary 克隆
+    let mut dest = vec![0usize; n];
+    for (new_pos, (_, old_idx)) in order.into_iter().enumerate() {
+        dest[old_idx] = new_pos;
+    }
+    for i in 0..n {
+        while dest[i] != i {
+            let target = dest[i];
+            list.swap(i, target);
+            dest.swap(i, target);
+        }
+    }
 }
 
 /// 将 `SystemTime` 格式化为标准 UTC RFC3339 字符串（零外部日期库依赖）。

@@ -489,9 +489,11 @@ pub(super) fn draw_thought_entry(
     frame.rect_clipped(guide, 1.0, ui::soft_divider(p), clip);
 
     let mut y = body_top;
-    for line in &lines {
+    for line in lines.iter() {
         let row = Rect::new(rect.x + 16.0, y, inner_w, THOUGHT_LINE_H);
-        ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+        if row.bottom() >= clip.y && row.y <= clip.bottom() {
+            ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+        }
         y += THOUGHT_LINE_H;
     }
 
@@ -585,9 +587,11 @@ pub(super) fn draw_notice_entry(
     let inner_w = (rect.w - right_pad).max(60.0);
     let lines = wrap_text_lines(frame, text, app.fonts.ui_small, inner_w);
     let mut y = rect.y + 8.0;
-    for line in &lines {
+    for line in lines.iter() {
         let row = Rect::new(rect.x + 28.0, y, inner_w, 18.0);
-        ui_text_small(frame, app, row.x, row, line, ink, clip);
+        if row.bottom() >= clip.y && row.y <= clip.bottom() {
+            ui_text_small(frame, app, row.x, row, line, ink, clip);
+        }
         y += 18.0;
     }
     if is_error && !text.trim().is_empty() {

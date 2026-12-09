@@ -9,8 +9,8 @@ use cpui_render::{Color, Font, Frame, Rect};
 use serde_json::Value;
 
 use super::shell_fmt::{
-    classify_output_line, output_line_color, parse_shell_output, shell_token_color,
-    tokenize_shell_line,
+    classify_output_line, extract_exit_code_fast, output_line_color, parse_shell_output,
+    shell_token_color, tokenize_shell_line,
 };
 use super::{ToolViewArgs, draw_status_mark, is_tool_open, status_reserve};
 use crate::app::agent::AgentHit;
@@ -164,8 +164,8 @@ pub(super) fn measure_height(
     content_w: f32,
 ) -> f32 {
     let is_open = is_tool_open(app, args);
-    let cmd = extract_command_text(args);
     let well_h = if is_open {
+        let cmd = extract_command_text(args);
         measure_terminal_well_height(
             app,
             frame,
@@ -202,17 +202,22 @@ pub(super) fn draw(
     let hit = AgentHit::ToolToggle(args.entry_id);
     let is_open = is_tool_open(app, args);
     let cmd = extract_command_text(args);
-    let parsed = parse_shell_output(args.output);
-    let has_well = is_open
-        && (cmd.is_some() || !parsed.body_lines.is_empty() || parsed.exit_code.is_some());
+    // 折叠态仅零拷贝提取退出码，避免对大型命令输出逐行克隆解析
+    let parsed_open = is_open.then(|| parse_shell_output(args.output));
+    let exit_code = parsed_open
+        .as_ref()
+        .map_or_else(|| extract_exit_code_fast(args.output), |po| po.exit_code);
+    let has_well = parsed_open.as_ref().is_some_and(|po| {
+        cmd.is_some() || !po.body_lines.is_empty() || po.exit_code.is_some()
+    });
     let has_images = !args.images.is_empty() && !args.image_collapsed;
     let has_body = has_well || has_images;
 
     let s_low = args.status.trim().to_ascii_lowercase();
     let is_failed = matches!(s_low.as_str(), "failed" | "error")
-        || parsed.exit_code.is_some_and(|c| c != 0);
+        || exit_code.is_some_and(|c| c != 0);
     let is_running = matches!(s_low.as_str(), "in_progress" | "running" | "pending");
-    let badge = command_badge(args.name, parsed.exit_code, is_failed, is_running);
+    let badge = command_badge(args.name, exit_code, is_failed, is_running);
 
     // 1. 展开态使用 12px 细描边圆角卡片，折叠态融入时间线
     if has_body {
@@ -367,22 +372,24 @@ pub(super) fn draw(
         ui_text_small(frame, app, text_x, head, &txt, title_col, clip);
     }
 
-    // 3. 展开态等宽终端井区（Shell 语法着色 `$ cmd` + 语义着色终端输出）
+    // 3. 展开态等宽终端井区（Shell 语法着色 `$ cmd` + 语义着色终端输出，并跳过裁剪外行）
     let mut y = head.bottom() + 4.0;
-    if has_well {
+    if has_well
+        && let Some(parsed) = parsed_open.as_ref()
+    {
         let inner_w = (rect.w - 36.0).max(60.0);
         let mono = Font::mono(app.fonts.ui_small);
         let cmd_lines = cmd
             .as_deref()
             .map(|c| wrap_font_lines(frame, &format!("$ {c}"), mono, inner_w))
-            .unwrap_or_default();
+            .unwrap_or_else(|| Arc::new(Vec::new()));
         let body_joined = parsed.body_lines.join("\n");
         let out_lines = if !body_joined.trim().is_empty() {
             wrap_font_lines(frame, &body_joined, mono, inner_w)
         } else if let Some(code) = parsed.exit_code {
-            vec![format!("命令已结束（退出码 {code}，无标准输出）")]
+            Arc::new(vec![format!("命令已结束（退出码 {code}，无标准输出）")])
         } else {
-            Vec::new()
+            Arc::new(Vec::new())
         };
         let full_open = app.agent.expanded_full_outputs.contains(&args.entry_id);
         let cmd_shown = cmd_lines.len().min(if full_open { 8 } else { 3 });
@@ -414,23 +421,29 @@ pub(super) fn draw(
         let mut ly = well.y + 6.0;
         for line in cmd_lines.iter().take(cmd_shown) {
             let row = Rect::new(well.x + 8.0, ly, inner_w, 16.5);
-            draw_colored_shell_line(frame, p, app.fonts.ui_small, row.x, row, line, clip);
+            if row.bottom() >= clip.y && row.y <= clip.bottom() {
+                draw_colored_shell_line(frame, p, app.fonts.ui_small, row.x, row, line, clip);
+            }
             ly += 16.5;
         }
         if cmd_shown > 0 && out_shown > 0 {
-            frame.rect_clipped(
-                Rect::new(well.x + 8.0, ly + 3.0, (well.w - 16.0).max(0.0), 1.0),
-                0.0,
-                ui::soft_divider(p),
-                clip,
-            );
+            if ly + 7.0 >= clip.y && ly <= clip.bottom() {
+                frame.rect_clipped(
+                    Rect::new(well.x + 8.0, ly + 3.0, (well.w - 16.0).max(0.0), 1.0),
+                    0.0,
+                    ui::soft_divider(p),
+                    clip,
+                );
+            }
             ly += 7.0;
         }
         for line in out_lines.iter().take(out_shown) {
             let row = Rect::new(well.x + 8.0, ly, inner_w, 16.5);
-            let kind = classify_output_line(line);
-            let col = output_line_color(p, kind);
-            draw_mono_line(frame, app.fonts.ui_small, row.x, row, line, col, clip);
+            if row.bottom() >= clip.y && row.y <= clip.bottom() {
+                let kind = classify_output_line(line);
+                let col = output_line_color(p, kind);
+                draw_mono_line(frame, app.fonts.ui_small, row.x, row, line, col, clip);
+            }
             ly += 16.5;
         }
         if has_toggle {

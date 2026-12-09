@@ -684,15 +684,26 @@ pub(super) fn draw_shimmer_text(
     glow: Color,
     clip: Rect,
 ) -> f32 {
+    if text.is_empty() {
+        return x;
+    }
     let font = Font::ui(app.fonts.ui_small);
     let baseline = row.y + (row.h + app.fonts.ui_small * 0.72) / 2.0;
-    let total_w = frame.measure(font, text).max(1.0);
-    // 相位映射至 -0.35..1.35，使光带从左侧自然滑入并自右侧柔和淡出
+    // 1. 单次批量 `frame.advances` 计算全部字符步进，避免逐字素重复整形测量
+    let chars: Vec<char> = text.chars().collect();
+    let advances = frame.advances(font, &chars);
+    let total_w: f32 = advances.iter().copied().sum::<f32>().max(1.0);
+    // 2. 相位映射至 -0.35..1.35，使光带从左侧自然滑入并自右侧柔和淡出
     let wave = shimmer_phase() * 1.70 - 0.35;
     let band = 0.34_f32;
     let mut cx = x;
+    let mut char_idx = 0usize;
     for g in text.graphemes(true) {
-        let gw = frame.measure(font, g);
+        let n = g.chars().count();
+        let gw: f32 = advances
+            .get(char_idx..char_idx + n)
+            .map_or(0.0, |s| s.iter().copied().sum());
+        char_idx += n;
         let frac = ((cx - x) + gw * 0.5) / total_w;
         let dist = ((frac - wave).abs() / band).min(1.0);
         let intensity = 0.5 * (1.0 + (std::f32::consts::PI * dist).cos());

@@ -4,7 +4,7 @@
 //! 3. 绘制折叠态底部柔和底色渐隐与紧凑「展开全部（共 N 行） / 收起 / 复制全文」气泡内嵌操作行。
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use cpui_render::{Color, Font, Frame, Rect};
@@ -29,8 +29,8 @@ pub(super) const USER_FOLD_BAR_H: f32 = 24.0;
 /// 气泡正文与底端折叠栏之间的垂直间距（逻辑像素）。
 pub(super) const USER_FOLD_BAR_GAP: f32 = 6.0;
 
-/// 缓存容量上限（覆盖单次长会话可见区及最近滚动窗口，防止内存无界增长）。
-const MAX_CACHE_ENTRIES: usize = 160;
+/// 缓存容量上限（覆盖单次长会话可见区及最近滚动窗口，采用真 LRU 淘汰防止长会话抖动）。
+const MAX_CACHE_ENTRIES: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct UserRichCacheKey {
@@ -46,27 +46,36 @@ struct UserRichCacheKey {
 
 #[derive(Default)]
 struct UserRichCache {
-    map: HashMap<UserRichCacheKey, Arc<RichUserLayout>>,
-    order: VecDeque<UserRichCacheKey>,
+    tick: u64,
+    map: HashMap<UserRichCacheKey, (u64, Arc<RichUserLayout>)>,
 }
 
 impl UserRichCache {
-    fn get(&self, key: &UserRichCacheKey) -> Option<Arc<RichUserLayout>> {
-        self.map.get(key).cloned()
+    fn get(&mut self, key: &UserRichCacheKey) -> Option<Arc<RichUserLayout>> {
+        self.tick = self.tick.wrapping_add(1);
+        let now = self.tick;
+        let entry = self.map.get_mut(key)?;
+        entry.0 = now;
+        Some(Arc::clone(&entry.1))
     }
 
     fn insert(&mut self, key: UserRichCacheKey, value: Arc<RichUserLayout>) {
+        self.tick = self.tick.wrapping_add(1);
+        let now = self.tick;
         if let std::collections::hash_map::Entry::Occupied(mut e) = self.map.entry(key) {
-            e.insert(value);
+            e.insert((now, value));
             return;
         }
-        while self.order.len() >= MAX_CACHE_ENTRIES {
-            if let Some(old) = self.order.pop_front() {
-                self.map.remove(&old);
-            }
+        if self.map.len() >= MAX_CACHE_ENTRIES
+            && let Some(oldest) = self
+                .map
+                .iter()
+                .min_by_key(|(_, (used, _))| *used)
+                .map(|(&k, _)| k)
+        {
+            self.map.remove(&oldest);
         }
-        self.order.push_back(key);
-        self.map.insert(key, value);
+        self.map.insert(key, (now, value));
     }
 }
 
@@ -74,12 +83,24 @@ thread_local! {
     static USER_RICH_CACHE: RefCell<UserRichCache> = RefCell::new(UserRichCache::default());
 }
 
-/// 快速计算字节切片的 64 位 FNV-1a 哈希（用于用户气泡排版缓存键校验）。
+/// 计算字节切片的 64 位 FNV-1a 指纹（超过 2KB 时 O(1) 采样首/中/尾各 512 字节 + 长度，消除超大粘贴每帧全扫）。
 fn fnv1a_64(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x100000001b3);
+    let mut mix = |slice: &[u8]| {
+        for &b in slice {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    };
+    if bytes.len() <= 2048 {
+        mix(bytes);
+    } else {
+        let len = bytes.len();
+        let mid = len / 2 - 256;
+        mix(&bytes[..512]);
+        mix(&bytes[mid..mid + 512]);
+        mix(&bytes[len - 512..]);
+        mix(&len.to_le_bytes());
     }
     hash
 }
@@ -117,7 +138,7 @@ pub(super) fn get_or_layout_user_bubble(
         font_small_q: (app.fonts.ui_small.max(1.0) * 4.0).round() as u16,
         expanded,
     };
-    if let Some(hit) = USER_RICH_CACHE.with(|c| c.borrow().get(&key)) {
+    if let Some(hit) = USER_RICH_CACHE.with(|c| c.borrow_mut().get(&key)) {
         return hit;
     }
     let computed = Arc::new(layout_user_bubble_content(

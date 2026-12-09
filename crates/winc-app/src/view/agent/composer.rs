@@ -9,7 +9,8 @@ use super::area_scrollbar::{
     COMPOSER_RAIL_W, composer_line_limits, draw_composer_line_badge, draw_composer_overflow_rail,
 };
 use super::composer_rich::{
-    build_composer_field_highlights, draw_attached_context_chips, draw_pasted_block_chips,
+    build_composer_field_highlights, cached_scaled_thumb, draw_attached_context_chips,
+    draw_pasted_block_chips,
 };
 use super::composer_tray::{ENV_TRAY_TOP_H, draw_env_tray_bar};
 use super::icons as agent_icons;
@@ -20,7 +21,8 @@ use crate::app::{App, Focus, Hover};
 use crate::icons::{self, Direction};
 use crate::theme::RADIUS_ROW;
 use crate::view::{
-    AREA_LINE, center, draw_area_field_highlighted, truncate_end, ui_text_small, wrap_area_field,
+    AREA_LINE, AreaWrap, center, draw_area_field_highlighted, truncate_end, ui_text_small,
+    wrap_area_field,
 };
 
 /// 粘贴图片缩略图卡片边长（逻辑像素）。
@@ -50,35 +52,44 @@ fn composer_top_inner_pad(show_tray: bool) -> f32 {
     }
 }
 
-/// 依据输入行数、粘贴图片缩略图与附加文件胶囊计算双层悬浮输入台整体高度。
+/// 输入台测量结果（由 `measure_composer_layout` 计算并直接交给 `draw_composer` 复用，避免同帧二次折行）。
+pub(super) struct ComposerMeasure {
+    pub(super) height: f32,
+    area_w: f32,
+    default_cap: usize,
+    wrap: AreaWrap,
+}
+
+/// 依据输入行数、粘贴图片缩略图与附加文件胶囊计算双层悬浮输入台整体高度，并缓存当帧折行供绘制直接复用。
 ///
 /// 参数:
 /// - `app`: 应用状态
 /// - `frame`: 当前渲染帧
 /// - `panel_w`: 主工作区宽度
+/// - `panel_h`: 主工作区高度
 ///
 /// 返回:
-/// - 输入台区域逻辑高度
-pub(super) fn measure_composer_height(
+/// - 含高度与已折行 `AreaWrap` 的 [`ComposerMeasure`]
+pub(super) fn measure_composer_layout(
     app: &mut App,
     frame: &mut Frame<'_>,
     panel_w: f32,
     panel_h: f32,
-) -> f32 {
+) -> ComposerMeasure {
     let (_, col_w) = ui::column_span(Rect::new(0.0, 0.0, panel_w, 100.0), 14.0);
     let (default_cap, active_cap) = composer_line_limits(panel_h, app.agent.composer_expanded);
     let base_w = (col_w - 24.0).max(40.0);
     let mut composer = std::mem::take(&mut app.agent.composer);
     let focused = app.focus == Focus::Agent(crate::app::AgentFocus::Composer);
-    let probe_w = if app.agent.composer_expanded {
+    let mut area_w = if app.agent.composer_expanded {
         (base_w - COMPOSER_RAIL_W).max(40.0)
     } else {
         base_w
     };
-    let mut wrap = wrap_area_field(app, frame, probe_w, &mut composer, focused);
+    let mut wrap = wrap_area_field(app, frame, area_w, &mut composer, focused);
     if !app.agent.composer_expanded && wrap.lines() > default_cap {
-        let rail_w = (base_w - COMPOSER_RAIL_W).max(40.0);
-        wrap = wrap_area_field(app, frame, rail_w, &mut composer, focused);
+        area_w = (base_w - COMPOSER_RAIL_W).max(40.0);
+        wrap = wrap_area_field(app, frame, area_w, &mut composer, focused);
     }
     let lines = wrap.lines().clamp(1, active_cap);
     app.agent.composer = composer;
@@ -100,14 +111,20 @@ pub(super) fn measure_composer_height(
     } else {
         CHIP_STRIP_STEP_H
     };
-    CARD_OUTER_V
+    let height = CARD_OUTER_V
         + top_inner
         + img_h
         + ctx_h
         + paste_h
         + lines as f32 * AREA_LINE
         + COMPOSER_AREA_BOTTOM_GAP
-        + COMPOSER_TOOLBAR_H
+        + COMPOSER_TOOLBAR_H;
+    ComposerMeasure {
+        height,
+        area_w,
+        default_cap,
+        wrap,
+    }
 }
 
 /// 在面板底部 `rect` 绘制与 Winc 设计系统统一的单层圆角输入台。
@@ -116,7 +133,13 @@ pub(super) fn measure_composer_height(
 /// - `app`: 应用状态
 /// - `frame`: 当前渲染帧
 /// - `rect`: 输入台可用矩形
-pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
+/// - `measured`: 本帧 [`measure_composer_layout`] 产出的折行与宽度结果
+pub(super) fn draw_composer(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    measured: ComposerMeasure,
+) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let hover = match app.pointer.hover {
@@ -158,11 +181,12 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         y = draw_pasted_block_chips(app, frame, card, rect, y);
     }
 
-    // 4. 严格对齐 `12px` 光学网格的多行对话输入区（内联语义高亮 + 溢出细滚动条与展开按钮）
+    // 4. 严格对齐 `12px` 光学网格的多行对话输入区（直接复用测量阶段折行结果，避免同帧二次折行）
     let toolbar_h = COMPOSER_TOOLBAR_H;
     let area_h = (card.bottom() - toolbar_h - COMPOSER_AREA_BOTTOM_GAP - y).max(AREA_LINE);
-    let (default_cap, _) = composer_line_limits(app.hits.agent.main_area.h, app.agent.composer_expanded);
-    let full_text_w = (card.w - 24.0).max(40.0);
+    let default_cap = measured.default_cap;
+    let area_w = measured.area_w;
+    let wrap = measured.wrap;
     let image_labels: Vec<String> = app
         .agent
         .attached_images
@@ -184,16 +208,6 @@ pub(super) fn draw_composer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         &app.agent.composer_committed_atoms,
     );
     let mut composer = std::mem::take(&mut app.agent.composer);
-    let mut area_w = if app.agent.composer_expanded {
-        (full_text_w - COMPOSER_RAIL_W).max(40.0)
-    } else {
-        full_text_w
-    };
-    let mut wrap = wrap_area_field(app, frame, area_w, &mut composer, focused);
-    if !app.agent.composer_expanded && wrap.lines() > default_cap {
-        area_w = (full_text_w - COMPOSER_RAIL_W).max(40.0);
-        wrap = wrap_area_field(app, frame, area_w, &mut composer, focused);
-    }
     let total_lines = wrap.lines();
     let area = Rect::new(card.x + 12.0, y, area_w, area_h);
     let ph_raw = if app.agent.busy {
@@ -637,22 +651,33 @@ pub(super) fn draw_image_thumbs_strip(
                 .min(1.0);
             let tw = ((px.width as f32 * factor).round().max(1.0)) as u32;
             let th = ((px.height as f32 * factor).round().max(1.0)) as u32;
-            let scaled = if tw != px.width || th != px.height {
-                px.bilinear_region((tw, th), [0, 0, tw, th])
+            // 1. 原始尺寸直接零拷贝绘制；需要缩放时走有界 LRU 缩略图缓存避免每帧双线性重采样
+            if tw == px.width && th == px.height {
+                let draw_w = px.width as f32 / scale;
+                let draw_h = px.height as f32 / scale;
+                let ox = inner.x + (inner.w - draw_w) / 2.0;
+                let oy = inner.y + (inner.h - draw_h) / 2.0;
+                frame.pixels(
+                    (ox, oy),
+                    px.width,
+                    px.height,
+                    &px.rgba,
+                    inner.intersect(outer_clip),
+                );
             } else {
-                px.clone()
-            };
-            let draw_w = scaled.width as f32 / scale;
-            let draw_h = scaled.height as f32 / scale;
-            let ox = inner.x + (inner.w - draw_w) / 2.0;
-            let oy = inner.y + (inner.h - draw_h) / 2.0;
-            frame.pixels(
-                (ox, oy),
-                scaled.width,
-                scaled.height,
-                &scaled.rgba,
-                inner.intersect(outer_clip),
-            );
+                let scaled = cached_scaled_thumb(px, tw, th);
+                let draw_w = scaled.width as f32 / scale;
+                let draw_h = scaled.height as f32 / scale;
+                let ox = inner.x + (inner.w - draw_w) / 2.0;
+                let oy = inner.y + (inner.h - draw_h) / 2.0;
+                frame.pixels(
+                    (ox, oy),
+                    scaled.width,
+                    scaled.height,
+                    &scaled.rgba,
+                    inner.intersect(outer_clip),
+                );
+            }
         } else {
             let lbl = truncate_end(frame, &img.label, app.fonts.ui_small, tile.w - 8.0);
             ui_text_small(

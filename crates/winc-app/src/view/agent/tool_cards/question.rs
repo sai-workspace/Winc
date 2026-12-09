@@ -62,13 +62,12 @@ pub(super) fn measure_height(
     args: &ToolViewArgs<'_>,
     content_w: f32,
 ) -> f32 {
-    let is_open = is_tool_open(app, args);
+    if !is_tool_open(app, args) {
+        return QUESTION_HEADER_H + 2.0;
+    }
     let Some(rec) = resolve_record(app, args) else {
         return QUESTION_HEADER_H + 2.0;
     };
-    if !is_open {
-        return QUESTION_HEADER_H + 2.0;
-    }
     let inner_w = (content_w - 28.0).max(60.0);
     let mut h = QUESTION_HEADER_H;
     if !rec.items.is_empty() {
@@ -255,27 +254,31 @@ pub(super) fn draw(
             let q_lines = wrap_text_lines(frame, &q_prefix, app.fonts.ui_small, inner_w);
             for line in q_lines.iter().take(2) {
                 let row = Rect::new(rect.x + 14.0, y, inner_w, 16.5);
-                ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+                if row.bottom() >= clip.y && row.y <= clip.bottom() {
+                    ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+                }
                 y += 16.5;
             }
             let (ans_txt, ans_col) = format_answer(p, &item.answer);
             let a_lines = wrap_text_lines(frame, &ans_txt, app.fonts.ui_small, inner_w - 10.0);
             for (li, line) in a_lines.iter().take(2).enumerate() {
                 let row = Rect::new(rect.x + 24.0, y, (inner_w - 10.0).max(20.0), 16.5);
-                if li == 0 {
-                    agent_icons::status_dot(
-                        frame,
-                        (rect.x + 16.5, row.y + row.h / 2.0),
-                        2.0,
-                        if matches!(item.answer, QuestionAnswer::Pending) {
-                            p.warning
-                        } else {
-                            p.git_added
-                        },
-                        clip,
-                    );
+                if row.bottom() >= clip.y && row.y <= clip.bottom() {
+                    if li == 0 {
+                        agent_icons::status_dot(
+                            frame,
+                            (rect.x + 16.5, row.y + row.h / 2.0),
+                            2.0,
+                            if matches!(item.answer, QuestionAnswer::Pending) {
+                                p.warning
+                            } else {
+                                p.git_added
+                            },
+                            clip,
+                        );
+                    }
+                    ui_text_small(frame, app, row.x, row, line, ans_col, clip);
                 }
-                ui_text_small(frame, app, row.x, row, line, ans_col, clip);
                 y += 16.5;
             }
             y += 6.0;

@@ -96,9 +96,11 @@ impl App {
     /// 从空闲或动画步进 `Agent` 停靠栏和最大化动画，返回是否需要下一帧。
     pub(in crate::app) fn step_agent_animation(&mut self) -> bool {
         let mut active = false;
+        let mut settled = false;
         if let Some(m) = &self.agent.motion {
             if m.done() {
                 self.agent.motion = None;
+                settled = true;
             } else {
                 active = true;
             }
@@ -106,6 +108,7 @@ impl App {
         if let Some(c) = &self.agent.grow {
             if c.done() {
                 self.agent.grow = None;
+                settled = true;
             } else {
                 active = true;
             }
@@ -114,6 +117,10 @@ impl App {
             && at.elapsed() >= Duration::from_secs(4)
         {
             self.agent.toast = None;
+            settled = true;
+        }
+        if settled {
+            self.request_redraw();
         }
         active
     }

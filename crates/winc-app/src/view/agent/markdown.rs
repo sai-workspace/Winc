@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use cpui_render::{Color, Font, Frame, Rect, Stroke};
-use unicode_segmentation::UnicodeSegmentation;
 use winc_agent::transcript::Entry;
 use winc_typeset::{Item, LaidBlock};
 
@@ -43,22 +42,21 @@ pub(super) fn draw_assistant_entry(
         _ => None,
     };
     let has_text = !entry.text.trim().is_empty();
+    let mut cached_source_arc: Option<Arc<str>> = None;
     let blocks_drawn = if !has_text {
         rect.y
     } else if let Some(cached) = app.agent.markdown_cache.entries.get(&entry.id) {
-        // 1. 为每个代码块绘制统一 12px 圆角描边外框与轻柔顶栏（语言在左，复制/插入在右）
+        cached_source_arc = Some(Arc::clone(&cached.source_arc));
+        // 1. 为每个可见代码块绘制统一 12px 圆角描边外框与轻柔顶栏（语言在左，复制/插入在右）
         for (idx, meta) in cached.code_blocks.iter().enumerate() {
-            let cid = (entry.id << 16) ^ (idx as u64);
-            app.hits
-                .agent
-                .code_blocks
-                .push((cid, Arc::from(meta.code.as_str())));
             let card_y = rect.y + meta.top_y;
             let card_h = CODE_BLOCK_HEADER_H + meta.body_h + 1.0;
             let card_r = Rect::new(rect.x, card_y, rect.w, card_h);
             if card_r.bottom() < clip.y || card_r.y > clip.bottom() {
                 continue;
             }
+            let cid = (entry.id << 16) ^ (idx as u64);
+            app.hits.agent.code_blocks.push((cid, Arc::clone(&meta.code)));
             ui::draw_bordered_card(
                 frame,
                 card_r,
@@ -169,20 +167,20 @@ pub(super) fn draw_assistant_entry(
     } else {
         let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui, rect.w);
         let mut y = rect.y;
-        for line in &lines {
+        for line in lines.iter() {
             let row = Rect::new(rect.x, y, rect.w, 21.0);
-            ui_text(frame, app, row.x, row, line, p.text, clip);
+            if row.bottom() >= clip.y && row.y <= clip.bottom() {
+                ui_text(frame, app, row.x, row, line, p.text, clip);
+            }
             y += 21.0;
         }
         y
     };
 
-    // 3. 静谧轮次完成元信息尾栏（仅展示 ▣ 完整指标行，已移除冗余复制图标，正文支持直接拖选复制）
+    // 3. 静谧轮次完成元信息尾栏（仅展示 ▣ 完整指标行，复用缓存 Arc 零全量文本拷贝）
     if has_text {
-        app.hits
-            .agent
-            .assistant_texts
-            .push((entry.id, Arc::from(entry.text.as_str())));
+        let arc = cached_source_arc.unwrap_or_else(|| Arc::from(entry.text.as_str()));
+        app.hits.agent.assistant_texts.push((entry.id, arc));
     }
     if let Some(done) = done_line {
         let foot_y = if has_text { blocks_drawn + 4.0 } else { rect.y + 2.0 };
@@ -311,7 +309,7 @@ fn draw_laid_block(
         }
     }
 
-    // 3. 绘制正文、背景与矢量图元：本地路径常态不绘灰底胶囊（纯强调色等宽样式），悬停绘淡蓝胶囊
+    // 3. 绘制可见视口内的正文、背景与矢量图元：跳过视口外项避免长代码块/大表格无效提交
     for (item_idx, item) in block.items.iter().enumerate() {
         match item {
             Item::Text {
@@ -322,6 +320,10 @@ fn draw_laid_block(
                 color,
                 span,
             } => {
+                let (y0, h) = line_box(top + baseline, font.size);
+                if y0 + h < clip.y || y0 > clip.bottom() {
+                    continue;
+                }
                 if let (Some((sel_a, sel_b)), Some(span)) = (selection, span)
                     && sel_a < sel_b
                 {
@@ -334,7 +336,6 @@ fn draw_laid_block(
                         let hi = b - from;
                         let x0: f32 = span.advances[..lo].iter().sum();
                         let x1: f32 = x0 + span.advances[lo..hi].iter().sum::<f32>();
-                        let (y0, h) = line_box(top + baseline, font.size);
                         let sel_r = Rect::new(left + x + x0, y0, (x1 - x0).max(2.0), h);
                         frame.rect_clipped(sel_r, 2.0, selection_color, clip);
                     }
@@ -346,30 +347,50 @@ fn draw_laid_block(
                 color,
                 radius,
             } => {
+                let dst = at(rect);
+                if dst.bottom() < clip.y || dst.y > clip.bottom() {
+                    continue;
+                }
                 if let Some(span) = path_spans.iter().find(|s| s.fill_idx == Some(item_idx)) {
                     if span.hovered {
-                        frame.rect_clipped(at(rect), *radius, hover_pill_bg, clip);
+                        frame.rect_clipped(dst, *radius, hover_pill_bg, clip);
                     }
                 } else {
-                    frame.rect_clipped(at(rect), *radius, *color, clip);
+                    frame.rect_clipped(dst, *radius, *color, clip);
                 }
             }
             Item::Corners { rect, color, radii } => {
-                frame.rect_corners(at(rect), *radii, *color, clip);
+                let dst = at(rect);
+                if dst.bottom() < clip.y || dst.y > clip.bottom() {
+                    continue;
+                }
+                frame.rect_corners(dst, *radii, *color, clip);
             }
             Item::Path {
                 strokes,
                 width,
                 color,
-                ..
+                rect,
             } => {
+                let dst = at(rect);
+                if dst.bottom() < clip.y || dst.y > clip.bottom() {
+                    continue;
+                }
                 let moved: Vec<Stroke> = strokes
                     .iter()
                     .map(|&s| winc_typeset::shift(s, left, top))
                     .collect();
                 frame.stroke(&moved, *width, *color, clip);
             }
-            Item::Polygon { points, color, .. } => {
+            Item::Polygon {
+                points,
+                color,
+                rect,
+            } => {
+                let dst = at(rect);
+                if dst.bottom() < clip.y || dst.y > clip.bottom() {
+                    continue;
+                }
                 let moved: Vec<(f32, f32)> = points
                     .iter()
                     .map(|&(x, y)| (x + left, y + top))
@@ -386,7 +407,7 @@ fn draw_laid_block(
     }
 }
 
-/// 按给定最大逻辑像素宽度折行（英文单词优先按空白边界回退换行，中文与超长连续标识按字素折行不切断）。
+/// 按给定最大逻辑像素宽度折行（走有界 LRU 缓存与 `frame.advances` 单遍快速折行）。
 ///
 /// 参数:
 /// - `frame`: 当前渲染帧
@@ -395,17 +416,17 @@ fn draw_laid_block(
 /// - `max_w`: 最大逻辑像素宽度
 ///
 /// 返回:
-/// - 折行后的字符串列表
+/// - 共享所有权的折行字符串列表 `Arc<Vec<String>>`
 pub(super) fn wrap_text_lines(
     frame: &mut Frame<'_>,
     text: &str,
     size: f32,
     max_w: f32,
-) -> Vec<String> {
+) -> Arc<Vec<String>> {
     wrap_font_lines(frame, text, Font::ui(size), max_w)
 }
 
-/// 按指定字体与最大逻辑像素宽度折行（支持比例字体与等宽终端字体统一排版）。
+/// 按指定字体与最大逻辑像素宽度折行（复用 `wrap_cache` 消除同帧 `measure` 与 `draw` 重复排版）。
 ///
 /// 参数:
 /// - `frame`: 当前渲染帧
@@ -414,61 +435,12 @@ pub(super) fn wrap_text_lines(
 /// - `max_w`: 最大逻辑像素宽度
 ///
 /// 返回:
-/// - 折行后的字符串列表
+/// - 共享所有权的折行字符串列表 `Arc<Vec<String>>`
 pub(super) fn wrap_font_lines(
     frame: &mut Frame<'_>,
     text: &str,
     font: Font,
     max_w: f32,
-) -> Vec<String> {
-    let max_w = max_w.max(40.0);
-    let mut out = Vec::new();
-    for para in text.split('\n') {
-        if para.is_empty() {
-            out.push(String::new());
-            continue;
-        }
-        let mut cur = String::new();
-        let mut cur_w = 0.0;
-        for g in para.graphemes(true) {
-            let gw = frame.measure(font, g);
-            if !cur.is_empty() && cur_w + gw > max_w {
-                if g == " " || g == "\t" {
-                    out.push(cur.trim_end().to_owned());
-                    cur.clear();
-                    cur_w = 0.0;
-                    continue;
-                }
-                if let Some(sp) = cur.rfind([' ', '\t']) {
-                    let head = cur[..sp].trim_end();
-                    let tail = cur[sp..].trim_start();
-                    if !head.is_empty() && !tail.is_empty() {
-                        let mut next = String::with_capacity(tail.len() + g.len());
-                        next.push_str(tail);
-                        next.push_str(g);
-                        let next_w = frame.measure(font, &next);
-                        if next_w <= max_w {
-                            out.push(head.to_owned());
-                            cur = next;
-                            cur_w = next_w;
-                            continue;
-                        }
-                    }
-                }
-                out.push(cur);
-                cur = String::from(g);
-                cur_w = gw;
-            } else {
-                cur.push_str(g);
-                cur_w += gw;
-            }
-        }
-        if !cur.is_empty() || out.is_empty() {
-            out.push(cur);
-        }
-    }
-    if out.is_empty() {
-        out.push(String::new());
-    }
-    out
+) -> Arc<Vec<String>> {
+    super::wrap_cache::wrap_font_lines_cached(frame, text, font, max_w)
 }

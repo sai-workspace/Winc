@@ -215,6 +215,17 @@ pub(super) fn draw_thread_rail(
     }
 
     let workspaces = app.agent_workspace_items();
+    let ws_keys: Vec<String> = workspaces
+        .iter()
+        .map(|w| crate::app::agent::workspaces::normalize_ws_key(&w.path.to_string_lossy()))
+        .collect();
+    let mut ws_index: std::collections::HashMap<&str, usize> =
+        std::collections::HashMap::with_capacity(ws_keys.len());
+    for (wi, key) in ws_keys.iter().enumerate() {
+        if !key.is_empty() {
+            ws_index.entry(key.as_str()).or_insert(wi);
+        }
+    }
     let mut ws_buckets: Vec<Vec<usize>> = vec![Vec::new(); workspaces.len()];
     let mut chat_indices = Vec::new();
     let active_ws_idx = workspaces.iter().position(|w| w.active).unwrap_or(0);
@@ -223,9 +234,10 @@ pub(super) fn draw_thread_rail(
         let matched = if row.cwd.trim().is_empty() && row.status != ThreadStatusKind::Inactive {
             (!workspaces.is_empty()).then_some(active_ws_idx)
         } else {
-            workspaces
-                .iter()
-                .position(|w| paths_match(&row.cwd, &w.path.to_string_lossy()))
+            let row_key = crate::app::agent::workspaces::normalize_ws_key(&row.cwd);
+            (!row_key.is_empty())
+                .then(|| ws_index.get(row_key.as_str()).copied())
+                .flatten()
                 .or_else(|| {
                     (row.status != ThreadStatusKind::Inactive && !workspaces.is_empty())
                         .then_some(active_ws_idx)
@@ -238,13 +250,12 @@ pub(super) fn draw_thread_rail(
         }
     }
 
-    // 4.1 计算全部工作区分组与「其他对话」的总逻辑高度
+    // 4.1 计算全部工作区分组与「其他对话」的总逻辑高度（直接复用预归一化键）
     let mut total_h = 22.0;
-    for (wi, ws) in workspaces.iter().enumerate() {
-        let ws_key = crate::app::agent::workspaces::normalize_ws_key(&ws.path.to_string_lossy());
-        let expanded = filtering || !app.agent.collapsed_workspaces.contains(&ws_key);
+    for (wi, ws_key) in ws_keys.iter().enumerate() {
+        let expanded = filtering || !app.agent.collapsed_workspaces.contains(ws_key);
         let show_all = filtering
-            || app.agent.expanded_all_workspaces.contains(&ws_key)
+            || app.agent.expanded_all_workspaces.contains(ws_key)
             || (wi == 0 && app.agent.sidebar_show_all_project);
         let bucket = &ws_buckets[wi];
         let visible = if expanded {
@@ -315,11 +326,10 @@ pub(super) fn draw_thread_rail(
 
         // 4.3 逐工作区渲染可折叠项目目录、新建对话快捷入口与单行对话列表
         for (wi, ws) in workspaces.iter().enumerate() {
-            let ws_key =
-                crate::app::agent::workspaces::normalize_ws_key(&ws.path.to_string_lossy());
-            let expanded = filtering || !app.agent.collapsed_workspaces.contains(&ws_key);
+            let ws_key = &ws_keys[wi];
+            let expanded = filtering || !app.agent.collapsed_workspaces.contains(ws_key);
             let show_all = filtering
-                || app.agent.expanded_all_workspaces.contains(&ws_key)
+                || app.agent.expanded_all_workspaces.contains(ws_key)
                 || (wi == 0 && app.agent.sidebar_show_all_project);
             let bucket = &ws_buckets[wi];
             let visible = if expanded {
@@ -698,9 +708,4 @@ fn draw_backend_filter_strip(
         cx = r.right() + 3.0;
     }
     strip.bottom() + 8.0
-}
-
-/// 比较两个工作区目录路径是否指向同一目录（忽略尾斜杠差异）。
-fn paths_match(a: &str, b: &str) -> bool {
-    crate::app::agent::workspaces::workspace_paths_match(a, b)
 }

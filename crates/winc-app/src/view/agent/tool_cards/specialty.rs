@@ -81,7 +81,8 @@ pub(super) fn draw(
 
     let badge = extract_semantic_badge(args, card_kind);
     let title_text = format_semantic_title(app, args, card_kind);
-    let can_open_view = card_kind == ToolCardKind::Subagent && app.can_open_subagent_view(args.entry_id);
+    let can_open_view = card_kind == ToolCardKind::Subagent
+        && app.can_open_subagent_view_for_tool(args.entry_id, args.raw_input, args.output);
     let view_pill_w = if can_open_view {
         ui::measure_pill_w(app, frame, "工作视图") + 8.0
     } else {

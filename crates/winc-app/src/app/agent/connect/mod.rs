@@ -441,6 +441,8 @@ pub(crate) struct ConnectModalState {
     pub(crate) scroll: f32,
     pub(crate) request_id: u64,
     pub(crate) status_note: Option<(String, bool)>,
+    /// 打开或重载快照时缓存的外部 ACP 后端数量（避免绘制帧每帧读取 `models.json` 与扫描 `$PATH`）
+    pub(crate) acp_backend_count: usize,
 }
 
 impl ConnectModalState {
@@ -453,6 +455,10 @@ impl ConnectModalState {
     /// - 初始化完成的 [`ConnectModalState`]
     pub(crate) fn from_path(models_path: PathBuf) -> Self {
         let snapshot = load_local_providers_snapshot(Some(&models_path));
+        let acp_backend_count =
+            winc_agent::kernel::config_store::load_acp_config(Some(&models_path))
+                .effective_backends()
+                .len();
         Self {
             models_path,
             snapshot,
@@ -462,12 +468,17 @@ impl ConnectModalState {
             scroll: 0.0,
             request_id: 0,
             status_note: None,
+            acp_backend_count,
         }
     }
 
     /// 重新从 `self.models_path` 加载已配置本地供应商快照。
     pub(crate) fn reload_snapshot(&mut self) {
         self.snapshot = load_local_providers_snapshot(Some(&self.models_path));
+        self.acp_backend_count =
+            winc_agent::kernel::config_store::load_acp_config(Some(&self.models_path))
+                .effective_backends()
+                .len();
     }
 
     /// 按搜索关键词返回匹配的已配置供应商在 `snapshot.providers` 中的下标列表。

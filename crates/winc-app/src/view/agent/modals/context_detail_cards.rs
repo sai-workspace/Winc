@@ -1,6 +1,8 @@
 //! 【Winc Agent】【上下文窗口详情卡片与等宽正文绘制组件】负责片段文本预换行排版、
 //! 手风琴折叠卡片（单工具 / 单次调用 / 分类聚合条目）、角色胶囊、等宽代码阅读框与「展开更多」按钮。
 
+use std::sync::Arc;
+
 use cpui_render::{Color, Font, Frame, Rect};
 
 use crate::app::agent::context_detail::{
@@ -30,7 +32,7 @@ pub(super) struct LaidPiece {
     pub(super) name: String,
     pub(super) meta: String,
     pub(super) tokens: u64,
-    pub(super) lines: Vec<String>,
+    pub(super) lines: Arc<Vec<String>>,
     pub(super) remaining_chars: usize,
     /// 该片段内容区总高度（含头栏、等宽正文框与可选「展开更多」按钮）
     pub(super) body_h: f32,
@@ -61,7 +63,7 @@ pub(super) fn layout_piece(
     let limit = detail.reveal_limit(item_idx, piece_idx);
     let (prefix, remaining_chars) = slice_chars_prefix(&piece.text, limit);
     let raw_lines = if prefix.is_empty() {
-        vec!["（空内容）".to_owned()]
+        Arc::new(vec!["（空内容）".to_owned()])
     } else {
         wrap_font_lines(frame, prefix, mono, code_inner_w.max(80.0))
     };

@@ -77,7 +77,13 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
 
     // 1. 预留极细滚动条宽度后计算与输入台完全对齐的居中阅读列（多轮宽屏时兼顾左侧跳转轨道避让）
     let (col_x, content_w) = column_span_for_timeline(app, rect);
-    let entry_snapshot = app.agent.transcript.entries.clone();
+    let top_pad = if super::pinned::has_floating_hud(app) {
+        46.0_f32
+    } else {
+        16.0_f32
+    };
+    // 零拷贝移出条目列表完成单帧分组/测量/绘制后再原样归还，彻底消除每帧全量深拷贝 `Transcript.entries`
+    let entry_snapshot = std::mem::take(&mut app.agent.transcript.entries);
 
     // 2. 预热 Markdown 排版与 PNG 解码纹理，再逐项测量高度并记录每轮用户气泡的精确纵向锚点
     let units = group_entries(&entry_snapshot, &app.agent.transcript, &app.agent.fold_state);
@@ -85,12 +91,6 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     for unit in &units {
         prepare_unit_assets(app, frame, unit, content_w, roots_hash);
     }
-
-    let top_pad = if super::pinned::has_floating_hud(app) {
-        46.0_f32
-    } else {
-        16.0_f32
-    };
     let mut heights = Vec::with_capacity(units.len());
     let mut user_anchors = Vec::new();
     let mut user_spans = Vec::new();
@@ -237,6 +237,7 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         scroll,
         max_scroll,
     );
+    app.agent.transcript.entries = entry_snapshot;
 }
 
 /// 绘制居中静谧空态欢迎页（无冗余卡片套框，左对齐排版贴合居中阅读列）。

@@ -28,7 +28,7 @@ pub(super) fn measure_banner_height(app: &App) -> f32 {
     if app.collect_switchable_child_views().len() > 1 {
         h += 26.0;
     }
-    if let ChildAgentViewSource::Worker { worker_id } = &cv.source
+    if let ChildAgentViewSource::Worker { worker_id, .. } = &cv.source
         && app
             .agent
             .managed_workers
@@ -60,7 +60,9 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         return;
     }
     let Some(cv_source) = app.agent.child_view.as_ref().map(|v| match &v.source {
-        ChildAgentViewSource::Worker { worker_id } => (true, worker_id.clone(), String::new(), String::new(), false),
+        ChildAgentViewSource::Worker { worker_id, .. } => {
+            (true, worker_id.clone(), String::new(), String::new(), false)
+        }
         ChildAgentViewSource::Subagent {
             role_label,
             phase_label,
@@ -73,12 +75,29 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     };
 
     let (is_worker, id_or_wid, sub_role, sub_phase, _sub_running) = cv_source;
-    let worker_snap = if is_worker {
+    let worker_meta = if is_worker {
         app.agent
             .managed_workers
             .iter()
             .find(|w| w.summary.worker_id == id_or_wid)
-            .cloned()
+            .map(|w| {
+                (
+                    w.summary.name.clone(),
+                    w.summary.status.clone(),
+                    w.summary.acp.clone(),
+                    w.busy,
+                    w.summary.worktree_branch.is_some(),
+                    w.pending_permission.as_ref().map(|p| {
+                        (
+                            p.title.clone(),
+                            p.options
+                                .first()
+                                .map(|o| o.name.clone())
+                                .unwrap_or_else(|| "允许".to_owned()),
+                        )
+                    }),
+                )
+            })
     } else {
         None
     };
@@ -116,7 +135,7 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     app.hits.agent.push(back_r, back_hit);
 
     let mut right_edge = row1.right();
-    if let Some(w) = &worker_snap {
+    if let Some((_, _, _, busy, has_worktree, _)) = &worker_meta {
         let gap = 6.0;
         let det_w = ui::action_button_w(app, frame, "摘要", 46.0);
         let det_r = Rect::new(right_edge - det_w, row1.y, det_w, 24.0);
@@ -133,7 +152,7 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         app.hits.agent.push(det_r, det_hit);
         right_edge = det_r.x - gap;
 
-        if w.busy {
+        if *busy {
             let stop_w = ui::action_button_w(app, frame, "停止", 46.0);
             if right_edge - stop_w > back_r.right() + 90.0 {
                 let stop_r = Rect::new(right_edge - stop_w, row1.y, stop_w, 24.0);
@@ -150,7 +169,7 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
                 app.hits.agent.push(stop_r, stop_hit);
                 right_edge = stop_r.x - gap;
             }
-        } else if w.summary.worktree_branch.is_some() {
+        } else if *has_worktree {
             let m_w = ui::action_button_w(app, frame, "合并", 48.0);
             if right_edge - m_w > back_r.right() + 90.0 {
                 let m_r = Rect::new(right_edge - m_w, row1.y, m_w, 24.0);
@@ -175,16 +194,17 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     agent_icons::subagent_nodes(frame, (cx + 5.0, cy), p.accent, row1);
     cx += 15.0;
 
-    let (title, status_txt, status_col, extra_badge) = if let Some(w) = &worker_snap {
-        let (st, col) = worker_status_badge(p, &w.summary.status, w.pending_permission.is_some());
-        let badge = winc_agent::backend_display_badge(&w.summary.acp);
-        (
-            format!("Worker · {}", w.summary.name),
-            st.to_owned(),
-            col,
-            Some(badge),
-        )
-    } else {
+    let (title, status_txt, status_col, extra_badge) =
+        if let Some((w_name, w_status, w_acp, _, _, perm)) = &worker_meta {
+            let (st, col) = worker_status_badge(p, w_status, perm.is_some());
+            let badge = winc_agent::backend_display_badge(w_acp);
+            (
+                format!("Worker · {w_name}"),
+                st.to_owned(),
+                col,
+                Some(badge),
+            )
+        } else {
         let col = match sub_phase.as_str() {
             "运行中" | "启动中" | "已启动" => p.accent,
             "已完成" => p.git_added,
@@ -274,8 +294,7 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     }
 
     // 3. 若当前托管 Worker 存在挂起人工权限审批，横幅底部内联呈现快捷审批条
-    if let Some(w) = &worker_snap
-        && let Some(perm) = &w.pending_permission
+    if let Some((_, _, _, _, _, Some((perm_title, opt0_lbl)))) = &worker_meta
         && cur_y + 36.0 <= rect.bottom()
     {
         let pr = Rect::new(rect.x + 12.0, cur_y + 2.0, (rect.w - 24.0).max(120.0), 34.0);
@@ -288,16 +307,11 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             rect,
         );
         let deny_w = ui::action_button_w(app, frame, "拒绝", 48.0);
-        let opt0_lbl = perm
-            .options
-            .first()
-            .map(|o| o.name.as_str())
-            .unwrap_or("允许");
         let allow_w = ui::action_button_w(app, frame, opt0_lbl, 56.0);
         let deny_r = Rect::new(pr.right() - 8.0 - deny_w, pr.y + 5.0, deny_w, 24.0);
         let allow_r = Rect::new(deny_r.x - 6.0 - allow_w, pr.y + 5.0, allow_w, 24.0);
 
-        let perm_txt = format!("待审批 · {}", perm.title);
+        let perm_txt = format!("待审批 · {perm_title}");
         let shown = truncate_end(
             frame,
             &perm_txt,

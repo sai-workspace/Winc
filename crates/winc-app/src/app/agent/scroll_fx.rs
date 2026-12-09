@@ -33,6 +33,7 @@ impl App {
         if dy.abs() < 0.01 || self.covered_by_overlay(x, y) {
             return false;
         }
+        let smooth_glide = smooth_glide && self.smooth_scrolling() && self.animations_on();
 
         // 1. 浮层/模态窗内部滚动（ImageViewer 滚轮锚点缩放；Picker/Inspector/Connect 等连续像素滚动；Tree 按行步进）
         if matches!(self.agent.modal, Some(AgentModal::ImageViewer(_)))
@@ -641,23 +642,34 @@ impl App {
     /// 判断 Agent 面板当前是否存在需要持续逐帧驱动的滚动缓动或流光/忙碌动效。
     ///
     /// 返回:
-    /// - 存在活跃滚动缓动、流光推理或运行中子任务时返回 `true`
+    /// - 存在可见区域内的活跃滚动缓动、流光推理或运行中子任务时返回 `true`
     pub(in crate::app) fn agent_animating(&self) -> bool {
-        if self.agent.timeline_scroll_target.is_some()
-            || self.agent.thread_list_scroll_target.is_some()
-        {
-            return true;
-        }
         let sidebar_agent = self.panels.sidebar.visible
             && self.panels.sidebar.view == crate::layout::SidebarView::Agent;
         if !self.agent.open && !sidebar_agent {
             return false;
         }
-        if self.agent.busy
-            || self.agent.async_turn_last_event.is_some()
+        let sidebar_visible = sidebar_agent || (self.agent.open && self.agent.maximized);
+        if (self.agent.open && self.agent.timeline_scroll_target.is_some())
+            || (sidebar_visible && self.agent.thread_list_scroll_target.is_some())
+        {
+            return true;
+        }
+        if !self.animations_on() {
+            return false;
+        }
+        // 1. 仅左侧 Agent 边栏可见时，只在存在运行中会话行时驱动流光
+        if !self.agent.open {
+            return self.agent.busy
+                || self.agent.connecting
+                || self.agent.parallel_sessions.values().any(|s| s.busy);
+        }
+        // 2. 面板主体可见时，等待人工权限/问答确认期间不空转高帧率流光
+        let waiting_user = self.agent.permission.is_some() || self.agent.elicitation.is_some();
+        if (!waiting_user && (self.agent.busy || self.agent.async_turn_last_event.is_some()))
             || self.agent.connecting
             || matches!(self.agent.modal, Some(AgentModal::Btw(ref st)) if st.running)
-            || self.agent.managed_workers.iter().any(|w| w.busy)
+            || self.agent.managed_workers.iter().any(|w| w.busy && w.pending_permission.is_none())
         {
             return true;
         }
@@ -668,26 +680,26 @@ impl App {
             .iter()
             .any(|a| !a.phase.finished())
             || !self.agent.background.running_tasks().is_empty()
-            || self
-                .agent
-                .parallel_sessions
-                .values()
-                .any(|s| s.busy || s.async_turn_last_event.is_some())
-            || self
-                .agent
-                .current_goal
-                .as_ref()
-                .is_some_and(|g| g.status.is_active())
+            || self.agent.parallel_sessions.values().any(|s| s.busy)
         {
             return true;
         }
-        self.agent.transcript.entries.iter().any(|e| match &e.kind {
-            EntryKind::Tool { status, .. } => matches!(
-                status.trim().to_ascii_lowercase().as_str(),
-                "in_progress" | "running" | "pending"
-            ),
-            _ => false,
-        })
+        // 3. 仅检查当前回合内的运行态工具，避免 O(N) 扫描全历史并零字符串堆分配
+        for entry in self.agent.transcript.entries.iter().rev() {
+            if let EntryKind::Tool { status, .. } = &entry.kind {
+                let s = status.trim();
+                if s.eq_ignore_ascii_case("in_progress")
+                    || s.eq_ignore_ascii_case("running")
+                    || s.eq_ignore_ascii_case("pending")
+                {
+                    return true;
+                }
+            }
+            if entry.kind.is_turn_start() {
+                break;
+            }
+        }
+        false
     }
 }
 

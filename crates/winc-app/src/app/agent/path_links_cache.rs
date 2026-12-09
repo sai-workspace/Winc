@@ -68,6 +68,11 @@ pub(crate) struct PathProbeCache {
 }
 
 impl PathProbeCache {
+    /// 返回当前路径探测纪元号（供 Read 工具预览缓存与 Markdown 缓存同步失效）。
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
     /// 清空全部探测结果并自增纪元号（在磁盘文件变更或切换会话时调用）。
     pub(crate) fn invalidate(&mut self) {
         self.entries.clear();
@@ -129,8 +134,22 @@ impl PathProbeCache {
             Ok(meta) if meta.is_dir() => ProbeKind::Dir,
             _ => ProbeKind::Missing,
         };
-        if self.entries.len() >= MAX_PROBE_CACHE_ENTRIES {
-            self.entries.clear();
+        if self.entries.len() >= MAX_PROBE_CACHE_ENTRIES && !self.entries.contains_key(path) {
+            // 柔和淘汰过期项与最老的一半条目，避免全清造成系统调用雪崩
+            self.entries.retain(|_, v| {
+                let ttl = if v.kind == ProbeKind::Missing {
+                    MISS_PROBE_TTL
+                } else {
+                    HIT_PROBE_TTL
+                };
+                now.saturating_duration_since(v.checked_at) <= ttl
+            });
+            if self.entries.len() >= MAX_PROBE_CACHE_ENTRIES {
+                let mut ages: Vec<Instant> = self.entries.values().map(|v| v.checked_at).collect();
+                ages.sort_unstable();
+                let cutoff = ages[ages.len() / 2];
+                self.entries.retain(|_, v| v.checked_at > cutoff);
+            }
         }
         self.entries
             .insert(path.to_path_buf(), CachedProbe { kind, checked_at: now });
@@ -176,8 +195,14 @@ impl PathProbeCache {
     /// - `root`: 目标根目录
     /// - `now`: 当前单调时间戳
     fn refresh_top_dir(&mut self, root: &Path, now: Instant) {
-        if self.top_dirs.len() >= MAX_TOP_DIR_CACHES && !self.top_dirs.contains_key(root) {
-            self.top_dirs.clear();
+        if self.top_dirs.len() >= MAX_TOP_DIR_CACHES && !self.top_dirs.contains_key(root)
+            && let Some(oldest) = self
+                .top_dirs
+                .iter()
+                .min_by_key(|(_, c)| c.checked_at)
+                .map(|(k, _)| k.clone())
+        {
+            self.top_dirs.remove(&oldest);
         }
         #[cfg(test)]
         {

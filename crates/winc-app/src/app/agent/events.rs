@@ -42,9 +42,23 @@ impl App {
                 AgentHostEvent::DiscoveredSessions(list) => {
                     self.handle_discovered_disk_sessions(list);
                 }
+                AgentHostEvent::CompletionFiles {
+                    cwd,
+                    generation,
+                    files,
+                    complete,
+                } => {
+                    self.handle_agent_completion_files(cwd, generation, files, complete);
+                }
             }
         }
-        if any_changed {
+        let sidebar_agent = self.panels.sidebar.visible
+            && self.panels.sidebar.view == crate::layout::SidebarView::Agent;
+        let visible = self.agent.open
+            || sidebar_agent
+            || self.agent.modal.is_some()
+            || self.agent.inline_edit.is_some();
+        if any_changed && visible {
             self.request_redraw();
         }
     }
@@ -407,8 +421,11 @@ impl App {
                 self.agent.background.on_prompt_finished(&stop_reason);
                 if !self.agent.busy {
                     self.agent.turn_started_at = None;
-                    self.sync_agent_workspace_changes();
-                    self.refresh_agent_sessions();
+                    if std::mem::take(&mut self.agent.turn_touched_workspace) {
+                        self.sync_agent_workspace_changes();
+                    }
+                    self.agent.markdown_cache.sweep_memo();
+                    self.request_async_session_discovery(false);
                     self.drain_queued_agent_prompts_if_idle();
                 }
             }

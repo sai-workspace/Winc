@@ -8,10 +8,15 @@ use crate::layout::PanelButton;
 impl App {
     /// 根据鼠标位置和拖动状态更新鼠标指针的样式；鼠标在其他窗格上时按那个窗格判断。
     pub(in crate::app) fn update_cursor_icon(&mut self) {
-        self.in_hovered_pane(Self::place_cursor_icon);
+        self.in_hovered_pane(|app| app.place_cursor_icon_with_target(None));
     }
 
-    fn place_cursor_icon(&mut self) {
+    /// 复用已解析的 [`Target`] 更新鼠标指针样式，避免与 `hover_at` 重复扫描命中表。
+    pub(in crate::app) fn update_cursor_icon_with_target(&mut self, target: Option<Target>) {
+        self.in_hovered_pane(|app| app.place_cursor_icon_with_target(target));
+    }
+
+    fn place_cursor_icon_with_target(&mut self, resolved_target: Option<Target>) {
         let (x, y) = self.pointer.mouse;
         // 提示框和菜单可叠加于设置与对话框之上，故先行判断，打开期间一律显示箭头。
         if self.modal_open() {
@@ -122,7 +127,7 @@ impl App {
 
         // 源代码、差异、Markdown 预览和日志详情仅在最上层的目标为文字时显示文本光标；拖选差异、
         // 预览和日志详情期间保持显示。
-        let target = self.target_at(x, y);
+        let target = resolved_target.unwrap_or_else(|| self.target_at(x, y));
         let in_text = (self.active_shows_text() && self.layout.text.contains(x, y)
             || self.over_diff_text(x, y))
             && x < self.layout.editor.right() - SCROLLBAR_HIT

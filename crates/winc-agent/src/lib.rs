@@ -24,7 +24,9 @@ pub use sai_core::{
     transcript, worker,
 };
 
-pub use backend_id::{backend_display_badge, canonical_backend_id, merge_backend_sessions};
+pub use backend_id::{
+    backend_display_badge, canonical_backend_id, merge_all_backend_sessions, merge_backend_sessions,
+};
 pub use connection_test::{ConnectionTestResult, test_provider_connection};
 pub use host::{AgentHost, AgentHostEvent, ConnectDiscoveryEvent};
 pub use model_logos::ModelLogoFetchResult;

@@ -9,8 +9,8 @@ use winc_agent::transcript::{Entry, EntryKind};
 use super::icons as agent_icons;
 use super::markdown::wrap_text_lines;
 use super::overview_model::{
-    OverviewTurnItem, OverviewTurnStatus, collect_overview_items, evenly_spaced_position,
-    preview_viewport_shift, resolve_active_index,
+    OverviewTurnItem, OverviewTurnStatus, build_overview_item_for_tick, collect_overview_ticks,
+    evenly_spaced_position, preview_viewport_shift, resolve_active_tick_index,
 };
 use super::ui;
 use crate::app::agent::AgentHit;
@@ -83,8 +83,8 @@ pub(super) fn draw_overview_rail(
     {
         return;
     }
-    let items = collect_overview_items(entries, anchors, &app.agent.transcript, app.agent.busy);
-    if items.len() < 2 {
+    let ticks = collect_overview_ticks(entries, anchors, app.agent.busy);
+    if ticks.len() < 2 {
         return;
     }
 
@@ -93,12 +93,12 @@ pub(super) fn draw_overview_rail(
     app.hits
         .agent
         .overview_targets
-        .extend(items.iter().map(|it| it.content_top));
+        .extend(ticks.iter().map(|it| it.content_top));
 
-    let active_idx = resolve_active_index(&items, scroll, rect.h);
+    let active_idx = resolve_active_tick_index(&ticks, scroll, rect.h);
     let hovered_idx = if app.agent.modal.is_none() {
         match app.pointer.hover {
-            Hover::Agent(AgentHit::OverviewTick(i)) if i < items.len() => Some(i),
+            Hover::Agent(AgentHit::OverviewTick(i)) if i < ticks.len() => Some(i),
             _ => None,
         }
     } else {
@@ -108,11 +108,11 @@ pub(super) fn draw_overview_rail(
     // 3. 计算轨道居中几何范围与均匀分布间距
     let rail_x = (rect.x + RAIL_LEFT_OFFSET).round();
     let max_rail_h = (rect.h - 96.0).clamp(48.0, MAX_RAIL_H);
-    let ideal_h = (items.len() - 1) as f32 * PREFERRED_GAP + TRACK_INSET * 2.0;
+    let ideal_h = (ticks.len() - 1) as f32 * PREFERRED_GAP + TRACK_INSET * 2.0;
     let rail_h = ideal_h.clamp(32.0, max_rail_h);
     let rail_y = (rect.y + (rect.h - rail_h) / 2.0).round();
     let track_h = (rail_h - TRACK_INSET * 2.0).max(0.0);
-    let gap = PREFERRED_GAP.min(track_h / (items.len() - 1) as f32);
+    let gap = PREFERRED_GAP.min(track_h / (ticks.len() - 1) as f32);
     let hit_h = gap.clamp(6.0, 14.0);
 
     let palette = std::sync::Arc::clone(&app.palette);
@@ -120,10 +120,10 @@ pub(super) fn draw_overview_rail(
     let mut hovered_tick_y = None;
 
     // 4. 逐项绘制左侧极简水平刻度并注册交互命中区
-    for (idx, item) in items.iter().enumerate() {
+    for (idx, tick) in ticks.iter().enumerate() {
         let tick_y = (rail_y
             + TRACK_INSET
-            + evenly_spaced_position(idx, items.len(), track_h, PREFERRED_GAP))
+            + evenly_spaced_position(idx, ticks.len(), track_h, PREFERRED_GAP))
         .round();
         let hit_r = Rect::new(rail_x, (tick_y - hit_h / 2.0).round(), RAIL_W, hit_h);
         app.hits
@@ -145,7 +145,7 @@ pub(super) fn draw_overview_rail(
                 p.accent
             };
             (13.5, 2.0, col)
-        } else if item.status == OverviewTurnStatus::Running {
+        } else if tick.status == OverviewTurnStatus::Running {
             (10.0, 1.6, p.accent.alpha(0.55))
         } else {
             let alpha = if p.dark { 0.50 } else { 0.42 };
@@ -156,15 +156,17 @@ pub(super) fn draw_overview_rail(
         frame.rect_clipped(bar, bar_h / 2.0, bar_col, rect);
     }
 
-    // 5. 悬停任一刻标时在右侧紧邻处绘制浮起摘要预览卡
+    // 5. 仅在悬停任一刻标时才按需计算该单轮摘要与文件标签并在右侧绘制预览卡
     if let (Some(h_idx), Some(tick_y)) = (hovered_idx, hovered_tick_y) {
+        let item =
+            build_overview_item_for_tick(entries, ticks[h_idx], &app.agent.transcript, app.agent.busy);
         draw_preview_card(
             app,
             frame,
             rect,
             rail_x + RAIL_W + 8.0,
             tick_y,
-            &items[h_idx],
+            &item,
             h_idx == active_idx,
         );
     }
@@ -195,7 +197,7 @@ fn draw_preview_card(
 
     // 1. 预计算最多 3 行助手摘要与卡片总高度
     let raw_lines = if item.summary.trim().is_empty() {
-        Vec::new()
+        std::sync::Arc::new(Vec::new())
     } else {
         wrap_text_lines(frame, &item.summary, app.fonts.ui_small, inner_w)
     };

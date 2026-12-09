@@ -28,6 +28,7 @@ pub(super) struct OverviewTurnItem {
     /// 从 1 开始的轮次序号。
     pub(super) turn_index: usize,
     /// 该轮用户气泡在时间线内容坐标系中的精确顶部纵坐标（逻辑像素）。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) content_top: f32,
     /// 该轮执行状态。
     pub(super) status: OverviewTurnStatus,
@@ -111,6 +112,7 @@ pub(super) fn preview_viewport_shift(
 ///
 /// 返回:
 /// - 当前激活的轮次下标（保证位于有效范围或 0）
+#[cfg(test)]
 pub(super) fn resolve_active_index(
     items: &[OverviewTurnItem],
     scroll: f32,
@@ -131,23 +133,24 @@ pub(super) fn resolve_active_index(
     best
 }
 
-/// 从会话条目与本帧排版锚点中汇总全部用户消息轮次的概览条目。
-///
-/// 参数:
-/// - `entries`: 当前会话条目切片
-/// - `anchors`: 本帧排版得到的 `(用户条目 ID, content_top)` 锚点
-/// - `transcript`: 对话记录（用于读取耗时与完成态）
-/// - `busy`: 当前会话是否仍在执行流式响应
-///
-/// 返回:
-/// - 按时间线顺序排列的用户消息概览条目列表
-pub(super) fn collect_overview_items(
+/// 轻量级刻度元数据（每帧绘制轨道仅需纵坐标、条目范围与状态，零 Markdown 剥离与零 JSON 遍历）。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct OverviewTick {
+    pub(super) turn_index: usize,
+    pub(super) slice_start: usize,
+    pub(super) slice_end: usize,
+    pub(super) content_top: f32,
+    pub(super) status: OverviewTurnStatus,
+}
+
+/// 零堆分配采集左侧轨道各刻度所需的最小元数据（仅在悬停某刻度时再按需构造完整摘要卡片）。
+pub(super) fn collect_overview_ticks(
     entries: &[Entry],
     anchors: &[(u64, f32)],
-    transcript: &Transcript,
     busy: bool,
-) -> Vec<OverviewTurnItem> {
-    let mut items = Vec::new();
+) -> Vec<OverviewTick> {
+    let mut ticks = Vec::with_capacity(anchors.len());
+    let mut anchor_pos = 0usize;
     let mut i = 0usize;
     while i < entries.len() {
         if !matches!(entries[i].kind, EntryKind::User { .. }) {
@@ -158,89 +161,176 @@ pub(super) fn collect_overview_items(
         while end < entries.len() && !matches!(entries[end].kind, EntryKind::User { .. }) {
             end += 1;
         }
-        let slice = &entries[i..end];
-        let is_last_turn = end >= entries.len();
-        let user_entry = &slice[0];
-        let Some(content_top) = anchors
-            .iter()
-            .find_map(|&(eid, top)| (eid == user_entry.id).then_some(top))
-        else {
-            i = end;
-            continue;
-        };
-
-        // 1. 提取用户标题（支持纯图片消息兜底）
-        let img_count = match &user_entry.kind {
-            EntryKind::User { images } => images.len(),
-            _ => 0,
-        };
-        let summarized = super::user_rich_parse::summarize_user_text(&user_entry.text);
-        let cleaned_user = strip_markdown_summary(&summarized, MAX_TITLE_CHARS);
-        let title = if !cleaned_user.is_empty() {
-            cleaned_user
-        } else if img_count > 0 {
-            format!("[图片 ×{img_count}]")
-        } else {
-            "未命名请求".to_owned()
-        };
-
-        // 2. 检索该轮最终助手正文、错误提示与耗时
-        let final_asst = slice
-            .iter()
-            .rev()
-            .find(|e| matches!(e.kind, EntryKind::Assistant { .. }) && !e.text.trim().is_empty());
-        let error_notice = slice
-            .iter()
-            .rev()
-            .find(|e| matches!(e.kind, EntryKind::Notice { is_error: true }));
-        let last_tool_title = slice.iter().rev().find_map(|e| match &e.kind {
-            EntryKind::Tool { title, name, .. } => {
-                let s = if title.trim().is_empty() { name } else { title };
-                (!s.trim().is_empty()).then_some(s.as_str())
+        let user_id = entries[i].id;
+        // 锚点顺序与条目严格一致，顺序推进实现 O(T) 匹配
+        let mut content_top = None;
+        for (offset, &(eid, top)) in anchors[anchor_pos..].iter().enumerate() {
+            if eid == user_id {
+                content_top = Some(top);
+                anchor_pos += offset + 1;
+                break;
             }
-            _ => None,
-        });
-
-        let status = if is_last_turn && busy {
-            OverviewTurnStatus::Running
-        } else if error_notice.is_some() && final_asst.is_none() {
-            OverviewTurnStatus::Failed
-        } else {
-            OverviewTurnStatus::Completed
-        };
-
-        let summary = if let Some(asst) = final_asst {
-            strip_markdown_summary(&asst.text, MAX_SUMMARY_CHARS)
-        } else if status == OverviewTurnStatus::Running {
-            last_tool_title
-                .map(|t| format!("正在执行：{}", strip_markdown_summary(t, 80)))
-                .unwrap_or_else(|| "正在生成回复…".to_owned())
-        } else if let Some(err) = error_notice {
-            strip_markdown_summary(&err.text, MAX_SUMMARY_CHARS)
-        } else if let Some(tool) = last_tool_title {
-            strip_markdown_summary(tool, MAX_SUMMARY_CHARS)
-        } else {
-            String::new()
-        };
-
-        let duration = final_asst
-            .and_then(|e| transcript.turn_elapsed.get(&e.id))
-            .map(|d| format_duration(*d));
-        let (tags, hidden_tag_count) = collect_turn_file_tags(slice);
-
-        items.push(OverviewTurnItem {
-            turn_index: items.len() + 1,
-            content_top,
-            status,
-            title,
-            summary,
-            duration,
-            tags,
-            hidden_tag_count,
-        });
+        }
+        if content_top.is_none() {
+            content_top = anchors
+                .iter()
+                .find_map(|&(eid, top)| (eid == user_id).then_some(top));
+        }
+        if let Some(top) = content_top {
+            let slice = &entries[i..end];
+            let is_last = end >= entries.len();
+            let status = if is_last && busy {
+                OverviewTurnStatus::Running
+            } else {
+                let has_asst = slice
+                    .iter()
+                    .rev()
+                    .any(|e| matches!(e.kind, EntryKind::Assistant { .. }) && !e.text.trim().is_empty());
+                let has_err = !has_asst
+                    && slice
+                        .iter()
+                        .rev()
+                        .any(|e| matches!(e.kind, EntryKind::Notice { is_error: true }));
+                if has_err {
+                    OverviewTurnStatus::Failed
+                } else {
+                    OverviewTurnStatus::Completed
+                }
+            };
+            ticks.push(OverviewTick {
+                turn_index: ticks.len() + 1,
+                slice_start: i,
+                slice_end: end,
+                content_top: top,
+                status,
+            });
+        }
         i = end;
     }
-    items
+    ticks
+}
+
+/// 根据轻量刻度数组计算当前视口所处的活跃轮次索引。
+pub(super) fn resolve_active_tick_index(ticks: &[OverviewTick], scroll: f32, viewport_h: f32) -> usize {
+    if ticks.is_empty() {
+        return 0;
+    }
+    let probe_y = scroll + (viewport_h * 0.25).min(120.0);
+    let mut active = 0usize;
+    for (idx, tick) in ticks.iter().enumerate() {
+        if tick.content_top <= probe_y {
+            active = idx;
+        } else {
+            break;
+        }
+    }
+    active
+}
+
+/// 仅为单个悬停刻度构造完整的摘要预览条目（彻底避免非悬停帧全历史剥离 Markdown 与遍历工具 JSON）。
+pub(super) fn build_overview_item_for_tick(
+    entries: &[Entry],
+    tick: OverviewTick,
+    transcript: &Transcript,
+    busy: bool,
+) -> OverviewTurnItem {
+    let slice = &entries[tick.slice_start..tick.slice_end];
+    let is_last_turn = tick.slice_end >= entries.len();
+    build_overview_turn_item(slice, tick.turn_index, tick.content_top, is_last_turn, transcript, busy)
+}
+
+/// 汇总对话流全部轮次的用户消息概览条目（供单测及全量导出复用）。
+#[allow(dead_code)]
+pub(super) fn collect_overview_items(
+    entries: &[Entry],
+    anchors: &[(u64, f32)],
+    transcript: &Transcript,
+    busy: bool,
+) -> Vec<OverviewTurnItem> {
+    collect_overview_ticks(entries, anchors, busy)
+        .into_iter()
+        .map(|tick| build_overview_item_for_tick(entries, tick, transcript, busy))
+        .collect()
+}
+
+fn build_overview_turn_item(
+    slice: &[Entry],
+    turn_index: usize,
+    content_top: f32,
+    is_last_turn: bool,
+    transcript: &Transcript,
+    busy: bool,
+) -> OverviewTurnItem {
+    let user_entry = &slice[0];
+    // 1. 提取用户标题（支持纯图片消息兜底）
+    let img_count = match &user_entry.kind {
+        EntryKind::User { images } => images.len(),
+        _ => 0,
+    };
+    let summarized = super::user_rich_parse::summarize_user_text(&user_entry.text);
+    let cleaned_user = strip_markdown_summary(&summarized, MAX_TITLE_CHARS);
+    let title = if !cleaned_user.is_empty() {
+        cleaned_user
+    } else if img_count > 0 {
+        format!("[图片 ×{img_count}]")
+    } else {
+        "未命名请求".to_owned()
+    };
+
+    // 2. 检索该轮最终助手正文、错误提示与耗时
+    let final_asst = slice
+        .iter()
+        .rev()
+        .find(|e| matches!(e.kind, EntryKind::Assistant { .. }) && !e.text.trim().is_empty());
+    let error_notice = slice
+        .iter()
+        .rev()
+        .find(|e| matches!(e.kind, EntryKind::Notice { is_error: true }));
+    let last_tool_title = slice.iter().rev().find_map(|e| match &e.kind {
+        EntryKind::Tool { title, name, .. } => {
+            let s = if title.trim().is_empty() { name } else { title };
+            (!s.trim().is_empty()).then_some(s.as_str())
+        }
+        _ => None,
+    });
+
+    let status = if is_last_turn && busy {
+        OverviewTurnStatus::Running
+    } else if error_notice.is_some() && final_asst.is_none() {
+        OverviewTurnStatus::Failed
+    } else {
+        OverviewTurnStatus::Completed
+    };
+
+    let summary = if let Some(asst) = final_asst {
+        strip_markdown_summary(&asst.text, MAX_SUMMARY_CHARS)
+    } else if status == OverviewTurnStatus::Running {
+        last_tool_title
+            .map(|t| format!("正在执行：{}", strip_markdown_summary(t, 80)))
+            .unwrap_or_else(|| "正在生成回复…".to_owned())
+    } else if let Some(err) = error_notice {
+        strip_markdown_summary(&err.text, MAX_SUMMARY_CHARS)
+    } else if let Some(tool) = last_tool_title {
+        strip_markdown_summary(tool, MAX_SUMMARY_CHARS)
+    } else {
+        String::new()
+    };
+
+    let duration = final_asst
+        .and_then(|e| transcript.turn_elapsed.get(&e.id))
+        .map(|d| format_duration(*d));
+    let (tags, hidden_tag_count) = collect_turn_file_tags(slice);
+
+    OverviewTurnItem {
+        turn_index,
+        content_top,
+        status,
+        title,
+        summary,
+        duration,
+        tags,
+        hidden_tag_count,
+    }
 }
 
 /// 清理 Markdown 语法标记并压缩空白，生成适合概览卡片展示的纯文本摘要。
@@ -409,18 +499,16 @@ fn collect_turn_file_tags(slice: &[Entry]) -> (Vec<String>, usize) {
 fn visit_file_arg_paths(value: &Value, key: &str, on_path: &mut impl FnMut(&str)) {
     match value {
         Value::String(s) => {
-            if matches!(
-                key.to_ascii_lowercase().as_str(),
-                "file"
-                    | "files"
-                    | "file_path"
-                    | "file_paths"
-                    | "filename"
-                    | "path"
-                    | "paths"
-                    | "source"
-                    | "target"
-            ) {
+            if key.eq_ignore_ascii_case("file")
+                || key.eq_ignore_ascii_case("files")
+                || key.eq_ignore_ascii_case("file_path")
+                || key.eq_ignore_ascii_case("file_paths")
+                || key.eq_ignore_ascii_case("filename")
+                || key.eq_ignore_ascii_case("path")
+                || key.eq_ignore_ascii_case("paths")
+                || key.eq_ignore_ascii_case("source")
+                || key.eq_ignore_ascii_case("target")
+            {
                 on_path(s);
             }
         }

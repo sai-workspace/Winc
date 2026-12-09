@@ -14,31 +14,28 @@ use super::App;
 const DISK_SESSION_SCAN_COOLDOWN: Duration = Duration::from_secs(5);
 
 impl App {
-    /// 纯内存合并各在线后端上报的会话与最近一次后台扫描得到的本机磁盘会话（零磁盘 I/O）。
+    /// 纯内存单遍合并各在线后端上报的会话与最近一次后台扫描得到的本机磁盘会话（零磁盘 I/O，单次排序）。
     pub(crate) fn rebuild_recent_sessions_from_cache(&mut self) {
-        let active_backend = self.active_agent_backend_id();
-        let mut merged = self.agent.discovered_disk_sessions.clone();
-
-        // 1. 按确定顺序叠加每个在线后端实时上报的会话列表（保留各自真实后端标识）
-        let mut backends: Vec<String> = self
+        let mut keys: Vec<&str> = self
             .agent
             .host_sessions_by_backend
             .keys()
-            .cloned()
+            .map(String::as_str)
             .collect();
-        backends.sort();
-        for backend_id in backends {
-            if let Some(list) = self.agent.host_sessions_by_backend.get(&backend_id) {
-                merged = winc_agent::merge_backend_sessions(list, &backend_id, merged);
-            }
-        }
-
-        // 2. 无在线后端上报时仍执行规范化去重与时间倒序排序
-        if self.agent.host_sessions_by_backend.is_empty() {
-            let empty: [SessionSummary; 0] = [];
-            merged = winc_agent::merge_backend_sessions(&empty, &active_backend, merged);
-        }
-        self.agent.recent_sessions = merged;
+        keys.sort_unstable();
+        let buckets: Vec<(&str, &[SessionSummary])> = keys
+            .into_iter()
+            .filter_map(|k| {
+                self.agent
+                    .host_sessions_by_backend
+                    .get(k)
+                    .map(|list| (k, list.as_slice()))
+            })
+            .collect();
+        self.agent.recent_sessions = winc_agent::merge_all_backend_sessions(
+            &buckets,
+            &self.agent.discovered_disk_sessions,
+        );
     }
 
     /// 接收后台异步扫描完成的多后端本地会话列表并刷新内存视图。

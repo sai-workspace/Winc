@@ -536,48 +536,55 @@ pub(super) fn draw_rich_user_content(
 
     let mut y = origin_y;
 
-    // 1. 绘制顶部结构化附件胶囊（文件/选区点击可在主编辑器直达对应行）
+    // 1. 绘制顶部结构化附件胶囊（跳过视口外胶囊，文件/选区点击可在主编辑器直达对应行）
     if !layout.attachments.is_empty() {
-        for item in &layout.attachments {
-            let rect = Rect::new(
-                (origin_x + item.x).round(),
-                (y + item.y).round(),
-                item.w,
-                ATTACH_CHIP_H,
-            );
-            match item.chip.kind {
-                UserAttachmentKind::Selection | UserAttachmentKind::File => {
-                    let path = item
-                        .chip
-                        .open_path
-                        .as_deref()
-                        .unwrap_or(&item.chip.label);
-                    draw_file_chip(
-                        app,
-                        frame,
-                        rect,
-                        bubble_bg,
-                        &item.chip.label,
-                        item.chip.line_suffix.as_deref(),
-                        path,
-                        item.chip.open_line,
-                        hover,
-                        clip,
-                    );
+        if y + layout.attach_h >= clip.y && y <= clip.bottom() {
+            for item in &layout.attachments {
+                let rect = Rect::new(
+                    (origin_x + item.x).round(),
+                    (y + item.y).round(),
+                    item.w,
+                    ATTACH_CHIP_H,
+                );
+                if rect.bottom() < clip.y || rect.y > clip.bottom() {
+                    continue;
                 }
-                UserAttachmentKind::Diagnostics => {
-                    draw_diagnostics_chip(app, frame, rect, bubble_bg, &item.chip.label, clip);
+                match item.chip.kind {
+                    UserAttachmentKind::Selection | UserAttachmentKind::File => {
+                        let path = item
+                            .chip
+                            .open_path
+                            .as_deref()
+                            .unwrap_or(&item.chip.label);
+                        draw_file_chip(
+                            app,
+                            frame,
+                            rect,
+                            bubble_bg,
+                            &item.chip.label,
+                            item.chip.line_suffix.as_deref(),
+                            path,
+                            item.chip.open_line,
+                            hover,
+                            clip,
+                        );
+                    }
+                    UserAttachmentKind::Diagnostics => {
+                        draw_diagnostics_chip(app, frame, rect, bubble_bg, &item.chip.label, clip);
+                    }
                 }
             }
-        }
-        if let Some(more) = &layout.more_attach {
-            let mr = Rect::new(
-                (origin_x + more.x).round(),
-                (y + more.y).round(),
-                more.w,
-                ATTACH_CHIP_H,
-            );
-            draw_more_attach_chip(app, frame, mr, more.count, entry_id, hover, clip);
+            if let Some(more) = &layout.more_attach {
+                let mr = Rect::new(
+                    (origin_x + more.x).round(),
+                    (y + more.y).round(),
+                    more.w,
+                    ATTACH_CHIP_H,
+                );
+                if mr.bottom() >= clip.y && mr.y <= clip.bottom() {
+                    draw_more_attach_chip(app, frame, mr, more.count, entry_id, hover, clip);
+                }
+            }
         }
         y += layout.attach_h;
         if !layout.rows.is_empty() {
@@ -585,8 +592,12 @@ pub(super) fn draw_rich_user_content(
         }
     }
 
-    // 2. 逐行绘制普通文字与内联语义胶囊
+    // 2. 逐行绘制可见视口内的普通文字与内联语义胶囊（跳过视口外长消息行）
     for row in &layout.rows {
+        if y + row.h < clip.y || y > clip.bottom() {
+            y += row.h;
+            continue;
+        }
         let row_rect = Rect::new(origin_x, y, layout.max_w.max(24.0), row.h);
         for item in &row.items {
             match item {

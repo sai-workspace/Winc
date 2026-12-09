@@ -20,7 +20,6 @@ use crate::view::{
     ButtonRole, draw_action_button, draw_bar_field, truncate_end, ui_text_small,
 };
 use winc_agent::acp::is_builtin_preset_id;
-use winc_agent::provider_store::load_local_providers_snapshot;
 
 /// 后端切换胶囊流式布局元数据。
 struct BackendPillLayout {
@@ -97,9 +96,7 @@ fn draw_acp_field(
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let (local_count, acp_count, def_backend) = match app.agent.modal.as_ref() {
         Some(AgentModal::AcpConfig(st)) => {
-            let local_n = load_local_providers_snapshot(Some(&st.models_path))
-                .providers
-                .len();
+            let local_n = st.local_provider_count;
             let acp_n = st
                 .rows
                 .iter()

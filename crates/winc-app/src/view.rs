@@ -1210,14 +1210,35 @@ fn fit<'a>(
     max: f32,
     middle: bool,
 ) -> Cow<'a, str> {
-    if text.is_empty() || frame.measure(Font::ui(size), text) <= max {
+    let font = Font::ui(size);
+    if text.is_empty() || frame.measure(font, text) <= max {
         return Cow::Borrowed(text);
     }
-    // 每个字素在 `text` 里的字节偏移和宽度。
-    let chars: Vec<(usize, f32)> = text
-        .grapheme_indices(true)
-        .map(|(i, g)| (i, frame.measure(Font::ui(size), g)))
-        .collect();
+    let ell_w = frame.measure(font, "…");
+    // 1. 仅尾部截短时超过目标宽后早停，避免对数 KB 长文本逐字素全量测宽
+    let mut chars: Vec<(usize, f32)> = Vec::new();
+    let mut stop_byte = text.len();
+    if middle {
+        chars.extend(
+            text.grapheme_indices(true)
+                .map(|(i, g)| (i, frame.measure(font, g))),
+        );
+    } else {
+        let mut acc_w = ell_w;
+        let mut extra_after_overflow = 0usize;
+        for (i, g) in text.grapheme_indices(true) {
+            if acc_w > max {
+                if extra_after_overflow >= 6 {
+                    stop_byte = i;
+                    break;
+                }
+                extra_after_overflow += 1;
+            }
+            let gw = frame.measure(font, g);
+            chars.push((i, gw));
+            acc_w += gw;
+        }
+    }
     let n = chars.len();
     // 保留 `keep` 个字素时，开头留 `keep - keep / 2` 个、结尾留 `keep / 2` 个；`keep` 每增加 1，
     // 偶数时开头多一个，奇数时结尾多一个，宽度随 `keep` 单调不减。
@@ -1226,13 +1247,13 @@ fn fit<'a>(
         (true, _) => chars[keep / 2].1,
         (false, _) => chars[keep].1,
     };
-    let limit = if middle { n - 1 } else { n };
-    let (mut keep, mut width) = (0, frame.measure(Font::ui(size), "…"));
+    let limit = if middle { n.saturating_sub(1) } else { n };
+    let (mut keep, mut width) = (0, ell_w);
     while keep < limit && width + added(keep) <= max {
         width += added(keep);
         keep += 1;
     }
-    let byte = |i: usize| chars.get(i).map_or(text.len(), |c| c.0);
+    let byte = |i: usize| chars.get(i).map_or(stop_byte, |c| c.0);
     let shortened = |keep: usize| {
         let (head, tail) = if middle {
             (keep - keep / 2, keep / 2)
@@ -1240,17 +1261,18 @@ fn fit<'a>(
             (keep, 0)
         };
         // 「…」前面不留空白（截在两个词之间时开头会以空格结尾）。
-        let (head, tail) = (text[..byte(head)].trim_end(), &text[byte(n - tail)..]);
-        format!("{head}…{tail}")
+        let head_str = text[..byte(head)].trim_end();
+        let tail_str = if middle { &text[byte(n - tail)..] } else { "" };
+        format!("{head_str}…{tail_str}")
     };
     let mut out = shortened(keep);
-    while keep > 0 && frame.measure(Font::ui(size), &out) > max {
+    while keep > 0 && frame.measure(font, &out) > max {
         keep -= 1;
         out = shortened(keep);
     }
     while keep < limit {
         let longer = shortened(keep + 1);
-        if frame.measure(Font::ui(size), &longer) > max {
+        if frame.measure(font, &longer) > max {
             break;
         }
         (keep, out) = (keep + 1, longer);

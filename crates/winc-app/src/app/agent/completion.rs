@@ -47,7 +47,7 @@ impl App {
             .completion
             .set_include_agy_builtin_skills(!is_builtin);
         let before = &text[..caret.min(text.len())];
-        let menu = self.agent.completion.build_menu(
+        let (menu, needs_file_scan) = self.agent.completion.build_menu_nonblocking(
             &cwd,
             text,
             before,
@@ -61,6 +61,44 @@ impl App {
             }
         } else {
             self.agent.completion_selected = 0;
+        }
+        if needs_file_scan && !cwd.trim().is_empty() {
+            if cfg!(test) && self.agent.host.is_none() {
+                let _ = self.agent.completion.files_for(&cwd);
+                let (ready_menu, _) = self.agent.completion.build_menu_nonblocking(
+                    &cwd,
+                    text,
+                    before,
+                    LOCAL_SLASH_COMMANDS,
+                    &self.agent.available_commands,
+                );
+                self.agent.completion_menu = ready_menu;
+            } else {
+                let generation = self.agent.completion.mark_files_scanning(&cwd);
+                self.ensure_agent_host_only();
+                if let Some(host) = &self.agent.host {
+                    let _ = host.scan_completion_files_async(cwd, generation);
+                }
+            }
+        }
+    }
+
+    /// 接收后台渐进扫描回传的工作区文件索引快照，并无阻塞刷新当前打开的 `@` 补全菜单。
+    pub(in crate::app) fn handle_agent_completion_files(
+        &mut self,
+        cwd: String,
+        generation: u64,
+        files: Vec<String>,
+        complete: bool,
+    ) {
+        if self
+            .agent
+            .completion
+            .apply_scanned_files(&cwd, generation, files, complete)
+            && self.agent.completion_menu.is_some()
+        {
+            self.refresh_agent_completion();
+            self.request_redraw();
         }
     }
 

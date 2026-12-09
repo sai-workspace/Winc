@@ -197,7 +197,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         ));
         if show_thought {
             for raw_line in thought.lines() {
-                for seg in wrap_text_lines(frame, raw_line, app.fonts.ui_small, text_w - 10.0) {
+                for seg in wrap_text_lines(frame, raw_line, app.fonts.ui_small, text_w - 10.0).iter() {
                     rows.push((format!("  {seg}"), BtwRowStyle::Dim, false));
                 }
             }
@@ -218,16 +218,16 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                 continue;
             }
             if in_code {
-                for seg in wrap_text_lines(frame, raw_line, app.fonts.ui_small, (text_w - 14.0).max(60.0)) {
+                for seg in wrap_text_lines(frame, raw_line, app.fonts.ui_small, (text_w - 14.0).max(60.0)).iter() {
                     rows.push((format!("  {seg}"), BtwRowStyle::Code, false));
                 }
             } else if let Some(h) = t.strip_prefix("### ").or_else(|| t.strip_prefix("## ")).or_else(|| t.strip_prefix("# ")) {
-                for seg in wrap_text_lines(frame, h.trim(), app.fonts.ui_small, text_w) {
-                    rows.push((seg, BtwRowStyle::Heading, false));
+                for seg in wrap_text_lines(frame, h.trim(), app.fonts.ui_small, text_w).iter() {
+                    rows.push((seg.clone(), BtwRowStyle::Heading, false));
                 }
             } else {
-                for seg in wrap_text_lines(frame, raw_line, app.fonts.ui_small, text_w) {
-                    rows.push((seg, BtwRowStyle::Body, false));
+                for seg in wrap_text_lines(frame, raw_line, app.fonts.ui_small, text_w).iter() {
+                    rows.push((seg.clone(), BtwRowStyle::Body, false));
                 }
             }
         }
@@ -254,8 +254,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         if !rows.is_empty() {
             rows.push((String::new(), BtwRowStyle::Dim, false));
         }
-        for seg in wrap_text_lines(frame, err, app.fonts.ui_small, text_w) {
-            rows.push((seg, BtwRowStyle::Error, false));
+        for seg in wrap_text_lines(frame, err, app.fonts.ui_small, text_w).iter() {
+            rows.push((seg.clone(), BtwRowStyle::Error, false));
         }
     }
 

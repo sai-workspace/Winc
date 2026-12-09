@@ -153,10 +153,10 @@ impl App {
         if self.terminal.pointed.is_some() || self.terminal_group_focused_at(x, y) {
             self.update_terminal_link();
         }
-        let hover = self.hover_here(x, y);
+        let (hover, target) = self.hover_here_with_target(x, y);
         self.set_hover(hover);
         self.update_text_link();
-        self.update_cursor_icon();
+        self.update_cursor_icon_with_target(target);
 
         self.end_stale_text_drag();
         match self.pointer.drag {

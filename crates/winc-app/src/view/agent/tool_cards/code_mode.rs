@@ -323,8 +323,8 @@ pub(super) fn measure_height(
     content_w: f32,
 ) -> f32 {
     let is_open = is_tool_open(app, args);
-    let meta = extract_meta(args);
     let well_h = if is_open {
+        let meta = extract_meta(args);
         measure_well_height(app, frame, args.entry_id, &meta, content_w)
     } else {
         0.0
@@ -560,9 +560,9 @@ pub(super) fn draw(
             .script
             .as_deref()
             .map(|c| wrap_font_lines(frame, c, mono, inner_w))
-            .unwrap_or_default();
+            .unwrap_or_else(|| Arc::new(Vec::new()));
         let out_lines = if meta.output_text.is_empty() {
-            Vec::new()
+            Arc::new(Vec::new())
         } else {
             wrap_font_lines(frame, &meta.output_text, mono, inner_w)
         };
@@ -602,30 +602,38 @@ pub(super) fn draw(
         let mut ly = well.y + 6.0;
         if let Some(pragma) = meta.pragma_line.as_deref() {
             let row = Rect::new(well.x + 8.0, ly, inner_w, 16.5);
-            let baseline = row.y + (row.h + app.fonts.ui_small * 0.72) / 2.0;
-            let shown = truncate_end(frame, pragma, app.fonts.ui_small, inner_w);
-            frame.text(mono, (row.x, baseline), &shown, p.syntax_comment, clip);
+            if row.bottom() >= clip.y && row.y <= clip.bottom() {
+                let baseline = row.y + (row.h + app.fonts.ui_small * 0.72) / 2.0;
+                let shown = truncate_end(frame, pragma, app.fonts.ui_small, inner_w);
+                frame.text(mono, (row.x, baseline), &shown, p.syntax_comment, clip);
+            }
             ly += 16.5;
         }
         for line in js_lines.iter().take(js_shown) {
             let row = Rect::new(well.x + 8.0, ly, inner_w, 16.5);
-            draw_colored_js_line(frame, p, app.fonts.ui_small, row.x, row, line, clip);
+            if row.bottom() >= clip.y && row.y <= clip.bottom() {
+                draw_colored_js_line(frame, p, app.fonts.ui_small, row.x, row, line, clip);
+            }
             ly += 16.5;
         }
         if (pragma_shown + js_shown) > 0 && out_shown > 0 {
-            frame.rect_clipped(
-                Rect::new(well.x + 8.0, ly + 3.0, (well.w - 16.0).max(0.0), 1.0),
-                0.0,
-                ui::soft_divider(p),
-                clip,
-            );
+            if ly + 7.0 >= clip.y && ly <= clip.bottom() {
+                frame.rect_clipped(
+                    Rect::new(well.x + 8.0, ly + 3.0, (well.w - 16.0).max(0.0), 1.0),
+                    0.0,
+                    ui::soft_divider(p),
+                    clip,
+                );
+            }
             ly += 7.0;
         }
         for line in out_lines.iter().take(out_shown) {
             let row = Rect::new(well.x + 8.0, ly, inner_w, 16.5);
-            let col = output_line_color(p, classify_output_line(line));
-            let baseline = row.y + (row.h + app.fonts.ui_small * 0.72) / 2.0;
-            frame.text(mono, (row.x, baseline), line, col, clip);
+            if row.bottom() >= clip.y && row.y <= clip.bottom() {
+                let col = output_line_color(p, classify_output_line(line));
+                let baseline = row.y + (row.h + app.fonts.ui_small * 0.72) / 2.0;
+                frame.text(mono, (row.x, baseline), line, col, clip);
+            }
             ly += 16.5;
         }
         if has_toggle {

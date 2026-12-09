@@ -2,7 +2,6 @@
 //!（已配置总览列表 / 分类预设网格 / 单页编辑器）及底部状态提示。
 
 use cpui_render::{Frame, Rect};
-use winc_agent::kernel::config_store::load_acp_config;
 
 use super::{connect_editor, connect_providers};
 use super::route_hub::draw_route_hub_chrome;
@@ -20,14 +19,11 @@ use crate::view::{truncate_end, ui_text_small};
 /// - `card`: 模态浮卡外框
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let (local_count, acp_count, default_backend) = match app.agent.modal.as_ref() {
-        Some(AgentModal::Connect(st)) => {
-            let acp_n = load_acp_config(Some(&st.models_path)).effective_backends().len();
-            (
-                st.snapshot.providers.len(),
-                acp_n,
-                st.snapshot.default_backend.clone(),
-            )
-        }
+        Some(AgentModal::Connect(st)) => (
+            st.snapshot.providers.len(),
+            st.acp_backend_count,
+            st.snapshot.default_backend.clone(),
+        ),
         _ => return,
     };
 

@@ -115,6 +115,17 @@ pub enum AgentHostEvent {
     },
     /// 后台异步扫描本机多后端历史会话完成
     DiscoveredSessions(Vec<SessionSummary>),
+    /// 后台异步渐进扫描工作区文件完成（供 `@` 补全零阻塞消费）
+    CompletionFiles {
+        /// 所属工作区目录
+        cwd: String,
+        /// 扫描代际号（过滤旧工作区或旧扫描的迟到批次）
+        generation: u64,
+        /// 相对路径文件列表快照
+        files: Vec<String>,
+        /// 是否为最终完成批次
+        complete: bool,
+    },
 }
 
 /// 进程池中托管的单个实时后端驱动（支持后台异步非阻塞启动或直连句柄）。
@@ -173,6 +184,8 @@ pub struct AgentHost {
     pub(crate) tx: std_mpsc::Sender<AgentHostEvent>,
     rx: std_mpsc::Receiver<AgentHostEvent>,
     pub(crate) wake: Arc<dyn Fn() + Send + Sync>,
+    /// 唤醒合并标志：多个并发事件仅向 GUI 事件循环投递一次 `UserEvent::Agent`，由 `drain()` 复位
+    pub(crate) wake_pending: Arc<AtomicBool>,
     next_epoch: u64,
     backends: HashMap<String, ManagedBackend>,
     active_backend: String,
@@ -181,6 +194,8 @@ pub struct AgentHost {
     worker_runtime: Option<WorkerRuntimeHandle>,
     /// 多后端磁盘会话扫描在途防重入标志
     pub(crate) discovery_in_flight: Arc<AtomicBool>,
+    /// 当前在途的 `@` 工作区文件扫描取消标志（新扫描启动时立即取消旧扫描）
+    pub(crate) completion_scan_cancel: std::sync::Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl AgentHost {
@@ -198,13 +213,26 @@ impl AgentHost {
             tx,
             rx,
             wake,
+            wake_pending: Arc::new(AtomicBool::new(false)),
             next_epoch: 0,
             backends: HashMap::new(),
             active_backend: "builtin".into(),
             launch: BuiltinLaunchConfig::default(),
             worker_runtime: None,
             discovery_in_flight: Arc::new(AtomicBool::new(false)),
+            completion_scan_cancel: std::sync::Mutex::new(None),
         }
+    }
+
+    /// 构造带原子去重合并的 GUI 唤醒闭包，避免高频流式增量向事件循环灌入冗余唤醒消息。
+    pub(crate) fn wake_coalesced_fn(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let wake = Arc::clone(&self.wake);
+        let pending = Arc::clone(&self.wake_pending);
+        Arc::new(move || {
+            if !pending.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                (wake)();
+            }
+        })
     }
 
     /// 返回当前激活后端的实例代际编号。
@@ -290,7 +318,7 @@ impl AgentHost {
         let rt = runtime()?;
         let _guard = rt.enter();
         let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
+        let wake = self.wake_coalesced_fn();
         let handle = WorkerRuntimeHandle::spawn(WorkerRuntimeConfig {
             default_acp_cmd: "builtin".into(),
             launch: base_launch.clone(),
@@ -504,7 +532,7 @@ impl AgentHost {
         let (acp_tx, mut acp_rx) = tokio_mpsc::unbounded_channel::<AcpEvent>();
         let (cmd_tx, mut cmd_rx) = tokio_mpsc::unbounded_channel::<AcpCommand>();
         let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
+        let wake = self.wake_coalesced_fn();
         let pump_backend = backend_id.clone();
 
         // 2. 内置内核仅在主线程做 O(1) WorkerRuntime 句柄挂载，将 `HttpLlmClient::new()`（TLS/证书初始化）
@@ -639,6 +667,8 @@ impl AgentHost {
     /// 返回:
     /// - 有效的宿主事件列表
     pub fn drain(&self) -> Vec<AgentHostEvent> {
+        self.wake_pending
+            .store(false, std::sync::atomic::Ordering::Release);
         let mut events = Vec::new();
         while let Ok(ev) = self.rx.try_recv() {
             match &ev {
@@ -655,7 +685,8 @@ impl AgentHost {
                 | AgentHostEvent::Worker(_)
                 | AgentHostEvent::WorkerActionResult { .. }
                 | AgentHostEvent::ModelLogoFetched { .. }
-                | AgentHostEvent::DiscoveredSessions(_) => events.push(ev),
+                | AgentHostEvent::DiscoveredSessions(_)
+                | AgentHostEvent::CompletionFiles { .. } => events.push(ev),
             }
         }
         events

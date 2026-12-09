@@ -96,6 +96,9 @@ impl App {
                 }
                 if has_diffs {
                     self.sync_agent_workspace_changes();
+                    self.agent.turn_touched_workspace = false;
+                } else if tool_may_mutate_workspace(&kind, &name) {
+                    self.agent.turn_touched_workspace = true;
                 }
             }
             SessionUpdate::ToolCallUpdate {
@@ -157,6 +160,12 @@ impl App {
                 }
                 if has_diffs {
                     self.sync_agent_workspace_changes();
+                    self.agent.turn_touched_workspace = false;
+                } else if tool_may_mutate_workspace(
+                    kind.as_deref().unwrap_or(""),
+                    name.as_deref().unwrap_or(""),
+                ) {
+                    self.agent.turn_touched_workspace = true;
                 }
             }
             SessionUpdate::ToolCallOutputDelta { call_id, chunk } => {
@@ -621,4 +630,29 @@ impl App {
             );
         }
     }
+}
+
+/// 判断工具类型或名称是否可能改动磁盘文件（用于区分只读回合与写盘回合，避免只读回合误清全量排版缓存）。
+fn tool_may_mutate_workspace(kind: &str, name: &str) -> bool {
+    let k = kind.trim();
+    if k.eq_ignore_ascii_case("execute")
+        || k.eq_ignore_ascii_case("edit")
+        || k.eq_ignore_ascii_case("write")
+        || k.eq_ignore_ascii_case("delete")
+        || k.eq_ignore_ascii_case("move")
+        || k.eq_ignore_ascii_case("code_mode")
+    {
+        return true;
+    }
+    let n = name.trim();
+    n.eq_ignore_ascii_case("bash")
+        || n.eq_ignore_ascii_case("shell")
+        || n.eq_ignore_ascii_case("run_command")
+        || n.eq_ignore_ascii_case("exec_command")
+        || n.eq_ignore_ascii_case("edit_file")
+        || n.eq_ignore_ascii_case("write_file")
+        || n.eq_ignore_ascii_case("apply_patch")
+        || n.eq_ignore_ascii_case("delete_file")
+        || n.eq_ignore_ascii_case("move_file")
+        || n.eq_ignore_ascii_case("execute_code")
 }

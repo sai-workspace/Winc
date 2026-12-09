@@ -4,6 +4,7 @@
 //! 2. 开头内置系统提示词（`basePrompt`）：多行编辑内核开场定位与核心原则，留空或点「恢复默认」回到内置默认常量；
 //! 3. 持久化写入 `sai-agent/models.json`（与 `sai-tui` 共享），同步清理遗留 `prefs.instruction_file` 并下发 `__reload_prompt__` 原地热重载（不击穿 KV 缓存）。
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use winc_agent::kernel::agent::prompt::{
@@ -85,6 +86,8 @@ pub(crate) struct PromptConfigModalState {
     pub(crate) focused: PromptConfigField,
     /// 底部保存或校验反馈消息（`bool` 为 `true` 表示错误）。
     pub(crate) status_note: Option<(String, bool)>,
+    /// 按指令文件路径字符串缓存的磁盘检视结果（避免每帧同步 `fs::read_to_string`）。
+    preview_cache: RefCell<Option<(String, InstructionFilePreview)>>,
 }
 
 impl PromptConfigModalState {
@@ -132,6 +135,7 @@ impl PromptConfigModalState {
             base_prompt,
             focused: PromptConfigField::InstructionFile,
             status_note: None,
+            preview_cache: RefCell::new(None),
         }
     }
 
@@ -148,9 +152,17 @@ impl PromptConfigModalState {
         self.instruction_file.view.area.contains(x, y) || self.base_prompt.view.area.contains(x, y)
     }
 
-    /// 实时检视当前填写的外部指令文件路径在工作区中的磁盘存在性与字符数。
+    /// 实时检视当前填写的外部指令文件路径在工作区中的磁盘存在性与字符数（同路径命中缓存，零每帧读盘）。
     pub(crate) fn inspect_instruction_file(&self) -> InstructionFilePreview {
-        inspect_instruction_file(self.instruction_file.text(), Path::new(&self.cwd))
+        let cur = self.instruction_file.text();
+        if let Some((cached_path, preview)) = self.preview_cache.borrow().as_ref()
+            && cached_path == cur
+        {
+            return preview.clone();
+        }
+        let preview = inspect_instruction_file(cur, Path::new(&self.cwd));
+        *self.preview_cache.borrow_mut() = Some((cur.to_owned(), preview.clone()));
+        preview
     }
 
     /// 判断当前开头提示词草稿是否已相对默认文案发生自定义修改。

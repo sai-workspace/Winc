@@ -424,24 +424,28 @@ pub(super) fn draw_memory_editor_pane(
     app.hits.agent.push(cancel_r, cancel_hit);
 }
 
-/// 将预览正文按像素宽度拆分为视觉行（不截断原文，保留段落空行）。
+/// 将预览正文按像素宽度单遍 O(L) 拆分为视觉行（使用 `frame.advances` 替代 O(L^2) 逐字克隆测量）。
 fn wrap_preview_lines(frame: &mut Frame<'_>, font: Font, text: &str, max_w: f32) -> Vec<String> {
     let mut out = Vec::new();
+    let mut chars_buf: Vec<char> = Vec::new();
     for raw_line in text.lines() {
         if raw_line.is_empty() {
             out.push(String::new());
             continue;
         }
+        chars_buf.clear();
+        chars_buf.extend(raw_line.chars());
+        let advances = frame.advances(font, &chars_buf);
         let mut cur = String::new();
-        for ch in raw_line.chars() {
-            let mut next = cur.clone();
-            next.push(ch);
-            if !cur.is_empty() && frame.measure(font, &next) > max_w {
-                out.push(cur);
-                cur = ch.to_string();
-            } else {
-                cur = next;
+        let mut cur_w = 0.0_f32;
+        for (idx, &ch) in chars_buf.iter().enumerate() {
+            let cw = advances.get(idx).copied().unwrap_or(0.0);
+            if !cur.is_empty() && cur_w + cw > max_w {
+                out.push(std::mem::take(&mut cur));
+                cur_w = 0.0;
             }
+            cur.push(ch);
+            cur_w += cw;
         }
         out.push(cur);
     }

@@ -179,16 +179,14 @@ impl App {
             let b = end.char_offset.min(total_chars);
             return (a < b).then_some((a, b));
         }
-        let s_idx = self.entry_order_index(start.entry_id)?;
-        let e_idx = self.entry_order_index(end.entry_id)?;
-        let cur_idx = self.entry_order_index(entry_id)?;
-        if cur_idx < s_idx || cur_idx > e_idx {
+        // `Transcript` 条目 ID 严格单调递增，O(1) 比较即可判定跨消息选区区间，避免绘制阶段 O(N^2) 扫描
+        if entry_id < start.entry_id || entry_id > end.entry_id {
             return None;
         }
-        if cur_idx == s_idx {
+        if entry_id == start.entry_id {
             let a = start.char_offset.min(total_chars);
             (a < total_chars).then_some((a, total_chars))
-        } else if cur_idx == e_idx {
+        } else if entry_id == end.entry_id {
             let b = end.char_offset.min(total_chars);
             (b > 0).then_some((0, b))
         } else {
@@ -283,25 +281,32 @@ impl App {
         true
     }
 
-    /// 按对话时间线先后顺序返回规范化的 `(起点, 终点)`。
+    /// 按对话时间线先后顺序返回规范化的 `(起点, 终点)`（基于严格递增 `entry_id` 实现 O(1) 排序）。
     fn ordered_agent_text_selection(&self) -> Option<(AssistantTextPos, AssistantTextPos)> {
         let sel = self.agent.text_selection?;
-        let a_idx = self.entry_order_index(sel.anchor.entry_id)?;
-        let b_idx = self.entry_order_index(sel.head.entry_id)?;
-        if (a_idx, sel.anchor.char_offset) <= (b_idx, sel.head.char_offset) {
+        if (sel.anchor.entry_id, sel.anchor.char_offset)
+            <= (sel.head.entry_id, sel.head.char_offset)
+        {
             Some((sel.anchor, sel.head))
         } else {
             Some((sel.head, sel.anchor))
         }
     }
 
-    /// 查询条目 ID 在当前对话 `entries` 中的顺序下标。
+    /// 查询条目 ID 在当前对话 `entries` 中的顺序下标（利用单调递增 ID 优先二分查找）。
     fn entry_order_index(&self, entry_id: u64) -> Option<usize> {
         self.agent
             .transcript
             .entries
-            .iter()
-            .position(|e| e.id == entry_id)
+            .binary_search_by_key(&entry_id, |e| e.id)
+            .ok()
+            .or_else(|| {
+                self.agent
+                    .transcript
+                    .entries
+                    .iter()
+                    .position(|e| e.id == entry_id)
+            })
     }
 
     /// 计算双击位置所属的连续词范围（字母数字下划线 / 连续中日韩字符 / 单标点）。
@@ -372,7 +377,7 @@ impl App {
     }
 }
 
-/// 在单条已排版助手缓存中按 `(x, y)` 查找距离最近的字符缝偏移。
+/// 在单条已排版助手缓存中按 `(x, y)` 二分定位目标垂直块并查找距离最近的字符缝偏移。
 fn char_offset_in_cached(
     cached: &CachedMarkdownEntry,
     origin_x: f32,
@@ -380,8 +385,19 @@ fn char_offset_in_cached(
     x: f32,
     y: f32,
 ) -> Option<usize> {
+    if cached.blocks.is_empty() {
+        return None;
+    }
+    // 1. `blocks` 严格按 `block_top` 升序排列，先二分定位包含 `y` 的邻域块（至多检查 3 个块，替代全消息线性扫描）
+    let pivot = cached
+        .blocks
+        .partition_point(|(top, _, block)| origin_y + *top + block.height < y);
+    let lo = pivot.saturating_sub(1);
+    let hi = (pivot + 1).min(cached.blocks.len().saturating_sub(1));
+
     let mut best: Option<((f32, f32), usize)> = None;
-    for (idx, (block_top, block_left, block)) in cached.blocks.iter().enumerate() {
+    for idx in lo..=hi {
+        let (block_top, block_left, block) = &cached.blocks[idx];
         let b_start = cached.block_starts.get(idx).copied().unwrap_or(0);
         let bx = origin_x + *block_left;
         let by = origin_y + *block_top;
@@ -396,10 +412,13 @@ fn char_offset_in_cached(
             else {
                 continue;
             };
-            let sx = bx + *ix;
             let (y0, h) = line_box(by + *baseline, font.size);
-            let width: f32 = span.advances.iter().sum();
             let dy = (y0 - y).max(y - (y0 + h)).max(0.0);
+            if best.is_some_and(|((bdy, _), _)| bdy < dy) {
+                continue;
+            }
+            let sx = bx + *ix;
+            let width: f32 = span.advances.iter().sum();
             let dx = (sx - x).max(x - (sx + width)).max(0.0);
             if best.is_some_and(|(d, _)| d <= (dy, dx)) {
                 continue;

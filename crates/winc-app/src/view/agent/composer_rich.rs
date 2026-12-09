@@ -2,7 +2,12 @@
 //! 专职负责主输入台与历史消息编辑框的 `@file` / `#skill` / `[图片 #N]` 内联语义高亮，
 //! 以及输入台上方带文件/诊断图标的手动附加上下文胶囊条。
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use cpui_render::{Color, Font, Frame, Rect};
+use winc_preview::image::Pixels;
 
 use super::ui;
 use super::user_rich::skill_tint_color;
@@ -276,4 +281,113 @@ pub(super) fn draw_pasted_block_chips(
         cx = cr.right() + 6.0;
     }
     y + 27.0
+}
+
+/// 粘贴图片缩略图缩放缓存最大槽位数（按最近使用序号真 LRU 淘汰）。
+const MAX_SCALED_THUMB_CACHE: usize = 32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ScaledThumbKey {
+    src_w: u32,
+    src_h: u32,
+    src_len: usize,
+    sample_hash: u64,
+    dst_w: u32,
+    dst_h: u32,
+}
+
+struct ScaledThumbEntry {
+    last_used: u64,
+    pixels: Arc<Pixels>,
+}
+
+#[derive(Default)]
+struct ScaledThumbCache {
+    tick: u64,
+    entries: HashMap<ScaledThumbKey, ScaledThumbEntry>,
+}
+
+thread_local! {
+    static SCALED_THUMB_CACHE: RefCell<ScaledThumbCache> =
+        RefCell::new(ScaledThumbCache::default());
+}
+
+/// 对 RGBA 像素缓冲执行 O(1) 有界采样哈希（首/中/尾各最多 256 字节）。
+fn hash_pixels_sample(rgba: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (rgba.len() as u64);
+    let mix = |h: &mut u64, slice: &[u8]| {
+        for &b in slice {
+            *h ^= u64::from(b);
+            *h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    if rgba.len() <= 768 {
+        mix(&mut h, rgba);
+    } else {
+        let mid = (rgba.len() / 2).saturating_sub(128);
+        mix(&mut h, &rgba[..256]);
+        mix(&mut h, &rgba[mid..mid + 256]);
+        mix(&mut h, &rgba[rgba.len() - 256..]);
+    }
+    h
+}
+
+/// 【Winc Agent】【输入台缩略图缓存】缓存双线性缩放后的输入台图片缩略图，消除每帧 CPU 重采样与 RGBA 拷贝。
+///
+/// 参数:
+/// - `px`: 原始图片像素缓冲
+/// - `tw`: 目标物理宽度
+/// - `th`: 目标物理高度
+///
+/// 返回:
+/// - 共享所有权的缩放后 `Arc<Pixels>`
+pub(super) fn cached_scaled_thumb(px: &Pixels, tw: u32, th: u32) -> Arc<Pixels> {
+    let key = ScaledThumbKey {
+        src_w: px.width,
+        src_h: px.height,
+        src_len: px.rgba.len(),
+        sample_hash: hash_pixels_sample(&px.rgba),
+        dst_w: tw,
+        dst_h: th,
+    };
+
+    // 1. 优先命中线程局部真 LRU 缓存
+    let hit = SCALED_THUMB_CACHE.with(|cell| {
+        let mut store = cell.borrow_mut();
+        store.tick = store.tick.wrapping_add(1);
+        let now = store.tick;
+        if let Some(entry) = store.entries.get_mut(&key) {
+            entry.last_used = now;
+            return Some(Arc::clone(&entry.pixels));
+        }
+        None
+    });
+    if let Some(cached) = hit {
+        return cached;
+    }
+
+    // 2. 未命中时执行一次双线性缩放并写入有界 LRU 缓存
+    let scaled = Arc::new(px.bilinear_region((tw, th), [0, 0, tw, th]));
+    SCALED_THUMB_CACHE.with(|cell| {
+        let mut store = cell.borrow_mut();
+        store.tick = store.tick.wrapping_add(1);
+        let now = store.tick;
+        if store.entries.len() >= MAX_SCALED_THUMB_CACHE
+            && let Some(evict) = store
+                .entries
+                .iter()
+                .min_by_key(|(_, v)| v.last_used)
+                .map(|(k, _)| *k)
+        {
+            store.entries.remove(&evict);
+        }
+        store.entries.insert(
+            key,
+            ScaledThumbEntry {
+                last_used: now,
+                pixels: Arc::clone(&scaled),
+            },
+        );
+    });
+    scaled
 }

@@ -230,11 +230,11 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                 Some(st) if !st.is_empty() => format!("[{prefix}] {} ({st})", item.title),
                 _ => format!("[{prefix}] {}", item.title),
             };
-            for line in wrap_text_lines(frame, &header, app.fonts.ui_small, text_w) {
-                rows.push((line, col));
+            for line in wrap_text_lines(frame, &header, app.fonts.ui_small, text_w).iter() {
+                rows.push((line.clone(), col));
             }
             if !item.text.trim().is_empty() {
-                for line in wrap_text_lines(frame, item.text.trim(), app.fonts.ui_small, text_w) {
+                for line in wrap_text_lines(frame, item.text.trim(), app.fonts.ui_small, text_w).iter() {
                     rows.push((format!("  {line}"), p.text));
                 }
             }

@@ -33,6 +33,7 @@ pub(crate) mod user_rich;
 pub(crate) mod user_rich_cache;
 pub(crate) mod user_rich_chips;
 pub(crate) mod user_rich_parse;
+pub(crate) mod wrap_cache;
 
 use cpui_render::{Font, Frame, Rect};
 
@@ -126,7 +127,8 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
             return;
         }
 
-        let composer_h = composer::measure_composer_height(app, frame, main_area.w, main_area.h);
+        let comp_layout = composer::measure_composer_layout(app, frame, main_area.w, main_area.h);
+        let composer_h = comp_layout.height;
         let queue_h = timeline::measure_queue_height(app);
         let drawer_h = drawers::measure_drawer_height(app, frame, main_area.w);
         let min_timeline = 48.0;
@@ -172,7 +174,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
         pinned::draw_floating_hud(app, frame, timeline_rect);
         drawers::draw_drawer(app, frame, drawer_rect);
         timeline::draw_queue_strip(app, frame, queue_rect);
-        composer::draw_composer(app, frame, composer_rect);
+        composer::draw_composer(app, frame, composer_rect, comp_layout);
         composer_popup::draw_completion_popup(app, frame, main_area, composer_rect);
 
         // 4. 记录 Toast 锚点供顶层 `draw_overlay_toast` 在所有模态弹窗之上绘制，避免被弹窗底边遮挡

@@ -73,33 +73,96 @@ impl ModelLogoCache {
             .insert(query_key, QueryState::Fetching { primary_candidate });
     }
 
-    /// 登记指定查询键为不可用（离线或未命中）。
+    /// 登记共享同品牌候选的查询键为等待在途拉取完成（不重复发请求，也彻底避免每帧重读磁盘）。
+    pub(crate) fn mark_waiting_in_flight(
+        &mut self,
+        query_key: String,
+        primary_candidate: Option<String>,
+    ) {
+        self.queries
+            .insert(query_key, QueryState::Fetching { primary_candidate });
+    }
+
+    /// 登记指定查询键为不可用（离线或未命中），并同步释放共享同一首候选的等待查询。
     pub(crate) fn mark_unavailable(&mut self, query_key: String) {
-        if let Some(QueryState::Fetching {
-            primary_candidate: Some(cid),
-        }) = self.queries.get(&query_key)
-        {
+        let primary = match self.queries.get(&query_key) {
+            Some(QueryState::Fetching {
+                primary_candidate: Some(cid),
+            }) => Some(cid.clone()),
+            _ => None,
+        };
+        if let Some(ref cid) = primary {
             self.in_flight_logo_ids.remove(cid);
+            for state in self.queries.values_mut() {
+                if matches!(state, QueryState::Fetching { primary_candidate: Some(c) } if c == cid) {
+                    *state = QueryState::Unavailable;
+                }
+            }
         }
         self.queries.insert(query_key, QueryState::Unavailable);
     }
 
-    /// 直接写入已获取的 SVG 图标至共享池并绑定当前查询键。
+    /// 直接写入已获取的 SVG 图标至共享池并绑定当前查询键及共享该候选的等待查询。
     pub(crate) fn insert_ready(&mut self, query_key: String, fetched: ModelLogoFetchResult) {
-        if let Some(QueryState::Fetching {
-            primary_candidate: Some(cid),
-        }) = self.queries.get(&query_key)
-        {
+        let primary = match self.queries.get(&query_key) {
+            Some(QueryState::Fetching {
+                primary_candidate: Some(cid),
+            }) => Some(cid.clone()),
+            _ => None,
+        };
+        if let Some(ref cid) = primary {
             self.in_flight_logo_ids.remove(cid);
         }
         self.in_flight_logo_ids.remove(&fetched.logo_id);
-        self.svgs_by_logo_id
-            .insert(fetched.logo_id.clone(), fetched.svg);
+        let ready_id = fetched.logo_id.clone();
+        self.svgs_by_logo_id.insert(ready_id.clone(), fetched.svg);
+        for state in self.queries.values_mut() {
+            if let QueryState::Fetching {
+                primary_candidate: Some(c),
+            } = state
+                && (c == &ready_id || primary.as_deref() == Some(c.as_str()))
+            {
+                *state = QueryState::Ready(ready_id.clone());
+            }
+        }
         self.queries
-            .insert(query_key, QueryState::Ready(fetched.logo_id));
+            .insert(query_key, QueryState::Ready(ready_id));
     }
 
-    /// 读取指定查询键已就绪的 `(logo_id, svg)` 副本（优先查询绑定结果，其次探测共享池）。
+    /// 零 SVG 克隆快路径：直接按查询键与候选列表命中已光栅化的像素缓存，仅在首次缺省时读取 SVG 现画。
+    pub(crate) fn raster_for_query(
+        &mut self,
+        query_key: &str,
+        candidates: &[String],
+        px_size: u32,
+        color: Color,
+    ) -> Option<&Pixels> {
+        let logo_id = if let Some(QueryState::Ready(id)) = self.queries.get(query_key)
+            && self.svgs_by_logo_id.contains_key(id)
+        {
+            id.clone()
+        } else {
+            candidates
+                .iter()
+                .find(|cand| self.svgs_by_logo_id.contains_key(cand.as_str()))?
+                .clone()
+        };
+        let color_key = color_rgba_key(color);
+        let cache_key = (logo_id.clone(), px_size, color_key);
+        if !self.rasters.contains_key(&cache_key) {
+            let svg = self.svgs_by_logo_id.get(&logo_id)?;
+            let pixels = rasterize_tinted_svg(svg, px_size, color)?;
+            if self.rasters.len() >= MAX_RASTER_CACHE_ENTRIES {
+                self.rasters.clear();
+            }
+            self.rasters.insert(cache_key.clone(), pixels);
+        }
+        self.rasters.get(&cache_key)
+    }
+
+    /// 供测试读取指定查询键已就绪的 `(logo_id, svg)` 副本（生产渲染路径直接走 `raster_for_query` 零拷贝）。
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn ready_svg(&self, query_key: &str, candidates: &[String]) -> Option<(String, String)> {
         if let Some(QueryState::Ready(logo_id)) = self.queries.get(query_key)
             && let Some(svg) = self.svgs_by_logo_id.get(logo_id)
@@ -170,7 +233,8 @@ impl ModelLogoCache {
         );
     }
 
-    /// 查找指定 `(logo_id, px_size, color)` 对应的光栅化像素，未命中时使用 `winc-preview::svg` 现画并缓存。
+    /// 供测试直接按 `(logo_id, px_size, color)` 光栅化并缓存（生产渲染路径走 `raster_for_query`）。
+    #[cfg(test)]
     pub(crate) fn raster_for(
         &mut self,
         logo_id: &str,

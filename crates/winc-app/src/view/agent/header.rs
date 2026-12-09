@@ -129,13 +129,18 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         cursor_right -= 4.0;
     }
 
-    // 4. 左侧区：多并行会话时呈 Agent 原生多标签条，单会话时呈带内嵌关闭按钮 `×` 的胶囊标签
+    // 4. 左侧区：仅存在并行会话时构建多标签列表，单会话快路径零堆分配直绘胶囊标题切换器
     let avail_w = cursor_right - left_x;
-    let tabs = app.agent_open_tabs();
     let session_open = matches!(
         app.agent.modal.as_ref(),
         Some(AgentModal::Picker(pk)) if pk.kind == AgentPickerKind::Session
     );
+
+    let tabs = if !app.agent.parallel_sessions.is_empty() && avail_w >= 136.0 {
+        app.agent_open_tabs()
+    } else {
+        Vec::new()
+    };
 
     if tabs.len() > 1 && avail_w >= 136.0 {
         draw_multi_tabs(

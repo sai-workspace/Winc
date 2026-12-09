@@ -471,6 +471,15 @@ impl App {
     /// 鼠标在 `(x, y)` 时悬停的东西。在其他窗格上时按那个窗格判断，并记下是哪个窗格
     /// （[`PaneUi::hover`]）；Markdown 预览里代码块的悬停也记在那个窗格。
     pub(in crate::app) fn hover_here(&mut self, x: f32, y: f32) -> Hover {
+        self.hover_here_with_target(x, y).0
+    }
+
+    /// 返回鼠标在 `(x, y)` 处的悬停目标及对应的底层 `Target`（供指针样式复用，消除二次命中扫描）。
+    pub(in crate::app) fn hover_here_with_target(
+        &mut self,
+        x: f32,
+        y: f32,
+    ) -> (Hover, Option<crate::app::input::mouse::Target>) {
         let pane = self
             .background_pane_at(x, y)
             .filter(|_| !self.tab_dragging());
@@ -478,7 +487,7 @@ impl App {
         let here = move |app: &mut App| {
             app.track_code_hover(x, y);
             app.track_markdown_drag_hover(x, y);
-            app.hover_at(x, y)
+            app.hover_at_with_target(x, y)
         };
         match pane {
             Some(pane) => self.with_pane(pane, here),

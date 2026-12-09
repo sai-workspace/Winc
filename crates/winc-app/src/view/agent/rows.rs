@@ -189,6 +189,7 @@ fn collect_turn_changed_files(
     transcript: &winc_agent::Transcript,
 ) -> (Vec<winc_agent::acp::ToolDiff>, Option<usize>) {
     let mut diffs: Vec<winc_agent::acp::ToolDiff> = Vec::new();
+    let mut path_index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut last_tool_idx: Option<usize> = None;
     let mut last_asst_idx: Option<usize> = None;
     let mut has_done_line = false;
@@ -200,9 +201,11 @@ fn collect_turn_changed_files(
             } => {
                 last_tool_idx = Some(idx);
                 for d in tool_diffs {
-                    if let Some(existing) = diffs.iter_mut().find(|x| x.path == d.path) {
-                        existing.new_text = d.new_text.clone();
+                    if let Some(&pos) = path_index.get(&d.path) {
+                        diffs[pos].new_text = d.new_text.clone();
                     } else {
+                        let pos = diffs.len();
+                        path_index.insert(d.path.clone(), pos);
                         diffs.push(d.clone());
                     }
                 }
@@ -374,7 +377,9 @@ pub(super) fn prepare_unit_assets(
                 };
                 for (i, img) in images.iter().enumerate() {
                     let key = user_image_cache_key(entry.id, i, img);
-                    if app.agent.image_cache.contains_key(&key) {
+                    if app.agent.image_cache.contains_key(&key)
+                        || app.agent.image_decode_failed.contains(&key)
+                    {
                         continue;
                     }
                     let decoded = img
@@ -403,6 +408,9 @@ pub(super) fn prepare_unit_assets(
                         };
                         let w_l = (scaled.width as f32 / scale).round().max(1.0) as u32;
                         let h_l = (scaled.height as f32 / scale).round().max(1.0) as u32;
+                        if app.agent.image_cache.len() >= 64 {
+                            app.agent.image_cache.clear();
+                        }
                         app.agent.image_cache.insert(
                             key,
                             AgentDecodedImage {
@@ -411,6 +419,11 @@ pub(super) fn prepare_unit_assets(
                                 pixels: scaled,
                             },
                         );
+                    } else {
+                        if app.agent.image_decode_failed.len() >= 256 {
+                            app.agent.image_decode_failed.clear();
+                        }
+                        app.agent.image_decode_failed.insert(key);
                     }
                 }
             }
@@ -420,7 +433,9 @@ pub(super) fn prepare_unit_assets(
                         .path
                         .clone()
                         .unwrap_or_else(|| format!("entry:{}:img:{i}", entry.id));
-                    if app.agent.image_cache.contains_key(&key) {
+                    if app.agent.image_cache.contains_key(&key)
+                        || app.agent.image_decode_failed.contains(&key)
+                    {
                         continue;
                     }
                     let decoded = img
@@ -450,6 +465,9 @@ pub(super) fn prepare_unit_assets(
                         };
                         let w_l = (scaled.width as f32 / scale).round().max(1.0) as u32;
                         let h_l = (scaled.height as f32 / scale).round().max(1.0) as u32;
+                        if app.agent.image_cache.len() >= 64 {
+                            app.agent.image_cache.clear();
+                        }
                         app.agent.image_cache.insert(
                             key,
                             AgentDecodedImage {
@@ -458,6 +476,11 @@ pub(super) fn prepare_unit_assets(
                                 pixels: scaled,
                             },
                         );
+                    } else {
+                        if app.agent.image_decode_failed.len() >= 256 {
+                            app.agent.image_decode_failed.clear();
+                        }
+                        app.agent.image_decode_failed.insert(key);
                     }
                 }
             }

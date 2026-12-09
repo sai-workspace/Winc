@@ -152,6 +152,30 @@ pub(super) fn shell_token_color(p: &Palette, kind: ShellTokenKind) -> Color {
     }
 }
 
+/// 零堆分配提取命令输出中的退出码（供折叠态命令卡片徽标与失败着色使用，避免全量克隆输出行）。
+///
+/// 参数:
+/// - `raw`: 原始工具输出文本
+///
+/// 返回:
+/// - 解析出的进程退出码（未包含退出码包装行时返回 `None`）
+pub(super) fn extract_exit_code_fast(raw: &str) -> Option<i32> {
+    let mut exit_code = None;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed
+            .strip_prefix("Command exited with code ")
+            .or_else(|| trimmed.strip_prefix("Exited with code "))
+        {
+            let digits = rest.trim().trim_end_matches('.');
+            if let Ok(code) = digits.parse::<i32>() {
+                exit_code = Some(code);
+            }
+        }
+    }
+    exit_code
+}
+
 /// 解析命令执行输出中的时间戳、退出码与核心终端正文。
 pub(super) fn parse_shell_output(raw: &str) -> ParsedShellOutput {
     let mut exit_code = None;
