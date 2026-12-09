@@ -38,6 +38,7 @@ mod agent_v14_provider_route;
 mod agent_v15_context_detail;
 mod agent_v16_tab_workspaces;
 mod agent_v17_ui_polish;
+mod agent_v18_memory_modal;
 mod agent_v18_long_content;
 mod agent_v19_codemode;
 mod agent_v20_context_menus;

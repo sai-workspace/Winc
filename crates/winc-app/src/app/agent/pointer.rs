@@ -686,6 +686,7 @@ impl App {
             }
             AgentHit::AcpConfig(action) => self.handle_agent_acp_hit(action, x, y),
             AgentHit::PromptConfig(action) => self.handle_agent_prompt_config_hit(action, x, y),
+            AgentHit::Memory(action) => self.handle_agent_memory_hit(action, x, y),
             AgentHit::CodeMode(action) => self.handle_agent_codemode_hit(action, x, y),
             AgentHit::ImageViewer(action) => self.handle_agent_image_viewer_hit(action, x, y),
             AgentHit::UserBubble(_)

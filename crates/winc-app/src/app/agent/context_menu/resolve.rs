@@ -171,6 +171,18 @@ impl App {
                     st.focused = PromptConfigField::BasePrompt;
                 }
             }
+            AgentModal::Memory(st) => {
+                use crate::app::agent::memory_panel::MemoryFocusField;
+                if st.filter.view.area.contains(x, y) {
+                    st.focused = MemoryFocusField::Search;
+                } else if let Some(ed) = &st.editor {
+                    if ed.name.view.area.contains(x, y) {
+                        st.focused = MemoryFocusField::EditorName;
+                    } else if ed.body.view.area.contains(x, y) {
+                        st.focused = MemoryFocusField::EditorBody;
+                    }
+                }
+            }
             AgentModal::AcpConfig(st) => {
                 use crate::app::agent::acp_panel::AcpFormField;
                 if st.adding_custom && st.id_field.view.area.contains(x, y) {

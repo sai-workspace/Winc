@@ -11,6 +11,7 @@ use super::codemode_panel::CodeModeHit;
 use super::connect::ConnectHit;
 use super::context_detail::ContextDetailHit;
 use super::image_viewer::ImageViewerHit;
+use super::memory_panel::MemoryModalHit;
 use super::prompt_config_panel::PromptConfigHit;
 
 /// Agent 界面中的可点击与可悬停控件标识。
@@ -287,6 +288,8 @@ pub enum AgentHit {
     AcpConfig(AcpConfigHit),
     /// `/prompt-config` 内置提示词配置弹窗交互动作。
     PromptConfig(PromptConfigHit),
+    /// `/memory` 跨会话记忆管理弹窗交互动作。
+    Memory(MemoryModalHit),
     /// `/codemode` 持久 JS 沙箱配置弹窗交互动作。
     CodeMode(CodeModeHit),
     /// 内置图片查看器浮层交互控件。
@@ -365,6 +368,7 @@ impl AgentHit {
                 | Self::JevResetDefaults
                 | Self::AcpConfig(_)
                 | Self::PromptConfig(_)
+                | Self::Memory(_)
                 | Self::CodeMode(_)
                 | Self::ImageViewer(_)
                 | Self::WorkerPermAllow(_)

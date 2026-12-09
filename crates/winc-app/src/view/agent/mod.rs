@@ -187,6 +187,7 @@ fn modal_already_shows_note(app: &App, toast_msg: &str) -> bool {
         Some(AgentModal::Connect(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         Some(AgentModal::AcpConfig(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         Some(AgentModal::Skills(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
+        Some(AgentModal::Memory(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         Some(AgentModal::Jev(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         Some(AgentModal::PromptConfig(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         Some(AgentModal::CodeMode(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),

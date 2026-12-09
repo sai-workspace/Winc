@@ -61,6 +61,16 @@ impl App {
                     st.scroll = (st.scroll - dy).max(0.0);
                     self.request_redraw();
                 }
+                AgentModal::Memory(st) => {
+                    if st.list_area.contains(x, y) {
+                        st.list_scroll = (st.list_scroll - dy).max(0.0);
+                    } else if let Some(ed) = &mut st.editor {
+                        ed.body.view.scroll = (ed.body.view.scroll - dy).max(0.0);
+                    } else {
+                        st.preview_scroll = (st.preview_scroll - dy).max(0.0);
+                    }
+                    self.request_redraw();
+                }
                 AgentModal::Jev(st) => {
                     st.scroll = (st.scroll - dy).max(0.0);
                     self.request_redraw();
@@ -424,6 +434,15 @@ impl App {
             }
             AgentModal::Skills(st) => {
                 st.scroll = target_px;
+            }
+            AgentModal::Memory(st) => {
+                if let Some(ed) = &mut st.editor {
+                    ed.body.view.scroll = target_px;
+                } else if self.hits.agent.modal_scrollbar_track.x <= st.list_area.right() + 2.0 {
+                    st.list_scroll = target_px;
+                } else {
+                    st.preview_scroll = target_px;
+                }
             }
             AgentModal::Jev(st) => {
                 st.scroll = target_px;

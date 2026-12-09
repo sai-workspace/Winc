@@ -89,6 +89,13 @@ impl App {
                     self.send_raw_command_to_backend(trimmed);
                 }
             }
+            "/memory" => {
+                if rest.is_empty() || rest.eq_ignore_ascii_case("ui") {
+                    self.open_agent_memory_modal();
+                } else {
+                    self.send_raw_command_to_backend(trimmed);
+                }
+            }
             "/jev" => {
                 if rest.is_empty() {
                     self.open_agent_jev_modal();

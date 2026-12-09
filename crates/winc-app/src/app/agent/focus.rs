@@ -83,6 +83,14 @@ impl App {
                     }
                 }
                 Some(AgentModal::Skills(st)) => st.scroll = 0.0,
+                Some(AgentModal::Memory(st)) => {
+                    st.status_note = None;
+                    if st.focused == super::memory_panel::MemoryFocusField::Search {
+                        st.selected = 0;
+                        st.list_scroll = 0.0;
+                        st.sync_selected_preview();
+                    }
+                }
                 Some(AgentModal::Jev(st)) => st.status_note = None,
                 Some(AgentModal::AcpConfig(st)) => st.status_note = None,
                 Some(AgentModal::PromptConfig(st)) => st.status_note = None,
@@ -148,6 +156,10 @@ impl App {
             }
             if matches!(self.agent.modal, Some(AgentModal::CodeMode(_))) {
                 self.save_agent_codemode_modal();
+                return true;
+            }
+            if matches!(self.agent.modal, Some(AgentModal::Memory(ref st)) if st.editor.is_some()) {
+                self.memory_modal_save_editor();
                 return true;
             }
         }

@@ -155,7 +155,7 @@ fn parse_builtin_session_summary(path: &Path, mtime: SystemTime) -> Option<Sessi
         }
         if line.contains("\"session_info\"")
             && let Ok(entry) = serde_json::from_str::<SessionEntry>(&line)
-            && let SessionEntryKind::SessionInfo { title } = entry.kind
+            && let SessionEntryKind::SessionInfo { title, .. } = entry.kind
             && !title.trim().is_empty()
         {
             explicit_title = Some(title.trim().to_owned());
@@ -254,7 +254,7 @@ fn scan_tail_session_info_title(file: &mut File, file_len: u64) -> Option<String
             continue;
         }
         if let Ok(entry) = serde_json::from_str::<SessionEntry>(trimmed)
-            && let SessionEntryKind::SessionInfo { title } = entry.kind
+            && let SessionEntryKind::SessionInfo { title, .. } = entry.kind
             && !title.trim().is_empty()
         {
             return Some(title.trim().to_owned());

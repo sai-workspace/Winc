@@ -336,7 +336,36 @@ impl App {
                         if self.handle_agent_context_escape() {
                             return;
                         }
+                        if let Some(AgentModal::Memory(st)) = &mut self.agent.modal {
+                            if st.editor.is_some() {
+                                self.memory_modal_cancel_editor();
+                                return;
+                            }
+                            if st.confirm_delete.is_some() {
+                                self.memory_modal_cancel_delete();
+                                return;
+                            }
+                        }
                         let _ = self.close_agent_modal();
+                        return;
+                    }
+                    Key::Named(NamedKey::Enter)
+                        if matches!(self.agent.modal, Some(AgentModal::Memory(ref st)) if st.editor.is_some()) =>
+                    {
+                        let is_body = matches!(
+                            &self.agent.modal,
+                            Some(AgentModal::Memory(st))
+                                if st.focused == super::memory_panel::MemoryFocusField::EditorBody
+                        );
+                        if is_body {
+                            self.edit_field(|f| f.insert("\n"));
+                        } else if !shift {
+                            if let Some(AgentModal::Memory(st)) = &mut self.agent.modal {
+                                st.focused = super::memory_panel::MemoryFocusField::EditorBody;
+                            }
+                            self.reset_blink();
+                            self.request_redraw();
+                        }
                         return;
                     }
                     Key::Named(NamedKey::Enter)
@@ -453,6 +482,19 @@ impl App {
                             self.request_redraw();
                             return;
                         }
+                        if let Some(AgentModal::Memory(st)) = &mut self.agent.modal
+                            && st.editor.is_some()
+                        {
+                            st.focused = match st.focused {
+                                super::memory_panel::MemoryFocusField::EditorName => {
+                                    super::memory_panel::MemoryFocusField::EditorBody
+                                }
+                                _ => super::memory_panel::MemoryFocusField::EditorName,
+                            };
+                            self.reset_blink();
+                            self.request_redraw();
+                            return;
+                        }
                     }
                     Key::Named(NamedKey::ArrowUp) if self.step_agent_modal_cursor(-1) => {
                         return;
@@ -472,6 +514,13 @@ impl App {
                         && matches!(self.agent.modal, Some(AgentModal::CodeMode(_))) =>
                     {
                         self.save_agent_codemode_modal();
+                        return;
+                    }
+                    _ if cmd
+                        && base == "s"
+                        && matches!(self.agent.modal, Some(AgentModal::Memory(ref st)) if st.editor.is_some()) =>
+                    {
+                        self.memory_modal_save_editor();
                         return;
                     }
                     _ => {
@@ -532,6 +581,7 @@ impl App {
                 self.request_redraw();
                 true
             }
+            Some(AgentModal::Memory(_)) => self.memory_modal_step_selection(delta),
             _ => false,
         }
     }
@@ -551,6 +601,7 @@ impl App {
                         || g.max_turns.view.area.contains(x, y)
                 }
                 AgentModal::Skills(st) => st.filter.view.area.contains(x, y),
+                AgentModal::Memory(st) => st.contains_field_point(x, y),
                 AgentModal::Jev(st) => st.contains_field_point(x, y),
                 AgentModal::AcpConfig(st) => st.contains_field_point(x, y),
                 AgentModal::PromptConfig(st) => st.contains_field_point(x, y),

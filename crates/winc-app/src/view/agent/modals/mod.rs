@@ -21,6 +21,8 @@ pub(super) mod image_viewer;
 pub(super) mod inline_edit;
 pub(super) mod inspector;
 pub(super) mod jev;
+pub(super) mod memory;
+pub(super) mod memory_detail;
 pub(super) mod picker;
 pub(super) mod picker_chrome;
 pub(super) mod picker_context;
@@ -75,6 +77,7 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         ModalKind::Inspector => inspector::draw(app, frame, card),
         ModalKind::Context => context_window::draw(app, frame, card),
         ModalKind::Skills => skills::draw(app, frame, card),
+        ModalKind::Memory => memory::draw(app, frame, card),
         ModalKind::Jev => jev::draw(app, frame, card),
         ModalKind::AcpConfig => acp_config::draw(app, frame, card),
         ModalKind::PromptConfig => prompt_config::draw(app, frame, card),
@@ -120,6 +123,7 @@ fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
         ModalKind::Goal => (480.0, 384.0, Some(AgentHit::PinnedHudTab(3))),
         ModalKind::Inspector => (660.0, 500.0, None),
         ModalKind::Skills => (620.0, 540.0, None),
+        ModalKind::Memory => (740.0, 560.0, None),
         ModalKind::Jev => (560.0, 546.0, None),
         ModalKind::AcpConfig => (640.0, 552.0, None),
         ModalKind::PromptConfig => (640.0, 560.0, None),
@@ -248,6 +252,7 @@ enum ModalKind {
     Inspector,
     Context,
     Skills,
+    Memory,
     Jev,
     AcpConfig,
     PromptConfig,
@@ -265,6 +270,7 @@ fn modal_tag(app: &App) -> Option<ModalKind> {
         AgentModal::Inspector(_) => Some(ModalKind::Inspector),
         AgentModal::Context(_) => Some(ModalKind::Context),
         AgentModal::Skills(_) => Some(ModalKind::Skills),
+        AgentModal::Memory(_) => Some(ModalKind::Memory),
         AgentModal::Jev(_) => Some(ModalKind::Jev),
         AgentModal::AcpConfig(_) => Some(ModalKind::AcpConfig),
         AgentModal::PromptConfig(_) => Some(ModalKind::PromptConfig),

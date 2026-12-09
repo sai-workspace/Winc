@@ -21,7 +21,7 @@ const LOCAL_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("jev", "管理 Jev System One 智能路由与权限审计策略"),
     ("codemode", "打开 Code Mode 持久 JS 沙箱配置面板或切换模式 (/codemode [ui|status|off|on|only])"),
     ("skills", "浏览并筛选可用 Skills 知识库"),
-    ("memory", "查看与管理跨会话持久化记忆目录"),
+    ("memory", "管理项目与全局跨会话记忆（查询、编辑、增删、压缩自动提炼）"),
     ("acp", "切换内置内核或外置 ACP 后端，或执行 /acp config 配置入口与启动命令"),
     ("acp-config", "打开共享 ACP 配置面板（配置入口命令、启动命令、自定义后端与默认启动后端）"),
     ("reload", "校验并无重启热重载磁盘配置（models / prefs）"),
