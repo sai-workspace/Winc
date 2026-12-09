@@ -1,5 +1,5 @@
-//! 【Winc Agent】【多工作区管理与切换】支持在左侧「项目」分节添加多个工作区目录，
-//! 以及在输入台顶部工作区胶囊处一键切换当前 Agent 会话绑定的工作目录并持久化。
+//! 【Winc Agent】【多工作区管理与新建对话】支持在左侧「项目」分节添加多个工作区目录，
+//! 以及在输入台顶部工作区胶囊处选择目标工作区并新建独立会话（绝不原地篡改已有会话工作区）。
 
 use std::path::{Path, PathBuf};
 
@@ -150,16 +150,39 @@ impl App {
         self.pick(Pick::AgentAddWorkspace);
     }
 
-    /// 触发系统目录选择器以直接更改当前 Agent 绑定的工作区目录。
+    /// 触发系统目录选择器以加入本地目录并在该工作区新建对话。
     pub(crate) fn trigger_agent_switch_workspace_dialog(&mut self) {
         self.pick(Pick::AgentSwitchWorkspace);
     }
 
-    /// 将选中的本地目录加入 Agent 工作区列表并持久化至全局状态；可选同时切换为当前工作区。
+    /// 判断当前前台标签页是否已承载真实会话内容或进行中任务（用于区分已有对话与空白未发送草稿页）。
+    ///
+    /// 返回:
+    /// - 存在对话消息、标题、运行态、恢复态、排队任务、目标或待审批状态时返回 `true`
+    pub(crate) fn foreground_tab_has_conversation(&self) -> bool {
+        !self.agent.transcript.entries.is_empty()
+            || self.agent.busy
+            || self.agent.pending_resume.is_some()
+            || !self.agent.prompt_queue.is_empty()
+            || !self.agent.in_flight_prompts.is_empty()
+            || self.agent.current_goal.is_some()
+            || self.agent.permission.is_some()
+            || self.agent.elicitation.is_some()
+            || !self.agent.changed_files.is_empty()
+            || !self.agent.background.running_tasks().is_empty()
+            || self
+                .agent
+                .transcript
+                .title
+                .as_deref()
+                .is_some_and(|t| !t.trim().is_empty())
+    }
+
+    /// 将选中的本地目录加入 Agent 工作区列表并持久化至全局状态；可选立即在该工作区新建对话。
     ///
     /// 参数:
     /// - `path`: 新加入的工作区路径
-    /// - `activate`: 是否立即将 Agent 当前会话目录切换至此工作区
+    /// - `activate`: 为 `true` 时立即切换到该工作区并新建对话（不修改已有会话的工作区）
     pub(crate) fn register_agent_workspace(&mut self, path: PathBuf, activate: bool) {
         let canonical = winc_config::files::canonicalize(&path).unwrap_or(path);
         // 1. 写入内存列表并去重持久化到 `state.agent_workspaces`
@@ -179,7 +202,9 @@ impl App {
         }
     }
 
-    /// 仅切换当前活跃标签页绑定的工作区目录，不影响其他已打开或后台驻留标签页。
+    /// 【Winc Agent】【工作区切换新建会话】在目标工作区开启新对话：
+    /// 若当前标签已承载会话内容，完整驻留原会话及其原工作区并在目标工作区新建独立标签；
+    /// 若当前仅为空白未发送草稿标签，则复用该空白槽位在目标工作区发起全新会话，避免产生幽灵空标签。
     ///
     /// 参数:
     /// - `path`: 目标工作区目录
@@ -188,23 +213,42 @@ impl App {
         let name = workspace_basename(&canonical);
         push_unique_path(&mut self.agent.workspaces, canonical.clone());
         push_unique_path(&mut self.state.agent_workspaces, canonical.clone());
+        self.agent
+            .collapsed_workspaces
+            .remove(&normalize_ws_key(&canonical.to_string_lossy()));
 
         let cwd_str = canonical.to_string_lossy().into_owned();
         let prev_cwd = self.agent_cwd();
         let is_same = workspace_paths_match(&prev_cwd, &cwd_str);
+        if is_same {
+            self.focus = Focus::Agent(super::AgentFocus::Composer);
+            self.request_redraw();
+            return;
+        }
 
-        // 1. 仅更新当前活跃标签页独立绑定的工作区，不改动其他后台驻留标签槽位
+        // 1. 当前标签已有真实会话内容时，绝不替换原会话工作区，直接在目标工作区新建独立对话标签
+        if self.foreground_tab_has_conversation() {
+            self.new_agent_thread_in_workspace(canonical);
+            return;
+        }
+
+        // 2. 当前仅为空白未发送草稿标签时，直接切换工作区并在后端重建该工作区的全新会话
+        let backend = self.active_agent_backend_id();
+        let was_connecting_in_flight = self.agent.connecting
+            && self.agent.transcript.session_id.is_none()
+            && self.agent.initialized_backends.contains(&backend);
         self.agent.workspace_override = Some(canonical);
         self.agent.last_cwd = Some(cwd_str.clone());
         invalidate_git_branch_cache();
 
-        // 2. 若当前标签页尚未发送消息且处于空闲，仅在当前标签所属后端重建新工作区会话
-        let backend = self.active_agent_backend_id();
-        if !is_same
-            && self.agent.host.is_some()
-            && !self.agent.busy
-            && self.agent.transcript.entries.is_empty()
-        {
+        if self.agent.host.is_some() {
+            if was_connecting_in_flight {
+                *self
+                    .agent
+                    .superseded_fg_sessions
+                    .entry(backend.clone())
+                    .or_insert(0) += 1;
+            }
             self.agent.transcript.session_id = None;
             self.agent.connecting = true;
             if self.agent.initialized_backends.contains(&backend)
@@ -218,20 +262,29 @@ impl App {
         }
         self.refresh_agent_sessions();
         self.agent
-            .push_toast(format!("已切换当前标签工作区：{name}"), false);
+            .push_toast(format!("已在工作区 {name} 新建对话"), false);
+        self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();
     }
 
-    /// 在指定工作区下直接新建一条独立对话标签页，原前台标签页保留自身既有工作区。
+    /// 在指定工作区下直接新建一条独立对话标签页，原前台标签页完整保留自身既有工作区。
     ///
     /// 参数:
     /// - `path`: 目标工作区路径
     pub(crate) fn new_agent_thread_in_workspace(&mut self, path: PathBuf) {
         let canonical = winc_config::files::canonicalize(&path).unwrap_or(path);
+        let name = workspace_basename(&canonical);
         push_unique_path(&mut self.agent.workspaces, canonical.clone());
         push_unique_path(&mut self.state.agent_workspaces, canonical.clone());
+        self.agent
+            .collapsed_workspaces
+            .remove(&normalize_ws_key(&canonical.to_string_lossy()));
         invalidate_git_branch_cache();
-        self.new_agent_thread_with_workspace(Some(canonical));
+        if self.new_agent_thread_with_workspace(Some(canonical)) {
+            self.refresh_agent_sessions();
+            self.agent
+                .push_toast(format!("已在工作区 {name} 新建对话"), false);
+        }
     }
 
     /// 判断指定工作区目录是否可从 Agent 左侧项目列表移除（仅允许移除手动登记且非当前编辑器根目录/活跃工作区的目录）。
@@ -328,7 +381,7 @@ impl App {
         let selected = items.iter().position(|i| i.active).unwrap_or(0);
         self.agent.modal = Some(AgentModal::Picker(AgentPickerState::new(
             AgentPickerKind::Workspace,
-            "切换工作区".into(),
+            "工作区 · 新建对话".into(),
             items,
             selected,
         )));

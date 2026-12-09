@@ -1,9 +1,10 @@
 //! 【Winc Agent】【多标签页工作区隔离回归测试】验证：
-//! 1. 切换当前标签页工作区仅影响该标签自身，后台驻留标签与后续切回均保持各自原工作区；
-//! 2. 恢复跨工作区历史会话与新开其他后端标签不会继承前一个标签的工作区覆写；
-//! 3. 侧栏指定工作区新建线程先驻留原标签再绑定新工作区，不覆盖原标签工作区；
-//! 4. 编辑器切换不同目录下的活动文件时，已驻留标签切回后仍保持自身原工作区；
-//! 5. Windows 长路径前缀、正反斜杠与盘符大小写差异在工作区路径匹配中保持一致。
+//! 1. 在已有对话标签上点击或切换工作区时，完整保留原会话工作区与消息，并在目标工作区新建独立对话标签；
+//! 2. 在空白未发消息的草稿标签上切换工作区时，复用该空白槽位直接绑定目标工作区，不残留幽灵空标签；
+//! 3. 恢复跨工作区历史会话与新开其他后端标签不会继承前一个标签的工作区覆写；
+//! 4. 侧栏指定工作区新建线程先驻留原标签再绑定新工作区，不覆盖原标签工作区；
+//! 5. 编辑器切换不同目录下的活动文件时，已驻留标签切回后仍保持自身原工作区；
+//! 6. Windows 长路径前缀、正反斜杠与盘符大小写差异在工作区路径匹配中保持一致。
 
 use std::path::Path;
 
@@ -23,21 +24,24 @@ fn make_ws_dir(name: &str) -> PathBuf {
 }
 
 #[test]
-fn switching_workspace_only_updates_active_tab_and_preserves_other_tabs() {
+fn switching_workspace_on_active_conversation_opens_new_tab_and_preserves_existing_tabs() {
     let ws_a = make_ws_dir("agent-v16-ws-a");
     let ws_b = make_ws_dir("agent-v16-ws-b");
     let ws_c = make_ws_dir("agent-v16-ws-c");
 
-    // 1. Tab 1 在工作区 A 启动并拥有会话状态
+    // 1. Tab 1 在工作区 A 启动并拥有真实对话消息
     let mut app = app_with(&ws_a, false);
     app.agent.open = true;
     app.agent.activated = true;
     app.agent.transcript.session_id = Some("sess-a".into());
     app.agent.transcript.title = Some("标签 A".into());
+    app.agent
+        .transcript
+        .push_user("在工作区 A 排查问题".into(), Vec::new());
     let tab1_key = app.agent.active_tab_key.clone();
     assert!(workspace_paths_match(&app.agent_cwd(), &ws_a.to_string_lossy()));
 
-    // 2. 在工作区 B 上开启 Tab 2（AGY 后端），并验证两标签各自拥有独立目录
+    // 2. 在工作区 B 上开启 Tab 2（AGY 后端）并写入对话消息，验证两标签各自拥有独立目录
     app.switch_agent_backend_tab_offline(
         "agy",
         Some("sess-b".into()),
@@ -45,6 +49,9 @@ fn switching_workspace_only_updates_active_tab_and_preserves_other_tabs() {
     );
     app.agent.transcript.session_id = Some("sess-b".into());
     app.agent.transcript.title = Some("标签 B".into());
+    app.agent
+        .transcript
+        .push_user("在工作区 B 修改代码".into(), Vec::new());
     let tab2_key = app.agent.active_tab_key.clone();
     assert_ne!(tab1_key, tab2_key);
     assert!(
@@ -53,31 +60,48 @@ fn switching_workspace_only_updates_active_tab_and_preserves_other_tabs() {
         app.agent_cwd()
     );
 
-    // 3. 在 Tab 2 上将工作区切换至 C：仅 Tab 2 变为 C，Tab 1 必须保持 A
+    // 3. 在已有会话的 Tab 2 上切换至工作区 C：不得篡改 Tab 2 的工作区，而应在 C 新建 Tab 3
     app.switch_agent_workspace(ws_c.clone());
+    let tab3_key = app.agent.active_tab_key.clone();
+    assert_ne!(tab3_key, tab2_key, "已有会话上切换工作区必须新建独立标签");
+    assert_ne!(tab3_key, tab1_key);
     assert!(workspace_paths_match(&app.agent_cwd(), &ws_c.to_string_lossy()));
+    assert!(
+        app.agent.transcript.entries.is_empty(),
+        "新建的 Tab 3 对话流应为空白"
+    );
     assert_eq!(
         app.agent_active_workspace_name().as_deref(),
         ws_c.file_name().and_then(|n| n.to_str())
     );
 
-    let tabs_on_2 = app.agent_open_tabs();
-    let row1 = tabs_on_2
+    let open_tabs = app.agent_open_tabs();
+    let row1 = open_tabs
         .iter()
         .find(|t| t.tab_key.as_deref() == Some(tab1_key.as_str()))
         .expect("应保留 Tab 1");
-    let row2 = tabs_on_2
+    let row2 = open_tabs
         .iter()
         .find(|t| t.tab_key.as_deref() == Some(tab2_key.as_str()))
         .expect("应保留 Tab 2");
+    let row3 = open_tabs
+        .iter()
+        .find(|t| t.tab_key.as_deref() == Some(tab3_key.as_str()))
+        .expect("应存在新建的 Tab 3");
     assert!(
         workspace_paths_match(&row1.cwd, &ws_a.to_string_lossy()),
-        "Tab 2 切换工作区后，后台 Tab 1 摘要目录仍应为 A，实际={}",
+        "后台 Tab 1 工作区仍应为 A，实际={}",
         row1.cwd
     );
-    assert!(workspace_paths_match(&row2.cwd, &ws_c.to_string_lossy()));
+    assert!(
+        workspace_paths_match(&row2.cwd, &ws_b.to_string_lossy()),
+        "原活跃 Tab 2 工作区仍应保持 B，不得被替换为 C，实际={}",
+        row2.cwd
+    );
+    assert_eq!(row2.backend, "agy", "原活跃 Tab 2 所属后端仍应保持 agy");
+    assert!(workspace_paths_match(&row3.cwd, &ws_c.to_string_lossy()));
 
-    // 4. 工作区条目列表应同时包含 A 与 C，且仅当前激活标签的 C 标记为 active
+    // 4. 工作区条目列表应同时包含 A、B、C，且仅当前激活 Tab 3 的 C 标记为 active
     let ws_items = app.agent_workspace_items();
     assert!(
         ws_items
@@ -87,26 +111,130 @@ fn switching_workspace_only_updates_active_tab_and_preserves_other_tabs() {
     assert!(
         ws_items
             .iter()
+            .any(|w| workspace_paths_match(&w.path.to_string_lossy(), &ws_b.to_string_lossy()) && !w.active)
+    );
+    assert!(
+        ws_items
+            .iter()
             .any(|w| workspace_paths_match(&w.path.to_string_lossy(), &ws_c.to_string_lossy()) && w.active)
     );
 
-    // 5. 切回 Tab 1 与再次切回 Tab 2，各自工作区互不污染
+    // 5. 逐一切回 Tab 1、Tab 2 与 Tab 3，各自工作区与对话内容互不污染
     app.activate_agent_tab_by_key(&tab1_key);
     assert!(
         workspace_paths_match(&app.agent_cwd(), &ws_a.to_string_lossy()),
         "切回 Tab 1 后应恢复工作区 A，实际={}",
         app.agent_cwd()
     );
+    assert_eq!(app.agent.transcript.entries.len(), 1);
     app.activate_agent_tab_by_key(&tab2_key);
     assert!(
-        workspace_paths_match(&app.agent_cwd(), &ws_c.to_string_lossy()),
-        "切回 Tab 2 后应保留工作区 C，实际={}",
+        workspace_paths_match(&app.agent_cwd(), &ws_b.to_string_lossy()),
+        "切回 Tab 2 后应保留原工作区 B，实际={}",
         app.agent_cwd()
     );
+    assert_eq!(app.agent.transcript.entries.len(), 1);
+    app.activate_agent_tab_by_key(&tab3_key);
+    assert!(
+        workspace_paths_match(&app.agent_cwd(), &ws_c.to_string_lossy()),
+        "切回 Tab 3 后应保留工作区 C，实际={}",
+        app.agent_cwd()
+    );
+    assert!(app.agent.transcript.entries.is_empty());
 
+    app.agent.host = None;
     let _ = std::fs::remove_dir_all(&ws_a);
     let _ = std::fs::remove_dir_all(&ws_b);
     let _ = std::fs::remove_dir_all(&ws_c);
+}
+
+#[test]
+fn composer_workspace_picker_creates_new_session_without_replacing_current_workspace() {
+    use crate::app::agent::{AgentHit, AgentModal};
+
+    let ws_a = make_ws_dir("agent-v16-pick-a");
+    let ws_b = make_ws_dir("agent-v16-pick-b");
+    let ws_c = make_ws_dir("agent-v16-pick-c");
+    let ws_d = make_ws_dir("agent-v16-pick-d");
+
+    // 1. Tab 1 在工作区 A 已产生真实对话，并将 ws_b 登记为可选工作区
+    let mut app = app_with(&ws_a, false);
+    app.agent.open = true;
+    app.agent.activated = true;
+    app.agent.workspaces.push(ws_b.clone());
+    app.agent.transcript.session_id = Some("sess-pick-a".into());
+    app.agent.transcript.title = Some("工作区 A 会话".into());
+    app.agent
+        .transcript
+        .push_user("请先检查 A 项目".into(), Vec::new());
+    app.agent
+        .transcript
+        .append_assistant("已完成 A 项目检查");
+    let tab1_key = app.agent.active_tab_key.clone();
+
+    // 2. 点击输入框上方工作区胶囊打开浮层，选择工作区 B 确认提交
+    app.handle_agent_hit_click(AgentHit::ComposerPickWorkspace, 0.0, 0.0);
+    let idx_b = match app.agent.modal.as_ref() {
+        Some(AgentModal::Picker(pk)) => pk
+            .items
+            .iter()
+            .position(|it| workspace_paths_match(&it.id, &ws_b.to_string_lossy()))
+            .expect("工作区选择器中应包含工作区 B"),
+        _ => panic!("点击输入台工作区按钮应打开工作区选择器"),
+    };
+    app.commit_agent_picker_selection(Some(idx_b));
+
+    // 3. 验证：已在 B 新建 Tab 2（空白对话），同时原 Tab 1 完整保留在 A 且消息不丢失
+    let tab2_key = app.agent.active_tab_key.clone();
+    assert_ne!(tab2_key, tab1_key, "选择其他工作区应新建会话标签");
+    assert!(workspace_paths_match(&app.agent_cwd(), &ws_b.to_string_lossy()));
+    assert!(app.agent.transcript.entries.is_empty());
+    assert_eq!(app.agent_open_tabs().len(), 2);
+
+    let parked_a = app
+        .agent
+        .parallel_sessions
+        .get(&tab1_key)
+        .expect("原会话 Tab 1 应驻留在后台槽位");
+    assert!(workspace_paths_match(&parked_a.cwd, &ws_a.to_string_lossy()));
+    assert_eq!(parked_a.transcript.entries.len(), 2);
+
+    // 4. 在空白未发消息的 Tab 2 上再次改选工作区 C：应复用空白 Tab 2 而非留下空幽灵标签
+    app.switch_agent_workspace(ws_c.clone());
+    assert_eq!(
+        app.agent.active_tab_key, tab2_key,
+        "空白未发送草稿页改切工作区不应产生额外幽灵标签"
+    );
+    assert!(workspace_paths_match(&app.agent_cwd(), &ws_c.to_string_lossy()));
+    assert_eq!(app.agent_open_tabs().len(), 2);
+
+    // 5. 切回 Tab 1（工作区 A），再通过「+ 加入工作区」加入 D 并激活：应保持 Tab 1 为 A，并在 D 新建 Tab 3
+    app.activate_agent_tab_by_key(&tab1_key);
+    assert!(workspace_paths_match(&app.agent_cwd(), &ws_a.to_string_lossy()));
+    assert_eq!(app.agent.transcript.entries.len(), 2);
+
+    app.register_agent_workspace(ws_d.clone(), true);
+    let tab3_key = app.agent.active_tab_key.clone();
+    assert_ne!(tab3_key, tab1_key);
+    assert_ne!(tab3_key, tab2_key);
+    assert!(workspace_paths_match(&app.agent_cwd(), &ws_d.to_string_lossy()));
+    assert!(app.agent.transcript.entries.is_empty());
+
+    // 6. 切回 Tab 1 并点击当前已激活的同名工作区 A：应维持原会话不变，不新建多余空白标签
+    app.activate_agent_tab_by_key(&tab1_key);
+    let tab_count_before_same = app.agent_open_tabs().len();
+    app.handle_agent_hit_click(AgentHit::ComposerPickWorkspace, 0.0, 0.0);
+    app.commit_agent_picker_selection(Some(0));
+    assert_eq!(app.agent.active_tab_key, tab1_key);
+    assert!(workspace_paths_match(&app.agent_cwd(), &ws_a.to_string_lossy()));
+    assert_eq!(app.agent.transcript.entries.len(), 2);
+    assert_eq!(app.agent_open_tabs().len(), tab_count_before_same);
+
+    app.agent.host = None;
+    let _ = std::fs::remove_dir_all(&ws_a);
+    let _ = std::fs::remove_dir_all(&ws_b);
+    let _ = std::fs::remove_dir_all(&ws_c);
+    let _ = std::fs::remove_dir_all(&ws_d);
 }
 
 #[test]

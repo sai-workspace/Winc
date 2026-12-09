@@ -147,6 +147,18 @@ impl App {
                 tier,
                 is_load,
             } => {
+                // 0. 空白标签在建连途中改切工作区时，先丢弃早先发出的旧工作区 NewSession 回包
+                if !is_load
+                    && let Some(count) = self.agent.superseded_fg_sessions.get_mut(&backend)
+                    && *count > 0
+                {
+                    *count -= 1;
+                    if *count == 0 {
+                        self.agent.superseded_fg_sessions.remove(&backend);
+                    }
+                    return;
+                }
+
                 // 1. 判断是否由前台标签承接，否则定向写入该后端正在建连的后台驻留槽位
                 let fg_claims = is_active_backend
                     && (self.agent.connecting
@@ -605,6 +617,7 @@ impl App {
                 // 仅清理该断连后端进程与归属该后端的标签运行态，不影响其他并发内核标签
                 self.agent.initialized_backends.remove(&backend);
                 self.agent.discarded_session_ready.remove(&backend);
+                self.agent.superseded_fg_sessions.remove(&backend);
                 if let Some(host) = &mut self.agent.host {
                     host.remove_backend(&backend);
                 }

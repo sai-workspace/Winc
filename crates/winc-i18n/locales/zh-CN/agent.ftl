@@ -52,8 +52,8 @@ agent-tip-stop = 中止当前生成的回合
 
 agent-menu-new-thread = 新建对话
 agent-menu-new-thread-in-ws = 在此工作区新建对话
-agent-menu-switch-ws = 切换当前标签到此工作区
-agent-menu-choose-ws = 切换工作区…
+agent-menu-switch-ws = 切换工作区并新建对话
+agent-menu-choose-ws = 选择工作区新建对话…
 agent-menu-remove-ws = 从项目列表移除
 agent-menu-open-thread = 打开对话
 agent-menu-copy-title = 复制对话标题

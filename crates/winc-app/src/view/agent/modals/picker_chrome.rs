@@ -81,9 +81,9 @@ pub(super) fn draw_workspace_header(
 
     // 2. 左侧展示工作区标题与当前条目总数
     let title_lbl = if total_count > visible_rows {
-        format!("切换工作区 · {total_count} 项")
+        format!("工作区 · {total_count} 项")
     } else {
-        "切换工作区".to_owned()
+        "工作区 · 新建对话".to_owned()
     };
     let title_shown = truncate_end(
         frame,

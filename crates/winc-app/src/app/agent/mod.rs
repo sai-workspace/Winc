@@ -41,6 +41,7 @@ mod session_sync;
 pub mod sessions;
 pub mod skills_panel;
 pub mod tabs;
+mod tabs_ops;
 pub mod tabs_query;
 pub mod text_select;
 pub mod tree_view;
@@ -149,6 +150,8 @@ pub struct AgentState {
     pub(crate) backend_banners: HashMap<String, String>,
     /// 已关闭但仍在等待建连的标签对应的待丢弃 `SessionReady` 计数（按后端规范标识索引）。
     pub(crate) discarded_session_ready: HashMap<String, usize>,
+    /// 空白未发消息标签快速改切工作区后，需优先丢弃的旧在途 `NewSession` 计数（按后端规范标识索引）。
+    pub(crate) superseded_fg_sessions: HashMap<String, usize>,
     /// 活跃会话的完整对话流。
     pub(crate) transcript: Transcript,
     /// 后台并行会话槽位（按稳定 `tab_key` 索引，允许混合驻留不同 ACP/内核会话）。
@@ -372,6 +375,7 @@ impl Default for AgentState {
             initialized_backends: HashSet::new(),
             backend_banners: HashMap::new(),
             discarded_session_ready: HashMap::new(),
+            superseded_fg_sessions: HashMap::new(),
             transcript,
             parallel_sessions: HashMap::new(),
             recent_sessions: Vec::new(),

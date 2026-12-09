@@ -421,7 +421,7 @@ fn compact_picker_title(kind: AgentPickerKind, raw_title: &str) -> &str {
         AgentPickerKind::Mode => "权限模式",
         AgentPickerKind::Backend => "执行后端",
         AgentPickerKind::Session => "切换对话",
-        AgentPickerKind::Workspace => "切换工作区",
+        AgentPickerKind::Workspace => "工作区 · 新建对话",
     }
 }
 

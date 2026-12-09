@@ -30,6 +30,28 @@ impl App {
         }
     }
 
+    /// 读取共享 ACP 配置并同步刷新本地缓存的 Code Mode 策略（单次读盘，测试环境返回默认配置）。
+    ///
+    /// 返回:
+    /// - 解析得到的共享 ACP 配置
+    fn load_agent_acp_config(&mut self) -> winc_agent::acp::AcpConfig {
+        if cfg!(test) {
+            winc_agent::acp::AcpConfig::default()
+        } else if let Some(path) = self.agent_models_path()
+            && let Some(doc) = winc_agent::kernel::config_store::read_models_file(&path)
+        {
+            self.agent.cached_code_mode = doc.tools.map_or(
+                winc_agent::kernel::tools::exposure::ToolMode::Direct,
+                |t| t.mode,
+            );
+            self.agent.code_mode_loaded = true;
+            doc.acp.unwrap_or_default()
+        } else {
+            self.agent.code_mode_loaded = true;
+            winc_agent::acp::AcpConfig::default()
+        }
+    }
+
     /// 惰性创建并确保 `AgentHost` 与当前活跃标签对应的内核在进程池中就绪。
     pub(crate) fn ensure_agent_started(&mut self) {
         self.ensure_agent_host_only();
@@ -46,22 +68,8 @@ impl App {
                 .as_ref()
                 .is_some_and(|h| !h.is_backend_started(&active_backend));
         if need_start {
-            // 1. 单次读取 models.json 同时获取共享 ACP 配置与 Code Mode 策略，避免首次打开重复读盘 3 次
-            let acp_cfg = if cfg!(test) {
-                winc_agent::acp::AcpConfig::default()
-            } else if let Some(path) = self.agent_models_path()
-                && let Some(doc) = winc_agent::kernel::config_store::read_models_file(&path)
-            {
-                self.agent.cached_code_mode = doc.tools.map_or(
-                    winc_agent::kernel::tools::exposure::ToolMode::Direct,
-                    |t| t.mode,
-                );
-                self.agent.code_mode_loaded = true;
-                doc.acp.unwrap_or_default()
-            } else {
-                self.agent.code_mode_loaded = true;
-                winc_agent::acp::AcpConfig::default()
-            };
+            // 1. 单次读取 models.json 获取共享 ACP 配置并按需拉起对应内核
+            let acp_cfg = self.load_agent_acp_config();
             let spec = if host_empty {
                 self.config
                     .agent_backend
@@ -283,55 +291,92 @@ impl App {
 
     /// 在当前活跃内核上新建一条独立对话标签页（默认绑定编辑器默认工作区，原标签工作区完整保留）。
     pub(crate) fn new_agent_thread(&mut self) {
-        self.new_agent_thread_with_workspace(None);
+        let _ = self.new_agent_thread_with_workspace(None);
     }
 
-    /// 在当前活跃内核上新建一条独立对话标签页，并仅为新标签绑定目标工作区（先驻留原前台标签，避免串改旧标签工作区）。
+    /// 【Winc Agent】【指定工作区新建对话】在当前活跃内核上新建一条独立对话标签页并绑定目标工作区，
+    /// 先以目标工作区确保后端存活，再完整驻留原前台标签，避免污染旧标签的工作区与连接态。
     ///
     /// 参数:
     /// - `target_workspace`: 可选指定工作区路径；为 `None` 时使用编辑器默认工作区
-    pub(crate) fn new_agent_thread_with_workspace(&mut self, target_workspace: Option<PathBuf>) {
-        self.ensure_agent_started();
-        let backend = self.active_agent_backend_id();
-        let spec = self.agent.active_backend_spec.clone();
+    ///
+    /// 返回:
+    /// - 新标签创建成功返回 `true`，后端启动失败保留原标签返回 `false`
+    pub(crate) fn new_agent_thread_with_workspace(
+        &mut self,
+        target_workspace: Option<PathBuf>,
+    ) -> bool {
         let cwd = target_workspace
             .filter(|p| !p.as_os_str().is_empty())
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| self.default_agent_cwd());
 
-        // 1. 若当前活跃后端曾断连，先重新确保其进程存活于池中
+        // 1. 先按目标工作区就绪后端进程，启动失败时直接返回且绝不改写原前台标签状态
+        self.ensure_agent_host_only();
+        let host_empty = self.agent.host.as_ref().is_none_or(|h| !h.is_started());
+        let mut backend = self.active_agent_backend_id();
+        let need_start = host_empty
+            || self
+                .agent
+                .host
+                .as_ref()
+                .is_some_and(|h| !h.is_backend_started(&backend));
         let mut newly_started = false;
-        let need_restart = self
-            .agent
-            .host
-            .as_ref()
-            .is_some_and(|h| !h.is_backend_started(&backend));
-        if need_restart {
+        let mut started_resolved: Option<ResolvedAcpSpec> = None;
+        if need_start {
             let launch = self.agent_launch_config();
-            if let Some(host) = &mut self.agent.host {
-                match host.ensure_backend(cwd.clone(), Some(&spec), launch) {
-                    Ok((_, resolved, started)) => {
-                        newly_started = started;
-                        if started {
-                            self.agent.initialized_backends.remove(&resolved.label);
-                        }
+            let start_res = if host_empty {
+                let acp_cfg = self.load_agent_acp_config();
+                let spec = self
+                    .config
+                    .agent_backend
+                    .clone()
+                    .or_else(|| acp_cfg.default_backend.clone());
+                self.agent.host.as_mut().map(|host| {
+                    host.ensure_backend_with_config(cwd.clone(), spec.as_deref(), launch, &acp_cfg)
+                })
+            } else {
+                let spec = self.agent.active_backend_spec.clone();
+                self.agent
+                    .host
+                    .as_mut()
+                    .map(|host| host.ensure_backend(cwd.clone(), Some(&spec), launch))
+            };
+            match start_res {
+                Some(Ok((_, resolved, started))) => {
+                    newly_started = started;
+                    if started {
+                        self.agent.initialized_backends.remove(&resolved.label);
                     }
-                    Err(err) => {
-                        self.agent
-                            .push_toast(format!("启动 Agent 后端失败：{err}"), true);
-                        self.request_redraw();
-                        return;
-                    }
+                    backend = resolved.label.clone();
+                    started_resolved = Some(resolved);
                 }
+                Some(Err(err)) => {
+                    self.agent
+                        .push_toast(format!("启动 Agent 后端失败：{err}"), true);
+                    self.request_redraw();
+                    return false;
+                }
+                None => return false,
             }
         }
 
-        // 2. 先驻留原前台标签（完整保留其既有工作区），再为新标签绑定独立工作区并重置前台对话流
+        // 2. 先驻留原前台标签（完整保留既有工作区、后端与对话流），再为新标签绑定目标工作区
         if self.park_foreground_thread() {
             self.agent.active_tab_key = self.alloc_agent_tab_key();
         } else {
             let cur_key = self.agent.active_tab_key.clone();
             self.ensure_tab_in_order(&cur_key);
+        }
+        if let Some(resolved) = started_resolved {
+            self.agent.active_backend = resolved.label.clone();
+            self.agent.active_backend_spec = resolved.raw_cmd;
+            self.agent.agent_banner = self
+                .agent
+                .backend_banners
+                .get(&resolved.label)
+                .cloned()
+                .unwrap_or(resolved.label);
         }
         let trimmed_cwd = cwd.trim();
         self.agent.workspace_override =
@@ -348,6 +393,7 @@ impl App {
         }
         self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();
+        true
     }
 
     /// 【Winc Agent】【多内核无损切换】切换至目标 ACP/内核标签页（或恢复跨内核历史会话），
@@ -541,158 +587,8 @@ impl App {
         self.open_new_backend_tab_state(&resolved, resume_session_id, resume_cwd, &cwd);
     }
 
-    /// 按顶栏多标签索引激活对应标签页（兼容任意 ACP 内核与建连中标签）。
-    ///
-    /// 参数:
-    /// - `tab_idx`: 顶栏渲染的标签索引
-    pub(crate) fn activate_agent_tab_at(&mut self, tab_idx: usize) {
-        let tabs = self.agent_open_tabs();
-        let Some(tab) = tabs.get(tab_idx) else {
-            return;
-        };
-        if tab.is_active {
-            self.focus = Focus::Agent(super::AgentFocus::Composer);
-            self.request_redraw();
-            return;
-        }
-        if let Some(key) = tab.tab_key.clone() {
-            self.activate_agent_tab_by_key(&key);
-        } else if !tab.session_id.is_empty() {
-            self.switch_or_resume_agent_thread_for_backend(
-                &tab.session_id,
-                Some(&tab.backend),
-                (!tab.cwd.trim().is_empty()).then_some(tab.cwd.as_str()),
-            );
-        }
-    }
-
-    /// 按稳定 `tab_key` 将后台驻留标签切换至前台（原前台标签自动驻留保留）。
-    ///
-    /// 参数:
-    /// - `key`: 目标标签唯一键
-    pub(crate) fn activate_agent_tab_by_key(&mut self, key: &str) {
-        if key == self.agent.active_tab_key {
-            self.focus = Focus::Agent(super::AgentFocus::Composer);
-            self.request_redraw();
-            return;
-        }
-        let Some(slot) = self.agent.parallel_sessions.remove(key) else {
-            return;
-        };
-        let old_key = self.agent.active_tab_key.clone();
-        if !self.park_foreground_thread() {
-            self.agent.tab_order.retain(|k| k != &old_key);
-        }
-        self.restore_tab_slot(key.to_owned(), slot);
-    }
-
-    /// 按顶栏多标签索引关闭对应标签页（关闭当前标签时自动切换至相邻存活标签，支持跨内核无缝切换）。
-    ///
-    /// 参数:
-    /// - `tab_idx`: 顶栏渲染的标签索引
-    pub(crate) fn close_agent_tab_at(&mut self, tab_idx: usize) {
-        let tabs = self.agent_open_tabs();
-        let Some(tab) = tabs.get(tab_idx) else {
-            return;
-        };
-        if let Some(key) = tab.tab_key.clone() {
-            self.close_agent_tab_by_key(&key);
-        }
-    }
-
-    /// 按稳定 `tab_key` 关闭指定标签页。
-    ///
-    /// 参数:
-    /// - `key`: 待关闭标签的唯一键
-    pub(crate) fn close_agent_tab_by_key(&mut self, key: &str) {
-        // 1. 关闭后台驻留标签：取消在途任务、标记迟到建连丢弃计数并直接销毁，不影响当前前台标签
-        if key != self.agent.active_tab_key {
-            if let Some(slot) = self.agent.parallel_sessions.remove(key) {
-                let backend = winc_agent::canonical_backend_id(&slot.backend);
-                if slot.busy
-                    && let Some(sid) = slot.transcript.session_id.as_deref()
-                    && let Some(host) = &self.agent.host
-                {
-                    let _ = host.send_to(
-                        &backend,
-                        AcpCommand::Cancel {
-                            session_id: sid.to_owned(),
-                        },
-                    );
-                }
-                if slot.connecting && slot.transcript.session_id.is_none() {
-                    *self
-                        .agent
-                        .discarded_session_ready
-                        .entry(backend)
-                        .or_insert(0) += 1;
-                }
-            }
-            self.agent.tab_order.retain(|k| k != key);
-            self.request_redraw();
-            return;
-        }
-
-        // 2. 关闭当前前台标签：先取消自身在途任务，再优先切到相邻的另一已打开标签（支持跨内核）
-        let closing_backend = self.active_agent_backend_id();
-        let closing_connecting = self.agent.connecting && self.agent.transcript.session_id.is_none();
-        if self.agent.busy
-            && let Some(sid) = self.agent.transcript.session_id.clone()
-            && let Some(host) = &self.agent.host
-        {
-            let _ = host.send_to(&closing_backend, AcpCommand::Cancel { session_id: sid });
-        }
-
-        let ordered = self.ordered_open_tab_keys();
-        let pos = ordered.iter().position(|k| k == key);
-        let neighbor = pos.and_then(|i| {
-            ordered
-                .get(i + 1)
-                .or_else(|| i.checked_sub(1).and_then(|p| ordered.get(p)))
-                .cloned()
-        });
-        self.agent.parallel_sessions.remove(key);
-        self.agent.tab_order.retain(|k| k != key);
-
-        let next_key = neighbor
-            .filter(|k| self.agent.parallel_sessions.contains_key(k))
-            .or_else(|| self.agent.parallel_sessions.keys().next().cloned());
-
-        if let Some(target_key) = next_key
-            && let Some(slot) = self.agent.parallel_sessions.remove(&target_key)
-        {
-            if closing_connecting {
-                *self
-                    .agent
-                    .discarded_session_ready
-                    .entry(closing_backend)
-                    .or_insert(0) += 1;
-            }
-            self.restore_tab_slot(target_key, slot);
-            return;
-        }
-
-        // 3. 已无其他标签时，在当前内核重置为一条干净的新对话标签并回归编辑器默认工作区
-        let fresh_key = self.alloc_agent_tab_key();
-        self.agent.active_tab_key = fresh_key;
-        let default_cwd = self.default_agent_cwd();
-        self.agent.workspace_override =
-            (!default_cwd.trim().is_empty()).then(|| PathBuf::from(&default_cwd));
-        self.agent.last_cwd = (!default_cwd.trim().is_empty()).then(|| default_cwd.clone());
-        self.reset_foreground_transcript_for_new_session(None, None);
-        let backend = self.active_agent_backend_id();
-        if !closing_connecting
-            && self.agent.initialized_backends.contains(&backend)
-            && let Some(host) = &self.agent.host
-        {
-            let _ = host.send_to(&backend, AcpCommand::NewSession { cwd: default_cwd });
-        }
-        self.focus = Focus::Agent(super::AgentFocus::Composer);
-        self.request_redraw();
-    }
-
-    /// 重置当前前台会话的对话流与运行态（供新建标签与新内核标签初始化共用）。
-    fn reset_foreground_transcript_for_new_session(
+    /// 重置当前前台会话的对话流与运行态（供新建标签、关闭重建与新内核标签初始化共用）。
+    pub(super) fn reset_foreground_transcript_for_new_session(
         &mut self,
         pending_resume: Option<String>,
         pending_resume_cwd: Option<String>,

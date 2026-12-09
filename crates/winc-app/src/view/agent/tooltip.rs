@@ -59,7 +59,7 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             }
         }
         AgentHit::PickerAddProvider => "管理本地供应商与 ACP 路由 (/connect · /acp config)".to_owned(),
-        AgentHit::PickerAddWorkspace => "浏览本地文件夹并加入或切换为当前工作区".to_owned(),
+        AgentHit::PickerAddWorkspace => "浏览本地文件夹并在该工作区新建对话".to_owned(),
         AgentHit::PickerContextOption(opt_idx) => {
             let opt = crate::app::agent::model_context::find_context_limit_option(
                 &app.agent.config_options,
@@ -123,7 +123,7 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         AgentHit::SidebarAddWorkspace => "向项目列表加入新的工作区目录".to_owned(),
         AgentHit::SidebarBackendFilter(_) => "按内核或外部 ACP 后端筛选历史对话".to_owned(),
         AgentHit::SidebarWorkspaceNewThread(_) => "在此工作区中新建对话".to_owned(),
-        AgentHit::ComposerPickWorkspace => "切换或更改当前 Agent 工作区目录".to_owned(),
+        AgentHit::ComposerPickWorkspace => "选择工作区并在指定工作区新建对话".to_owned(),
         AgentHit::ComposerGitBranch => {
             let br = app.agent_active_git_branch()?;
             if br.detached {

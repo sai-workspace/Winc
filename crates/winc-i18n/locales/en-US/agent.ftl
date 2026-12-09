@@ -52,8 +52,8 @@ agent-tip-stop = Stop current agent turn
 
 agent-menu-new-thread = New Conversation
 agent-menu-new-thread-in-ws = New Conversation in Workspace
-agent-menu-switch-ws = Switch Active Tab to Workspace
-agent-menu-choose-ws = Switch Workspace…
+agent-menu-switch-ws = Switch to Workspace (New Chat)
+agent-menu-choose-ws = New Chat in Workspace…
 agent-menu-remove-ws = Remove from Projects
 agent-menu-open-thread = Open Conversation
 agent-menu-copy-title = Copy Conversation Title
