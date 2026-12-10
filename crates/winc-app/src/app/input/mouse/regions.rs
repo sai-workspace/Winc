@@ -96,6 +96,8 @@ impl App {
                 layout.nav_scroll,
                 layout.nav_max_scroll,
             )
+        } else if self.settings_agent_subpage().is_some() {
+            return None;
         } else {
             let (area, max) = self.settings_scroll_area();
             (Scrollbar::Settings, area, self.settings.scroll, max)
@@ -174,6 +176,9 @@ impl App {
 
         match part {
             Some(SettingsPart::Close) => self.close_settings(),
+            Some(SettingsPart::AgentBack) => {
+                let _ = self.exit_settings_agent_subpage();
+            }
             Some(SettingsPart::Page(page)) => self.settings_show_page(page),
             Some(SettingsPart::Reset(setting)) => self.settings_reset(setting),
             Some(SettingsPart::Field(setting)) => {
@@ -232,6 +237,7 @@ impl App {
             }
             Some(SettingsPart::SearchField) => {
                 self.settings_leave_field();
+                let _ = self.exit_settings_agent_subpage();
                 self.set_recording(false);
                 self.focus = Focus::SettingsSearch;
                 self.click_field(x, y);
@@ -242,6 +248,10 @@ impl App {
                 self.settings_choose_tool(id, MenuCommand::ToolInstall);
             }
             None => {
+                if self.settings_agent_subpage().is_some() && layout.body.contains(x, y) {
+                    self.click_settings_agent_subpage(x, y);
+                    return;
+                }
                 // 点在卡片内的空白处：落在某一行上时选中该行，焦点回到浮层。
                 if let Some(row) = layout.rows.iter().find(|r| r.row.contains(x, y)) {
                     self.settings.selected = row.setting;

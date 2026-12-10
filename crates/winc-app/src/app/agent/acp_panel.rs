@@ -602,8 +602,7 @@ impl App {
             Ok((saved_id, msg)) => {
                 self.agent.push_toast(msg, false);
                 if switch_after {
-                    self.agent.modal = None;
-                    self.focus = Focus::Agent(super::AgentFocus::Composer);
+                    let _ = self.close_agent_modal();
                     self.switch_agent_backend(&saved_id);
                 }
             }

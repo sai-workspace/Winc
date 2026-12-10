@@ -136,7 +136,7 @@ fn codemode_modal_persists_validates_and_renders_light_and_dark() {
 fn codemode_settings_entry_composer_badge_and_js_tool_cards() {
     let (mut app, dir) = build_v19_app("agent-v19-codemode-cards", false);
 
-    // 1. 「设置 → AI」包含 Setting::AgentCodeMode 且点击可打开 Code Mode 弹窗
+    // 1. 「设置 → AI」包含 Setting::AgentCodeMode 且点击在设置框架内嵌打开 Code Mode 子页
     app.open_settings();
     app.settings_show_page(SettingsPage::Ai);
     paint(&mut app);
@@ -145,9 +145,14 @@ fn codemode_settings_entry_composer_badge_and_js_tool_cards() {
         "设置 -> AI 页应展示 Code Mode 沙箱配置入口"
     );
     app.settings_open_menu(Setting::AgentCodeMode);
-    assert!(!app.settings.open);
+    assert!(app.settings.open);
+    assert_eq!(
+        app.settings_agent_subpage(),
+        Some(crate::app::agent::SettingsAgentSubpage::CodeMode)
+    );
     assert!(matches!(app.agent.modal, Some(AgentModal::CodeMode(_))));
     let _ = app.close_agent_modal();
+    app.close_settings();
 
     // 2. Direct 模式下输入台不展示徽标；启用 CodeModeOnly 后出现可点击 CM Only 徽标
     app.agent.cached_code_mode = ToolMode::Direct;

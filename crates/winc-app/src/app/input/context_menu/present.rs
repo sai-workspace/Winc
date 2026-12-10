@@ -57,6 +57,13 @@ impl App {
             return;
         }
         if self.settings.open
+            && self.settings_agent_subpage().is_some()
+            && let Some(target) = self.agent_context_target(x, y)
+        {
+            self.open_context_menu(MenuTarget::Agent(target), (x, y));
+            return;
+        }
+        if self.settings.open
             || self.overlays.form_dialog.is_some()
             || self.overlays.picker.open
         {

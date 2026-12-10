@@ -155,10 +155,12 @@ pub(super) fn draw_route_hub_chrome(
     }
 
     let div_y = bar.bottom() + 8.0;
-    frame.rect(
-        Rect::new(card.x + 1.0, div_y, card.w - 2.0, 1.0),
-        ui::soft_divider(p),
-    );
+    let div_rect = if app.is_agent_modal_embedded_in_settings() {
+        Rect::new(bar.x, div_y, bar.w, 1.0)
+    } else {
+        Rect::new(card.x + 1.0, div_y, card.w - 2.0, 1.0)
+    };
+    frame.rect(div_rect, ui::soft_divider(p));
     let body_top = div_y + 10.0;
     Rect::new(
         card.x + 18.0,

@@ -735,6 +735,7 @@ impl App {
             }
             AgentHit::Btw(action) => self.handle_agent_btw_hit(action, x, y),
             AgentHit::ChildView(action) => self.handle_agent_child_view_hit(action),
+            AgentHit::SettingsSubpageStartSession => self.start_session_for_embedded_inspector(),
         }
     }
 }

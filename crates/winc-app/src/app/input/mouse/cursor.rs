@@ -82,7 +82,23 @@ impl App {
                     CursorIcon::Text
                 }
                 Some(SettingsPart::KeySearch | SettingsPart::SearchField) => CursorIcon::Text,
-                Some(SettingsPart::Link(_)) => CursorIcon::Pointer,
+                Some(SettingsPart::Link(_) | SettingsPart::AgentBack) => CursorIcon::Pointer,
+                None if self.settings_agent_subpage().is_some()
+                    && self.settings_layout().body.contains(x, y) =>
+                {
+                    if self.agent_field_at(x, y).is_some() {
+                        CursorIcon::Text
+                    } else if self
+                        .hits
+                        .agent
+                        .hit_at(x, y)
+                        .is_some_and(crate::app::agent::AgentHit::is_pointer)
+                    {
+                        CursorIcon::Pointer
+                    } else {
+                        CursorIcon::Default
+                    }
+                }
                 _ => CursorIcon::Default,
             };
             self.set_cursor_icon(icon);

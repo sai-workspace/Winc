@@ -42,6 +42,7 @@ pub mod prompt_config_panel;
 pub mod scroll_fx;
 mod session_sync;
 pub mod sessions;
+pub mod settings_embed;
 pub mod skills_panel;
 pub mod subagent_view;
 mod subagent_view_ops;
@@ -79,6 +80,7 @@ pub(crate) use ide_bridge::{AttachedContext, AttachedImage, InlineEditState};
 pub(crate) use modals::{AgentModal, AgentPickerKind, ElicitationModalState, PermissionModalState};
 pub(crate) use panel_motion::AgentPanelMotion;
 pub(crate) use sessions::ThreadSlot;
+pub(crate) use settings_embed::SettingsAgentSubpage;
 pub(crate) use typeset_cache::AgentMarkdownCache;
 
 /// 右侧 Agent 停靠栏默认宽度（逻辑像素）。
@@ -348,6 +350,8 @@ pub struct AgentState {
     pub(crate) code_mode_loaded: bool,
     /// 本轮是否执行过可能修改工作区文件的工具（只读回合结束时不触发全量缓存失效与工作区重载）。
     pub(crate) turn_touched_workspace: bool,
+    /// 当前在「设置 → AI」框架内嵌激活的 Agent 配置子页（`None` 表示普通设置列表）。
+    pub(crate) settings_subpage: Option<SettingsAgentSubpage>,
 }
 
 impl Default for AgentState {
@@ -484,6 +488,7 @@ impl Default for AgentState {
             cached_code_mode: winc_agent::kernel::tools::exposure::ToolMode::Direct,
             code_mode_loaded: false,
             turn_touched_workspace: false,
+            settings_subpage: None,
         }
     }
 }
@@ -620,9 +625,11 @@ impl App {
         let from = self.agent_shown();
         self.cancel_agent_btw_request_only();
         self.agent.open = false;
-        self.agent.modal = None;
+        if !self.is_agent_modal_embedded_in_settings() {
+            self.agent.modal = None;
+            self.agent.pending_system_prompt_inspect = false;
+        }
         self.agent.completion_menu = None;
-        self.agent.pending_system_prompt_inspect = false;
         self.agent.timeline_scroll_target = None;
         self.agent.thread_list_scroll_target = None;
         self.state.agent_open = false;

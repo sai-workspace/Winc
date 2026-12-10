@@ -458,30 +458,38 @@ fn ai_settings_hosts_api_connect_and_prompt_entries_without_header_buttons() {
         );
     }
 
-    // 3. 点击「API 接入与模型路由」应关闭设置并打开统一接入路由面板
+    // 3. 点击「API 接入与模型路由」应保留设置浮层并在框架内嵌打开统一接入路由子页
     app.settings_open_menu(Setting::AgentConnect);
-    assert!(!app.settings.open);
-    assert!(app.agent.open);
+    assert!(app.settings.open);
+    assert_eq!(
+        app.settings_agent_subpage(),
+        Some(crate::app::agent::SettingsAgentSubpage::RouteHub)
+    );
     assert!(matches!(app.agent.modal, Some(AgentModal::Connect(_))));
     let _ = app.close_agent_modal();
+    assert!(app.settings.open);
+    assert!(app.settings_agent_subpage().is_none());
 
-    // 4. 点击「内置提示词配置」应关闭设置并打开 /prompt-config 弹窗
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Ai);
-    paint(&mut app);
+    // 4. 点击「内置提示词配置」应在设置框架内嵌打开 /prompt-config 子页
     app.settings_open_menu(Setting::AgentPromptConfig);
-    assert!(!app.settings.open);
+    assert!(app.settings.open);
+    assert_eq!(
+        app.settings_agent_subpage(),
+        Some(crate::app::agent::SettingsAgentSubpage::PromptConfig)
+    );
     assert!(matches!(app.agent.modal, Some(AgentModal::PromptConfig(_))));
     let _ = app.close_agent_modal();
+    assert!(app.settings.open);
 
-    // 5. 会话建连中点击「系统提示词审查」应关闭设置并登记就绪后自动审查
+    // 5. 会话建连中点击「系统提示词审查」应在设置框架内嵌进入审查子页并登记就绪后自动审查
     app.agent.transcript.session_id = None;
     app.agent.connecting = true;
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Ai);
-    paint(&mut app);
     app.settings_open_menu(Setting::AgentSystemPrompt);
-    assert!(!app.settings.open);
+    assert!(app.settings.open);
+    assert_eq!(
+        app.settings_agent_subpage(),
+        Some(crate::app::agent::SettingsAgentSubpage::SystemPrompt)
+    );
     assert!(app.agent.pending_system_prompt_inspect);
 
     let _ = std::fs::remove_dir_all(&dir);

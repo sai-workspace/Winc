@@ -245,47 +245,51 @@ impl App {
         }
     }
 
-    /// 【Winc Agent】【设置页入口】从「设置 → AI」关闭设置浮层并打开 API 供应商接入与 ACP 路由管理面板。
+    /// 【Winc Agent】【设置页入口】在「设置 → AI」框架内嵌打开 API 供应商接入与 ACP 路由管理子页。
     pub(crate) fn open_agent_connect_from_settings(&mut self) {
-        // 1. 关闭全屏设置浮层并确保 Agent 工作区已打开
-        self.close_settings();
+        if self.settings.open {
+            self.open_embedded_agent_route_hub();
+            return;
+        }
         if !self.agent.open {
             self.open_agent();
         }
-        // 2. 拉起统一接入与路由管理面板
         self.open_agent_route_hub();
     }
 
-    /// 【Winc Agent】【设置页入口】从「设置 → AI」关闭设置浮层并打开内置提示词配置面板（`/prompt-config`）。
+    /// 【Winc Agent】【设置页入口】在「设置 → AI」框架内嵌打开内置提示词配置子页（`/prompt-config`）。
     pub(crate) fn open_agent_prompt_config_from_settings(&mut self) {
-        // 1. 关闭全屏设置浮层并确保 Agent 工作区已打开
-        self.close_settings();
+        if self.settings.open {
+            self.open_embedded_agent_prompt_config();
+            return;
+        }
         if !self.agent.open {
             self.open_agent();
         }
-        // 2. 打开内置提示词配置弹窗
         self.open_agent_prompt_config_modal();
     }
 
-    /// 【Winc Agent】【设置页入口】从「设置 → AI」关闭设置浮层并打开 Code Mode 沙箱配置面板（`/codemode`）。
+    /// 【Winc Agent】【设置页入口】在「设置 → AI」框架内嵌打开 Code Mode 沙箱配置子页（`/codemode`）。
     pub(crate) fn open_agent_codemode_from_settings(&mut self) {
-        // 1. 关闭全屏设置浮层并确保 Agent 工作区已打开
-        self.close_settings();
+        if self.settings.open {
+            self.open_embedded_agent_codemode();
+            return;
+        }
         if !self.agent.open {
             self.open_agent();
         }
-        // 2. 打开 Code Mode 持久 JS 沙箱配置弹窗
         self.open_agent_codemode_modal();
     }
 
-    /// 【Winc Agent】【设置页入口】从「设置 → AI」关闭设置浮层并请求当前会话的只读系统提示词审查（`/system-prompt`）。
+    /// 【Winc Agent】【设置页入口】在「设置 → AI」框架内嵌打开当前会话系统提示词审查子页（`/system-prompt`）。
     pub(crate) fn open_agent_system_prompt_from_settings(&mut self) {
-        // 1. 关闭全屏设置浮层并确保 Agent 工作区及内置内核已启动
-        self.close_settings();
+        if self.settings.open {
+            self.open_embedded_agent_system_prompt();
+            return;
+        }
         if !self.agent.open {
             self.open_agent();
         }
-        // 2. 发送只读审查请求（若会话尚在初始化中则待 SessionReady 自动打开）
         self.request_agent_system_prompt();
     }
 

@@ -27,6 +27,7 @@ pub(super) mod memory_detail;
 pub(super) mod picker;
 pub(super) mod picker_chrome;
 pub(super) mod picker_context;
+mod placement;
 pub(super) mod prompt_config;
 pub(super) mod route_hub;
 pub(super) mod skills;
@@ -46,9 +47,10 @@ pub(in crate::view) fn draw_inline_edit(app: &mut App, frame: &mut Frame<'_>) {
     inline_edit::draw(app, frame);
 }
 
-/// 绘制当前已打开的 Agent 浮层（全部采用无全屏暗幕的局部锚定浮起卡片，不遮挡主编辑区）：
+/// 绘制当前已打开的 Agent 浮层：
 /// - `Picker` 紧贴对应触发按钮弹出；
-/// - `Tree` / `Goal` / `Inspector` / `Connect` 锚定在 Agent 主工作区 `main_area` 内或对应顶栏按钮正下方。
+/// - `Context` 紧贴输入台正上方并按停靠宽度舒展；
+/// - 对话框类面板在宽工作区居中、窄停靠栏自动提升至窗口光学居中并附柔和遮罩。
 pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
     let Some(modal_kind) = modal_tag(app) else {
         app.hits.agent.modal_card = None;
@@ -61,16 +63,37 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
+    // 2. 通过统一分层定位引擎计算浮卡几何与可选暗幕
+    let placed = placement::compute_modal_placement(app, modal_kind);
     let p = &*app.palette;
-    if matches!(modal_kind, ModalKind::ImageViewer) {
-        let win = app.layout.window;
-        let scrim = cpui_render::Color::hex(0x000000).alpha(if p.dark { 0.48 } else { 0.28 });
-        frame.rect(win, scrim);
+    if let Some((scrim_rect, alpha)) = placed.scrim {
+        frame.rect(scrim_rect, cpui_render::Color::hex(0x000000).alpha(alpha));
     }
-    let card = compute_scoped_modal_rect(app, modal_kind);
+    let card = placed.card;
     draw_card(frame, p, card, ui::RADIUS_PANEL, p.popup_bg);
     app.hits.agent.modal_card = Some(card);
 
+    draw_modal_body(app, frame, modal_kind, card);
+}
+
+/// 在设置卡片正文区内直接绘制已嵌入的 Agent 配置子页（无外层浮卡阴影与遮罩）。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `body`: 设置卡片标题栏下方的正文区域
+pub(in crate::view) fn draw_embedded_modal(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
+    let Some(modal_kind) = modal_tag(app) else {
+        return;
+    };
+    if matches!(modal_kind, ModalKind::Picker) {
+        return;
+    }
+    draw_modal_body(app, frame, modal_kind, body);
+}
+
+/// 按模态类别分发绘制具体主体内容。
+fn draw_modal_body(app: &mut App, frame: &mut Frame<'_>, modal_kind: ModalKind, card: Rect) {
     match modal_kind {
         ModalKind::Connect => connect::draw(app, frame, card),
         ModalKind::Tree => tree::draw(app, frame, card),
@@ -88,122 +111,6 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         ModalKind::Btw => btw::draw(app, frame, card),
         ModalKind::Picker => unreachable!(),
     }
-}
-
-/// 将 `/tree`、`/goal`、`/system-prompt`、`/connect` 锚定在 Agent 主工作区 `main_area` 内，避免全局浮窗遮挡。
-fn compute_scoped_modal_rect(app: &App, kind: ModalKind) -> Rect {
-    let win = app.layout.window;
-    let main = app.hits.agent.main_area;
-    let scope = if main.w >= 320.0 && main.h >= 240.0 {
-        main
-    } else {
-        win
-    };
-    if matches!(kind, ModalKind::Context) {
-        return compute_context_anchored_rect(app, scope, win);
-    }
-    if matches!(kind, ModalKind::ImageViewer) {
-        let safe_w = (win.w - 36.0).max((win.w - 16.0).min(240.0)).max(240.0);
-        let safe_h = (win.h - 36.0).max((win.h - 16.0).min(200.0)).max(200.0);
-        let card_w = (win.w * 0.92)
-            .clamp(360.0_f32.min(safe_w), 1560.0)
-            .min(safe_w);
-        let card_h = (win.h * 0.90)
-            .clamp(300.0_f32.min(safe_h), 1040.0)
-            .min(safe_h);
-        return Rect::new(
-            (win.x + (win.w - card_w) / 2.0).round(),
-            (win.y + (win.h - card_h) / 2.0).round(),
-            card_w.round(),
-            card_h.round(),
-        );
-    }
-
-    let (target_w, target_h, anchor_hit): (f32, f32, Option<AgentHit>) = match kind {
-        ModalKind::Connect => (640.0, 552.0, None),
-        ModalKind::Tree => (540.0, 484.0, Some(AgentHit::HeaderTree)),
-        ModalKind::Goal => (480.0, 384.0, Some(AgentHit::PinnedHudTab(3))),
-        ModalKind::Inspector => (660.0, 500.0, None),
-        ModalKind::Skills => (620.0, 540.0, None),
-        ModalKind::Memory => (740.0, 560.0, None),
-        ModalKind::Jev => (560.0, 546.0, None),
-        ModalKind::AcpConfig => (640.0, 552.0, None),
-        ModalKind::PromptConfig => (640.0, 560.0, None),
-        ModalKind::CodeMode => (560.0, 476.0, None),
-        ModalKind::WorkerDetail => (580.0, 486.0, Some(AgentHit::PinnedHudTab(2))),
-        ModalKind::Btw => (620.0, 500.0, None),
-        ModalKind::Context | ModalKind::Picker | ModalKind::ImageViewer => unreachable!(),
-    };
-    let card_w = target_w.min((scope.w - 24.0).max(260.0)).min((win.w - 24.0).max(260.0));
-    let card_h = target_h
-        .min((scope.h - 68.0).max(220.0))
-        .min((win.h - 48.0).max(220.0));
-
-    let (raw_x, raw_y) = if let Some(hit) = anchor_hit
-        && let Some(anchor) = app.hits.agent.hit_rect(hit)
-    {
-        (anchor.right() - card_w, anchor.bottom() + 8.0)
-    } else {
-        (
-            scope.x + (scope.w - card_w) / 2.0,
-            scope.y + 46.0 + ((scope.h - 58.0 - card_h).max(0.0) * 0.25),
-        )
-    };
-
-    let min_x = (scope.x + 12.0).max(win.x + 10.0);
-    let max_x = (scope.right() - card_w - 12.0)
-        .min(win.right() - card_w - 10.0)
-        .max(min_x);
-    let min_y = (scope.y + 42.0).max(win.y + 12.0);
-    let max_y = (scope.bottom() - card_h - 12.0)
-        .min(win.bottom() - card_h - 12.0)
-        .max(min_y);
-    Rect::new(
-        raw_x.clamp(min_x, max_x).round(),
-        raw_y.clamp(min_y, max_y).round(),
-        card_w,
-        card_h,
-    )
-}
-
-/// 将上下文窗口紧贴锚定在输入台正上方（跟随输入框水平与垂直位置，不垂直居中且绝不遮挡输入区）。
-fn compute_context_anchored_rect(app: &App, scope: Rect, win: Rect) -> Rect {
-    let composer = app.hits.agent.composer_card;
-    let meter = app.hits.agent.hit_rect(AgentHit::ComposerContextMeter);
-    let anchor_bottom = composer
-        .map(|c| c.y - 8.0)
-        .or_else(|| meter.map(|m| m.y - 10.0))
-        .unwrap_or(scope.bottom() - 96.0);
-
-    let min_y = (scope.y + 42.0).max(win.y + 12.0);
-    let avail_h = (anchor_bottom - min_y).max(260.0);
-    let target_w = composer.map_or(780.0, |c| c.w.clamp(660.0, 800.0));
-    let card_w = target_w
-        .min((scope.w - 24.0).max(260.0))
-        .min((win.w - 24.0).max(260.0));
-    let card_h = 588.0_f32.min(avail_h).min((win.h - 48.0).max(240.0));
-
-    let raw_x = if let Some(c) = composer {
-        c.x + (c.w - card_w) / 2.0
-    } else if let Some(m) = meter {
-        m.right() - card_w
-    } else {
-        scope.x + (scope.w - card_w) / 2.0
-    };
-    let raw_y = anchor_bottom - card_h;
-
-    let min_x = (scope.x + 12.0).max(win.x + 10.0);
-    let max_x = (scope.right() - card_w - 12.0)
-        .min(win.right() - card_w - 10.0)
-        .max(min_x);
-    let max_y = (anchor_bottom - card_h).max(min_y);
-
-    Rect::new(
-        raw_x.clamp(min_x, max_x).round(),
-        raw_y.clamp(min_y, max_y).round(),
-        card_w,
-        card_h,
-    )
 }
 
 /// 在局部浮层列表/视口右侧绘制可点击跳转与拖拽的原生圆角滚动条，并同步命中元数据。
@@ -247,7 +154,7 @@ pub(super) fn draw_modal_scrollbar(
 }
 
 #[derive(Clone, Copy)]
-enum ModalKind {
+pub(super) enum ModalKind {
     Connect,
     Picker,
     Tree,
@@ -286,12 +193,16 @@ fn modal_tag(app: &App) -> Option<ModalKind> {
 }
 
 /// 绘制全部模态弹窗共用的头部标题、主图标与校准尺寸右上角关闭按钮，返回主体内容起点 `y`。
+/// 当视图正嵌入设置卡片框架内时，标题已由设置面包屑统一承载，此处仅返回简洁顶部留白。
 pub(super) fn draw_modal_header(
     app: &mut App,
     frame: &mut Frame<'_>,
     card: Rect,
     title: &str,
 ) -> f32 {
+    if app.is_agent_modal_embedded_in_settings() {
+        return card.y + 4.0;
+    }
     let p = &*app.palette;
     let hover = match app.pointer.hover {
         Hover::Agent(h) => Some(h),

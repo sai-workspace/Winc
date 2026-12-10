@@ -540,6 +540,8 @@ pub enum SettingsPart {
     SearchField,
     /// 分类栏中的一项。
     Page(SettingsPage),
+    /// 设置内嵌 Agent 子页标题栏的返回按钮与上级「AI」面包屑。
+    AgentBack,
     /// 名称后面的「恢复默认」，改过的项才有：点击后恢复默认。
     Reset(Setting),
     /// 字体名、格式化命令的输入框。

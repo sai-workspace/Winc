@@ -274,6 +274,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 关闭后淡出期间仍继续绘制（`SettingsState::motion`）。
     if app.settings.open {
         settings::draw(app, frame);
+        agent::draw_settings_toast(app, frame);
         draw_modal(app, frame);
         return;
     }

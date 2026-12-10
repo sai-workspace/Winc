@@ -322,6 +322,8 @@ pub enum AgentHit {
     Btw(BtwHit),
     /// 子 Agent / Worker 工作视图切换与顶栏控制动作。
     ChildView(ChildViewHit),
+    /// 设置内嵌「系统提示词审查」空态：一键启动内置会话并自动加载审查快照。
+    SettingsSubpageStartSession,
 }
 
 impl AgentHit {
@@ -388,6 +390,7 @@ impl AgentHit {
                 | Self::WorkerClose
                 | Self::Btw(_)
                 | Self::ChildView(ChildViewHit::OpenWorker(_))
+                | Self::SettingsSubpageStartSession
         )
     }
 
@@ -605,6 +608,8 @@ pub(crate) struct AgentHits {
     pub(crate) sticky_fold: Option<super::fold_state::StickyFoldTarget>,
     /// 本帧 Toast 浮层垂直定位基准（由 `draw_dock` 写入，供顶层 `draw_overlay_toast` 复用）。
     pub(crate) toast_anchor_y: f32,
+    /// 本帧设置内嵌子页标题栏中的返回按钮与面包屑命中矩形列表。
+    pub(crate) settings_back_rects: Vec<Rect>,
 }
 
 impl AgentHits {
@@ -655,6 +660,7 @@ impl AgentHits {
         self.sticky_prompt_height = 0.0;
         self.sticky_fold = None;
         self.toast_anchor_y = 0.0;
+        self.settings_back_rects.clear();
     }
 
     /// 记录一块可点击/悬停区域。

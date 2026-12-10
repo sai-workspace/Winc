@@ -106,6 +106,13 @@ impl App {
                     self.drag_settings_scrollbar(bar, y, grab);
                     Some(Hover::Scrollbar(bar))
                 }
+                Drag::Scrollbar {
+                    bar: Scrollbar::AgentModal,
+                    grab,
+                } => {
+                    self.drag_agent_modal_scrollbar(y, grab);
+                    Some(Hover::Scrollbar(Scrollbar::AgentModal))
+                }
                 Drag::SettingsCard { grab } => {
                     self.drag_settings_card(x, y, grab);
                     Some(Hover::None)
@@ -121,10 +128,15 @@ impl App {
                 self.request_redraw();
             }
             let hover = hover.unwrap_or_else(|| {
-                if part.is_none()
-                    && let Some((bar, _)) = self.settings_scrollbar_at(x, y)
-                {
-                    return Hover::Scrollbar(bar);
+                if part.is_none() {
+                    if self.settings_agent_subpage().is_some()
+                        && self.settings_layout().body.contains(x, y)
+                    {
+                        return self.hover_settings_agent_subpage(x, y);
+                    }
+                    if let Some((bar, _)) = self.settings_scrollbar_at(x, y) {
+                        return Hover::Scrollbar(bar);
+                    }
                 }
                 Hover::None
             });

@@ -529,7 +529,7 @@ pub(super) fn draw_pill_badge(
 ///
 /// 返回:
 /// - 向上取整后的目标按钮宽度（逻辑像素）
-pub(super) fn action_button_w(
+pub(in crate::view) fn action_button_w(
     app: &App,
     frame: &mut Frame<'_>,
     label: &str,

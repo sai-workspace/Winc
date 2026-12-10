@@ -273,6 +273,7 @@ impl App {
 
         self.settings_cancel_field();
         self.cancel_key_edit();
+        let _ = self.exit_settings_agent_subpage();
         if self.settings_dragging() {
             self.pointer.drag = Drag::None;
         }
@@ -325,6 +326,31 @@ impl App {
     /// 不可见的链接不可点击。
     pub(super) fn settings_part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
         let layout = self.settings_layout();
+        if self.settings_agent_subpage().is_some() {
+            if layout.close.contains(x, y) {
+                return Some(SettingsPart::Close);
+            }
+            if layout.search.contains(x, y) {
+                return Some(SettingsPart::SearchField);
+            }
+            if self
+                .hits
+                .agent
+                .settings_back_rects
+                .iter()
+                .any(|r| r.contains(x, y))
+            {
+                return Some(SettingsPart::AgentBack);
+            }
+            if layout.nav_body.contains(x, y) {
+                return layout
+                    .pages
+                    .iter()
+                    .find(|(_, r)| r.contains(x, y))
+                    .map(|(page, _)| SettingsPart::Page(*page));
+            }
+            return None;
+        }
         if layout.page == SettingsPage::Keys
             && !layout.searching
             && let Some(part) = self.keys_part_at(layout.body, x, y)
@@ -467,6 +493,9 @@ impl App {
 
     /// 搜索框的内容变化后：结果从顶部显示，选中第一条结果；清空后回到搜索之前选中的项。
     pub(in crate::app) fn settings_search_changed(&mut self) {
+        if self.settings_searching() {
+            let _ = self.exit_settings_agent_subpage();
+        }
         self.settings.scroll = 0.0;
         self.settings.keyboard = false;
         if self.settings_searching() {
@@ -512,6 +541,7 @@ impl App {
             return;
         }
         self.settings_leave_field();
+        let _ = self.exit_settings_agent_subpage();
         self.settings.before_search = None;
         // 换页即离开搜索结果；选中的结果在该页时仍选中它。
         if self.settings_searching() {
@@ -705,6 +735,10 @@ impl App {
 
     /// 按滚轮增量 `dy`（逻辑像素）滚动当前页，滚动位置限制在有效范围内。
     pub(in crate::app) fn settings_scroll_by(&mut self, dy: f32) {
+        if self.settings_agent_subpage().is_some() {
+            self.wheel_settings_agent_subpage(dy);
+            return;
+        }
         let (_, max) = self.settings_scroll_area();
         // 列表收短后（如快捷键页收起一行）滚动量可能超出范围，从有效范围内的位置起算。
         self.settings.scroll = (self.settings.scroll.min(max) - dy).clamp(0.0, max);

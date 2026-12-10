@@ -101,14 +101,8 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         let footer_h = context_h + effort_h;
 
         let win = app.layout.window;
-        let main = app.hits.agent.main_area;
         let target_w = preferred_popover_width(picker);
-        let panel_cap = if main.w >= 220.0 {
-            main.w - 16.0
-        } else {
-            win.w - 20.0
-        };
-        let card_w = target_w.min(panel_cap.min(win.w - 20.0).max(180.0));
+        let card_w = target_w.min((win.w - 20.0).max(180.0));
         let card_h =
             (top_bar_h + search_h + list_h + footer_h + 6.0).min((win.h - 24.0).max(120.0));
 
@@ -435,7 +429,7 @@ fn compute_popover_rect(app: &App, kind: AgentPickerKind, card_w: f32, card_h: f
     let win = app.layout.window;
     let main = app.hits.agent.main_area;
     let composer = app.hits.agent.composer_card;
-    let bounds = if main.w >= card_w + 12.0 { main } else { win };
+    let bounds = if main.w >= card_w + 16.0 { main } else { win };
 
     let (raw_x, raw_y) = match kind {
         AgentPickerKind::Session => {

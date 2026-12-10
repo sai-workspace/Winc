@@ -509,7 +509,10 @@ impl App {
                                 ctx.refresh_snapshot(refreshed);
                             }
                         }
-                    } else {
+                    } else if !self.settings.open
+                        || self.settings_agent_subpage()
+                            == Some(super::SettingsAgentSubpage::SystemPrompt)
+                    {
                         self.open_agent_system_prompt_modal(snapshot);
                     }
                 }

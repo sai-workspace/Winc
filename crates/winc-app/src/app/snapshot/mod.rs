@@ -50,6 +50,7 @@ mod agent_v25_perf_tuning;
 mod agent_v26_sticky_fold;
 mod agent_v27_web_search;
 mod agent_v28_external_completion;
+mod agent_v29_settings_embed_and_modal_layout;
 mod editor;
 #[cfg(unix)]
 mod git;
@@ -538,6 +539,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Close => layout.close,
         SettingsPart::SearchField => layout.search,
         SettingsPart::Page(page) => layout.pages.iter().find(|(p, _)| *p == page).unwrap().1,
+        SettingsPart::AgentBack => *app.hits.agent.settings_back_rects.first().expect("先绘制一帧"),
         SettingsPart::Reset(s) => {
             let links = app.hits.reset_links.iter();
             links.clone().find(|(setting, _)| *setting == s).unwrap().1

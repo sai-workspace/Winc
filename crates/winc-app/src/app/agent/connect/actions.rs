@@ -351,8 +351,7 @@ impl App {
                 let target_spec = format!("{eff_pid}/{first_id}");
                 let shown_path = display_models_path(&path);
                 if activate {
-                    self.agent.modal = None;
-                    self.focus = Focus::Agent(crate::app::AgentFocus::Composer);
+                    let _ = self.close_agent_modal();
                     self.route_active_session_to_local_kernel(Some(target_spec.clone()));
                     self.agent.push_toast(
                         format!("已写入 {shown_path} 并切换至：{target_spec}"),
@@ -454,8 +453,7 @@ impl App {
             return;
         }
         let target_model = model_opt.map(|m| format!("{provider_id}/{m}"));
-        self.agent.modal = None;
-        self.focus = Focus::Agent(crate::app::AgentFocus::Composer);
+        let _ = self.close_agent_modal();
         self.route_active_session_to_local_kernel(target_model.clone());
         let label = target_model.unwrap_or(provider_id);
         self.agent

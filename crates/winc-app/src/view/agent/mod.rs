@@ -205,15 +205,46 @@ pub(in crate::view) fn draw_overlay_toast(app: &App, frame: &mut Frame<'_>) {
     if modal_already_shows_note(app, msg) {
         return;
     }
-    // 2. 弹窗打开时浮于顶栏正下方居中空隙（不遮挡弹窗与下方输入台）；无弹窗时沿用时间线锚点
-    let anchor_y = if app.agent.modal.is_some() {
-        area.y + 46.0 + 38.0
+    // 2. 弹窗打开时优先锚定在当前浮卡正上方（避免压盖弹窗正文）；无弹窗时沿用时间线锚点
+    let (toast_area, anchor_y) = if let Some(card) = app.hits.agent.modal_card
+        && app.agent.modal.is_some()
+    {
+        let top_room = card.y - app.layout.window.y;
+        let y = if top_room >= 48.0 {
+            card.y - 12.0
+        } else {
+            (card.bottom() - 20.0).max(card.y + 40.0)
+        };
+        (card, y)
     } else if app.hits.agent.toast_anchor_y > 0.0 {
-        app.hits.agent.toast_anchor_y
+        (area, app.hits.agent.toast_anchor_y)
     } else {
-        (area.bottom() - 96.0).max(area.y + 72.0)
+        (area, (area.bottom() - 96.0).max(area.y + 72.0))
     };
-    draw_panel_toast(app, frame, area, anchor_y, msg, *is_error);
+    draw_panel_toast(app, frame, toast_area, anchor_y, msg, *is_error);
+}
+
+/// 当设置浮层打开时，将最近产生的 Agent 操作轻提示绘制在设置卡片底部居中位置。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+pub(in crate::view) fn draw_settings_toast(app: &App, frame: &mut Frame<'_>) {
+    if !app.settings.open {
+        return;
+    }
+    let Some((msg, is_error, at)) = app.agent.toast.as_ref() else {
+        return;
+    };
+    if at.elapsed().as_secs_f32() >= 4.0 || modal_already_shows_note(app, msg) {
+        return;
+    }
+    let card = crate::layout::settings_card(app.layout.window, app.settings.offset);
+    if card.w <= 120.0 || card.h <= 80.0 {
+        return;
+    }
+    let anchor_y = (card.bottom() - 18.0).max(card.y + 44.0);
+    draw_panel_toast(app, frame, card, anchor_y, msg, *is_error);
 }
 
 /// 判断当前激活的 Agent 模态弹窗是否已在自身状态栏展示与 `toast_msg` 相同的提示。

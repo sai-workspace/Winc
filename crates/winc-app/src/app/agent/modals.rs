@@ -662,8 +662,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// 关闭当前激活的 Agent 模态弹窗并将焦点还给输入框。
+    /// 关闭当前激活的 Agent 模态弹窗并将焦点还给输入框；若处于设置内嵌子页则返回「设置 → AI」。
     pub(crate) fn close_agent_modal(&mut self) -> bool {
+        if self.is_agent_modal_embedded_in_settings() {
+            return self.exit_settings_agent_subpage();
+        }
         if matches!(self.agent.modal, Some(AgentModal::Btw(_))) {
             self.cancel_agent_btw_request_only();
         }

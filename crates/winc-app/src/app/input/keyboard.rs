@@ -912,6 +912,11 @@ impl App {
             return;
         }
 
+        if self.settings_agent_subpage().is_some() {
+            self.on_key_settings_agent_subpage(event, base, cmd);
+            return;
+        }
+
         if self.focus == Focus::Setting {
             match &event.logical_key {
                 Key::Named(NamedKey::Enter) => self.settings_commit_field(),

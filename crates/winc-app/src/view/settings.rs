@@ -3,6 +3,7 @@
 //! 分类、滚动位置和控件状态来自 `app::settings`；本模块按 [`SettingsLayout`] 给出的
 //! 几何绘制，并记录当前页中各控件的可点击区域。
 
+mod agent_embed;
 mod keys;
 
 use std::borrow::Cow;
@@ -126,11 +127,19 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         let color = look.color(app.palette.scrollbar, app.palette.scrollbar_active);
         frame.rounded(thumb, 2.0, color);
     }
-    draw_header(app, frame, layout);
+    if let Some(subpage) = app.settings_agent_subpage() {
+        agent_embed::draw_header(app, frame, layout, subpage);
+    } else {
+        draw_header(app, frame, layout);
+    }
 
     // 滚动内容被限制在标题下方的区域内：滚到上方的行不会压在标题上，滚到下方的行不会绘制到
     // 卡片之外。「快捷键」页的搜索框在标题行中，由该页自行裁剪。
-    let caret = if layout.page == SettingsPage::Keys && !layout.searching {
+    let caret = if let Some(subpage) = app.settings_agent_subpage() {
+        frame.within(layout.body, |frame| {
+            agent_embed::draw_body(app, frame, layout.body, subpage)
+        })
+    } else if layout.page == SettingsPage::Keys && !layout.searching {
         keys::draw(app, frame, layout.body)
     } else {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
