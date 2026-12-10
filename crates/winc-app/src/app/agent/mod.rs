@@ -363,6 +363,8 @@ pub struct AgentState {
     pub(crate) pending_bot_bind: Option<String>,
     /// 左侧 Agent 侧栏独立「Bots」分区的轻量缓存快照（零每帧读盘）。
     pub(crate) sidebar_bots: Vec<daemon_bots::SidebarBotEntry>,
+    /// 正在处理来自 `sai daemon` 的下行 `Prompt` 时置为 `true`，防止回环回声重复上报。
+    pub(crate) suppress_mirror_prompt: bool,
 }
 
 impl Default for AgentState {
@@ -504,6 +506,7 @@ impl Default for AgentState {
             active_bot: None,
             pending_bot_bind: None,
             sidebar_bots: Vec::new(),
+            suppress_mirror_prompt: false,
         }
     }
 }

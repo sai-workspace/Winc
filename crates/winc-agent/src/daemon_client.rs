@@ -215,7 +215,8 @@ pub fn probe_daemon_sessions() -> Option<Vec<SessionSummary>> {
         for s in items {
             let live = s.get("live").and_then(Value::as_bool).unwrap_or(false);
             let sid = s.get("sessionId").and_then(Value::as_str).unwrap_or_default();
-            if !live || sid.is_empty() || sid.starts_with("bot_") {
+            let host_kind = s.get("hostKind").and_then(Value::as_str).unwrap_or_default();
+            if !live || sid.is_empty() || sid.starts_with("bot_") || host_kind == "winc" {
                 continue;
             }
             out.push(SessionSummary {

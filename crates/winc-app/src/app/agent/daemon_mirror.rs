@@ -32,7 +32,43 @@ impl App {
                 if session_id.trim().is_empty() || session_id.starts_with("bot_") {
                     return;
                 }
-                let (cwd, title, running) = if is_active_backend {
+                // 1. 精确匹配目标标签槽位（涵盖前台、后台已绑定、后台 pending_resume 与正在建连的后台空槽）
+                let matched_bg = self
+                    .agent
+                    .parallel_sessions
+                    .values()
+                    .find(|s| {
+                        s.backend == backend
+                            && (s.transcript.session_id.as_deref() == Some(session_id.as_str())
+                                || s.pending_resume.as_deref() == Some(session_id.as_str()))
+                    })
+                    .or_else(|| {
+                        if is_active_backend
+                            && (self.agent.connecting
+                                || self.agent.pending_resume.as_deref()
+                                    == Some(session_id.as_str())
+                                || self.agent.transcript.session_id.as_deref()
+                                    == Some(session_id.as_str()))
+                        {
+                            None
+                        } else {
+                            self.agent.parallel_sessions.values().find(|s| {
+                                s.backend == backend
+                                    && s.connecting
+                                    && s.transcript.session_id.is_none()
+                            })
+                        }
+                    });
+
+                let (cwd, title, running) = if let Some(slot) = matched_bg {
+                    let t = slot
+                        .transcript
+                        .title
+                        .clone()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| format!("{backend} 会话"));
+                    (slot.effective_cwd(&fallback_cwd), t, slot.busy)
+                } else if is_active_backend {
                     let t = self
                         .agent
                         .transcript
@@ -41,19 +77,6 @@ impl App {
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or_else(|| format!("{backend} 会话"));
                     (fallback_cwd, t, self.agent.busy)
-                } else if let Some(slot) = self
-                    .agent
-                    .parallel_sessions
-                    .values()
-                    .find(|s| s.backend == backend && s.transcript.session_id.as_deref() == Some(session_id.as_str()))
-                {
-                    let t = slot
-                        .transcript
-                        .title
-                        .clone()
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or_else(|| format!("{backend} 会话"));
-                    (slot.effective_cwd(&fallback_cwd), t, slot.busy)
                 } else {
                     (fallback_cwd, format!("{backend} 会话"), false)
                 };
@@ -84,7 +107,7 @@ impl App {
         }
     }
 
-    /// 【Winc -> daemon】将用户在 Winc 发送的提示词实时上报至 `sai daemon`。
+    /// 【Winc -> daemon】将用户在 Winc 本地发送的提示词实时上报至 `sai daemon`。
     pub(super) fn mirror_agent_user_prompt(&mut self, backend: &str, session_id: &str, text: &str) {
         if backend == "daemon" || session_id.trim().is_empty() || session_id.starts_with("bot_") {
             return;
@@ -137,12 +160,14 @@ impl App {
                     })
                     .collect();
 
-                // 1. 命中当前前台标签页：完整走前台气泡与在途队列逻辑
+                // 1. 命中当前前台标签页：置位防回声标志后走前台气泡与在途队列逻辑
                 if self.active_agent_backend_id() == canonical
                     && self.agent.transcript.session_id.as_deref() == Some(session_id.as_str())
                 {
                     self.agent.transcript.push_user(text.clone(), Vec::new());
+                    self.agent.suppress_mirror_prompt = true;
                     self.dispatch_agent_prompt(text, String::new(), core_images);
+                    self.agent.suppress_mirror_prompt = false;
                     return;
                 }
 
@@ -289,12 +314,14 @@ impl App {
         }
     }
 
+    /// 按显式 `session_id` 与 `prompt_id` 精确反查事件所属标签页（消除同后端多标签串台）。
     fn resolve_mirror_target_for_event(
         &self,
         backend: &str,
         ev: &AcpEvent,
         fallback_cwd: &str,
     ) -> (Option<String>, String) {
+        // 1. 优先匹配事件自带的显式 session_id
         let explicit_sid = match ev {
             AcpEvent::Update { session_id, .. } if !session_id.is_empty() => {
                 Some(session_id.clone())
@@ -320,6 +347,37 @@ impl App {
             }
             return (Some(sid), fallback_cwd.to_owned());
         }
+
+        // 2. PromptFinished / PromptRejected 按 prompt_id 反查在途队列，精准定位同后端多标签
+        let event_prompt_id = match ev {
+            AcpEvent::PromptFinished { prompt_id, .. }
+            | AcpEvent::PromptRejected { prompt_id, .. }
+                if *prompt_id != 0 =>
+            {
+                Some(*prompt_id)
+            }
+            _ => None,
+        };
+        if let Some(pid) = event_prompt_id {
+            if self.active_agent_backend_id() == backend
+                && self.agent.in_flight_prompts.contains(&pid)
+                && let Some(sid) = self.agent.transcript.session_id.clone()
+            {
+                return (Some(sid), fallback_cwd.to_owned());
+            }
+            if let Some(slot) = self.agent.parallel_sessions.values().find(|s| {
+                s.backend == backend
+                    && s.pending_prompts.contains(&pid)
+                    && s.transcript.session_id.is_some()
+            }) {
+                return (
+                    slot.transcript.session_id.clone(),
+                    slot.effective_cwd(fallback_cwd),
+                );
+            }
+        }
+
+        // 3. 兜底匹配：优先前台同后端，其次最近活跃的同后端后台标签
         if self.active_agent_backend_id() == backend {
             return (
                 self.agent.transcript.session_id.clone(),
@@ -330,7 +388,8 @@ impl App {
             .agent
             .parallel_sessions
             .values()
-            .find(|s| s.backend == backend && s.transcript.session_id.is_some())
+            .filter(|s| s.backend == backend && s.transcript.session_id.is_some())
+            .max_by_key(|s| s.last_activity)
         {
             return (
                 slot.transcript.session_id.clone(),

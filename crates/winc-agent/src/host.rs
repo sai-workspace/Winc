@@ -482,6 +482,10 @@ impl AgentHost {
         launch: BuiltinLaunchConfig,
     ) -> Result<(u64, ResolvedAcpSpec)> {
         let resolved = resolve_acp_spec(spec, self.current_spec());
+        if canonical_backend_id(&resolved.label) == "daemon" {
+            let (epoch, spec, _) = self.ensure_daemon_backend(cwd, launch)?;
+            return Ok((epoch, spec));
+        }
         self.spawn_backend_entry(cwd, resolved, launch)
     }
 
