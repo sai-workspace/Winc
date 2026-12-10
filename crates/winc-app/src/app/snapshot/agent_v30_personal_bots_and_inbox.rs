@@ -172,6 +172,7 @@ fn settings_embedded_personal_bots_needs_you_and_up_next_end_to_end() {
         changed_files: Vec::new(),
         diff_stat: None,
         artifact_path: None,
+        recent_user_messages: Vec::new(),
     });
     paint(&mut app);
 
