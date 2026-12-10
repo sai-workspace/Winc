@@ -4,11 +4,12 @@
 #[cfg(test)]
 use std::path::PathBuf;
 
+use winc_agent::acp::AcpCommand;
 #[cfg(test)]
-use winc_agent::kernel::personal::{BotStore, SecretsBroker};
+use winc_agent::kernel::personal::SecretsBroker;
 use winc_agent::kernel::personal::{
-    BotConfig, BotPermissionMode, BotProfile, BotRuntimeScheduler, InboxResolutionKind, InboxStore,
-    NeedsYouItem, NeedsYouKind, UpNextItem, short_inbox_id,
+    BotConfig, BotPermissionMode, BotProfile, BotRuntimeScheduler, BotStore, InboxResolutionKind,
+    InboxStore, NeedsYouItem, NeedsYouKind, UpNextItem, short_inbox_id,
 };
 
 use super::modals::AgentModal;
@@ -57,6 +58,8 @@ pub enum PersonalHit {
     CreateBotField,
     /// 提交新建 Bot（默认 `Ask` 安全权限）。
     CreateBotSubmit,
+    /// 一键与第 `idx` 个 Bot 开启专属对话（关闭设置/弹窗、打开 Agent 停靠栏并绑定该 Bot）。
+    ChatWithBot(usize),
     /// 切换第 `idx` 个 Bot 的启用/停用状态。
     ToggleBotEnabled(usize),
     /// 循环切换第 `idx` 个 Bot 的权限模式。
@@ -292,6 +295,108 @@ impl App {
         }
     }
 
+    /// 绑定、切换或解绑当前 Agent 对话会话的活跃 Personal Bot。
+    ///
+    /// 参数:
+    /// - `bot_id`: `Some(id)` 绑定并载入指定 Bot 的 SOUL/MEMORY/安全守卫；`None` 解绑
+    pub(crate) fn bind_agent_active_bot(&mut self, bot_id: Option<&str>) {
+        self.bind_agent_active_bot_with_store(bot_id, &BotStore::default_store());
+    }
+
+    /// 使用指定 `BotStore` 绑定或解绑当前会话 Bot（便于设置子页与测试使用隔离路径）。
+    pub(crate) fn bind_agent_active_bot_with_store(
+        &mut self,
+        bot_id: Option<&str>,
+        store: &BotStore,
+    ) {
+        let target = bot_id.map(str::trim).filter(|s| !s.is_empty());
+        let Some(id) = target else {
+            self.agent.active_bot = None;
+            self.agent.pending_bot_bind = None;
+            if let (Some(host), Some(sid)) =
+                (&self.agent.host, self.agent.transcript.session_id.as_deref())
+            {
+                host.send(AcpCommand::SetConfigOption {
+                    session_id: sid.to_owned(),
+                    config_id: "__bind_bot__".into(),
+                    value: String::new(),
+                });
+            }
+            self.agent.push_toast("已退出 Bot 绑定，恢复普通对话模式", false);
+            self.request_redraw();
+            return;
+        };
+
+        let profile = match store.load_bot(id) {
+            Ok(Some(p)) => p,
+            Ok(None) => {
+                self.agent
+                    .push_toast(format!("未找到 Bot `{id}`，可先在 Personal Bots 中创建"), true);
+                self.request_redraw();
+                return;
+            }
+            Err(err) => {
+                self.agent.push_toast(format!("读取 Bot 失败: {err}"), true);
+                self.request_redraw();
+                return;
+            }
+        };
+
+        // 1. 若正处于设置内嵌子页或独立弹窗，收起它们并展开 Agent 对话工作区
+        if self.settings.open {
+            self.agent.settings_subpage = None;
+            self.close_settings();
+        }
+        self.agent.modal = None;
+        self.open_agent();
+
+        // 2. 记录活跃 Bot 身份并向内置内核下发 __bind_bot__（会话尚未就绪时暂存待 SessionReady 补发）
+        self.agent.active_bot = Some((profile.config.id.clone(), profile.config.name.clone()));
+        if let (Some(host), Some(sid)) =
+            (&self.agent.host, self.agent.transcript.session_id.as_deref())
+        {
+            host.send(AcpCommand::SetConfigOption {
+                session_id: sid.to_owned(),
+                config_id: "__bind_bot__".into(),
+                value: profile.config.id.clone(),
+            });
+            self.agent.pending_bot_bind = None;
+        } else {
+            self.agent.pending_bot_bind = Some(profile.config.id.clone());
+        }
+        self.focus = Focus::Agent(super::AgentFocus::Composer);
+        self.agent.push_toast(
+            format!(
+                "已切入 Bot「{}」({}) · 权限 {}，可直接输入对话",
+                profile.config.name,
+                profile.config.id,
+                bot_mode_label_zh(profile.config.permission_mode)
+            ),
+            false,
+        );
+        self.request_redraw();
+    }
+
+    /// 处理 `/bots` 与 `/bot [use <id>|<id>|off]` 斜杠命令。
+    pub(crate) fn handle_agent_bot_command(&mut self, rest: &str) {
+        let trimmed = rest.trim();
+        if trimmed.is_empty() {
+            self.open_agent_personal_hub(PersonalHubTab::Bots);
+            return;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if matches!(lower.as_str(), "off" | "clear" | "none" | "reset") {
+            self.bind_agent_active_bot(None);
+            return;
+        }
+        let target = trimmed
+            .strip_prefix("use ")
+            .or_else(|| trimmed.strip_prefix("USE "))
+            .unwrap_or(trimmed)
+            .trim();
+        self.bind_agent_active_bot(Some(target));
+    }
+
     /// 分发 Personal Agent 面板内全部交互控件点击。
     pub(crate) fn handle_agent_personal_hit(&mut self, action: PersonalHit, x: f32, y: f32) {
         match action {
@@ -314,6 +419,19 @@ impl App {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
                     st.create_bot();
                     self.agent.personal_inbox_pending = st.inbox.len();
+                }
+            }
+            PersonalHit::ChatWithBot(idx) => {
+                let target = match self.agent.modal.as_ref() {
+                    Some(AgentModal::PersonalHub(st)) => st
+                        .bots
+                        .get(idx)
+                        .map(|b| (b.config.id.clone(), st.scheduler.bots.clone())),
+                    _ => None,
+                };
+                if let Some((bot_id, store)) = target {
+                    self.bind_agent_active_bot_with_store(Some(&bot_id), &store);
+                    return;
                 }
             }
             PersonalHit::ToggleBotEnabled(idx) => {

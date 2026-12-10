@@ -126,24 +126,43 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
             app.hits.agent.push(r, AgentHit::HeaderTree);
             cursor_right -= step;
         }
-        // Personal Bots / Needs You 顶栏轻量入口（无待办时呈柔和图标，有待办时显示克制数字胶囊）
+        // Personal Bots / Needs You 顶栏轻量入口（若当前已绑定 Bot，展示紧凑 Bot 身份胶囊；有待办时显示计数）
         let pending = app.agent.personal_inbox_pending;
-        let personal_w = if pending > 0 { 52.0 } else { BUTTON_SMALL };
+        let active_bot_name = app
+            .agent
+            .active_bot
+            .as_ref()
+            .map(|(_, name)| name.clone());
+        let personal_label = match (active_bot_name.as_deref(), pending) {
+            (Some(name), p_cnt) if p_cnt > 0 => Some(format!("Bot:{name} · {p_cnt}")),
+            (Some(name), _) => Some(format!("Bot:{name}")),
+            (None, p_cnt) if p_cnt > 0 => Some(format!("{p_cnt}")),
+            (None, _) => None,
+        };
+        let personal_w = match personal_label.as_deref() {
+            Some(lbl) => (frame.measure(Font::ui(app.fonts.ui_small), lbl) + 26.0)
+                .clamp(52.0, 148.0)
+                .round(),
+            None => BUTTON_SMALL,
+        };
         if cursor_right - personal_w >= left_x + 96.0 {
             let r = Rect::new(cursor_right - personal_w, btn_y, personal_w, BUTTON_SMALL);
             let hovered = hover == Some(AgentHit::HeaderPersonalHub);
             draw_button(frame, p, r, bar, hovered, false);
             let icon_col = if pending > 0 {
                 p.warning
+            } else if active_bot_name.is_some() {
+                p.accent
             } else if hovered {
                 p.text
             } else {
                 p.text_dim
             };
-            if pending > 0 {
+            if let Some(lbl) = personal_label {
                 icons::sparkle(frame, (r.x + 10.0, r.y + r.h / 2.0), icon_col, bar);
-                let badge = format!("{pending}");
-                ui_text_small(frame, app, r.x + 20.0, r, &badge, p.warning, bar);
+                let text_col = if pending > 0 { p.warning } else { p.accent };
+                let clipped = truncate_end(frame, &lbl, app.fonts.ui_small, (r.w - 24.0).max(12.0));
+                ui_text_small(frame, app, r.x + 20.0, r, &clipped, text_col, bar);
             } else {
                 icons::sparkle(frame, center(r), icon_col, bar);
             }

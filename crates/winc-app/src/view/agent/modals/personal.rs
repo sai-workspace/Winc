@@ -257,9 +257,27 @@ fn draw_bots_list(
             let shown_m = truncate_end(frame, &meta, app.fonts.ui_small, inner.w);
             ui_text_small(frame, app, meta_r.x, meta_r, &shown_m, p.text_muted, viewport);
 
-            // 右下角紧凑操作按钮组
+            // 右下角紧凑操作按钮组（含主操作「开始对话」）
             let btn_y = card.bottom() - 28.0;
             let mut rx = inner.right();
+            let chat_lbl = "开始对话";
+            let chat_w = ui::action_button_w(app, frame, chat_lbl, 68.0);
+            let chat_r = Rect::new(rx - chat_w, btn_y, chat_w, 22.0);
+            let chat_hit = AgentHit::Personal(PersonalHit::ChatWithBot(idx));
+            if card.y >= viewport.y - 4.0 && card.bottom() <= viewport.bottom() + 4.0 {
+                draw_action_button(
+                    app,
+                    frame,
+                    chat_r,
+                    chat_lbl,
+                    ButtonRole::Primary,
+                    true,
+                    hover == Some(chat_hit),
+                );
+                app.hits.agent.push(chat_r, chat_hit);
+            }
+            rx = chat_r.x - 6.0;
+
             let undo_lbl = "回滚记忆";
             let undo_w = ui::action_button_w(app, frame, undo_lbl, 68.0);
             let undo_r = Rect::new(rx - undo_w, btn_y, undo_w, 22.0);

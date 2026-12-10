@@ -318,6 +318,19 @@ impl App {
                     );
                 }
                 self.apply_agent_preferred_settings();
+                if backend == "builtin"
+                    && let Some(bot_id) = self.agent.pending_bot_bind.take()
+                    && let Some(host) = &self.agent.host
+                {
+                    let _ = host.send_to(
+                        "builtin",
+                        AcpCommand::SetConfigOption {
+                            session_id: session_id.clone(),
+                            config_id: "__bind_bot__".into(),
+                            value: bot_id,
+                        },
+                    );
+                }
                 self.request_async_session_discovery(false);
                 if std::mem::take(&mut self.agent.pending_system_prompt_inspect) {
                     self.request_agent_system_prompt();

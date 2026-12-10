@@ -115,12 +115,44 @@ fn settings_embedded_personal_bots_needs_you_and_up_next_end_to_end() {
     app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::ApproveInbox(0)), 0.0, 0.0);
     assert_eq!(app.agent.personal_inbox_pending, 0);
 
-    // 6. 切到 Up Next 标签验证渲染正常，点击返回按钮退回 AI 设置列表
+    // 6. 切到 Up Next 标签验证渲染正常，再切回 Bots 页点击「开始对话」一键进入该 Bot 专属会话
     app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::SelectTab(2)), 0.0, 0.0);
     paint(&mut app);
-    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::Close), 0.0, 0.0);
-    assert!(app.settings.open, "从内嵌子页返回应停留在设置浮层");
-    assert!(app.settings_agent_subpage().is_none());
+    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::SelectTab(0)), 0.0, 0.0);
+    paint(&mut app);
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Personal(PersonalHit::ChatWithBot(0)))
+            .is_some(),
+        "Bot 卡片应提供一键「开始对话」主按钮"
+    );
+
+    let mut host = winc_agent::AgentHost::new(Arc::new(|| {}));
+    let cmd_rx = host.inject_recording_backend("builtin");
+    app.agent.host = Some(host);
+    app.agent.active_backend = "builtin".into();
+    app.agent.transcript.session_id = Some("sess-winc-bot".into());
+    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::ChatWithBot(0)), 0.0, 0.0);
+
+    assert!(!app.settings.open, "点击「开始对话」后应关闭设置浮层进入聊天");
+    assert!(app.agent.open, "点击「开始对话」后应展开 Agent 对话工作区");
+    assert!(app.agent.active_bot.is_some());
+    let mut saw_bind = false;
+    while let Ok(cmd) = cmd_rx.try_recv() {
+        if matches!(
+            cmd,
+            winc_agent::acp::AcpCommand::SetConfigOption {
+                ref config_id,
+                ref value,
+                ..
+            } if config_id == "__bind_bot__" && !value.is_empty()
+        ) {
+            saw_bind = true;
+        }
+    }
+    assert!(saw_bind, "点击「开始对话」必须向内置内核下发 __bind_bot__ 绑定命令");
+    paint(&mut app);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

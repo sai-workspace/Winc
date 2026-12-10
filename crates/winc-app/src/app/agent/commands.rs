@@ -76,7 +76,7 @@ impl App {
             "/prompt-config" | "/prompt" => self.handle_agent_prompt_config_command(rest),
             "/codemode" | "/code-mode" => self.handle_agent_codemode_command(rest),
             "/bots" | "/bot" => {
-                self.open_agent_personal_hub(super::personal_panel::PersonalHubTab::Bots);
+                self.handle_agent_bot_command(rest);
             }
             "/inbox" | "/needs" | "/needs-you" => {
                 self.open_agent_personal_hub(super::personal_panel::PersonalHubTab::Inbox);
