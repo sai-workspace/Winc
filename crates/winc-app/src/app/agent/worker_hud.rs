@@ -26,6 +26,9 @@ impl App {
         match ev {
             WorkerRuntimeEvent::SnapshotsChanged(list) => {
                 self.agent.managed_workers = list;
+                self.agent
+                    .subagents
+                    .reconcile_managed_workers(&self.agent.managed_workers);
                 // 若当前打开的详情卡对应 Worker 已被关闭移除，自动收起浮卡
                 if let Some(AgentModal::WorkerDetail(st)) = &self.agent.modal {
                     let exists = self
@@ -43,6 +46,9 @@ impl App {
                 // 刷新快照并在右上角给予温和轻提示，引导用户点击 HUD 审批
                 if let Some(host) = &self.agent.host {
                     self.agent.managed_workers = host.worker_snapshots();
+                    self.agent
+                        .subagents
+                        .reconcile_managed_workers(&self.agent.managed_workers);
                 }
                 self.agent.push_toast(
                     format!(
@@ -61,6 +67,9 @@ impl App {
             } => {
                 if let Some(host) = &self.agent.host {
                     self.agent.managed_workers = host.worker_snapshots();
+                    self.agent
+                        .subagents
+                        .reconcile_managed_workers(&self.agent.managed_workers);
                 }
                 let is_err = error.is_some() || status == "error" || status == "disconnected";
                 let msg = if let Some(err) = error {
@@ -86,6 +95,9 @@ impl App {
     ) {
         if let Some(host) = &self.agent.host {
             self.agent.managed_workers = host.worker_snapshots();
+            self.agent
+                .subagents
+                .reconcile_managed_workers(&self.agent.managed_workers);
         }
         if let Some(AgentModal::WorkerDetail(st)) = &mut self.agent.modal
             && st.worker_id == worker_id
@@ -107,6 +119,36 @@ impl App {
         self.sync_active_child_view();
         if self.agent.open || matches!(self.agent.modal, Some(AgentModal::WorkerDetail(_))) {
             self.request_redraw();
+        }
+    }
+
+    /// 【Winc Agent】【同步当前标签页的 Worker 数据源】切入 `daemon` 常驻 Bot 标签时开启守护进程
+    /// Worker 增量快照同步，切回本地 `builtin` / ACP 标签时恢复进程内 `WorkerRuntime` 快照并对账状态。
+    pub(in crate::app) fn sync_agent_worker_scope(&mut self) {
+        let daemon_bot_id = if self.active_agent_backend_id() == "daemon" {
+            self.agent
+                .active_bot
+                .as_ref()
+                .map(|(id, _)| id.clone())
+                .or_else(|| {
+                    self.agent
+                        .transcript
+                        .session_id
+                        .as_deref()
+                        .or(self.agent.pending_resume.as_deref())
+                        .and_then(|s| s.strip_prefix("bot_"))
+                        .map(ToOwned::to_owned)
+                })
+        } else {
+            None
+        };
+        let cwd = self.agent_cwd();
+        if let Some(host) = &mut self.agent.host {
+            host.set_daemon_worker_scope(daemon_bot_id, cwd);
+            self.agent.managed_workers = host.worker_snapshots();
+            self.agent
+                .subagents
+                .reconcile_managed_workers(&self.agent.managed_workers);
         }
     }
 

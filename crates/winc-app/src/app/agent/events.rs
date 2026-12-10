@@ -308,6 +308,7 @@ impl App {
                 } else {
                     self.agent.current_goal = None;
                 }
+                self.sync_agent_worker_scope();
                 if backend == "builtin"
                     && let Some(pending_target) = self.agent.pending_builtin_model_reload.take()
                     && let Some(host) = &self.agent.host

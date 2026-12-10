@@ -161,6 +161,8 @@ pub struct AgentHost {
     pub(crate) external_dir_scan_cancel: std::sync::Mutex<Option<Arc<AtomicBool>>>,
     /// 惰性建立的 `Winc -> sai daemon` 宿主双向镜像桥客户端
     pub(crate) host_mirror: Option<sai_server::ipc::host_bridge_client::HostBridgeClient>,
+    /// 常驻 `daemon` Bot 会话的托管 Worker 增量同步与远端控制状态
+    pub(crate) daemon_workers: crate::daemon_workers::DaemonWorkerSyncState,
 }
 
 impl AgentHost {
@@ -188,6 +190,7 @@ impl AgentHost {
             completion_scan_cancel: std::sync::Mutex::new(None),
             external_dir_scan_cancel: std::sync::Mutex::new(None),
             host_mirror: None,
+            daemon_workers: crate::daemon_workers::DaemonWorkerSyncState::default(),
         }
     }
 
@@ -300,21 +303,32 @@ impl AgentHost {
         Ok(handle)
     }
 
-    /// 返回当前全部托管 Worker 的轻量只读快照（未启动运行时直接返回空列表）。
+    /// 返回当前作用域下全部托管 Worker 的轻量只读快照（`daemon` Bot 标签读取守护进程快照，本地标签读取进程内 `WorkerRuntime`）。
     pub fn worker_snapshots(&self) -> Vec<WorkerDetailSnapshot> {
+        if self.daemon_workers.active_bot_id.is_some() {
+            return self.daemon_workers.snapshots();
+        }
+        self.local_worker_snapshots()
+    }
+
+    /// 返回进程内本地 `WorkerRuntime` 托管快照。
+    pub(crate) fn local_worker_snapshots(&self) -> Vec<WorkerDetailSnapshot> {
         self.worker_runtime
             .as_ref()
             .map(WorkerRuntimeHandle::snapshots)
             .unwrap_or_default()
     }
 
-    /// 回复指定托管 Worker 挂起的人工权限审批请求（非阻塞）。
+    /// 回复指定托管 Worker 挂起的人工权限审批请求（非阻塞，自动按作用域路由至守护进程或本地运行时）。
     pub fn answer_worker_permission(
         &self,
         worker_id: String,
         rpc_id: serde_json::Value,
         option_id: Option<String>,
     ) {
+        if self.try_answer_daemon_worker_permission(worker_id.clone(), option_id.clone()) {
+            return;
+        }
         if let Some(wr) = &self.worker_runtime {
             wr.answer_permission(worker_id, rpc_id, option_id);
         }
@@ -322,6 +336,9 @@ impl AgentHost {
 
     /// 将指定隔离 Worktree Worker 的代码变更安全合并回源仓库（异步执行并通过 `WorkerActionResult` 回传）。
     pub fn merge_worker(&self, target: String, squash: bool, keep: bool) {
+        if self.try_dispatch_daemon_worker_action(target.clone(), "merge", squash, keep) {
+            return;
+        }
         self.dispatch_worker_action(
             target.clone(),
             WorkerRpcRequest::Merge {
@@ -334,11 +351,17 @@ impl AgentHost {
 
     /// 取消指定运行中 Worker 的当前回合（异步执行并回传反馈）。
     pub fn cancel_worker(&self, target: String) {
+        if self.try_dispatch_daemon_worker_action(target.clone(), "cancel", false, false) {
+            return;
+        }
         self.dispatch_worker_action(target.clone(), WorkerRpcRequest::Cancel { target });
     }
 
     /// 关闭指定 Worker 并清理关联 Worktree（异步执行并回传反馈）。
     pub fn close_worker(&self, target: String) {
+        if self.try_dispatch_daemon_worker_action(target.clone(), "close", false, false) {
+            return;
+        }
         self.dispatch_worker_action(
             target.clone(),
             WorkerRpcRequest::Close {
@@ -691,6 +714,7 @@ impl AgentHost {
 
     /// 优雅关闭进程池中的所有后端实例与统一 Worker 运行时。
     pub fn shutdown(&mut self) {
+        self.daemon_workers.stop();
         self.shutdown_host_mirror();
         if let Some(wr) = self.worker_runtime.take() {
             wr.shutdown_all();

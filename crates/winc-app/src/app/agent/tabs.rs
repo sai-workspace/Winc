@@ -556,6 +556,7 @@ impl App {
         self.agent.tier = None;
         self.agent.available_commands.clear();
         self.reset_foreground_transcript_for_new_session(resume_session_id, resume_cwd);
+        self.sync_agent_worker_scope();
     }
 
     /// 离线切换/打开目标内核标签（不拉起外部子进程，供单测验证多内核并发标签状态机）。

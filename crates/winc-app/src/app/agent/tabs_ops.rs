@@ -52,6 +52,7 @@ impl App {
             self.agent.tab_order.retain(|k| k != &old_key);
         }
         self.restore_tab_slot(key.to_owned(), slot);
+        self.sync_agent_worker_scope();
     }
 
     /// 按顶栏多标签索引关闭对应标签页（关闭当前标签时自动切换至相邻存活标签，支持跨内核无缝切换）。

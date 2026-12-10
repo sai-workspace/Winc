@@ -198,3 +198,85 @@ fn worker_hud_and_detail_modal_cover_approval_and_worktree_merge() {
     paint(&mut dark_app);
     assert!(dark_app.hits.agent.hit_rect(AgentHit::WorkerPermAllow(0)).is_some());
 }
+
+#[test]
+fn worker_management_calls_do_not_pollute_hud_and_synced_worker_opens_child_view() {
+    let dir = sample_folder("agent-v12-worker-filter-and-child");
+    let mut app = app_with(&dir, false);
+    app.agent.open = true;
+    app.agent.activated = true;
+    app.agent.maximized = true;
+    app.agent.motion = None;
+    app.agent.grow = None;
+    app.agent.active_backend = "daemon".into();
+    app.agent.transcript.session_id = Some("bot_sai-bot-01".into());
+    app.agent.transcript.push_user("核对 worker 状态并打开会话".into(), Vec::new());
+
+    // 1. 模拟 Bot 频繁调用非 spawn 的 worker 控制工具：绝不得污染 SubagentTracker 或右上角 HUD
+    for (idx, (title, args)) in [
+        ("worker sessions", serde_json::json!({"action": "sessions"})),
+        ("worker attach", serde_json::json!({"action": "attach", "session_id": "agy-1"})),
+        ("worker status wa-1", serde_json::json!({"action": "status", "target": "wa-1"})),
+        ("worker send wa-1", serde_json::json!({"action": "send", "target": "wa-1", "prompt": "继续"})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cid = format!("call-mgmt-{idx}");
+        app.agent.transcript.upsert_tool(
+            cid.clone(),
+            Some("worker".into()),
+            Some(title.into()),
+            Some("other".into()),
+            Some("completed".into()),
+            Some(args),
+            Some("ok".into()),
+            Vec::new(),
+        );
+        if let Some(snap) = app.agent.transcript.tool_snapshot(&cid) {
+            app.agent.subagents.update(snap);
+        }
+    }
+    assert!(
+        app.agent.subagents.agents.is_empty(),
+        "非 spawn 的 worker 控制工具不应出现在子代理列表中"
+    );
+
+    // 2. 注入真实的 worker spawn 工具卡，随后由守护进程同步带完整 Transcript 的已完成 Worker 快照
+    app.agent.transcript.upsert_tool(
+        "call-spawn-2".into(),
+        Some("worker".into()),
+        Some("worker spawn context-takeover-finder".into()),
+        Some("other".into()),
+        Some("completed".into()),
+        Some(serde_json::json!({"action": "spawn", "name": "context-takeover-finder", "acp": "agy"})),
+        Some("已启动 Worker `context-takeover-finder` (w-2) [agy]".into()),
+        Vec::new(),
+    );
+    if let Some(snap) = app.agent.transcript.tool_snapshot("call-spawn-2") {
+        app.agent.subagents.update(snap);
+    }
+
+    let mut worker_tr = winc_agent::Transcript::new();
+    worker_tr.push_user("查找实验开关位置".into(), Vec::new());
+    worker_tr.append_assistant("开关位于 `experimental.self_managed_context`。");
+    worker_tr.mark_loaded_turns_finished();
+    let mut done_worker = sample_workers().remove(1);
+    done_worker.summary.worker_id = "w-2".into();
+    done_worker.summary.name = "context-takeover-finder".into();
+    done_worker.summary.status = "idle".into();
+    done_worker.busy = false;
+    done_worker.transcript = std::sync::Arc::new(worker_tr);
+
+    app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(vec![done_worker]));
+    assert_eq!(
+        app.agent.subagents.agents[0].phase,
+        winc_agent::subagent::Phase::Completed,
+        "权威快照到达后，spawn 记录状态必须同步收敛为 Completed"
+    );
+
+    // 3. 切入托管 Worker 完整对话视图并完成一帧原生时间线渲染
+    app.open_child_view_for_worker_idx(0);
+    assert!(app.agent.child_view.is_some());
+    paint(&mut app);
+}

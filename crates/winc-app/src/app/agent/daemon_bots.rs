@@ -130,6 +130,7 @@ impl App {
                 || self.agent.pending_resume.as_deref() == Some(session_id.as_str()))
         {
             self.agent.active_bot = Some((bot_id, bot_name));
+            self.sync_agent_worker_scope();
             self.focus = Focus::Agent(super::AgentFocus::Composer);
             self.request_redraw();
             return;
@@ -137,6 +138,7 @@ impl App {
         if let Some(existing_key) = self.find_parked_tab_key_by_session("daemon", &session_id) {
             self.activate_agent_tab_by_key(&existing_key);
             self.agent.active_bot = Some((bot_id, bot_name));
+            self.sync_agent_worker_scope();
             self.request_redraw();
             return;
         }
@@ -181,6 +183,7 @@ impl App {
         );
         self.agent.active_bot = Some((bot_id.clone(), bot_name.clone()));
         self.agent.transcript.title = Some(format!("Bot: {bot_name}"));
+        self.sync_agent_worker_scope();
         if let Some(entry) = self
             .agent
             .sidebar_bots

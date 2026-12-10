@@ -14,6 +14,7 @@ pub mod backend_id;
 pub mod connection_test;
 pub mod daemon_backend;
 pub mod daemon_client;
+mod daemon_workers;
 pub mod external_dir_scan;
 pub mod host;
 pub mod host_mirror;

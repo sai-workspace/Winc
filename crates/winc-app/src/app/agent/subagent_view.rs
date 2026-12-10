@@ -229,6 +229,15 @@ impl App {
         if self.agent.managed_workers.is_empty() {
             return None;
         }
+        if let Some(inp) = raw_input
+            && let Some(act) = inp.get("action").and_then(serde_json::Value::as_str)
+            && matches!(
+                act.trim().to_ascii_lowercase().as_str(),
+                "sessions" | "list" | "backends" | "roles"
+            )
+        {
+            return None;
+        }
         if let Some(agent_id) = self
             .agent
             .subagents

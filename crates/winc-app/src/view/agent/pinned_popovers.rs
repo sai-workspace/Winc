@@ -106,9 +106,19 @@ pub(super) fn draw_hud_popover(
     );
     app.hits.agent.pinned_hud_card = Some(card);
 
+    let active_running = worker_items.iter().filter(|i| i.animated || i.urgent).count();
     let title = match tab {
         0 => format!("执行计划 · {} 项", app.agent.transcript.latest_plan.len()),
-        _ => format!("运行中的 Worker 与后台任务 · {}", worker_items.len()),
+        _ if active_running == 0 => {
+            format!("Worker 与后台任务 · {}（全部已结束）", worker_items.len())
+        }
+        _ if active_running == worker_items.len() => {
+            format!("运行中的 Worker 与后台任务 · {}", worker_items.len())
+        }
+        _ => format!(
+            "Worker 与后台任务 · {active_running} 运行中 / {}",
+            worker_items.len()
+        ),
     };
     let head = Rect::new(card.x + 12.0, card.y + 6.0, card.w - 24.0, 20.0);
     ui_text_small(frame, app, head.x, head, &title, p.text_dim, card);
