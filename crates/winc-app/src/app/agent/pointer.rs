@@ -151,10 +151,7 @@ impl App {
                 }
                 self.request_redraw();
             }
-            AgentPointerTarget::CompletionBody => {
-                self.focus = Focus::Agent(super::AgentFocus::Composer);
-                self.request_redraw();
-            }
+            AgentPointerTarget::CompletionBody => self.focus_agent_completion_body(),
             AgentPointerTarget::InlineEditBody => {
                 self.focus = Focus::Agent(super::AgentFocus::InlineEdit);
                 self.click_field(x, y);
@@ -525,10 +522,7 @@ impl App {
                 }
             }
             AgentHit::ComposerStop => self.cancel_agent_turn(),
-            AgentHit::CompletionItem(idx) => {
-                self.agent.completion_selected = idx;
-                self.agent_composer_enter(false);
-            }
+            AgentHit::CompletionItem(idx) => self.activate_agent_completion_item(idx),
             AgentHit::ModalBackdrop | AgentHit::ModalClose => {
                 let _ = self.close_agent_modal();
             }

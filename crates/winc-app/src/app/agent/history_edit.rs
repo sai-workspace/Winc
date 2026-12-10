@@ -5,16 +5,13 @@
 
 use std::path::{Path, PathBuf};
 
-use unicode_segmentation::UnicodeSegmentation;
 use winc_agent::acp::{AcpCommand, ImagePayload};
 use winc_agent::completion::rewrite_skill_mentions_for_backend;
 use winc_agent::transcript::{EntryKind, ImageChip};
-use winit::event::KeyEvent;
-use winit::keyboard::{Key, NamedKey};
 
 use super::composer_atoms::{
     MAX_ATTACHED_IMAGES, MAX_UPLOAD_IMAGE_BYTES, attached_images_to_payloads_and_chips,
-    find_composer_atom_spans, is_supported_image_path, mime_for_image_path,
+    is_supported_image_path, mime_for_image_path,
 };
 use super::ide_bridge::AttachedImage;
 use super::{AgentHit, App, Focus};
@@ -159,6 +156,8 @@ impl App {
         });
         self.agent.pinned_hud_tab = None;
         self.agent.completion_menu = None;
+        self.agent.completion_selected = 0;
+        self.agent.completion_suppress_offset = None;
         self.focus = Focus::Agent(super::AgentFocus::HistoryEdit);
         self.reset_blink();
         self.request_redraw();
@@ -168,6 +167,9 @@ impl App {
     pub(crate) fn cancel_agent_history_edit(&mut self) {
         if self.agent.history_edit.take().is_some() {
             self.hits.agent.history_edit_card = None;
+            self.agent.completion_menu = None;
+            self.agent.completion_selected = 0;
+            self.agent.completion_suppress_offset = None;
             if self.focus == Focus::Agent(super::AgentFocus::HistoryEdit) {
                 self.focus = Focus::Agent(super::AgentFocus::Composer);
             }
@@ -176,7 +178,7 @@ impl App {
         }
     }
 
-    /// 判断指定位置的左键点击是否落在历史消息就地编辑卡片内部（含内部滚动条与控件，不应触发外部收起）。
+    /// 判断指定位置的左键点击是否落在历史消息就地编辑卡片内部（含内部滚动条、控件与关联补全浮窗，不应触发外部收起）。
     ///
     /// 参数:
     /// - `target`: 本次点击命中目标
@@ -184,7 +186,7 @@ impl App {
     /// - `y`: 鼠标逻辑纵坐标
     ///
     /// 返回:
-    /// - 命中编辑卡片内部或其所属滚动条/控件返回 `true`，否则返回 `false`
+    /// - 命中编辑卡片内部或其所属滚动条/控件/补全浮窗返回 `true`，否则返回 `false`
     pub(in crate::app) fn click_keeps_agent_history_edit(
         &self,
         target: crate::app::input::mouse::Target,
@@ -202,15 +204,27 @@ impl App {
         }
         if matches!(
             target,
-            crate::app::input::mouse::Target::Agent(super::pointer::AgentPointerTarget::Hit(
-                AgentHit::HistoryEditInput
-                    | AgentHit::HistoryEditAttach
-                    | AgentHit::HistoryEditPreviewImage(_)
-                    | AgentHit::HistoryEditRemoveImage(_)
-                    | AgentHit::HistoryEditCancel
-                    | AgentHit::HistoryEditSubmit
-            ))
+            crate::app::input::mouse::Target::Agent(
+                super::pointer::AgentPointerTarget::CompletionBody
+                    | super::pointer::AgentPointerTarget::Hit(
+                        AgentHit::HistoryEditInput
+                            | AgentHit::HistoryEditAttach
+                            | AgentHit::HistoryEditPreviewImage(_)
+                            | AgentHit::HistoryEditRemoveImage(_)
+                            | AgentHit::HistoryEditCancel
+                            | AgentHit::HistoryEditSubmit
+                            | AgentHit::CompletionItem(_)
+                    )
+            )
         ) {
+            return true;
+        }
+        if self
+            .hits
+            .agent
+            .completion_card
+            .is_some_and(|r| r.contains(x, y))
+        {
             return true;
         }
         self.hits
@@ -261,10 +275,22 @@ impl App {
             return;
         }
 
+        // 0. 若改写为无附图的本地斜杠命令（如 `/model`、`/compact`、`/btw`），直接关闭编辑并执行该指令
+        if edit.images.is_empty() && super::completion::is_local_slash_input(trimmed) {
+            let cmd = trimmed.to_owned();
+            self.cancel_agent_history_edit();
+            self.execute_agent_input_text(cmd);
+            return;
+        }
+
         // 1. 消费编辑态数据并组装与主输入台一致的提示词及图片载荷
         let Some(edit) = self.agent.history_edit.take() else {
             return;
         };
+        self.hits.agent.history_edit_card = None;
+        self.agent.completion_menu = None;
+        self.agent.completion_selected = 0;
+        self.agent.completion_suppress_offset = None;
         let cwd = self.agent_cwd();
         let is_builtin = self.active_agent_is_builtin();
         let skills = self.agent.completion.skills_for(&cwd);
@@ -314,6 +340,7 @@ impl App {
             AgentHit::HistoryEditInput => {
                 self.focus = Focus::Agent(super::AgentFocus::HistoryEdit);
                 self.click_field(x, y);
+                self.refresh_agent_completion();
                 self.request_redraw();
             }
             AgentHit::HistoryEditAttach => {
@@ -327,67 +354,6 @@ impl App {
             AgentHit::HistoryEditCancel => self.cancel_agent_history_edit(),
             AgentHit::HistoryEditSubmit => self.submit_agent_history_edit(),
             _ => {}
-        }
-    }
-
-    /// 处理焦点位于历史消息就地编辑框时的按键事件（Enter 发送新分支、Shift+Enter 换行、Esc 取消与原子删除）。
-    ///
-    /// 参数:
-    /// - `event`: 键盘事件
-    /// - `base`: 归一化主键字符
-    /// - `cmd`: 是否按下主修饰键（Ctrl/Cmd）
-    pub(in crate::app) fn on_key_agent_history_edit(
-        &mut self,
-        event: &KeyEvent,
-        base: &str,
-        cmd: bool,
-    ) {
-        let shift = self.pointer.modifiers.shift_key();
-        let alt = self.pointer.modifiers.alt_key();
-        match &event.logical_key {
-            Key::Named(NamedKey::Escape) => self.cancel_agent_history_edit(),
-            Key::Named(NamedKey::Enter) => {
-                let submit = self.agent.submit_with_enter(&self.config);
-                if (submit && !(shift || alt)) || (!submit && (shift || alt)) {
-                    self.submit_agent_history_edit();
-                } else if let Some(st) = &mut self.agent.history_edit {
-                    st.field.insert("\n");
-                    self.sync_history_edit_atoms_and_images();
-                    self.request_redraw();
-                }
-            }
-            Key::Named(NamedKey::Backspace) if !cmd && !alt => {
-                if !self.history_edit_try_atomic_delete(false) {
-                    self.on_key_field(event, base, cmd);
-                    self.sync_history_edit_atoms_and_images();
-                }
-            }
-            Key::Named(NamedKey::Delete) if !cmd && !alt => {
-                if !self.history_edit_try_atomic_delete(true) {
-                    self.on_key_field(event, base, cmd);
-                    self.sync_history_edit_atoms_and_images();
-                }
-            }
-            Key::Named(NamedKey::ArrowLeft) if !cmd && !alt => {
-                if !self.history_edit_try_atomic_arrow(false, shift) {
-                    self.on_key_field(event, base, cmd);
-                }
-            }
-            Key::Named(NamedKey::ArrowRight) if !cmd && !alt => {
-                if !self.history_edit_try_atomic_arrow(true, shift) {
-                    self.on_key_field(event, base, cmd);
-                }
-            }
-            _ if cmd && base == "v" => {
-                if !self.paste_image_into_history_edit() {
-                    self.on_key_field(event, base, cmd);
-                    self.sync_history_edit_atoms_and_images();
-                }
-            }
-            _ => {
-                self.on_key_field(event, base, cmd);
-                self.sync_history_edit_atoms_and_images();
-            }
         }
     }
 
@@ -570,96 +536,6 @@ impl App {
             Some(img.mime_type.as_str()),
             Some(img.base64_data.as_str()),
         );
-    }
-
-    /// 在历史消息编辑框中执行 `[图片 #N]` / `@path` / `#skill` 原子退格与前向删除。
-    fn history_edit_try_atomic_delete(&mut self, forward: bool) -> bool {
-        let Some(st) = &mut self.agent.history_edit else {
-            return false;
-        };
-        let (sel_from, sel_to) = st.field.selection();
-        if sel_from != sel_to {
-            return false;
-        }
-        let caret = st.field.caret();
-        let text = st.field.text();
-        let bytes = text.as_bytes();
-        let labels: Vec<String> = st.images.iter().map(|i| i.label.clone()).collect();
-        let spans = find_composer_atom_spans(text, &labels, &[], &st.committed_atoms);
-        let target: Option<(usize, usize)> = if !forward {
-            spans.into_iter().find_map(|sp| {
-                if sp.start < caret && caret <= sp.end {
-                    Some((sp.start, sp.end))
-                } else if sp.end + 1 == caret && bytes.get(sp.end) == Some(&b' ') {
-                    Some((sp.start, caret))
-                } else {
-                    None
-                }
-            })
-        } else {
-            spans.into_iter().find_map(|sp| {
-                if sp.start <= caret && caret < sp.end {
-                    let end = if bytes.get(sp.end) == Some(&b' ') {
-                        sp.end + 1
-                    } else {
-                        sp.end
-                    };
-                    Some((sp.start, end))
-                } else {
-                    None
-                }
-            })
-        };
-        let Some((del_start, del_end)) = target else {
-            return false;
-        };
-        st.field.set_caret(del_start, false);
-        st.field.set_caret(del_end, true);
-        st.field.delete(Unit::Char, false);
-        self.sync_history_edit_atoms_and_images();
-        self.request_redraw();
-        true
-    }
-
-    /// 在历史消息编辑框中左右方向键跨越原子元素时整块跳过。
-    fn history_edit_try_atomic_arrow(&mut self, forward: bool, shift: bool) -> bool {
-        if shift {
-            return false;
-        }
-        let Some(st) = &mut self.agent.history_edit else {
-            return false;
-        };
-        let (sel_from, sel_to) = st.field.selection();
-        if sel_from != sel_to {
-            return false;
-        }
-        let text = st.field.text();
-        let caret = st.field.caret();
-        let labels: Vec<String> = st.images.iter().map(|i| i.label.clone()).collect();
-        let spans = find_composer_atom_spans(text, &labels, &[], &st.committed_atoms);
-        if !forward {
-            if caret == 0 {
-                return false;
-            }
-            let prev = text[..caret]
-                .grapheme_indices(true)
-                .next_back()
-                .map_or(0, |(i, _)| i);
-            if let Some(sp) = spans.into_iter().find(|s| prev >= s.start && prev < s.end) {
-                st.field.set_caret(sp.start, false);
-                self.request_redraw();
-                return true;
-            }
-        } else if caret < text.len()
-            && let Some(sp) = spans
-                .into_iter()
-                .find(|s| caret >= s.start && caret < s.end)
-        {
-            st.field.set_caret(sp.end, false);
-            self.request_redraw();
-            return true;
-        }
-        false
     }
 }
 

@@ -114,7 +114,7 @@ impl App {
                 }
                 _ => {}
             },
-            AgentFocus::HistoryEdit => self.sync_history_edit_atoms_and_images(),
+            AgentFocus::HistoryEdit => self.on_agent_history_edit_changed(),
             AgentFocus::Panel | AgentFocus::InlineEdit => {}
         }
     }

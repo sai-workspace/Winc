@@ -29,11 +29,46 @@ const LOCAL_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("help", "显示桌面 Agent 快捷键与命令速查"),
 ];
 
+/// 判断输入文本是否命中 Winc 桌面端内置本地斜杠指令（供历史消息编辑框提交时分流本地指令）。
+///
+/// 参数:
+/// - `trimmed`: 去除首尾空白后的输入正文
+///
+/// 返回:
+/// - 命中本地斜杠指令或其别名时返回 `true`
+pub(super) fn is_local_slash_input(trimmed: &str) -> bool {
+    let Some(rest) = trimmed.strip_prefix('/') else {
+        return false;
+    };
+    let name = rest
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if name.is_empty() {
+        return false;
+    }
+    LOCAL_SLASH_COMMANDS.iter().any(|(cmd, _)| *cmd == name)
+        || matches!(
+            name.as_str(),
+            "thinking" | "prompt" | "code-mode" | "memories" | "session" | "rename"
+        )
+}
+
 impl App {
-    /// 根据当前 `composer` 文字与光标偏移重算补全菜单。
+    /// 读取当前激活补全输入源（历史消息就地编辑卡片打开时指向编辑框，否则指向底部主输入台）。
+    fn active_completion_text_and_caret(&self) -> (&str, usize) {
+        if let Some(edit) = &self.agent.history_edit {
+            (edit.field.text(), edit.field.caret())
+        } else {
+            (self.agent.composer.text(), self.agent.composer.caret())
+        }
+    }
+
+    /// 根据当前激活输入台（历史消息编辑框或底部主输入台）文字与光标偏移重算补全菜单。
     pub(crate) fn refresh_agent_completion(&mut self) {
-        let text = self.agent.composer.text();
-        let caret = self.agent.composer.caret();
+        let (text, caret) = self.active_completion_text_and_caret();
+        let text = text.to_owned();
         if let Some(suppress_at) = self.agent.completion_suppress_offset {
             if caret == suppress_at {
                 self.agent.completion_menu = None;
@@ -88,7 +123,7 @@ impl App {
         // 2. 常规三触发符（`/` 命令、`#` 技能、`@` 当前工作区文件）补全
         let (menu, needs_file_scan) = self.agent.completion.build_menu_nonblocking(
             &cwd,
-            text,
+            &text,
             before,
             LOCAL_SLASH_COMMANDS,
             &self.agent.available_commands,
@@ -100,7 +135,7 @@ impl App {
                 let _ = self.agent.completion.files_for(&cwd);
                 let (ready_menu, _) = self.agent.completion.build_menu_nonblocking(
                     &cwd,
-                    text,
+                    &text,
                     before,
                     LOCAL_SLASH_COMMANDS,
                     &self.agent.available_commands,
@@ -144,11 +179,11 @@ impl App {
         res: winc_agent::ExternalDirScanResult,
     ) {
         if self.agent.external_completion.apply_scan_result(res) {
-            let text = self.agent.composer.text();
-            let caret = self.agent.composer.caret().min(text.len());
+            let (text, raw_caret) = self.active_completion_text_and_caret();
+            let caret = raw_caret.min(text.len());
+            let before = text[..caret].to_owned();
             let cwd = self.agent_cwd();
-            if super::external_completion::detect_external_at_trigger(&text[..caret], &cwd).is_some()
-            {
+            if super::external_completion::detect_external_at_trigger(&before, &cwd).is_some() {
                 self.refresh_agent_completion();
                 self.request_redraw();
             }
@@ -169,7 +204,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 采纳当前选中的补全项写回输入框（`Tab` / 点击候选行）。
+    /// 采纳当前选中的补全项写回当前激活输入框（历史编辑框或底部主输入台，`Tab` / 点击候选行）。
     pub(crate) fn accept_agent_completion(&mut self) {
         let Some(menu) = &self.agent.completion_menu else {
             return;
@@ -177,36 +212,80 @@ impl App {
         let Some(item) = menu.items.get(self.agent.completion_selected).cloned() else {
             return;
         };
-        let text = self.agent.composer.text();
-        let caret = self.agent.composer.caret().min(text.len());
-        let replace_start = menu.replace_start.min(caret);
-        let new_text = format!(
-            "{}{}{}",
-            &text[..replace_start],
-            item.insert_text,
-            &text[caret..]
-        );
-        let new_caret = replace_start + item.insert_text.len();
-        self.agent.composer.set_text(&new_text);
-        self.agent.composer.set_caret(new_caret, false);
-        // 外部目录候选采纳后无缝钻入下一级目录，不关闭菜单也不提前固化为文件原子
-        if super::external_completion::is_directory_completion_item(&item) {
+        let replace_start = menu.replace_start;
+        let is_dir = super::external_completion::is_directory_completion_item(&item);
+
+        // 1. 写回当前激活输入源（历史编辑框优先，否则写回底部主输入台）
+        if let Some(edit) = &mut self.agent.history_edit {
+            let text = edit.field.text();
+            let caret = edit.field.caret().min(text.len());
+            let rs = replace_start.min(caret);
+            let new_text = format!("{}{}{}", &text[..rs], item.insert_text, &text[caret..]);
+            let new_caret = rs + item.insert_text.len();
+            edit.field.set_text(&new_text);
+            edit.field.set_caret(new_caret, false);
+            if !is_dir {
+                let tok = item.insert_text.trim();
+                if tok.len() >= 2
+                    && (tok.starts_with('#') || tok.starts_with('@'))
+                    && !edit.committed_atoms.iter().any(|s| s == tok)
+                {
+                    edit.committed_atoms.push(tok.to_owned());
+                }
+            }
+        } else {
+            let text = self.agent.composer.text();
+            let caret = self.agent.composer.caret().min(text.len());
+            let rs = replace_start.min(caret);
+            let new_text = format!("{}{}{}", &text[..rs], item.insert_text, &text[caret..]);
+            let new_caret = rs + item.insert_text.len();
+            self.agent.composer.set_text(&new_text);
+            self.agent.composer.set_caret(new_caret, false);
+            if !is_dir {
+                self.register_committed_composer_atom(&item.insert_text);
+            }
+        }
+
+        // 2. 外部目录候选采纳后无缝钻入下一级目录，不关闭菜单也不提前固化为文件原子
+        if is_dir {
             self.agent.completion_selected = 0;
             self.refresh_agent_completion();
             self.request_redraw();
             return;
         }
-        // 登记已采纳的 `#skill` / `@file` 为原子令牌，支持后续单次 Backspace/Delete 整块删除
-        self.register_committed_composer_atom(&item.insert_text);
+        if self.agent.history_edit.is_some() {
+            self.sync_history_edit_atoms_and_images();
+        }
         self.agent.completion_menu = None;
         self.agent.completion_selected = 0;
         self.request_redraw();
     }
 
+    /// 点击补全浮窗空白区时将焦点保持在当前激活输入框（历史编辑框或主输入台）。
+    pub(in crate::app) fn focus_agent_completion_body(&mut self) {
+        self.focus = crate::app::Focus::Agent(if self.agent.history_edit.is_some() {
+            super::AgentFocus::HistoryEdit
+        } else {
+            super::AgentFocus::Composer
+        });
+        self.request_redraw();
+    }
+
+    /// 鼠标点击补全候选项时激活对应索引并分发至当前激活输入框的采纳/执行流程。
+    pub(in crate::app) fn activate_agent_completion_item(&mut self, idx: usize) {
+        self.agent.completion_selected = idx;
+        if self.agent.history_edit.is_some() {
+            self.agent_history_edit_enter(false);
+        } else {
+            self.agent_composer_enter(false);
+        }
+    }
+
     /// 暂时关闭当前触发位置上的补全菜单（`Esc`）。
     pub(crate) fn dismiss_agent_completion(&mut self) -> bool {
         if self.agent.completion_menu.is_some() {
-            self.agent.completion_suppress_offset = Some(self.agent.composer.caret());
+            let caret = self.active_completion_text_and_caret().1;
+            self.agent.completion_suppress_offset = Some(caret);
             self.agent.completion_menu = None;
             self.request_redraw();
             return true;

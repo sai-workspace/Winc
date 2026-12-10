@@ -400,3 +400,176 @@ fn history_edit_card_dismisses_on_outside_click_and_keeps_focus_inside() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn history_edit_supports_slash_at_workspace_external_and_hash_skill_completion() {
+    let (mut app, dir, [_u0, u1, _u2]) =
+        build_v11_history_app("agent-v11-history-completions", false);
+    // 在工作区外创建兄弟目录用于验证历史编辑态下的 `@` 外部路径过滤
+    let ext_dir = dir.parent().unwrap().join(format!(
+        "winc_hist_ext_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&ext_dir);
+    std::fs::create_dir_all(&ext_dir).unwrap();
+    std::fs::write(ext_dir.join("outside_note.md"), "# note\n").unwrap();
+
+    paint(&mut app);
+    let edit_u1 = app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).unwrap();
+    click(
+        &mut app,
+        (edit_u1.x + edit_u1.w / 2.0, edit_u1.y + edit_u1.h / 2.0),
+    );
+    paint(&mut app);
+    assert!(app.agent.history_edit.is_some());
+
+    // 1. `@` 工作区文件补全：浮窗锚定在历史编辑卡片旁，点击候选行不触发外部收起且写入历史编辑框
+    {
+        let st = app.agent.history_edit.as_mut().unwrap();
+        st.field.set_text("检查 @sho");
+        st.field.set_caret("检查 @sho".len(), false);
+    }
+    app.on_agent_history_edit_changed();
+    paint(&mut app);
+    let at_menu = app
+        .agent
+        .completion_menu
+        .as_ref()
+        .expect("历史编辑框输入 @sho 应弹出工作区文件补全菜单");
+    assert_eq!(at_menu.kind, winc_agent::completion::CompletionKind::File);
+    assert!(
+        at_menu.items.iter().any(|it| it.label == "@short.rs"),
+        "工作区文件候选应包含 short.rs"
+    );
+    let popup_card = app
+        .hits
+        .agent
+        .completion_card
+        .expect("历史编辑补全浮窗应已渲染并登记命中矩形");
+    let edit_card = app.hits.agent.history_edit_card.unwrap();
+    assert!(
+        (popup_card.x - edit_card.x).abs() <= 1.0,
+        "历史编辑态补全浮窗应水平对齐历史编辑卡片：popup={popup_card:?}, edit={edit_card:?}"
+    );
+    let item0 = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::CompletionItem(0))
+        .expect("补全浮窗首行应可点击");
+    click(
+        &mut app,
+        (item0.x + item0.w / 2.0, item0.y + item0.h / 2.0),
+    );
+    paint(&mut app);
+    assert!(
+        app.agent.history_edit.is_some(),
+        "点击历史编辑关联的补全候选行不应误触点击外部收起"
+    );
+    {
+        let st = app.agent.history_edit.as_ref().unwrap();
+        assert!(
+            st.field.text().contains("@short.rs "),
+            "采纳的工作区文件应写入历史编辑框：{:?}",
+            st.field.text()
+        );
+        assert!(
+            st.committed_atoms.iter().any(|a| a == "@short.rs"),
+            "采纳的文件应登记为历史编辑原子令牌"
+        );
+    }
+    assert!(app.agent.composer.text().is_empty(), "底部主输入台不应受影响");
+
+    // 2. `@` 工作区外文件补全：支持绝对路径过滤并采纳写入历史编辑框
+    let ext_query = format!("参考 @{}/out", ext_dir.to_string_lossy().replace('\\', "/"));
+    {
+        let st = app.agent.history_edit.as_mut().unwrap();
+        st.field.set_text(&ext_query);
+        st.field.set_caret(ext_query.len(), false);
+    }
+    app.on_agent_history_edit_changed();
+    let ext_menu = app
+        .agent
+        .completion_menu
+        .as_ref()
+        .expect("历史编辑框输入工作区外路径应弹出外部文件补全菜单");
+    assert_eq!(ext_menu.items[0].label, "@outside_note.md");
+    app.accept_agent_completion();
+    assert!(
+        app.agent
+            .history_edit
+            .as_ref()
+            .unwrap()
+            .field
+            .text()
+            .contains("outside_note.md "),
+        "外部文件补全应正确写入历史编辑框"
+    );
+
+    // 3. `#` 技能补全：触发技能候选并可通过 Tab/accept 写入历史编辑框，Esc 先关补全再关编辑
+    {
+        let st = app.agent.history_edit.as_mut().unwrap();
+        st.field.set_text("按 #");
+        st.field.set_caret("按 #".len(), false);
+    }
+    app.on_agent_history_edit_changed();
+    let skill_menu = app
+        .agent
+        .completion_menu
+        .as_ref()
+        .expect("历史编辑框输入 # 应弹出技能补全菜单");
+    assert_eq!(skill_menu.kind, winc_agent::completion::CompletionKind::Skill);
+    assert!(!skill_menu.items.is_empty());
+    let first_skill_insert = skill_menu.items[0].insert_text.clone();
+    // 第一次 Esc 仅收起补全菜单，保持历史编辑卡片打开
+    assert!(app.dismiss_agent_completion());
+    assert!(app.agent.completion_menu.is_none());
+    assert!(app.agent.history_edit.is_some());
+    // 重新触发后采纳
+    app.agent.completion_suppress_offset = None;
+    app.on_agent_history_edit_changed();
+    app.accept_agent_completion();
+    assert!(
+        app.agent
+            .history_edit
+            .as_ref()
+            .unwrap()
+            .field
+            .text()
+            .contains(&first_skill_insert),
+        "采纳的技能应写入历史编辑框"
+    );
+
+    // 4. `/` 斜杠命令补全：行首输入 `/he` 弹出 `/help`，Tab 写入 `/help `，Enter 直接关闭编辑并执行指令
+    {
+        let st = app.agent.history_edit.as_mut().unwrap();
+        st.field.set_text("/he");
+        st.field.set_caret("/he".len(), false);
+    }
+    app.on_agent_history_edit_changed();
+    let cmd_menu = app
+        .agent
+        .completion_menu
+        .as_ref()
+        .expect("历史编辑框行首输入 /he 应弹出斜杠命令补全菜单");
+    assert_eq!(cmd_menu.kind, winc_agent::completion::CompletionKind::Command);
+    assert_eq!(cmd_menu.items[0].label, "/help");
+    app.accept_agent_completion();
+    assert_eq!(app.agent.history_edit.as_ref().unwrap().field.text(), "/help ");
+
+    // 再次输入 `/help` 并按 Enter（或点击候选项）直接收起编辑框并执行该命令
+    {
+        let st = app.agent.history_edit.as_mut().unwrap();
+        st.field.set_text("/help");
+        st.field.set_caret("/help".len(), false);
+    }
+    app.on_agent_history_edit_changed();
+    app.agent_history_edit_enter(false);
+    assert!(
+        app.agent.history_edit.is_none(),
+        "历史编辑框采纳行首斜杠命令执行后应收起编辑态"
+    );
+    assert!(app.agent.completion_menu.is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&ext_dir);
+}

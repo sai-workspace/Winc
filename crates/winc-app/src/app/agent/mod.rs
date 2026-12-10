@@ -24,6 +24,7 @@ pub mod focus;
 pub mod fold_state;
 pub mod git_branch;
 pub mod history_edit;
+mod history_edit_input;
 pub mod hits;
 pub mod ide_bridge;
 pub mod image_viewer;

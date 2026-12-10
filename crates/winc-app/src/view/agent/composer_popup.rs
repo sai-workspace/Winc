@@ -45,9 +45,22 @@ pub(super) fn draw_completion_popup(
     let row_h = 30.0;
     let header_h = 26.0;
     let card_h = header_h + visible as f32 * row_h + 10.0;
-    let card_w = col_w.clamp(180.0, 560.0);
-    let card_x = col_x;
-    let card_y = (composer_rect.y - card_h - 4.0).max(panel.y + 42.0);
+    let min_top = panel.y + 42.0;
+    let (card_x, card_y, card_w) = if app.agent.history_edit.is_some()
+        && let Some(edit_card) = app.hits.agent.history_edit_card
+    {
+        let w = edit_card.w.clamp(180.0, 560.0);
+        let y = if edit_card.y - min_top >= card_h + 4.0 {
+            edit_card.y - card_h - 4.0
+        } else {
+            (edit_card.bottom() + 4.0).min((panel.bottom() - card_h - 8.0).max(min_top))
+        };
+        (edit_card.x, y, w)
+    } else {
+        let w = col_w.clamp(180.0, 560.0);
+        let y = (composer_rect.y - card_h - 4.0).max(min_top);
+        (col_x, y, w)
+    };
     let card = Rect::new(card_x, card_y, card_w, card_h);
 
     draw_card(frame, p, card, ui::RADIUS_PANEL, p.popup_bg);
