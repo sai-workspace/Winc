@@ -306,6 +306,7 @@ pub(super) fn backend_badge_colors(
     backend: &str,
 ) -> (Color, Color) {
     match backend {
+        "daemon" => (tinted_surface(surface, p.git_added, 0.14), p.git_added),
         "agy" => (tinted_surface(surface, p.accent, 0.12), p.accent),
         "codex" => (tinted_surface(surface, p.git_added, 0.13), p.git_added),
         "claude" => (tinted_surface(surface, p.warning, 0.14), p.warning),

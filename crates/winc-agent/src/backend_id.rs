@@ -23,8 +23,11 @@ pub fn canonical_backend_id(raw: &str) -> String {
         return "builtin".to_owned();
     }
 
-    // 1. 优先命中内置内核与内置 ACP 预设别名（纯字符串匹配，零 I/O）
+    // 1. 优先命中内置内核、常驻守护进程与内置 ACP 预设别名（纯字符串匹配，零 I/O）
     let key = normalize_backend_key(trimmed);
+    if matches!(key.as_str(), "daemon" | "sai-daemon") {
+        return "daemon".to_owned();
+    }
     if matches!(
         key.as_str(),
         "builtin" | "agy" | "codex" | "claude" | "gemini" | "opencode" | "custom"
@@ -55,6 +58,7 @@ pub fn canonical_backend_id(raw: &str) -> String {
 pub fn backend_display_badge(backend: &str) -> String {
     match canonical_backend_id(backend).as_str() {
         "builtin" => "内置".to_owned(),
+        "daemon" => "Daemon".to_owned(),
         "agy" => "AGY".to_owned(),
         "codex" => "Codex".to_owned(),
         "claude" => "Claude".to_owned(),

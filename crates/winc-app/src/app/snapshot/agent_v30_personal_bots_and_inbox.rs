@@ -264,3 +264,80 @@ fn worker_worktree_one_click_ide_handoff_opens_isolated_folder() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn floating_personal_modal_mouse_click_opens_bot_and_sidebar_lists_bots() {
+    use crate::app::agent::daemon_bots::SidebarBotEntry;
+    use crate::app::agent::personal_panel::PersonalHubModalState;
+    use crate::app::agent::pointer::AgentPointerTarget;
+
+    let (mut app, dir) = build_v30_app("agent-v30-floating-modal-click");
+    let personal_root = dir.join("personal-state");
+    std::fs::create_dir_all(&personal_root).unwrap();
+
+    let sched = BotRuntimeScheduler::new(
+        BotStore::new(personal_root.join("bots")),
+        InboxStore::new(personal_root.join("inbox.json")),
+        SecretsBroker::new(personal_root.join("secrets.vault.json")),
+    );
+    let cfg = BotConfig::new_safe("ops-bot", "Ops Bot", "桌面联调测试").unwrap();
+    sched.bots.create_bot(cfg, "", "").unwrap();
+
+    // 1. 打开独立悬浮 /bots 模态框，使用真实屏幕坐标走 agent_pointer_target_at 命中检测（验证 is_modal_hit 修复）
+    app.agent.open = true;
+    app.agent.maximized = true;
+    app.relayout();
+    let mut host = winc_agent::AgentHost::new(Arc::new(|| {}));
+    let _cmd_rx = host.inject_recording_backend("builtin");
+    app.agent.host = Some(host);
+    app.agent.active_backend = "builtin".into();
+    app.agent.transcript.session_id = Some("sess-main-1".into());
+    app.agent.modal = Some(AgentModal::PersonalHub(Box::new(
+        PersonalHubModalState::load_with_root(personal_root, PersonalHubTab::Bots),
+    )));
+    paint(&mut app);
+
+    let chat_rect = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::Personal(PersonalHit::ChatWithBot(0)))
+        .expect("独立浮层 Bots 卡片必须绘制「开始对话」按钮");
+    let cx = chat_rect.x + chat_rect.w / 2.0;
+    let cy = chat_rect.y + chat_rect.h / 2.0;
+    assert_eq!(
+        app.agent_pointer_target_at(cx, cy),
+        Some(AgentPointerTarget::Hit(AgentHit::Personal(
+            PersonalHit::ChatWithBot(0)
+        ))),
+        "独立浮层内的「开始对话」按钮必须通过 is_modal_hit() 放行，不得被 ModalBody 吞掉"
+    );
+
+    // 2. 真实鼠标按下「开始对话」，验证模态关闭并切入目标 Bot
+    app.press_agent_target(
+        AgentPointerTarget::Hit(AgentHit::Personal(PersonalHit::ChatWithBot(0))),
+        cx,
+        cy,
+    );
+    assert!(app.agent.modal.is_none());
+    assert_eq!(
+        app.agent.active_bot,
+        Some(("ops-bot".into(), "Ops Bot".into()))
+    );
+
+    // 3. 验证左侧 Agent 侧栏渲染独立「Bots」分区且登记 SidebarBot(0) 命中区域
+    app.agent.sidebar_bots = vec![SidebarBotEntry {
+        bot_id: "ops-bot".into(),
+        name: "Ops Bot".into(),
+        online: true,
+        active_workers: 1,
+    }];
+    paint(&mut app);
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::SidebarBot(0)).is_some(),
+        "Winc 左侧 Agent 侧栏应渲染独立 Bots 分区并登记可点击命中区"
+    );
+    assert_eq!(winc_agent::canonical_backend_id("daemon"), "daemon");
+    assert_eq!(winc_agent::backend_display_badge("daemon"), "Daemon");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

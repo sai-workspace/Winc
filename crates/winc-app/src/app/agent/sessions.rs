@@ -42,6 +42,8 @@ pub(crate) struct ThreadSlot {
     pub(crate) cwd: String,
     /// 该标签独立的工作区覆盖目录。
     pub(crate) workspace_override: Option<PathBuf>,
+    /// 该标签若绑定常驻 Personal Bot，保存其 `(bot_id, bot_name)` 身份。
+    pub(crate) active_bot: Option<(String, String)>,
     pub(crate) transcript: Transcript,
     pub(crate) busy: bool,
     pub(crate) connecting: bool,
@@ -113,6 +115,7 @@ impl ThreadSlot {
             backend_banner: canonical,
             cwd: String::new(),
             workspace_override: None,
+            active_bot: None,
             transcript,
             busy,
             connecting: false,

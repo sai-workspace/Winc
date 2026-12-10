@@ -10,6 +10,7 @@ homepage.workspace = true
 
 [dependencies]
 sai-core.workspace = true
+sai-server.workspace = true
 anyhow.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true

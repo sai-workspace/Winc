@@ -301,6 +301,8 @@ pub enum AgentHit {
     Memory(MemoryModalHit),
     /// `/codemode` 持久 JS 沙箱配置弹窗交互动作。
     CodeMode(CodeModeHit),
+    /// 侧栏：点击第 `idx` 个常驻 Personal Bot 直接进入或切换其持久化会话。
+    SidebarBot(usize),
     /// `/bots`、`/inbox`、`/schedule` Personal Agent 控制中心交互动作。
     Personal(PersonalHit),
     /// 内置图片查看器浮层交互控件。
@@ -387,6 +389,7 @@ impl AgentHit {
                 | Self::PromptConfig(_)
                 | Self::Memory(_)
                 | Self::CodeMode(_)
+                | Self::Personal(_)
                 | Self::ImageViewer(_)
                 | Self::WorkerPermAllow(_)
                 | Self::WorkerPermDeny

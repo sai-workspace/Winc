@@ -72,10 +72,14 @@ impl AgentHost {
         let flag = Arc::clone(&self.discovery_in_flight);
         rt.spawn_blocking(move || {
             let _guard = InFlightGuard(flag);
-            let sessions = discover_all_backend_sessions_fast(
+            let mut sessions = discover_all_backend_sessions_fast(
                 builtin_sessions_dir.as_deref(),
                 max_per_backend,
             );
+            // 同步合入本机运行中 sai daemon 的在线非 Bot 会话（如脱离 Worker 或手机/TUI 常驻会话）
+            if let Some(live_daemon) = crate::daemon_client::probe_daemon_sessions() {
+                sessions.extend(live_daemon);
+            }
             if out_tx
                 .send(AgentHostEvent::DiscoveredSessions(sessions))
                 .is_ok()

@@ -271,4 +271,28 @@ impl App {
         self.agent.timeline_scroll = anchor_scroll;
         self.request_redraw();
     }
+
+    /// 若指定思考条目在转录模型中处于 `ThoughtDisplay::Expanded`，将其降回 `Collapsed` 并返回 `true`。
+    ///
+    /// 参数:
+    /// - `entry_id`: 思考条目 ID
+    ///
+    /// 返回:
+    /// - 原先模型态是否为强制展开态
+    pub(in crate::app::agent) fn collapse_expanded_thought_display(&mut self, entry_id: u64) -> bool {
+        use winc_agent::transcript::{EntryKind, ThoughtDisplay};
+        if let Some(entry) = self
+            .agent
+            .transcript
+            .entries
+            .iter_mut()
+            .find(|e| e.id == entry_id)
+            && let EntryKind::Thought { display, .. } = &mut entry.kind
+            && *display == ThoughtDisplay::Expanded
+        {
+            *display = ThoughtDisplay::Collapsed;
+            return true;
+        }
+        false
+    }
 }

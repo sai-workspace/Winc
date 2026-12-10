@@ -132,6 +132,7 @@ impl App {
     /// 判断当前前台标签是否包含值得驻留保留的会话或连接态。
     pub(crate) fn foreground_tab_has_state(&self) -> bool {
         self.agent.transcript.session_id.is_some()
+            || self.agent.active_bot.is_some()
             || self.agent.connecting
             || self.agent.busy
             || self.agent.pending_resume.is_some()
@@ -167,6 +168,7 @@ impl App {
             backend_banner: self.agent.agent_banner.clone(),
             cwd,
             workspace_override,
+            active_bot: self.agent.active_bot.take(),
             transcript: std::mem::take(&mut self.agent.transcript),
             busy: self.agent.busy,
             connecting: self.agent.connecting,
@@ -250,7 +252,8 @@ impl App {
             host.set_active_backend(&backend);
         }
 
-        // 2. 恢复完整对话流、模型/模式配置与审批状态
+        // 2. 恢复完整对话流、活跃 Bot 身份、模型/模式配置与审批状态
+        self.agent.active_bot = slot.active_bot;
         self.agent.transcript = slot.transcript;
         self.agent.busy = slot.busy;
         self.agent.connecting = slot.connecting;
@@ -594,6 +597,7 @@ impl App {
         pending_resume_cwd: Option<String>,
     ) {
         self.agent.connecting = true;
+        self.agent.active_bot = None;
         self.agent.busy = false;
         self.agent.turn_started_at = Some(Instant::now());
         self.agent.pending_resume = pending_resume;

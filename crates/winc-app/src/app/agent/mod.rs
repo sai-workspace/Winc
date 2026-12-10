@@ -17,6 +17,7 @@ pub mod context_detail;
 pub mod context_menu;
 pub mod context_treemap;
 pub mod context_window;
+pub mod daemon_bots;
 pub mod event_updates;
 pub mod events;
 pub mod external_completion;
@@ -359,6 +360,8 @@ pub struct AgentState {
     pub(crate) active_bot: Option<(String, String)>,
     /// 待在 `SessionReady` 后补发的 `__bind_bot__` 标识。
     pub(crate) pending_bot_bind: Option<String>,
+    /// 左侧 Agent 侧栏独立「Bots」分区的轻量缓存快照（零每帧读盘）。
+    pub(crate) sidebar_bots: Vec<daemon_bots::SidebarBotEntry>,
 }
 
 impl Default for AgentState {
@@ -499,6 +502,7 @@ impl Default for AgentState {
             personal_inbox_pending: 0,
             active_bot: None,
             pending_bot_bind: None,
+            sidebar_bots: Vec::new(),
         }
     }
 }
@@ -616,6 +620,9 @@ impl App {
         if self.agent.recent_sessions.is_empty() {
             self.request_async_session_discovery(false);
         }
+        if !cfg!(test) && self.agent.sidebar_bots.is_empty() {
+            self.refresh_agent_sidebar_bots_disk_only();
+        }
         if !was_open {
             self.agent.motion = self
                 .clock(SIDEBAR_ANIMATION)
@@ -724,29 +731,5 @@ impl App {
     /// 当前是否正处于「Agent 已打开且自动隐藏空欢迎面板」状态（打开任意文件后自动恢复编辑区）。
     pub(crate) fn agent_hiding_welcome(&self) -> bool {
         self.agent.open && self.agent.hide_welcome_editor && self.editor.active.is_none()
-    }
-
-    /// 若指定思考条目在转录模型中处于 `ThoughtDisplay::Expanded`，将其降回 `Collapsed` 并返回 `true`。
-    ///
-    /// 参数:
-    /// - `entry_id`: 思考条目 ID
-    ///
-    /// 返回:
-    /// - 原先模型态是否为强制展开态
-    pub(in crate::app::agent) fn collapse_expanded_thought_display(&mut self, entry_id: u64) -> bool {
-        use winc_agent::transcript::{EntryKind, ThoughtDisplay};
-        if let Some(entry) = self
-            .agent
-            .transcript
-            .entries
-            .iter_mut()
-            .find(|e| e.id == entry_id)
-            && let EntryKind::Thought { display, .. } = &mut entry.kind
-            && *display == ThoughtDisplay::Expanded
-        {
-            *display = ThoughtDisplay::Collapsed;
-            return true;
-        }
-        false
     }
 }

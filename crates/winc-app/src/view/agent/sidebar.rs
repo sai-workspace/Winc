@@ -168,6 +168,16 @@ pub(super) fn draw_thread_rail(
         hover,
     );
 
+    // 2.6 常驻 Personal Bots 独立分区（有 Bot 配置时展示于项目树上方，单击直达常驻会话）
+    let list_top = super::sidebar_bots::draw_sidebar_bots_section(
+        app,
+        frame,
+        area,
+        list_top,
+        surface,
+        hover,
+    );
+
     // 3. 划分「当前项目 (Projects)」与「其他对话 (Chats)」两组，构建可折叠目录树
     let list_rect = Rect::new(
         area.x,

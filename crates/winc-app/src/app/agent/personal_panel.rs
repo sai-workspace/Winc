@@ -341,6 +341,7 @@ impl App {
     pub(crate) fn open_agent_personal_hub(&mut self, tab: PersonalHubTab) {
         let st = PersonalHubModalState::load_default(tab);
         self.agent.personal_inbox_pending = st.inbox.len();
+        self.sync_agent_sidebar_bots_from_hub(&st.bots, &st.runtime_by_bot);
         self.agent.modal = Some(AgentModal::PersonalHub(Box::new(st)));
         self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.request_redraw();
@@ -350,6 +351,7 @@ impl App {
     pub(crate) fn open_agent_personal_from_settings(&mut self) {
         let st = PersonalHubModalState::load_default(PersonalHubTab::Bots);
         self.agent.personal_inbox_pending = st.inbox.len();
+        self.sync_agent_sidebar_bots_from_hub(&st.bots, &st.runtime_by_bot);
         self.enter_settings_agent_subpage(SettingsAgentSubpage::PersonalBots);
         self.agent.modal = Some(AgentModal::PersonalHub(Box::new(st)));
         self.focus = Focus::Agent(super::AgentFocus::Modal);
@@ -384,14 +386,25 @@ impl App {
     /// 参数:
     /// - `bot_id`: `Some(id)` 绑定并载入指定 Bot 的 SOUL/MEMORY/安全守卫；`None` 解绑
     pub(crate) fn bind_agent_active_bot(&mut self, bot_id: Option<&str>) {
-        self.bind_agent_active_bot_with_store(bot_id, &BotStore::default_store());
+        self.bind_agent_active_bot_with_mode(bot_id, &BotStore::default_store(), !cfg!(test));
     }
 
-    /// 使用指定 `BotStore` 绑定或解绑当前会话 Bot（便于设置子页与测试使用隔离路径）。
+    /// 使用指定 `BotStore` 绑定或解绑当前会话 Bot（默认生产环境走常驻 Daemon 互通模式，离屏单测走隔离本地回退）。
+    #[allow(dead_code)]
     pub(crate) fn bind_agent_active_bot_with_store(
         &mut self,
         bot_id: Option<&str>,
         store: &BotStore,
+    ) {
+        self.bind_agent_active_bot_with_mode(bot_id, store, false);
+    }
+
+    /// 按显式模式进入或解绑指定 Bot：`prefer_daemon = true` 时直接附着本机 `sai daemon` 持久化 `bot_<id>` 会话。
+    pub(crate) fn bind_agent_active_bot_with_mode(
+        &mut self,
+        bot_id: Option<&str>,
+        store: &BotStore,
+        prefer_daemon: bool,
     ) {
         let target = bot_id.map(str::trim).filter(|s| !s.is_empty());
         let Some(id) = target else {
@@ -426,7 +439,13 @@ impl App {
             }
         };
 
-        // 1. 若正处于设置内嵌子页或独立弹窗，收起它们并展开 Agent 对话工作区
+        // 1. 生产常驻模式：直接接入本机 sai daemon 持久化 bot_<id> 会话（与 sai TUI / 微信实时互通）
+        if prefer_daemon {
+            self.open_daemon_bot_tab(&profile);
+            return;
+        }
+
+        // 2. 本地隔离模式（离线单测）：收起设置/弹窗并向本地内置内核下发 __bind_bot__
         if self.settings.open {
             self.agent.settings_subpage = None;
             self.close_settings();
@@ -503,6 +522,9 @@ impl App {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
                     st.create_bot();
                     self.agent.personal_inbox_pending = st.inbox.len();
+                    let bots = st.bots.clone();
+                    let rt = st.runtime_by_bot.clone();
+                    self.sync_agent_sidebar_bots_from_hub(&bots, &rt);
                 }
             }
             PersonalHit::ChatWithBot(idx) => {
@@ -510,17 +532,20 @@ impl App {
                     Some(AgentModal::PersonalHub(st)) => st
                         .bots
                         .get(idx)
-                        .map(|b| (b.config.id.clone(), st.scheduler.bots.clone())),
+                        .map(|b| (b.config.id.clone(), st.scheduler.bots.clone(), st.probe_daemon)),
                     _ => None,
                 };
-                if let Some((bot_id, store)) = target {
-                    self.bind_agent_active_bot_with_store(Some(&bot_id), &store);
+                if let Some((bot_id, store, prefer_daemon)) = target {
+                    self.bind_agent_active_bot_with_mode(Some(&bot_id), &store, prefer_daemon);
                     return;
                 }
             }
             PersonalHit::ToggleBotOnline(idx) => {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
                     st.toggle_bot_online(idx);
+                    let bots = st.bots.clone();
+                    let rt = st.runtime_by_bot.clone();
+                    self.sync_agent_sidebar_bots_from_hub(&bots, &rt);
                 }
             }
             PersonalHit::ToggleBotRoleMode(idx) => {

@@ -88,8 +88,9 @@ unic-langid = "0.9"
 # 读取系统的首选语言，界面语言为「跟随系统」时使用。
 sys-locale = "0.3"
 
-# Agent 无头核心与宿主运行时桥接（核心代码统一维护于 sai-workspace/sai）。
+# Agent 无头核心、远程/常驻守护网关与宿主运行时桥接（核心代码统一维护于 sai-workspace/sai）。
 sai-core = { path = "../sai/crates/sai-core" }
+sai-server = { path = "../sai/crates/sai-server" }
 anyhow = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde_json = "1"

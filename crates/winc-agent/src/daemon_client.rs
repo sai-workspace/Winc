@@ -2,14 +2,61 @@
 //! 探测并操作本机运行中的 `sai daemon`（支持无感拉起 `sai daemon --no-tunnel --loopback-only`），
 //! 为 Winc GUI 提供 Bot 实时在线状态查询、单 Bot 上线/下线以及 Worker 脱离互转接口。
 
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use sai_core::acp::SessionSummary;
+use sai_core::kernel::BuiltinLaunchConfig;
+use sai_server::ipc::attach::AttachClient;
+use sai_server::{SaiServerConfig, SaiServerHandle};
 use serde_json::Value;
 
 use crate::host::runtime;
+
+/// 当宿主机未独立安装 `sai` 可执行文件时，Winc 内嵌启动的本机回环常驻网关实例（供无 `sai` 环境兜底）。
+static EMBEDDED_SERVER: OnceLock<Mutex<Option<SaiServerHandle>>> = OnceLock::new();
+
+/// 按优先级定位本机 `sai` 可执行文件，避免桌面启动器未包含 `~/.local/bin` 导致拉起守护进程失败：
+/// 1. 环境变量 `SAI_BIN` 显式路径；
+/// 2. 与当前 `winc` 可执行文件同目录的 `sai` / `sai.exe`；
+/// 3. 默认用户安装目录（`~/.local/bin/sai` 或 `%LOCALAPPDATA%\sai\sai.exe`）；
+/// 4. 回退 `PATH` 中的 `sai`。
+pub fn resolve_sai_binary() -> PathBuf {
+    let bin_name = if cfg!(windows) { "sai.exe" } else { "sai" };
+    if let Some(raw) = std::env::var_os("SAI_BIN") {
+        let p = PathBuf::from(raw);
+        if p.is_file() {
+            return p;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join(bin_name);
+        if sibling.is_file() {
+            return sibling;
+        }
+    }
+    #[cfg(not(windows))]
+    if let Some(home) = std::env::var_os("HOME") {
+        let local_bin = PathBuf::from(home).join(".local").join("bin").join(bin_name);
+        if local_bin.is_file() {
+            return local_bin;
+        }
+    }
+    #[cfg(windows)]
+    if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
+        let candidate = PathBuf::from(local_app).join("sai").join(bin_name);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    PathBuf::from(bin_name)
+}
 
 /// 从 `~/.config/sai-agent/remote/server.lock` 读取的守护进程连接元信息。
 #[derive(Debug, Clone)]
@@ -144,21 +191,135 @@ pub fn probe_daemon_bots() -> Option<Vec<DaemonBotRuntimeDto>> {
     })
 }
 
+/// 快速探测本机 `sai daemon` 中在线的非 Bot 会话（250ms 超时，绝不阻塞 GUI 线程），
+/// 使 Winc 会话列表可直接发现并附着 `sai daemon` 托管会话与脱离 Worker 会话。
+pub fn probe_daemon_sessions() -> Option<Vec<SessionSummary>> {
+    let rt = runtime().ok()?;
+    rt.block_on(async {
+        let http = build_http(250).ok()?;
+        let lock = probe_lock_healthy(&http).await?;
+        let url = format!("http://127.0.0.1:{}/api/v1/sessions", lock.gateway_port);
+        let val: Value = http
+            .get(url)
+            .bearer_auth(&lock.local_control_token)
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?
+            .json()
+            .await
+            .ok()?;
+        let items = val.get("sessions")?.as_array()?;
+        let mut out = Vec::new();
+        for s in items {
+            let live = s.get("live").and_then(Value::as_bool).unwrap_or(false);
+            let sid = s.get("sessionId").and_then(Value::as_str).unwrap_or_default();
+            if !live || sid.is_empty() || sid.starts_with("bot_") {
+                continue;
+            }
+            out.push(SessionSummary {
+                session_id: sid.to_owned(),
+                cwd: s
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                title: s
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                updated_at: s
+                    .get("updatedAt")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                backend: "daemon".to_owned(),
+            });
+        }
+        Some(out)
+    })
+}
+
+/// 确保本机 `sai daemon`（或无 `sai` 安装时的 Winc 内嵌回环网关）运行并返回已验活的 [`AttachClient`]。
+///
+/// 参数:
+/// - `cwd`: 若需新拉起守护进程时使用的默认工作区目录
+/// - `launch`: 兜底内嵌网关时继承的内置内核配置
+///
+/// 返回:
+/// - 已通过 `/health` 校验的本机 [`AttachClient`]
+pub(crate) async fn ensure_daemon_attach_client_async(
+    cwd: PathBuf,
+    launch: BuiltinLaunchConfig,
+) -> Result<AttachClient> {
+    // 1. 优先复用本机运行中的 sai daemon 或既有网关实例
+    if let Ok(client) = AttachClient::discover(None).await {
+        return Ok(client);
+    }
+
+    // 2. 尝试以独立后台进程拉起 `sai daemon --no-tunnel --loopback-only`（关闭 Winc 后后台仍持续在线）
+    let sai_bin = resolve_sai_binary();
+    let mut cmd = Command::new(&sai_bin);
+    cmd.args(["daemon", "--no-tunnel", "--loopback-only"])
+        .arg("--cwd")
+        .arg(&cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if cmd.spawn().is_ok() {
+        for _ in 0..48 {
+            tokio::time::sleep(Duration::from_millis(125)).await;
+            if let Ok(client) = AttachClient::discover(None).await {
+                return Ok(client);
+            }
+        }
+    }
+
+    // 3. 宿主机未安装 `sai` 时，在 Winc 进程内启动本机回环 `SaiServerHandle`（写 `server.lock` 仍可与后续 `sai` 互通）
+    let cfg = SaiServerConfig {
+        host_kind: "winc-embedded".to_owned(),
+        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        port: 0,
+        enable_lan_relocate: false,
+        write_lock_file: true,
+        default_cwd: cwd,
+        default_backend: "builtin".to_owned(),
+        launch,
+        ..SaiServerConfig::default()
+    };
+    let handle = SaiServerHandle::start(cfg)
+        .await
+        .context("拉起本机 sai daemon 失败，且启动 Winc 内嵌常驻网关失败")?;
+    let slot = EMBEDDED_SERVER.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some(handle);
+    }
+    AttachClient::discover(None)
+        .await
+        .context("连接 Winc 内嵌常驻网关失败")
+}
+
 async fn ensure_daemon_lock_async() -> Result<LocalServerLock> {
     let http = build_http(800)?;
     if let Some(lock) = probe_lock_healthy(&http).await {
         return Ok(lock);
     }
 
-    // 尝试自动后台拉起 PATH 中的 `sai daemon --no-tunnel --loopback-only`
-    let mut cmd = Command::new("sai");
+    // 尝试自动后台拉起已定位的 `sai daemon --no-tunnel --loopback-only`
+    let sai_bin = resolve_sai_binary();
+    let mut cmd = Command::new(&sai_bin);
     cmd.args(["daemon", "--no-tunnel", "--loopback-only"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let _ = cmd
-        .spawn()
-        .context("本机未检测到运行中的 sai daemon，且自动拉起 `sai` 失败（请确认已安装 sai 到 PATH）")?;
+    let _ = cmd.spawn().with_context(|| {
+        format!(
+            "本机未检测到运行中的 sai daemon，且自动拉起 `{}` 失败",
+            sai_bin.display()
+        )
+    })?;
 
     for _ in 0..40 {
         tokio::time::sleep(Duration::from_millis(125)).await;

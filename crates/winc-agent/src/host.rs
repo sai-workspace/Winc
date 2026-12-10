@@ -131,7 +131,7 @@ pub enum AgentHostEvent {
 }
 
 /// 进程池中托管的单个实时后端驱动（支持后台异步非阻塞启动或直连句柄）。
-enum BackendDriver {
+pub(crate) enum BackendDriver {
     /// 后台 `spawn_blocking` 启动中的非阻塞命令转发通道（UI 主线程零等待 TLS 与进程拉起）
     Queued(tokio_mpsc::UnboundedSender<AcpCommand>),
     /// 仅记录下发指令的轻量内存测试桩通道（供上层离线单测验证协议顺序）
@@ -175,10 +175,10 @@ impl BackendDriver {
 }
 
 /// 进程池中托管的单个实时后端实例。
-struct ManagedBackend {
-    spec: ResolvedAcpSpec,
-    epoch: u64,
-    driver: BackendDriver,
+pub(crate) struct ManagedBackend {
+    pub(crate) spec: ResolvedAcpSpec,
+    pub(crate) epoch: u64,
+    pub(crate) driver: BackendDriver,
 }
 
 /// 运行期多后端并发宿主管理器（维护按规范后端 ID 索引的进程池、当前前台后端与 Winc 唤醒闭包）。
@@ -188,10 +188,10 @@ pub struct AgentHost {
     pub(crate) wake: Arc<dyn Fn() + Send + Sync>,
     /// 唤醒合并标志：多个并发事件仅向 GUI 事件循环投递一次 `UserEvent::Agent`，由 `drain()` 复位
     pub(crate) wake_pending: Arc<AtomicBool>,
-    next_epoch: u64,
-    backends: HashMap<String, ManagedBackend>,
-    active_backend: String,
-    launch: BuiltinLaunchConfig,
+    pub(crate) next_epoch: u64,
+    pub(crate) backends: HashMap<String, ManagedBackend>,
+    pub(crate) active_backend: String,
+    pub(crate) launch: BuiltinLaunchConfig,
     /// 惰性初始化的统一无头 Worker 编排运行时（仅在首次启动 Agent 时拉起，零冷启动开销）
     worker_runtime: Option<WorkerRuntimeHandle>,
     /// 多后端磁盘会话扫描在途防重入标志
@@ -474,13 +474,16 @@ impl AgentHost {
         self.ensure_resolved_backend(cwd, resolved, launch)
     }
 
-    /// 按已解析规格复用或后台非阻塞拉起目标后端。
+    /// 按已解析规格复用或后台非阻塞拉起目标后端（识别 `"daemon"` 自动接入常驻守护进程）。
     fn ensure_resolved_backend(
         &mut self,
         cwd: String,
         resolved: ResolvedAcpSpec,
         launch: BuiltinLaunchConfig,
     ) -> Result<(u64, ResolvedAcpSpec, bool)> {
+        if canonical_backend_id(&resolved.label) == "daemon" {
+            return self.ensure_daemon_backend(cwd, launch);
+        }
         let backend_id = resolved.label.clone();
         if let Some(existing) = self.backends.get(&backend_id)
             && existing.spec.raw_cmd == resolved.raw_cmd
