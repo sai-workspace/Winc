@@ -40,6 +40,7 @@ fn open_agent_returns_fast_and_merges_async_discovered_sessions_in_memory() {
             title: "来自后台扫描的内置会话".into(),
             updated_at: "2026-12-09T08:00:00Z".into(),
             backend: "builtin".into(),
+            parent_session_id: None,
         },
         SessionSummary {
             session_id: "disk-claude".into(),
@@ -47,6 +48,7 @@ fn open_agent_returns_fast_and_merges_async_discovered_sessions_in_memory() {
             title: "Claude 历史会话".into(),
             updated_at: "2026-12-09T09:00:00Z".into(),
             backend: "claude".into(),
+            parent_session_id: None,
         },
     ]);
     assert_eq!(app.agent.recent_sessions.len(), 2);
@@ -64,6 +66,7 @@ fn open_agent_returns_fast_and_merges_async_discovered_sessions_in_memory() {
             title: "Codex 在线会话".into(),
             updated_at: "2026-12-09T10:00:00Z".into(),
             backend: "codex".into(),
+            parent_session_id: None,
         }]),
     );
     assert_eq!(app.agent.recent_sessions.len(), 3);

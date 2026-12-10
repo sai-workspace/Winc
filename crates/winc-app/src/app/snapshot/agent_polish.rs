@@ -48,6 +48,7 @@ fn synara_polish_tooltips_reply_copy_read_branches_multi_diff_and_rail_scroll() 
                 title: format!("历史重构任务 #{i}：检查多模态图片与线程布局"),
                 updated_at: "2026-12-06T05:30:00Z".into(),
                 backend: "builtin".into(),
+                parent_session_id: None,
             });
     }
 

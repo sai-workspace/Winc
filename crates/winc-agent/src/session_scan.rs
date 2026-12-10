@@ -193,6 +193,7 @@ fn parse_builtin_session_summary(path: &Path, mtime: SystemTime) -> Option<Sessi
         title,
         updated_at,
         backend: "builtin".to_owned(),
+        parent_session_id: header.parent_session,
     })
 }
 

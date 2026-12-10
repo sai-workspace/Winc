@@ -212,6 +212,9 @@ fn fill_missing_summary_fields(existing: &mut SessionSummary, incoming: &Session
     if existing.updated_at.trim().is_empty() && !incoming.updated_at.trim().is_empty() {
         existing.updated_at = incoming.updated_at.clone();
     }
+    if existing.parent_session_id.is_none() && incoming.parent_session_id.is_some() {
+        existing.parent_session_id = incoming.parent_session_id.clone();
+    }
 }
 
 /// 按更新时间倒序排列会话列表（预先 O(N) 解析全部时间戳，原地轮换零克隆）。

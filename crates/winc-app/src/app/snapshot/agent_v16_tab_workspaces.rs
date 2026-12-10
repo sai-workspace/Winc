@@ -384,6 +384,7 @@ fn workspace_picker_scrolls_content_without_switching_selection_and_pins_add_but
             title: format!("历史项目 {i}"),
             updated_at: format!("2026-12-09T05:{i:02}:00Z"),
             backend: "builtin".into(),
+            parent_session_id: None,
         })
         .collect();
 

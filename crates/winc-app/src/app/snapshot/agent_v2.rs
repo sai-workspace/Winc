@@ -87,6 +87,7 @@ fn v2_full_workspace_tabs_hud_shell_diff_composer_acp_picker_and_inspector() {
             title: format!("工作区历史任务 #{i}：检查多模态与滚动丝滑度"),
             updated_at: "2026-12-06T07:00:00Z".into(),
             backend: "builtin".into(),
+            parent_session_id: None,
         });
     }
     for i in 0..2 {
@@ -96,6 +97,7 @@ fn v2_full_workspace_tabs_hud_shell_diff_composer_acp_picker_and_inspector() {
             title: format!("跨仓库会话 #{i}"),
             updated_at: "2026-12-05T10:00:00Z".into(),
             backend: "codex".into(),
+            parent_session_id: None,
         });
     }
 

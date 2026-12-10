@@ -237,6 +237,12 @@ pub fn probe_daemon_sessions() -> Option<Vec<SessionSummary>> {
                     .unwrap_or_default()
                     .to_owned(),
                 backend: "daemon".to_owned(),
+                parent_session_id: s
+                    .get("parentSessionId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(ToOwned::to_owned),
             });
         }
         Some(out)

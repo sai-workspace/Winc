@@ -94,6 +94,7 @@ fn v3_multi_backend_sessions_filter_and_picker_render() {
             title: "内置内核：排查流式思考去重".into(),
             updated_at: "2026-12-06T09:10:00Z".into(),
             backend: "builtin".into(),
+            parent_session_id: None,
         },
         SessionSummary {
             session_id: "agy-conv-99".into(),
@@ -101,6 +102,7 @@ fn v3_multi_backend_sessions_filter_and_picker_render() {
             title: "AGY：重新设计探索与读取卡片".into(),
             updated_at: "2026-12-06T09:05:00Z".into(),
             backend: "agy".into(),
+            parent_session_id: None,
         },
         SessionSummary {
             session_id: "codex-rollout-42".into(),
@@ -108,6 +110,7 @@ fn v3_multi_backend_sessions_filter_and_picker_render() {
             title: "Codex：优化侧栏多工作区切换".into(),
             updated_at: "2026-12-06T08:50:00Z".into(),
             backend: "codex".into(),
+            parent_session_id: None,
         },
         SessionSummary {
             session_id: "claude-proj-77".into(),
@@ -115,6 +118,7 @@ fn v3_multi_backend_sessions_filter_and_picker_render() {
             title: "Claude：审查异步事件泵与权限审计".into(),
             updated_at: "2026-12-06T08:30:00Z".into(),
             backend: "claude".into(),
+            parent_session_id: None,
         },
     ];
 

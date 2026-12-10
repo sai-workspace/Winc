@@ -182,6 +182,7 @@ fn canonical_backend_id_and_merge_are_fast_and_consistent() {
         title: String::new(),
         updated_at: "2026-12-09T10:00:00Z".into(),
         backend: String::new(),
+        parent_session_id: None,
     }];
     let disk = vec![
         SessionSummary {
@@ -190,6 +191,7 @@ fn canonical_backend_id_and_merge_are_fast_and_consistent() {
             title: "从磁盘补齐的标题".into(),
             updated_at: "2026-12-09T09:00:00Z".into(),
             backend: "claude-code-acp".into(),
+            parent_session_id: None,
         },
         SessionSummary {
             session_id: "s-old".into(),
@@ -197,6 +199,7 @@ fn canonical_backend_id_and_merge_are_fast_and_consistent() {
             title: "旧会话".into(),
             updated_at: "2026-12-08T08:00:00Z".into(),
             backend: "builtin".into(),
+            parent_session_id: None,
         },
     ];
     let merged = merge_backend_sessions(&live, "claude", disk);
