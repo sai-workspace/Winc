@@ -52,6 +52,25 @@ impl App {
                     false,
                 );
             }
+            WorkerRuntimeEvent::TurnFinished {
+                worker_id,
+                name,
+                status,
+                error,
+                ..
+            } => {
+                if let Some(host) = &self.agent.host {
+                    self.agent.managed_workers = host.worker_snapshots();
+                }
+                let is_err = error.is_some() || status == "error" || status == "disconnected";
+                let msg = if let Some(err) = error {
+                    format!("Worker `{name}` ({worker_id}) 执行异常: {err}")
+                } else {
+                    format!("Worker `{name}` ({worker_id}) 本轮已结束 ({status})")
+                };
+                self.agent.push_toast(msg, is_err);
+                self.sync_active_child_view();
+            }
         }
         if self.agent.open || matches!(self.agent.modal, Some(AgentModal::WorkerDetail(_))) {
             self.request_redraw();

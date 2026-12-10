@@ -7,9 +7,12 @@
 use std::sync::Arc;
 
 use winc_agent::kernel::personal::{
-    BotConfig, BotPermissionMode, BotRuntimeScheduler, BotStore, InboxStore, SecretsBroker,
+    BotConfig, BotPermissionMode, BotRoleMode, BotRuntimeScheduler, BotStore, InboxStore,
+    SecretsBroker,
 };
-use winc_agent::{Transcript, WorkerDetailSnapshot, WorkerPermissionPolicy, WorkerSummary};
+use winc_agent::{
+    Transcript, WorkerDetailSnapshot, WorkerPermissionPolicy, WorkerRuntimeEvent, WorkerSummary,
+};
 
 use super::*;
 use crate::app::agent::personal_panel::{PersonalHit, PersonalHubTab};
@@ -81,10 +84,16 @@ fn settings_embedded_personal_bots_needs_you_and_up_next_end_to_end() {
         "Personal Bots 子页必须严格渲染在设置卡片正文区域 layout.body 内"
     );
 
-    // 3. 验证 Bots 页权限切换（Ask -> AcceptEdits）与记忆一键回滚（v2 -> v1）
+    // 3. 验证 Bots 页角色切换（Coordinator -> Direct -> Coordinator）、权限切换与记忆一键回滚
+    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::ToggleBotRoleMode(0)), 0.0, 0.0);
+    if let Some(AgentModal::PersonalHub(st)) = app.agent.modal.as_ref() {
+        assert_eq!(st.bots[0].config.role_mode, BotRoleMode::Direct);
+    }
+    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::ToggleBotRoleMode(0)), 0.0, 0.0);
     app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::CycleBotMode(0)), 0.0, 0.0);
     app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::UndoBotMemory(0)), 0.0, 0.0);
     if let Some(AgentModal::PersonalHub(st)) = app.agent.modal.as_ref() {
+        assert_eq!(st.bots[0].config.role_mode, BotRoleMode::Coordinator);
         assert_eq!(
             st.bots[0].config.permission_mode,
             BotPermissionMode::AcceptEdits
@@ -152,6 +161,18 @@ fn settings_embedded_personal_bots_needs_you_and_up_next_end_to_end() {
         }
     }
     assert!(saw_bind, "点击「开始对话」必须向内置内核下发 __bind_bot__ 绑定命令");
+    // 验证 WorkerRuntimeEvent::TurnFinished 在 GUI 侧平滑消化并弹出提示
+    app.handle_agent_worker_event(WorkerRuntimeEvent::TurnFinished {
+        worker_id: "w-1".into(),
+        parent_session_id: "bot_repo-bot".into(),
+        name: "coder".into(),
+        status: "idle".into(),
+        summary: "重构完成".into(),
+        error: None,
+        changed_files: Vec::new(),
+        diff_stat: None,
+        artifact_path: None,
+    });
     paint(&mut app);
 
     let _ = std::fs::remove_dir_all(&dir);

@@ -12,6 +12,7 @@
 
 pub mod backend_id;
 pub mod connection_test;
+pub mod daemon_client;
 pub mod external_dir_scan;
 pub mod host;
 mod host_tasks;
@@ -29,6 +30,10 @@ pub use backend_id::{
     backend_display_badge, canonical_backend_id, merge_all_backend_sessions, merge_backend_sessions,
 };
 pub use connection_test::{ConnectionTestResult, test_provider_connection};
+pub use daemon_client::{
+    DaemonBotRuntimeDto, daemon_detach_worker, daemon_start_bot, daemon_stop_bot,
+    probe_daemon_bots,
+};
 pub use external_dir_scan::{
     ExternalDirEntry, ExternalDirScanResult, scan_external_dir_shallow,
 };

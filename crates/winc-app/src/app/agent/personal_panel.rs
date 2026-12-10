@@ -1,15 +1,17 @@
 //! 【Winc Agent】【Personal Agent 控制面状态机】承接 `Bots`、`Needs You` 与 `Up Next` 三标签视图，
 //! 同时支持在「设置 → AI」框架内嵌呈现以及通过 `/bots`、`/inbox`、`/schedule` 与顶栏入口快速调起。
 
+use std::collections::HashMap;
 #[cfg(test)]
 use std::path::PathBuf;
 
 use winc_agent::acp::AcpCommand;
+use winc_agent::{DaemonBotRuntimeDto, daemon_start_bot, daemon_stop_bot, probe_daemon_bots};
 #[cfg(test)]
 use winc_agent::kernel::personal::SecretsBroker;
 use winc_agent::kernel::personal::{
-    BotConfig, BotPermissionMode, BotProfile, BotRuntimeScheduler, BotStore, InboxResolutionKind,
-    InboxStore, NeedsYouItem, NeedsYouKind, UpNextItem, short_inbox_id,
+    BotConfig, BotPermissionMode, BotProfile, BotRoleMode, BotRuntimeScheduler, BotStore,
+    InboxResolutionKind, InboxStore, NeedsYouItem, NeedsYouKind, UpNextItem, short_inbox_id,
 };
 
 use super::modals::AgentModal;
@@ -60,6 +62,10 @@ pub enum PersonalHit {
     CreateBotSubmit,
     /// 一键与第 `idx` 个 Bot 开启专属对话（关闭设置/弹窗、打开 Agent 停靠栏并绑定该 Bot）。
     ChatWithBot(usize),
+    /// 启动或停止第 `idx` 个常驻 Bot（联动本机 `sai daemon` 自动上线与 IM 连接）。
+    ToggleBotOnline(usize),
+    /// 切换第 `idx` 个 Bot 的协调器/直连角色模式（`Coordinator` <-> `Direct`）。
+    ToggleBotRoleMode(usize),
     /// 切换第 `idx` 个 Bot 的启用/停用状态。
     ToggleBotEnabled(usize),
     /// 循环切换第 `idx` 个 Bot 的权限模式。
@@ -83,6 +89,9 @@ pub(crate) struct PersonalHubModalState {
     pub(crate) scheduler: BotRuntimeScheduler,
     pub(crate) active_tab: PersonalHubTab,
     pub(crate) bots: Vec<BotProfile>,
+    pub(crate) runtime_by_bot: HashMap<String, DaemonBotRuntimeDto>,
+    pub(crate) daemon_online: bool,
+    pub(crate) probe_daemon: bool,
     pub(crate) inbox: Vec<NeedsYouItem>,
     pub(crate) up_next: Vec<UpNextItem>,
     pub(crate) scroll: f32,
@@ -92,12 +101,12 @@ pub(crate) struct PersonalHubModalState {
 }
 
 impl PersonalHubModalState {
-    /// 使用默认本地仓储构造并加载最新快照。
+    /// 使用默认本地仓储构造并加载最新快照（含非阻塞守护进程运行态探测）。
     pub(crate) fn load_default(tab: PersonalHubTab) -> Self {
-        Self::load_with_scheduler(BotRuntimeScheduler::default_scheduler(), tab)
+        Self::load_with_scheduler(BotRuntimeScheduler::default_scheduler(), tab, true)
     }
 
-    /// 使用隔离目录构造（供离屏快照回归测试使用）。
+    /// 使用隔离目录构造（供离屏快照回归测试使用，不探测宿主机守护进程）。
     #[cfg(test)]
     pub(crate) fn load_with_root(root: PathBuf, tab: PersonalHubTab) -> Self {
         let sched = BotRuntimeScheduler::new(
@@ -105,15 +114,22 @@ impl PersonalHubModalState {
             InboxStore::new(root.join("inbox.json")),
             SecretsBroker::new(root.join("secrets.vault.json")),
         );
-        Self::load_with_scheduler(sched, tab)
+        Self::load_with_scheduler(sched, tab, false)
     }
 
     /// 使用指定调度协调器加载三标签快照。
-    pub(crate) fn load_with_scheduler(scheduler: BotRuntimeScheduler, tab: PersonalHubTab) -> Self {
+    pub(crate) fn load_with_scheduler(
+        scheduler: BotRuntimeScheduler,
+        tab: PersonalHubTab,
+        probe_daemon: bool,
+    ) -> Self {
         let mut st = Self {
             scheduler,
             active_tab: tab,
             bots: Vec::new(),
+            runtime_by_bot: HashMap::new(),
+            daemon_online: false,
+            probe_daemon,
             inbox: Vec::new(),
             up_next: Vec::new(),
             scroll: 0.0,
@@ -125,11 +141,20 @@ impl PersonalHubModalState {
         st
     }
 
-    /// 重新加载 `Bots`、`Needs You` 与 `Up Next` 磁盘数据。
+    /// 重新加载 `Bots`、`Needs You` 与 `Up Next` 磁盘数据，并按需同步本机 `sai daemon` 在线态。
     pub(crate) fn refresh(&mut self) {
         match self.scheduler.bots.list_bots() {
             Ok(list) => self.bots = list,
             Err(err) => self.status_note = Some((format!("读取 Bots 失败: {err}"), true)),
+        }
+        if self.probe_daemon {
+            if let Some(list) = probe_daemon_bots() {
+                self.daemon_online = true;
+                self.runtime_by_bot = list.into_iter().map(|b| (b.bot_id.clone(), b)).collect();
+            } else {
+                self.daemon_online = false;
+                self.runtime_by_bot.clear();
+            }
         }
         match self.scheduler.inbox.list_pending_now(None) {
             Ok(list) => self.inbox = list,
@@ -164,6 +189,57 @@ impl PersonalHubModalState {
                 self.status_note = Some((format!("已创建 Bot `{id}`（默认 Ask 权限）"), false));
             }
             Err(err) => self.status_note = Some((format!("创建失败: {err}"), true)),
+        }
+    }
+
+    /// 切换第 `idx` 个 Bot 的角色模式（`Coordinator` 常驻协调器 <-> `Direct` 直连执行）。
+    pub(crate) fn toggle_bot_role_mode(&mut self, idx: usize) {
+        let Some(mut profile) = self.bots.get(idx).cloned() else {
+            return;
+        };
+        profile.config.role_mode = match profile.config.role_mode {
+            BotRoleMode::Coordinator => BotRoleMode::Direct,
+            BotRoleMode::Direct => BotRoleMode::Coordinator,
+        };
+        let label = bot_role_label_zh(profile.config.role_mode);
+        match self.scheduler.bots.save_config(&mut profile.config) {
+            Ok(()) => {
+                let id = profile.config.id.clone();
+                self.refresh();
+                self.status_note = Some((format!("Bot `{id}` 角色已切换为 {label}"), false));
+            }
+            Err(err) => self.status_note = Some((format!("保存角色模式失败: {err}"), true)),
+        }
+    }
+
+    /// 上线或下线第 `idx` 个常驻 Bot（自动联动本机 `sai daemon` 并接入已登录 IM）。
+    pub(crate) fn toggle_bot_online(&mut self, idx: usize) {
+        let Some(bot_id) = self.bots.get(idx).map(|b| b.config.id.clone()) else {
+            return;
+        };
+        let currently_online = self
+            .runtime_by_bot
+            .get(&bot_id)
+            .is_some_and(|r| r.online);
+        if currently_online {
+            match daemon_stop_bot(&bot_id) {
+                Ok(_) => {
+                    self.refresh();
+                    self.status_note = Some((format!("常驻 Bot `{bot_id}` 已下线"), false));
+                }
+                Err(err) => self.status_note = Some((format!("下线失败: {err}"), true)),
+            }
+        } else {
+            match daemon_start_bot(&bot_id) {
+                Ok(sid) => {
+                    self.refresh();
+                    self.status_note = Some((
+                        format!("常驻 Bot `{bot_id}` 已上线（会话 {sid}，IM 自动保持连接）"),
+                        false,
+                    ));
+                }
+                Err(err) => self.status_note = Some((format!("上线失败: {err}"), true)),
+            }
         }
     }
 
@@ -239,6 +315,14 @@ impl PersonalHubModalState {
             }
             Err(err) => self.status_note = Some((format!("裁决失败: {err}"), true)),
         }
+    }
+}
+
+/// 返回角色模式的中文短标签。
+pub(crate) const fn bot_role_label_zh(mode: BotRoleMode) -> &'static str {
+    match mode {
+        BotRoleMode::Coordinator => "协调器",
+        BotRoleMode::Direct => "直连",
     }
 }
 
@@ -432,6 +516,16 @@ impl App {
                 if let Some((bot_id, store)) = target {
                     self.bind_agent_active_bot_with_store(Some(&bot_id), &store);
                     return;
+                }
+            }
+            PersonalHit::ToggleBotOnline(idx) => {
+                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    st.toggle_bot_online(idx);
+                }
+            }
+            PersonalHit::ToggleBotRoleMode(idx) => {
+                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    st.toggle_bot_role_mode(idx);
                 }
             }
             PersonalHit::ToggleBotEnabled(idx) => {

@@ -11,7 +11,7 @@ use winc_agent::kernel::personal::{NeedsYouKind, short_inbox_id};
 
 use super::{draw_modal_header, draw_modal_scrollbar};
 use crate::app::agent::personal_panel::{
-    PersonalHit, PersonalHubModalState, PersonalHubTab, bot_mode_label_zh,
+    PersonalHit, PersonalHubModalState, PersonalHubTab, bot_mode_label_zh, bot_role_label_zh,
 };
 use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Focus, Hover};
@@ -235,12 +235,18 @@ fn draw_bots_list(
             );
             let inner = card.inset(12.0, 10.0);
             let title_r = Rect::new(inner.x, inner.y, inner.w, 20.0);
-            let state_txt = if bot.config.enabled { "启用" } else { "停用" };
+            let rt_info = st.runtime_by_bot.get(&bot.config.id);
+            let online_txt = match rt_info {
+                Some(r) if r.online => format!("在线 · Workers:{}", r.active_workers),
+                _ if st.daemon_online => "离线".to_owned(),
+                _ => if bot.config.enabled { "启用" } else { "停用" }.to_owned(),
+            };
             let head_str = format!(
-                "{} ({}) · {} · 权限: {}",
+                "{} ({}) · {} · {} · 权限: {}",
                 bot.config.name,
                 bot.config.id,
-                state_txt,
+                online_txt,
+                bot_role_label_zh(bot.config.role_mode),
                 bot_mode_label_zh(bot.config.permission_mode)
             );
             let shown = truncate_end(frame, &head_str, app.fonts.ui, inner.w);
@@ -248,16 +254,17 @@ fn draw_bots_list(
 
             let meta_r = Rect::new(inner.x, title_r.bottom() + 2.0, inner.w, 16.0);
             let meta = format!(
-                "Look around: {} ({}h) · Memory upkeep: {} · 自动化: {} 项",
+                "自启: {} · IM自连: {} · Look around: {} ({}h) · 自动化: {} 项",
+                if bot.config.auto_start { "开" } else { "关" },
+                if bot.config.auto_connect_im { "开" } else { "关" },
                 if bot.config.look_around.enabled { "开" } else { "关" },
                 bot.config.look_around.interval_hours,
-                if bot.config.memory_upkeep.enabled { "开" } else { "关" },
                 bot.config.automations.len()
             );
             let shown_m = truncate_end(frame, &meta, app.fonts.ui_small, inner.w);
             ui_text_small(frame, app, meta_r.x, meta_r, &shown_m, p.text_muted, viewport);
 
-            // 右下角紧凑操作按钮组（含主操作「开始对话」）
+            // 右下角紧凑操作按钮组（含主操作「开始对话」、守护进程「上线/下线」与角色切换）
             let btn_y = card.bottom() - 28.0;
             let mut rx = inner.right();
             let chat_lbl = "开始对话";
@@ -277,6 +284,43 @@ fn draw_bots_list(
                 app.hits.agent.push(chat_r, chat_hit);
             }
             rx = chat_r.x - 6.0;
+
+            let is_online = rt_info.is_some_and(|r| r.online);
+            let on_lbl = if is_online { "下线" } else { "上线" };
+            let on_w = ui::action_button_w(app, frame, on_lbl, 48.0);
+            let on_r = Rect::new(rx - on_w, btn_y, on_w, 22.0);
+            let on_hit = AgentHit::Personal(PersonalHit::ToggleBotOnline(idx));
+            if card.y >= viewport.y - 4.0 && card.bottom() <= viewport.bottom() + 4.0 {
+                draw_action_button(
+                    app,
+                    frame,
+                    on_r,
+                    on_lbl,
+                    ButtonRole::Normal,
+                    true,
+                    hover == Some(on_hit),
+                );
+                app.hits.agent.push(on_r, on_hit);
+            }
+            rx = on_r.x - 6.0;
+
+            let role_lbl = bot_role_label_zh(bot.config.role_mode);
+            let role_w = ui::action_button_w(app, frame, role_lbl, 56.0);
+            let role_r = Rect::new(rx - role_w, btn_y, role_w, 22.0);
+            let role_hit = AgentHit::Personal(PersonalHit::ToggleBotRoleMode(idx));
+            if card.y >= viewport.y - 4.0 && card.bottom() <= viewport.bottom() + 4.0 {
+                draw_action_button(
+                    app,
+                    frame,
+                    role_r,
+                    role_lbl,
+                    ButtonRole::Normal,
+                    true,
+                    hover == Some(role_hit),
+                );
+                app.hits.agent.push(role_r, role_hit);
+            }
+            rx = role_r.x - 6.0;
 
             let undo_lbl = "回滚记忆";
             let undo_w = ui::action_button_w(app, frame, undo_lbl, 68.0);

@@ -401,7 +401,8 @@ impl AgentHost {
             request,
             Some(Box::new(move |resp| {
                 let (ok, message) = match resp {
-                    WorkerRpcResponse::Ok { message, .. } => (true, message),
+                    WorkerRpcResponse::Ok { message, .. }
+                    | WorkerRpcResponse::Sessions { message, .. } => (true, message),
                     WorkerRpcResponse::Err { message } => (false, message),
                 };
                 if out_tx
