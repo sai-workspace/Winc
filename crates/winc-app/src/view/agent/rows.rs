@@ -41,6 +41,8 @@ pub(super) enum RenderUnit<'a> {
         turn_id: u64,
         label: String,
         expanded: bool,
+        /// 展开后紧随其后隶属于本段工作过程的渲染单元数量（用于吸顶覆盖整段工作区间）
+        child_units: usize,
     },
 }
 
@@ -84,14 +86,21 @@ pub(super) fn group_entries<'a>(
                     );
                 }
                 let expanded = fold_state.is_turn_work_expanded(fold.turn_id);
+                let toggle_idx = units.len();
                 units.push(RenderUnit::TurnWorkToggle {
                     turn_id: fold.turn_id,
                     label: fold.label,
                     expanded,
+                    child_units: 0,
                 });
                 let folded_slice = &slice[fold.start_idx..fold.end_idx];
                 if expanded {
+                    let before = units.len();
                     emit_slice_units(&mut units, folded_slice, &mut prev_plan, None, &[]);
+                    let emitted = units.len().saturating_sub(before);
+                    if let RenderUnit::TurnWorkToggle { child_units, .. } = &mut units[toggle_idx] {
+                        *child_units = emitted;
+                    }
                 } else if let Some(last_plan) = folded_slice.iter().rev().find_map(|e| match &e.kind {
                     EntryKind::Plan { items, .. } => Some(items.as_slice()),
                     _ => None,
@@ -629,6 +638,7 @@ pub(super) fn draw_unit(
             turn_id,
             label,
             expanded,
+            ..
         } => {
             draw_turn_work_toggle(app, frame, *turn_id, label, *expanded, box_rect, clip);
         }

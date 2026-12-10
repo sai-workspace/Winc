@@ -7,8 +7,8 @@ use cpui_render::{Color, Font, Frame, Rect};
 
 use super::context_charts::category_style;
 use super::context_detail_cards::{
-    ACCORDION_HEAD_H, CODE_LINE_H, LaidPiece, draw_category_item_card, draw_piece_accordion_card,
-    draw_piece_block, layout_piece,
+    ACCORDION_HEAD_H, CODE_LINE_H, LaidPiece, StickyAccordionHead, draw_category_item_card,
+    draw_piece_accordion_card, draw_piece_block, draw_sticky_accordion_bar, layout_piece,
 };
 use super::draw_modal_scrollbar;
 use crate::app::agent::context_detail::{
@@ -282,6 +282,9 @@ fn draw_sub_toolbar(
     frame.text(font, (rect.x, base), &shown, p.text_dim, clip);
 }
 
+/// 详情视口中触发手风琴吸顶标题栏的最小展开卡片高度（逻辑像素）。
+const MIN_MODAL_STICKY_CARD_H: f32 = 180.0;
+
 /// 布局并绘制详情页可滚动主体视口（兼容单项直显、多片段手风琴与分类聚合手风琴三种模式）。
 #[allow(clippy::too_many_arguments)]
 fn draw_detail_viewport(
@@ -295,6 +298,7 @@ fn draw_detail_viewport(
     surface: Color,
     card_clip: Rect,
 ) {
+    detail.sticky_anchor_scroll = None;
     let hover = match app.pointer.hover {
         Hover::Agent(h) => Some(h),
         _ => None,
@@ -398,10 +402,14 @@ fn draw_detail_viewport(
                 let max_scroll = (total_h - viewport.h).max(0.0);
                 detail.scroll = detail.scroll.clamp(0.0, max_scroll);
                 let mut y = viewport.y - detail.scroll;
+                let mut content_top = 0.0_f32;
+                let mut sticky_candidate: Option<(usize, f32, f32)> = None;
 
                 for (p_idx, laid_opt, card_h) in &cards {
                     let card_r = Rect::new(viewport.x, y, content_w, *card_h);
+                    let cur_top = content_top;
                     y += *card_h + gap;
+                    content_top += *card_h + gap;
                     if card_r.bottom() < viewport.y || card_r.y > viewport.bottom() {
                         continue;
                     }
@@ -423,6 +431,34 @@ fn draw_detail_viewport(
                         hover,
                         viewport,
                     );
+                    if is_open
+                        && *card_h >= MIN_MODAL_STICKY_CARD_H
+                        && card_r.y < viewport.y - 1.0
+                        && card_r.bottom() > viewport.y + 14.0
+                    {
+                        sticky_candidate = Some((*p_idx, cur_top, card_r.bottom()));
+                    }
+                }
+                if let Some((p_idx, anchor_top, card_bottom)) = sticky_candidate {
+                    let pc = &item.pieces[p_idx];
+                    let title = if pc.name.is_empty() {
+                        pc.role.label()
+                    } else {
+                        pc.name.as_str()
+                    };
+                    let sticky_y = viewport.y.min(card_bottom - ACCORDION_HEAD_H - 4.0).round();
+                    let sticky_r = Rect::new(viewport.x, sticky_y, content_w, ACCORDION_HEAD_H);
+                    let head = StickyAccordionHead {
+                        entry_idx: p_idx,
+                        role: Some(pc.role),
+                        title,
+                        token_text: (pc.tokens > 0).then(|| format!("~{}", format_ctx_tokens(pc.tokens))),
+                        copy_target: Some((item_idx, p_idx)),
+                        accent: st.accent,
+                        surface,
+                    };
+                    draw_sticky_accordion_bar(app, frame, p, &head, sticky_r, hover, viewport);
+                    detail.sticky_anchor_scroll = Some(anchor_top);
                 }
                 if max_scroll > 0.5 {
                     draw_vp_scrollbar(app, frame, viewport, detail.scroll, total_h, card_clip);
@@ -475,10 +511,14 @@ fn draw_detail_viewport(
             let max_scroll = (total_h - viewport.h).max(0.0);
             detail.scroll = detail.scroll.clamp(0.0, max_scroll);
             let mut y = viewport.y - detail.scroll;
+            let mut content_top = 0.0_f32;
+            let mut sticky_candidate: Option<(usize, usize, f32, f32)> = None;
 
             for (pos, item_idx, laid_list, card_h) in &rows {
                 let card_r = Rect::new(viewport.x, y, content_w, *card_h);
+                let cur_top = content_top;
                 y += *card_h + gap;
+                content_top += *card_h + gap;
                 if card_r.bottom() < viewport.y || card_r.y > viewport.bottom() {
                     continue;
                 }
@@ -500,6 +540,29 @@ fn draw_detail_viewport(
                     hover,
                     viewport,
                 );
+                if is_open
+                    && *card_h >= MIN_MODAL_STICKY_CARD_H
+                    && card_r.y < viewport.y - 1.0
+                    && card_r.bottom() > viewport.y + 14.0
+                {
+                    sticky_candidate = Some((*pos, *item_idx, cur_top, card_r.bottom()));
+                }
+            }
+            if let Some((pos, item_idx, anchor_top, card_bottom)) = sticky_candidate {
+                let item = &ctx.snapshot.items[item_idx];
+                let sticky_y = viewport.y.min(card_bottom - ACCORDION_HEAD_H - 4.0).round();
+                let sticky_r = Rect::new(viewport.x, sticky_y, content_w, ACCORDION_HEAD_H);
+                let head = StickyAccordionHead {
+                    entry_idx: pos,
+                    role: None,
+                    title: &item.name,
+                    token_text: Some(format_ctx_tokens(item.tokens)),
+                    copy_target: None,
+                    accent: st.accent,
+                    surface,
+                };
+                draw_sticky_accordion_bar(app, frame, p, &head, sticky_r, hover, viewport);
+                detail.sticky_anchor_scroll = Some(anchor_top);
             }
             if max_scroll > 0.5 {
                 draw_vp_scrollbar(app, frame, viewport, detail.scroll, total_h, card_clip);

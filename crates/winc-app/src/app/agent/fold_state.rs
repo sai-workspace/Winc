@@ -3,6 +3,43 @@
 
 use std::collections::{HashMap, HashSet};
 
+use winc_agent::transcript::{EntryKind, ThoughtDisplay};
+
+use super::subagent_view::ChildAgentViewSource;
+use super::App;
+
+/// 时间线顶部吸顶粘滞标题栏点击后需要执行的收起目标动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StickyFoldAction {
+    /// 收起指定 ID 的超长思考过程块
+    Thought(u64),
+    /// 收起指定 ID 的展开工具卡片
+    Tool(u64),
+    /// 收起指定 ID 的展开探索/读取聚合组
+    ReadGroup(u64),
+    /// 收起指定回合 ID 的展开工作过程（`worked Xs`）
+    TurnWork(u64),
+    /// 收起指定 ID 的展开长用户消息气泡
+    UserBubble(u64),
+    /// 收起指定回合 ID 的改动文件列表卡片
+    TurnChanges(u64),
+    /// 收起指定 ID 的展开任务计划快照卡片
+    Plan(u64),
+}
+
+/// 本帧顶部吸顶折叠标题栏对应的收起目标、内容锚点与悬停提示。
+#[derive(Debug, Clone)]
+pub(crate) struct StickyFoldTarget {
+    /// 点击后需要收起的具体内容块动作
+    pub(crate) action: StickyFoldAction,
+    /// 目标内容块在时间线内容坐标系中的顶部纵坐标（用于收起后锚定回位）
+    pub(crate) content_top: f32,
+    /// 吸顶条在时间线视口内的顶部偏移量（逻辑像素），确保收起后原标题栏原位承接
+    pub(crate) top_offset: f32,
+    /// 供悬停提示使用的简洁说明文案
+    pub(crate) tooltip: String,
+}
+
 /// 展开态读取/检索卡片默认展示的少量预览行数。
 pub(crate) const INITIAL_READ_PREVIEW_LINES: usize = 16;
 
@@ -94,6 +131,11 @@ impl TimelineFoldState {
         }
     }
 
+    /// 幂等收起指定回合末尾改动文件列表卡片。
+    pub(crate) fn collapse_turn_changes(&mut self, turn_id: u64) {
+        self.collapsed_turn_changes.insert(turn_id);
+    }
+
     /// 判断指定已完成回合最终答复前的工作过程是否已展开（默认收起至 `worked Xs`）。
     ///
     /// 参数:
@@ -115,6 +157,11 @@ impl TimelineFoldState {
         }
     }
 
+    /// 幂等收起指定已完成回合的工作过程（`worked Xs`）。
+    pub(crate) fn collapse_turn_work(&mut self, turn_id: u64) {
+        self.expanded_turn_works.remove(&turn_id);
+    }
+
     /// 判断指定长用户消息气泡当前是否处于展开态（默认 `false` 即超过阈值时折叠）。
     ///
     /// 参数:
@@ -134,5 +181,94 @@ impl TimelineFoldState {
         if !self.expanded_user_bubbles.remove(&entry_id) {
             self.expanded_user_bubbles.insert(entry_id);
         }
+    }
+
+    /// 幂等收起指定长用户消息气泡。
+    pub(crate) fn collapse_user_bubble(&mut self, entry_id: u64) {
+        self.expanded_user_bubbles.remove(&entry_id);
+    }
+}
+
+impl App {
+    /// 点击时间线顶部吸顶粘滞标题栏：收起当前正在浏览的超长展开块，并将滚动位置平滑锚定至该块标题原位，
+    /// 避免收起后视口跳失阅读位置。同时兼容主会话时间线与子 Agent 视图时间线。
+    pub(in crate::app::agent) fn collapse_agent_sticky_fold(&mut self) {
+        let Some(target) = self.hits.agent.sticky_fold.clone() else {
+            return;
+        };
+        let anchor_scroll = (target.content_top - target.top_offset).max(0.0);
+
+        // 1. 子 Agent 视图激活时：直接更新子视图独立折叠集合与滚动位置，避免污染主会话状态
+        if let Some(cv) = &mut self.agent.child_view {
+            match target.action {
+                StickyFoldAction::Thought(entry_id) => {
+                    cv.expanded_thoughts.remove(&entry_id);
+                    if let ChildAgentViewSource::Subagent { transcript, .. } = &mut cv.source
+                        && let Some(entry) =
+                            transcript.entries.iter_mut().find(|e| e.id == entry_id)
+                        && let EntryKind::Thought { display, .. } = &mut entry.kind
+                        && *display == ThoughtDisplay::Expanded
+                    {
+                        *display = ThoughtDisplay::Collapsed;
+                    }
+                }
+                StickyFoldAction::Tool(entry_id) => {
+                    if !cv.expanded_tools.remove(&entry_id) {
+                        cv.expanded_tools.insert(entry_id);
+                    }
+                }
+                StickyFoldAction::ReadGroup(group_id) => {
+                    cv.expanded_read_groups.remove(&group_id);
+                }
+                StickyFoldAction::TurnWork(turn_id) => {
+                    cv.fold_state.collapse_turn_work(turn_id);
+                }
+                StickyFoldAction::UserBubble(entry_id) => {
+                    cv.fold_state.collapse_user_bubble(entry_id);
+                }
+                StickyFoldAction::TurnChanges(turn_id) => {
+                    cv.fold_state.collapse_turn_changes(turn_id);
+                }
+                StickyFoldAction::Plan(entry_id) => {
+                    cv.expanded_plans.remove(&entry_id);
+                }
+            }
+            cv.auto_follow = false;
+            cv.scroll = anchor_scroll;
+            self.request_redraw();
+            return;
+        }
+
+        // 2. 主会话时间线：执行对应块的收起动作并锚定滚动位置至标题栏原位
+        match target.action {
+            StickyFoldAction::Thought(entry_id) => {
+                self.agent.expanded_thoughts.remove(&entry_id);
+                self.collapse_expanded_thought_display(entry_id);
+            }
+            StickyFoldAction::Tool(entry_id) => {
+                if !self.agent.expanded_tools.remove(&entry_id) {
+                    self.agent.expanded_tools.insert(entry_id);
+                }
+            }
+            StickyFoldAction::ReadGroup(group_id) => {
+                self.agent.expanded_read_groups.remove(&group_id);
+            }
+            StickyFoldAction::TurnWork(turn_id) => {
+                self.agent.fold_state.collapse_turn_work(turn_id);
+            }
+            StickyFoldAction::UserBubble(entry_id) => {
+                self.agent.fold_state.collapse_user_bubble(entry_id);
+            }
+            StickyFoldAction::TurnChanges(turn_id) => {
+                self.agent.fold_state.collapse_turn_changes(turn_id);
+            }
+            StickyFoldAction::Plan(entry_id) => {
+                self.agent.expanded_plans.remove(&entry_id);
+            }
+        }
+        self.agent.auto_follow = false;
+        self.agent.timeline_scroll_target = None;
+        self.agent.timeline_scroll = anchor_scroll;
+        self.request_redraw();
     }
 }

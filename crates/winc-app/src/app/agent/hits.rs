@@ -45,6 +45,8 @@ pub enum AgentHit {
     OverviewTick(usize),
     /// 时间线顶部悬浮的最近一条已滚出用户消息条（点击平滑跳回该消息）。
     StickyUserPrompt,
+    /// 时间线顶部悬浮的超长展开块粘滞标题栏（点击就地收起并锚定回标题原位）。
+    StickyFoldCollapse,
     /// 在左侧线程栏 / 侧栏中选择第 `idx` 个并行线程槽位。
     ThreadSelect(usize),
     /// 在左侧线程栏 / 侧栏中关闭第 `idx` 个线程槽位。
@@ -414,6 +416,7 @@ impl AgentHit {
                 | Self::HeaderClose
                 | Self::HeaderAutoFollow
                 | Self::StickyUserPrompt
+                | Self::StickyFoldCollapse
                 | Self::SidebarAddWorkspace
                 | Self::SidebarWorkspaceNewThread(_)
                 | Self::ComposerPickWorkspace
@@ -451,6 +454,7 @@ impl AgentHit {
                         | ContextDetailHit::CopyPiece(..)
                         | ContextDetailHit::ShowCategoryAll
                         | ContextDetailHit::OpenCategory(_)
+                        | ContextDetailHit::CollapseStickyEntry(_)
                 )
                 | Self::ComposerSubmit
                 | Self::ComposerStop
@@ -590,6 +594,8 @@ pub(crate) struct AgentHits {
     pub(crate) sticky_prompt_text: Option<String>,
     /// 本帧顶部吸顶用户消息条占据的高度（逻辑像素，`0.0` 表示未展示，供右上角 HUD 避让）。
     pub(crate) sticky_prompt_height: f32,
+    /// 本帧顶部吸顶折叠标题栏对应的收起目标、原位锚点与提示文案。
+    pub(crate) sticky_fold: Option<super::fold_state::StickyFoldTarget>,
     /// 本帧 Toast 浮层垂直定位基准（由 `draw_dock` 写入，供顶层 `draw_overlay_toast` 复用）。
     pub(crate) toast_anchor_y: f32,
 }
@@ -638,6 +644,7 @@ impl AgentHits {
         self.sticky_prompt_entry_id = None;
         self.sticky_prompt_text = None;
         self.sticky_prompt_height = 0.0;
+        self.sticky_fold = None;
         self.toast_anchor_y = 0.0;
     }
 

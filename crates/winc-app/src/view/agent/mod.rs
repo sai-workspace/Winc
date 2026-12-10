@@ -22,6 +22,8 @@ pub(crate) mod pinned;
 pub(crate) mod pinned_popovers;
 pub(crate) mod rows;
 pub(crate) mod sidebar;
+pub(crate) mod sticky_fold;
+pub(crate) mod sticky_fold_meta;
 pub(crate) mod sticky_prompt;
 pub(crate) mod timeline;
 pub(crate) mod tool_card;

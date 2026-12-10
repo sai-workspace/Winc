@@ -202,6 +202,7 @@ impl App {
             }
             AgentHit::OverviewTick(idx) => self.jump_to_agent_overview_tick(idx),
             AgentHit::StickyUserPrompt => self.jump_to_agent_sticky_prompt(),
+            AgentHit::StickyFoldCollapse => self.collapse_agent_sticky_fold(),
             AgentHit::ThreadSelect(idx) | AgentHit::RecentResume(idx) => {
                 let rows = self.agent_thread_rows();
                 if let Some(row) = rows.get(idx) {

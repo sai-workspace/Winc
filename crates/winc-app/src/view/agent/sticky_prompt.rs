@@ -13,7 +13,7 @@ use crate::icons::{self, Direction};
 use crate::view::{truncate_end, ui_text_small};
 
 /// 顶部近期提问卡片距时间线顶沿的呼吸间距（逻辑像素）。
-const STICKY_TOP_GAP: f32 = 6.0;
+pub(super) const STICKY_TOP_GAP: f32 = 6.0;
 /// 顶部近期提问卡片本体高度（紧凑克制的圆角条尺寸）。
 pub(super) const STICKY_BAR_H: f32 = 32.0;
 /// 顶部近期提问卡片圆角半径（与时间线内轻卡片协调）。
@@ -116,13 +116,10 @@ pub(super) fn resolve_sticky_prompt(
     })
 }
 
-/// 在时间线顶沿无缝贴顶绘制最近一条已滚出视口的用户消息条，返回占据的高度（未显示时返回 `0.0`）。
+/// 结合视口尺寸与可滚余量解析本帧是否需要绘制顶部近期提问吸顶条。
 ///
 /// 参数:
-/// - `app`: 应用状态
-/// - `frame`: 当前渲染帧
 /// - `rect`: 时间线可视区域
-/// - `col_x`: 居中阅读列左边界
 /// - `content_w`: 居中阅读列宽度
 /// - `entries`: 当前会话条目快照
 /// - `spans`: 本帧排版得到的全部用户气泡纵向跨度
@@ -130,27 +127,45 @@ pub(super) fn resolve_sticky_prompt(
 /// - `max_scroll`: 当前时间线最大可滚距离
 ///
 /// 返回:
-/// - 吸顶条实际占据高度（逻辑像素），未显示时为 `0.0`
-#[allow(clippy::too_many_arguments)]
-pub(super) fn draw_sticky_prompt(
-    app: &mut App,
-    frame: &mut Frame<'_>,
+/// - 需要展示时返回 `Some(StickyPromptData)`，否则返回 `None`
+pub(super) fn resolve_sticky_prompt_for_viewport(
     rect: Rect,
-    col_x: f32,
     content_w: f32,
     entries: &[Entry],
     spans: &[UserBubbleSpan],
     scroll: f32,
     max_scroll: f32,
-) -> f32 {
+) -> Option<StickyPromptData> {
     if rect.h < MIN_VIEWPORT_H || max_scroll <= MIN_SCROLL_OVERFLOW || content_w < 120.0 {
-        return 0.0;
+        return None;
     }
     let top_band = STICKY_TOP_GAP + STICKY_BAR_H + 4.0;
-    let Some(sticky) = resolve_sticky_prompt(entries, spans, scroll, top_band) else {
-        return 0.0;
-    };
+    resolve_sticky_prompt(entries, spans, scroll, top_band)
+}
 
+/// 在时间线顶沿无缝贴顶绘制最近一条已滚出视口的用户消息条，返回占据的高度。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `rect`: 时间线可视区域
+/// - `col_x`: 居中阅读列左边界
+/// - `content_w`: 居中阅读列宽度
+/// - `sticky`: 已解析的顶部近期提问条数据
+/// - `has_sub_bar`: 正下方是否紧贴第二条吸顶折叠标题栏（为 `true` 时省去自身底部渐隐由下栏承接）
+///
+/// 返回:
+/// - 吸顶条实际占据高度（逻辑像素）
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_sticky_prompt_bar(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    col_x: f32,
+    content_w: f32,
+    sticky: StickyPromptData,
+    has_sub_bar: bool,
+) -> f32 {
     // 1. 严格收拢至与居中正文列同宽（`col_x .. col_x + content_w`），消除左右两侧空旷通栏灰带
     let bar_x = col_x.round().max(rect.x + 8.0);
     let bar_right = (col_x + content_w).round().min(rect.right() - 8.0);
@@ -169,15 +184,17 @@ pub(super) fn draw_sticky_prompt(
     );
     frame.rect_clipped(mask_r, 0.0, p.editor_bg, rect);
 
-    // 1.2 仅在正文列宽内绘制 3 阶向下柔和渐隐带，让滚入卡片底部的正文自然淡出
-    let fade_steps: [(f32, f32); 3] = if p.dark {
-        [(0.0, 0.44), (2.0, 0.20), (4.0, 0.06)]
-    } else {
-        [(0.0, 0.52), (2.0, 0.24), (4.0, 0.08)]
-    };
-    for (dy, alpha) in fade_steps {
-        let strip = Rect::new(bar.x, bar.bottom() + dy, bar.w, STICKY_FADE_H / 3.0);
-        frame.rect_clipped(strip, 0.0, p.editor_bg.alpha(alpha), rect);
+    // 1.2 仅在无下方叠加吸顶折叠栏时绘制 3 阶向下柔和渐隐带，避免双层渐隐叠影
+    if !has_sub_bar {
+        let fade_steps: [(f32, f32); 3] = if p.dark {
+            [(0.0, 0.44), (2.0, 0.20), (4.0, 0.06)]
+        } else {
+            [(0.0, 0.52), (2.0, 0.24), (4.0, 0.08)]
+        };
+        for (dy, alpha) in fade_steps {
+            let strip = Rect::new(bar.x, bar.bottom() + dy, bar.w, STICKY_FADE_H / 3.0);
+            frame.rect_clipped(strip, 0.0, p.editor_bg.alpha(alpha), rect);
+        }
     }
 
     // 1.3 绘制与底部输入台、悬浮 HUD 统一语言的正文同宽圆角卡片（细描边 + 克制微影）

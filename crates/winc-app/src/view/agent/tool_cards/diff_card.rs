@@ -93,6 +93,21 @@ fn mini_diff_box_height(diff: &ToolDiff, max_lines: usize, flush: bool) -> f32 {
     lines.len() as f32 * MINI_DIFF_LINE_H + if truncated { 18.0 } else { 0.0 } + extra
 }
 
+/// 为顶部吸顶折叠标题栏提供编辑工具精简标题与总增删统计胶囊。
+pub(super) fn sticky_summary(app: &App, args: &ToolViewArgs<'_>) -> (String, Option<String>) {
+    let style = app.agent.prefs.tool_labels;
+    let verb = edit_verb(args.name, args.status, style);
+    let title = if args.diffs.len() == 1 {
+        let rel = ui::display_rel_path(app, &args.diffs[0].path);
+        format!("{verb} · {rel}")
+    } else {
+        format!("{verb} · {} 个文件", args.diffs.len())
+    };
+    let (add, rem) = ui::sum_diff_stats(args.diffs);
+    let badge = (add > 0 || rem > 0).then(|| format!("+{add} -{rem}"));
+    (title, badge)
+}
+
 /// 估算编辑工具卡片（收起态单行 / 展开态 Diff 卡片）占用的逻辑高度。
 pub(super) fn measure_height(
     app: &App,

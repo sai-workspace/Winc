@@ -95,6 +95,8 @@ pub(crate) enum ContextDetailHit {
     CopyAll,
     /// 展开或收起当前详情页第 `idx` 个手风琴条目
     ToggleEntry(usize),
+    /// 点击详情页顶部吸顶粘滞标题栏收起第 `idx` 个长手风琴条目并回锚其原顶部位置
+    CollapseStickyEntry(usize),
     /// 复制 `snapshot.items[item_idx].pieces[piece_idx]` 的完整文本
     CopyPiece(usize, usize),
     /// 为 `snapshot.items[item_idx].pieces[piece_idx]` 增量揭示更多正文字符
@@ -114,6 +116,8 @@ pub(crate) struct ContextDetailState {
     pub(crate) revealed_chars: HashMap<(usize, usize), usize>,
     /// 单项模式下的稳定业务定位键 `(分类, 名称, 标签)`，供异步刷新快照时无缝重绑定
     pub(crate) anchor_key: Option<(ContextCategory, String, Option<String>)>,
+    /// 本帧顶部吸顶手风琴条对应卡片在内容坐标系中的顶部纵坐标（用于收起时回锚视口）
+    pub(crate) sticky_anchor_scroll: Option<f32>,
 }
 
 impl ContextDetailState {
@@ -145,6 +149,7 @@ impl ContextDetailState {
             expanded,
             revealed_chars: HashMap::new(),
             anchor_key,
+            sticky_anchor_scroll: None,
         }
     }
 
@@ -179,6 +184,7 @@ impl ContextDetailState {
             expanded,
             revealed_chars: HashMap::new(),
             anchor_key: None,
+            sticky_anchor_scroll: None,
         }
     }
 
@@ -553,6 +559,7 @@ impl App {
                         expanded: HashSet::new(),
                         revealed_chars: HashMap::new(),
                         anchor_key: None,
+                        sticky_anchor_scroll: None,
                     };
                     let cat_indices = category_item_indices(&ctx.snapshot, cat);
                     if let Some(&first) = cat_indices.first()
@@ -613,6 +620,17 @@ impl App {
                 {
                     if !detail.expanded.remove(&entry_idx) {
                         detail.expanded.insert(entry_idx);
+                    }
+                    self.request_redraw();
+                }
+            }
+            ContextDetailHit::CollapseStickyEntry(entry_idx) => {
+                if let Some(AgentModal::Context(ctx)) = &mut self.agent.modal
+                    && let Some(detail) = &mut ctx.detail
+                {
+                    detail.expanded.remove(&entry_idx);
+                    if let Some(anchor) = detail.sticky_anchor_scroll.take() {
+                        detail.scroll = anchor.max(0.0);
                     }
                     self.request_redraw();
                 }

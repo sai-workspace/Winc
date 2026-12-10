@@ -30,6 +30,31 @@ const PREVIEW_LINE_H: f32 = 16.5;
 /// TUI 底部渐进操作条高度（逻辑像素）。
 const ACTION_BAR_H: f32 = 22.0;
 
+/// 为顶部吸顶折叠标题栏提供读取/检索工具精简标题与范围/结果数胶囊。
+pub(super) fn sticky_summary(app: &App, args: &ToolViewArgs<'_>) -> (String, Option<String>) {
+    let exp_kind = classify_explore_kind(args.name, args.kind);
+    let style = app.agent.prefs.tool_labels;
+    let verb = explore_verb(exp_kind, args.status, style);
+    let raw_path = extract_read_path(args.title, args.raw_input);
+    let target = if exp_kind == ExploreKind::Read
+        && let Some(rp) = raw_path.as_deref()
+    {
+        shorten_workspace_in_text(app, rp)
+    } else {
+        compact_entry_target(app, exp_kind, args.name, args.title, args.raw_input)
+    };
+    let badge = if !is_status_failed(args.status) {
+        if exp_kind == ExploreKind::Read {
+            cached_read_header_range_badge(args.entry_id, args.output, args.raw_input)
+        } else {
+            search_result_badge(args.output, exp_kind, style)
+        }
+    } else {
+        None
+    };
+    (format!("{verb} · {target}"), badge)
+}
+
 /// 估算独立读取/搜索/查找/目录工具卡片的逻辑高度。
 pub(super) fn measure_height(
     app: &App,

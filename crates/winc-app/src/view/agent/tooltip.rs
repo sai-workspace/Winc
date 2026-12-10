@@ -120,6 +120,13 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 "点击跳回该条用户消息".to_owned()
             }
         }
+        AgentHit::StickyFoldCollapse => app
+            .hits
+            .agent
+            .sticky_fold
+            .as_ref()
+            .map(|t| t.tooltip.clone())
+            .unwrap_or_else(|| "点击收起当前展开内容并返回顶部".to_owned()),
         AgentHit::SidebarAddWorkspace => "向项目列表加入新的工作区目录".to_owned(),
         AgentHit::SidebarBackendFilter(_) => "按内核或外部 ACP 后端筛选历史对话".to_owned(),
         AgentHit::SidebarWorkspaceNewThread(_) => "在此工作区中新建对话".to_owned(),
@@ -317,6 +324,9 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             }
             crate::app::agent::context_detail::ContextDetailHit::OpenCategory(cat) => {
                 format!("点击查看「{}」详细内容", cat.label())
+            }
+            crate::app::agent::context_detail::ContextDetailHit::CollapseStickyEntry(_) => {
+                "点击收起当前展开片段并返回顶部".to_owned()
             }
             _ => return None,
         },

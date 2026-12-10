@@ -565,6 +565,170 @@ fn draw_role_pill(
     r.right()
 }
 
+/// 详情视口顶部吸顶手风琴标题栏的渲染描述（同时适配多片段模式与分类汇总模式）。
+pub(super) struct StickyAccordionHead<'a> {
+    /// 对应手风琴条目下标（用于 `ContextDetailHit::CollapseStickyEntry`）
+    pub(super) entry_idx: usize,
+    /// 可选片段角色胶囊（多片段模式传入，分类汇总模式为 `None`）
+    pub(super) role: Option<ContextPieceRole>,
+    /// 主标题文案
+    pub(super) title: &'a str,
+    /// 右侧可选 Token 统计文本
+    pub(super) token_text: Option<String>,
+    /// 可选单段复制目标 `(item_idx, piece_idx)`
+    pub(super) copy_target: Option<(usize, usize)>,
+    /// 当前分类强调色
+    pub(super) accent: Color,
+    /// 弹窗背景表面色
+    pub(super) surface: Color,
+}
+
+/// 在 `/context` 详情滚动视口顶沿绘制超长展开手风琴卡片的吸顶标题栏（含一键「收起 ⌃」与可选复制键）。
+///
+/// 参数:
+/// - `app`: 应用状态（用于写入命中区）
+/// - `frame`: 当前渲染帧
+/// - `p`: 当前主题调色板
+/// - `head`: 吸顶标题栏内容描述
+/// - `rect`: 吸顶条自身外框矩形（临近块底时自动向上推离）
+/// - `hover`: 当前悬停的 Agent 命中枚举
+/// - `clip`: 详情视口裁剪区域
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_sticky_accordion_bar(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    head: &StickyAccordionHead<'_>,
+    rect: Rect,
+    hover: Option<AgentHit>,
+    clip: Rect,
+) {
+    let vis = rect.intersect(clip);
+    if vis.w <= 4.0 || vis.h <= 4.0 {
+        return;
+    }
+
+    let collapse_hit = AgentHit::ContextDetail(ContextDetailHit::CollapseStickyEntry(head.entry_idx));
+    let copy_hit = head
+        .copy_target
+        .map(|(item_idx, piece_idx)| AgentHit::ContextDetail(ContextDetailHit::CopyPiece(item_idx, piece_idx)));
+    let copy_hov = copy_hit.is_some_and(|h| hover == Some(h));
+    let bar_hov = hover == Some(collapse_hit);
+
+    // 1. 底部 3 阶柔和渐隐带 + 克制浮起表面与 1px 细描边
+    let fade_steps: [(f32, f32); 3] = if p.dark {
+        [(0.0, 0.44), (2.0, 0.20), (4.0, 0.06)]
+    } else {
+        [(0.0, 0.54), (2.0, 0.24), (4.0, 0.08)]
+    };
+    for (dy, alpha) in fade_steps {
+        let strip = Rect::new(rect.x, rect.bottom() + dy, rect.w, 2.0);
+        frame.rect_clipped(strip, 0.0, head.surface.alpha(alpha), clip);
+    }
+
+    let base_bg = ui::elevated_surface(p);
+    let bg = if bar_hov {
+        ui::tinted_surface(base_bg, p.accent, if p.dark { 0.09 } else { 0.045 })
+    } else {
+        base_bg
+    };
+    let border = if bar_hov {
+        ui::tinted_surface(bg, p.accent, if p.dark { 0.40 } else { 0.30 })
+    } else {
+        ui::hairline(p)
+    };
+    ui::draw_bordered_card(frame, rect, 7.0, border, bg, clip);
+
+    let cy = rect.y + rect.h / 2.0;
+    icons::chevron(
+        frame,
+        (rect.x + 12.0, cy),
+        5.5,
+        icons::Direction::Down,
+        if bar_hov { p.text } else { p.text_dim },
+        vis,
+    );
+
+    // 2. 左侧角色胶囊（多片段）或分类强调色点（分类汇总）
+    let title_x = if let Some(role) = head.role {
+        let role_col = role_tint(p, role, head.accent);
+        draw_role_pill(frame, p, role.label(), rect.x + 22.0, cy, role_col, head.surface, vis) + 8.0
+    } else {
+        frame.rect_clipped(Rect::new(rect.x + 22.0, cy - 3.0, 6.0, 6.0), 1.6, head.accent, vis);
+        rect.x + 34.0
+    };
+
+    // 3. 右侧可选复制按钮 + 「收起 ⌃」胶囊按钮 + 可选 Token 统计
+    let mut right_edge = rect.right() - 8.0;
+    let copy_rect = copy_hit.map(|hit| {
+        let r = Rect::new(right_edge - 22.0, cy - 10.0, 22.0, 20.0);
+        right_edge = r.x - 6.0;
+        (r, hit)
+    });
+
+    let act_font = Font::ui(10.5);
+    let am = frame.metrics(act_font);
+    let act_lbl = "收起";
+    let act_w = frame.measure(act_font, act_lbl) + 22.0;
+    let act_r = Rect::new((right_edge - act_w).round(), (cy - 10.0).round(), act_w, 20.0);
+    let (act_bg, act_border, act_ink) = if bar_hov {
+        (
+            ui::tinted_surface(bg, p.accent, if p.dark { 0.16 } else { 0.10 }),
+            ui::tinted_surface(bg, p.accent, if p.dark { 0.36 } else { 0.26 }),
+            p.accent,
+        )
+    } else {
+        (ui::soft_surface(p), ui::soft_divider(p), p.text_muted)
+    };
+    ui::draw_bordered_card(frame, act_r, 5.0, act_border, act_bg, vis);
+    let a_base = act_r.y + (act_r.h - am.ascent - am.descent) / 2.0 + am.ascent;
+    frame.text(act_font, (act_r.x + 7.0, a_base), act_lbl, act_ink, act_r.intersect(vis));
+    icons::chevron(
+        frame,
+        (act_r.right() - 8.0, cy + 0.5),
+        4.2,
+        icons::Direction::Up,
+        act_ink,
+        act_r.intersect(vis),
+    );
+    right_edge = act_r.x - 8.0;
+
+    if let Some(tok_s) = head.token_text.as_deref()
+        && !tok_s.is_empty()
+    {
+        let tf = Font::ui(10.5);
+        let tm = frame.metrics(tf);
+        let tw = frame.measure(tf, tok_s);
+        if right_edge - tw > title_x + 48.0 {
+            let tb = cy + (tm.ascent - tm.descent) / 2.0;
+            frame.text(tf, (right_edge - tw, tb), tok_s, p.text_dim, vis);
+            right_edge -= tw + 10.0;
+        }
+    }
+
+    // 4. 中间主标题（截断防溢出）
+    let title_font = if head.role.is_some() {
+        Font::mono(11.5)
+    } else {
+        Font::ui(12.0).bold()
+    };
+    let tm = frame.metrics(title_font);
+    let t_base = cy + (tm.ascent - tm.descent) / 2.0;
+    let avail = (right_edge - title_x).max(32.0);
+    let shown = truncate_end(frame, head.title, title_font.size, avail);
+    frame.text(title_font, (title_x, t_base), &shown, p.text, vis);
+
+    // 5. 先登记整条吸顶栏收起热区，再压入复制按钮热区（复制优先不误触收起）
+    app.hits.agent.push(vis, collapse_hit);
+    if let Some((cr, hit)) = copy_rect {
+        if copy_hov {
+            frame.rect_clipped(cr, 4.0, p.hover, vis);
+        }
+        icons::copy(frame, center(cr), if copy_hov { p.text } else { p.text_dim }, vis);
+        app.hits.agent.push(cr.intersect(vis), hit);
+    }
+}
+
 /// 按片段语义角色映射克制的主题强调色。
 fn role_tint(p: &Palette, role: ContextPieceRole, cat_accent: Color) -> Color {
     match role {

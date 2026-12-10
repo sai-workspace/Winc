@@ -315,6 +315,12 @@ fn draw_colored_js_line(
     }
 }
 
+/// 为顶部吸顶折叠标题栏提供 Code Mode 精简摘要与胶囊徽标（仅在吸顶激活时按需调用）。
+pub(super) fn sticky_summary(args: &ToolViewArgs<'_>) -> (String, Option<String>) {
+    let meta = extract_meta(args);
+    (meta.header_summary, meta.badge)
+}
+
 /// 估算 Code Mode 工具卡片的逻辑高度（与绘制阶段严格对齐）。
 pub(super) fn measure_height(
     app: &App,

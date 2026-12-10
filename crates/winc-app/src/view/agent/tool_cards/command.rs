@@ -156,6 +156,31 @@ fn measure_terminal_well_height(
     lines_count as f32 * 16.5 + sep_h + more_h + 20.0
 }
 
+/// 为顶部吸顶折叠标题栏提供终端命令精简摘要与退出码/运行状态胶囊。
+pub(super) fn sticky_summary(args: &ToolViewArgs<'_>) -> (String, Option<String>) {
+    let cmd = extract_command_text(args);
+    let exit_code = extract_exit_code_fast(args.output);
+    let s_low = args.status.trim().to_ascii_lowercase();
+    let is_failed = matches!(s_low.as_str(), "failed" | "error")
+        || exit_code.is_some_and(|c| c != 0);
+    let is_running = matches!(s_low.as_str(), "in_progress" | "running" | "pending");
+    let badge = command_badge(args.name, exit_code, is_failed, is_running).map(|(b, _, _)| b);
+    let raw = if !args.title.trim().is_empty() {
+        args.title.trim().to_owned()
+    } else if let Some(c) = cmd {
+        c
+    } else {
+        "终端命令".to_owned()
+    };
+    let summary = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    (summary, badge)
+}
+
 /// 估算终端命令工具卡片的逻辑高度。
 pub(super) fn measure_height(
     app: &App,

@@ -17,13 +17,18 @@ mod shell_fmt;
 mod specialty;
 pub(in crate::view::agent) mod turn_changes;
 
-pub(in crate::view::agent) use read_group::{draw_read_group, measure_read_group_height};
-pub(in crate::view::agent) use read_parse::is_explore_or_read_tool;
+pub(in crate::view::agent) use read_group::{
+    collect_expanded_read_group_child_spans, draw_read_group, expanded_group_header_summary,
+    measure_read_group_height,
+};
+pub(in crate::view::agent) use read_parse::{
+    ExploreKind, classify_explore_kind, is_explore_or_read_tool,
+};
 
 use cpui_render::{Frame, Rect};
 use serde_json::Value;
 use winc_agent::acp::{ToolDiff, ToolImage};
-use winc_agent::transcript::{is_code_mode_tool, is_question_tool};
+use winc_agent::transcript::{Entry, EntryKind, is_code_mode_tool, is_question_tool};
 
 use crate::app::App;
 use crate::icons;
@@ -46,7 +51,7 @@ pub(in crate::view::agent) struct ToolViewArgs<'a> {
 
 /// 工具卡片视觉分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ToolCardKind {
+pub(in crate::view::agent) enum ToolCardKind {
     EditedFiles,
     CodeMode,
     Command,
@@ -64,7 +69,7 @@ pub(super) enum ToolCardKind {
 }
 
 /// 根据工具差异、语义类别与原始名称判定对应的专属卡片类型。
-pub(super) fn classify_tool(args: &ToolViewArgs<'_>) -> ToolCardKind {
+pub(in crate::view::agent) fn classify_tool(args: &ToolViewArgs<'_>) -> ToolCardKind {
     if !args.diffs.is_empty() {
         return ToolCardKind::EditedFiles;
     }
@@ -128,10 +133,73 @@ pub(super) fn classify_tool(args: &ToolViewArgs<'_>) -> ToolCardKind {
     ToolCardKind::Generic
 }
 
+/// 从时间线 `Entry` 构造只读 [`ToolViewArgs`]（供探索组与吸顶折叠栏共用）。
+///
+/// 参数:
+/// - `entry`: 时间线记录条目
+///
+/// 返回:
+/// - 当条目为 `EntryKind::Tool` 时返回 `Some(ToolViewArgs)`，否则返回 `None`
+pub(in crate::view::agent) fn tool_args_from_entry(entry: &Entry) -> Option<ToolViewArgs<'_>> {
+    let EntryKind::Tool {
+        name,
+        title,
+        kind,
+        status,
+        raw_input,
+        output,
+        diffs,
+        images,
+        expanded,
+        image_collapsed,
+        ..
+    } = &entry.kind
+    else {
+        return None;
+    };
+    Some(ToolViewArgs {
+        entry_id: entry.id,
+        name,
+        title,
+        kind,
+        status,
+        raw_input: raw_input.as_ref(),
+        output,
+        diffs,
+        images,
+        expanded: *expanded,
+        image_collapsed: *image_collapsed,
+    })
+}
+
 /// 判断工具条目当前是否处于展开态。
-pub(super) fn is_tool_open(app: &App, args: &ToolViewArgs<'_>) -> bool {
+pub(in crate::view::agent) fn is_tool_open(app: &App, args: &ToolViewArgs<'_>) -> bool {
     let toggled = app.agent.expanded_tools.contains(&args.entry_id);
     if args.expanded { !toggled } else { toggled }
+}
+
+/// 为顶部吸顶折叠标题栏提取单条展开工具的卡片类别、精简标题与可选状态胶囊。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `args`: 工具渲染参数
+///
+/// 返回:
+/// - `(工具视觉分类, 单行标题, 可选短徽标)`
+pub(in crate::view::agent) fn sticky_tool_summary(
+    app: &App,
+    args: &ToolViewArgs<'_>,
+) -> (ToolCardKind, String, Option<String>) {
+    let kind = classify_tool(args);
+    let (title, badge) = match kind {
+        ToolCardKind::EditedFiles => diff_card::sticky_summary(app, args),
+        ToolCardKind::CodeMode => code_mode::sticky_summary(args),
+        ToolCardKind::Command => command::sticky_summary(args),
+        ToolCardKind::Question => question::sticky_summary(app, args),
+        ToolCardKind::ReadSearch => explore::sticky_summary(app, args),
+        other => specialty::sticky_summary(app, args, other),
+    };
+    (kind, title, badge)
 }
 
 /// 统一估算单条工具卡片的逻辑高度（与绘制阶段严格一一对应）。

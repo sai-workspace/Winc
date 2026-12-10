@@ -4,11 +4,10 @@
 //! 支持点击任意子项原地展开带行号源码预览或在编辑器中打开对应文件。
 
 use cpui_render::{Font, Frame, Rect};
-use winc_agent::transcript::{Entry, EntryKind, ToolLabelStyle};
+use winc_agent::transcript::{Entry, ToolLabelStyle};
 
 use super::explore::{draw_item, measure_item_height};
 use super::read_parse::{ReadGroupSummary, summarize_read_group};
-use super::ToolViewArgs;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
@@ -19,6 +18,77 @@ use crate::view::{truncate_end, ui_text_small};
 
 /// 探索组展开后每个子项左侧缩进量（为树形分支连线留白）。
 const GROUP_CHILD_INDENT: f32 = 22.0;
+
+/// 返回探索聚合组展开态的顶部标题文案及可选失败后缀（供卡片顶栏与吸顶折叠条共用）。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `entries`: 组内工具条目切片
+///
+/// 返回:
+/// - `(主标题, 可选失败后缀, 是否存在运行中子项, 是否全部失败, 是否存在部分失败)`
+pub(in crate::view::agent) fn expanded_group_header_summary(
+    app: &App,
+    entries: &[&Entry],
+) -> (String, Option<String>, bool, bool, bool) {
+    let summary = summarize_read_group(app, entries);
+    let style = app.agent.prefs.tool_labels;
+    let label = if summary.all_reads {
+        style.read_group_expanded_header(summary.total_count, summary.any_running)
+    } else {
+        match (style, summary.any_running) {
+            (ToolLabelStyle::Semantic, true) => format!("Exploring · {} steps", summary.total_count),
+            (ToolLabelStyle::Semantic, false) => format!("Explored · {} steps", summary.total_count),
+            (_, true) => format!("正在探索 · {} 项检索与读取", summary.total_count),
+            (_, false) => format!("探索 · {} 项检索与读取", summary.total_count),
+        }
+    };
+    let failed = (summary.failed_count > 0)
+        .then(|| style.read_group_failed_suffix(summary.failed_count).trim().to_owned());
+    let all_failed = summary.failed_count > 0 && summary.failed_count == summary.total_count;
+    (
+        label,
+        failed,
+        summary.any_running,
+        all_failed,
+        summary.failed_count > 0,
+    )
+}
+
+/// 收集已展开探索组内所有高度达到阈值的展开子工具区间 `(entry_id, content_top, content_bottom)`，
+/// 用于在浏览超长嵌套读取预览时优先吸顶展示该读取文件标题。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `entries`: 组内条目切片
+/// - `group_top`: 探索组在内容坐标系中的顶部纵坐标
+/// - `content_w`: 居中阅读列宽度
+/// - `min_h`: 触发吸顶所需的最小子项高度
+/// - `out`: 输出结果容器
+pub(in crate::view::agent) fn collect_expanded_read_group_child_spans(
+    app: &App,
+    frame: &mut Frame<'_>,
+    entries: &[&Entry],
+    group_top: f32,
+    content_w: f32,
+    min_h: f32,
+    out: &mut Vec<(u64, f32, f32)>,
+) {
+    let child_w = (content_w - GROUP_CHILD_INDENT).max(80.0);
+    let mut y = group_top + 26.0 + 3.0;
+    for entry in entries {
+        if let Some(args) = super::tool_args_from_entry(entry) {
+            let h = measure_item_height(app, frame, &args, child_w, true);
+            if super::is_tool_open(app, &args) && h >= min_h {
+                out.push((entry.id, y, y + h));
+            }
+            y += h + 4.0;
+        } else {
+            y += 24.0;
+        }
+    }
+}
 
 /// 估算连续探索/读取聚合组占用的逻辑高度（展开后精确累算每个子项含展开预览的高度）。
 ///
@@ -44,7 +114,7 @@ pub(in crate::view::agent) fn measure_read_group_height(
     let child_w = (content_w - GROUP_CHILD_INDENT).max(80.0);
     let mut total = 28.0;
     for entry in entries {
-        if let Some(args) = tool_args_from_entry(entry) {
+        if let Some(args) = super::tool_args_from_entry(entry) {
             total += measure_item_height(app, frame, &args, child_w, true) + 4.0;
         } else {
             total += 24.0;
@@ -101,7 +171,7 @@ pub(in crate::view::agent) fn draw_read_group(
     let mut row_centers = Vec::with_capacity(entries.len());
     let mut y = head.bottom() + 3.0;
     for entry in entries {
-        if let Some(args) = tool_args_from_entry(entry) {
+        if let Some(args) = super::tool_args_from_entry(entry) {
             let h = measure_item_height(app, frame, &args, child_w, true);
             let child_rect = Rect::new(child_x, y, child_w, h);
             row_centers.push(child_rect.y + 12.0);
@@ -353,37 +423,4 @@ fn draw_group_status_icon(
     } else {
         icons::done(frame, pos, p.git_added, clip);
     }
-}
-
-/// 从时间线 `Entry` 构造 `ToolViewArgs`（供探索组展开渲染子项复用）。
-fn tool_args_from_entry(entry: &Entry) -> Option<ToolViewArgs<'_>> {
-    let EntryKind::Tool {
-        name,
-        title,
-        kind,
-        status,
-        raw_input,
-        output,
-        diffs,
-        images,
-        expanded,
-        image_collapsed,
-        ..
-    } = &entry.kind
-    else {
-        return None;
-    };
-    Some(ToolViewArgs {
-        entry_id: entry.id,
-        name,
-        title,
-        kind,
-        status,
-        raw_input: raw_input.as_ref(),
-        output,
-        diffs,
-        images,
-        expanded: *expanded,
-        image_collapsed: *image_collapsed,
-    })
 }

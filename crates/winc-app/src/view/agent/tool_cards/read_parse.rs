@@ -9,7 +9,7 @@ use crate::view::agent::tool_card::shorten_workspace_in_text;
 
 /// 探索/读取家族的细分操作类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ExploreKind {
+pub(in crate::view::agent) enum ExploreKind {
     /// 读取单个文件内容（`read_file` / `read` / `view_file` 等）
     Read,
     /// 代码内容搜索（`grep` / `search_code` / `fast_context` / `semble_search`）
@@ -64,7 +64,7 @@ pub(super) struct ReadGroupSummary {
 ///
 /// 返回:
 /// - 对应的 `ExploreKind`
-pub(super) fn classify_explore_kind(name: &str, kind: &str) -> ExploreKind {
+pub(in crate::view::agent) fn classify_explore_kind(name: &str, kind: &str) -> ExploreKind {
     let n = name.trim().to_ascii_lowercase();
     let k = kind.trim().to_ascii_lowercase();
     if matches!(n.as_str(), "ls" | "list_dir" | "list_directory") {

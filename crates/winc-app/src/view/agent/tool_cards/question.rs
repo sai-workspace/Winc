@@ -55,6 +55,40 @@ fn format_answer(p: &Palette, ans: &QuestionAnswer) -> (String, Color) {
     }
 }
 
+/// 为顶部吸顶折叠标题栏提供代理提问卡片精简标题与状态胶囊。
+pub(super) fn sticky_summary(app: &App, args: &ToolViewArgs<'_>) -> (String, Option<String>) {
+    let record = resolve_record(app, args);
+    let (is_pending, is_cancelled) = match record.as_ref() {
+        Some(r) => (r.pending, r.cancelled),
+        None => {
+            let low = args.status.trim().to_ascii_lowercase();
+            (
+                matches!(low.as_str(), "in_progress" | "pending" | "running"),
+                matches!(low.as_str(), "cancelled" | "canceled"),
+            )
+        }
+    };
+    let status = if is_pending {
+        "等待回答"
+    } else if is_cancelled {
+        "已取消"
+    } else {
+        "已回答"
+    };
+    let title = record
+        .as_ref()
+        .map(QuestionRecord::summary_title)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            if args.title.trim().is_empty() {
+                "向用户确认".to_owned()
+            } else {
+                args.title.trim().to_owned()
+            }
+        });
+    (title, Some(status.to_owned()))
+}
+
 /// 估算代理提问卡片的逻辑高度。
 pub(super) fn measure_height(
     app: &App,

@@ -104,6 +104,10 @@ impl App {
             return false;
         };
         match hit {
+            AgentHit::StickyFoldCollapse => {
+                self.collapse_agent_sticky_fold();
+                return true;
+            }
             AgentHit::HeaderAutoFollow => {
                 cv.auto_follow = !cv.auto_follow;
                 if cv.auto_follow {

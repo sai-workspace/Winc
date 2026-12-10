@@ -19,6 +19,18 @@ use crate::view::agent::tool_card::{
 use crate::view::agent::ui;
 use crate::view::{truncate_end, ui_text_small};
 
+/// 为顶部吸顶折叠标题栏提供专属语义工具标题与语义胶囊。
+pub(super) fn sticky_summary(
+    app: &App,
+    args: &ToolViewArgs<'_>,
+    kind: ToolCardKind,
+) -> (String, Option<String>) {
+    (
+        format_semantic_title(app, args, kind),
+        extract_semantic_badge(args, kind),
+    )
+}
+
 /// 估算专属语义工具卡片的逻辑高度。
 pub(super) fn measure_height(
     app: &App,
