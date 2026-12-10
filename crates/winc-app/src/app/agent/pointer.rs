@@ -162,6 +162,9 @@ impl App {
             }
             AgentPointerTarget::PanelBody => {
                 self.agent.pinned_hud_tab = None;
+                if self.focus_agent_history_edit_card_at(x, y) {
+                    return;
+                }
                 if !self.press_agent_assistant_text(x, y) {
                     self.clear_agent_text_selection();
                     self.focus = Focus::Agent(super::AgentFocus::Panel);

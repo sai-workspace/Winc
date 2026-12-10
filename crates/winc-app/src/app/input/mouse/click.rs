@@ -305,6 +305,13 @@ impl App {
         if !keeps_table {
             self.preview.table_layout.focused = false;
         }
+        // 历史用户消息就地编辑卡片打开时，点击卡片与局部浮层以外区域自动收起编辑框。
+        if self.agent.history_edit.is_some()
+            && self.agent.modal.is_none()
+            && !self.click_keeps_agent_history_edit(target, x, y)
+        {
+            self.cancel_agent_history_edit();
+        }
 
         // 点击的目标由 `target_at` 决定（与悬停同一个顺序）；只有点击才有的规则写成前面的
         // 分支：快速打开面板开着时点其他位置关掉快速打开面板，正在输入名字时点其他位置

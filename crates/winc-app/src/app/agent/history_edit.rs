@@ -167,12 +167,79 @@ impl App {
     /// 退出历史用户消息就地编辑模式并将焦点归还底部输入台。
     pub(crate) fn cancel_agent_history_edit(&mut self) {
         if self.agent.history_edit.take().is_some() {
+            self.hits.agent.history_edit_card = None;
             if self.focus == Focus::Agent(super::AgentFocus::HistoryEdit) {
                 self.focus = Focus::Agent(super::AgentFocus::Composer);
             }
             self.reset_blink();
             self.request_redraw();
         }
+    }
+
+    /// 判断指定位置的左键点击是否落在历史消息就地编辑卡片内部（含内部滚动条与控件，不应触发外部收起）。
+    ///
+    /// 参数:
+    /// - `target`: 本次点击命中目标
+    /// - `x`: 鼠标逻辑横坐标
+    /// - `y`: 鼠标逻辑纵坐标
+    ///
+    /// 返回:
+    /// - 命中编辑卡片内部或其所属滚动条/控件返回 `true`，否则返回 `false`
+    pub(in crate::app) fn click_keeps_agent_history_edit(
+        &self,
+        target: crate::app::input::mouse::Target,
+        x: f32,
+        y: f32,
+    ) -> bool {
+        if matches!(
+            target,
+            crate::app::input::mouse::Target::Scrollbar(
+                crate::layout::Scrollbar::AgentHistoryEdit,
+                _
+            )
+        ) {
+            return true;
+        }
+        if matches!(
+            target,
+            crate::app::input::mouse::Target::Agent(super::pointer::AgentPointerTarget::Hit(
+                AgentHit::HistoryEditInput
+                    | AgentHit::HistoryEditAttach
+                    | AgentHit::HistoryEditPreviewImage(_)
+                    | AgentHit::HistoryEditRemoveImage(_)
+                    | AgentHit::HistoryEditCancel
+                    | AgentHit::HistoryEditSubmit
+            ))
+        ) {
+            return true;
+        }
+        self.hits
+            .agent
+            .history_edit_card
+            .is_some_and(|r| r.contains(x, y))
+    }
+
+    /// 当左键点在历史消息就地编辑卡片内空白处（如底部提示条或边距）时保持编辑框聚焦，不转交底层面板。
+    ///
+    /// 参数:
+    /// - `x`: 鼠标逻辑横坐标
+    /// - `y`: 鼠标逻辑纵坐标
+    ///
+    /// 返回:
+    /// - 已由编辑卡片内部空白消费返回 `true`，否则返回 `false`
+    pub(in crate::app) fn focus_agent_history_edit_card_at(&mut self, x: f32, y: f32) -> bool {
+        if self.agent.history_edit.is_some()
+            && self
+                .hits
+                .agent
+                .history_edit_card
+                .is_some_and(|r| r.contains(x, y))
+        {
+            self.focus = Focus::Agent(super::AgentFocus::HistoryEdit);
+            self.request_redraw();
+            return true;
+        }
+        false
     }
 
     /// 提交编辑后的历史用户消息：通知内置内核切换至该轮父节点并在回放完成后发送新消息。

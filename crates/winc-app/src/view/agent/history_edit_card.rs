@@ -81,8 +81,12 @@ pub(super) fn draw_history_edit_card(
     };
     let focused = app.focus == Focus::Agent(crate::app::AgentFocus::HistoryEdit);
     let fill = ui::composer_surface(p);
-    // 1. 复用与底部输入台一致的 12px 单层圆角编辑卡片壳体
+    // 1. 复用与底部输入台一致的 12px 单层圆角编辑卡片壳体，并登记可见外框供点击外部自动收起判定
     ui::draw_composer_card(frame, rect, p, clip);
+    let visible_card = rect.intersect(clip);
+    if visible_card.w > 0.0 && visible_card.h > 0.0 {
+        app.hits.agent.history_edit_card = Some(visible_card);
+    }
 
     let mut y = rect.y + HISTORY_TOP_PAD;
 

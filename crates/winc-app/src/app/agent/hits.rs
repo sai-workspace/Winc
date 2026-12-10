@@ -549,6 +549,8 @@ pub(crate) struct AgentHits {
     pub(crate) composer_scrollbar_track: Rect,
     pub(crate) composer_scrollbar_thumb: Rect,
     pub(crate) composer_scroll_max: f32,
+    /// 本帧历史用户消息就地编辑卡片外框矩形（用于点击卡片外自动收起与卡片内空白保焦）。
+    pub(crate) history_edit_card: Option<Rect>,
     /// 本帧历史用户消息就地编辑卡片滚动条轨道、滑块与最大纵向滚动量（逻辑像素）。
     pub(crate) history_edit_scrollbar_track: Rect,
     pub(crate) history_edit_scrollbar_thumb: Rect,
@@ -624,6 +626,7 @@ impl AgentHits {
         self.composer_scrollbar_track = Rect::default();
         self.composer_scrollbar_thumb = Rect::default();
         self.composer_scroll_max = 0.0;
+        self.history_edit_card = None;
         self.history_edit_scrollbar_track = Rect::default();
         self.history_edit_scrollbar_thumb = Rect::default();
         self.history_edit_scroll_max = 0.0;

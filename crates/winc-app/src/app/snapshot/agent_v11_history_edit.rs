@@ -301,3 +301,102 @@ fn history_user_message_inline_edit_reuses_composer_and_forks_branch_in_light_an
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dark_dir);
 }
+
+#[test]
+fn history_edit_card_dismisses_on_outside_click_and_keeps_focus_inside() {
+    let (mut app, dir, [u0, u1, _u2]) =
+        build_v11_history_app("agent-v11-history-click-outside", false);
+    paint(&mut app);
+
+    // 1. 打开第 2 轮历史消息的就地编辑卡片
+    let edit_u1 = app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).unwrap();
+    click(
+        &mut app,
+        (edit_u1.x + edit_u1.w / 2.0, edit_u1.y + edit_u1.h / 2.0),
+    );
+    paint(&mut app);
+    let card = app
+        .hits
+        .agent
+        .history_edit_card
+        .expect("展开历史消息编辑卡片时应记录卡片可见矩形");
+    assert_eq!(app.focus, Focus::Agent(crate::app::AgentFocus::HistoryEdit));
+
+    // 2. 点击卡片底部提示区空白（位于卡片内但非按钮）：应保持展开与编辑焦点
+    click(&mut app, (card.x + card.w * 0.45, card.bottom() - 16.0));
+    paint(&mut app);
+    assert!(
+        app.agent.history_edit.is_some(),
+        "点击历史编辑卡片内部空白处不应收起编辑框"
+    );
+    assert_eq!(app.focus, Focus::Agent(crate::app::AgentFocus::HistoryEdit));
+
+    // 3. 点击卡片内图片预览打开浮层并关闭浮层期间：不应误关闭底层历史编辑框
+    let preview_r = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::HistoryEditPreviewImage(0))
+        .unwrap();
+    click(
+        &mut app,
+        (preview_r.x + preview_r.w / 2.0, preview_r.y + preview_r.h / 2.0),
+    );
+    paint(&mut app);
+    assert!(app.agent.modal.is_some());
+    assert!(app.agent.history_edit.is_some());
+    // 点击浮层外部关闭图片预览浮层
+    click(&mut app, (4.0, 4.0));
+    paint(&mut app);
+    assert!(app.agent.modal.is_none());
+    assert!(
+        app.agent.history_edit.is_some(),
+        "关闭图片预览浮层时不应连带关闭底层历史编辑框"
+    );
+
+    // 4. 点击卡片外时间线空白处：应自动收起编辑框
+    let outside_y = (card.bottom() + 24.0).min(app.hits.agent.timeline_rect.bottom() - 8.0);
+    click(&mut app, (card.x + 8.0, outside_y));
+    paint(&mut app);
+    assert!(
+        app.agent.history_edit.is_none(),
+        "点击历史编辑卡片外部时间线区域应自动收起编辑框"
+    );
+
+    // 5. 再次打开第 2 轮编辑，点击另一轮编辑图标可直接切换至该轮编辑
+    let edit_u1_again = app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).unwrap();
+    click(
+        &mut app,
+        (
+            edit_u1_again.x + edit_u1_again.w / 2.0,
+            edit_u1_again.y + edit_u1_again.h / 2.0,
+        ),
+    );
+    paint(&mut app);
+    assert_eq!(app.agent.history_edit.as_ref().map(|s| s.entry_id), Some(u1));
+    let edit_u0 = app.hits.agent.hit_rect(AgentHit::UserEdit(u0)).unwrap();
+    click(
+        &mut app,
+        (edit_u0.x + edit_u0.w / 2.0, edit_u0.y + edit_u0.h / 2.0),
+    );
+    paint(&mut app);
+    assert_eq!(
+        app.agent.history_edit.as_ref().map(|s| s.entry_id),
+        Some(u0),
+        "点击另一轮历史消息编辑按钮应平滑切换至该轮编辑"
+    );
+
+    // 6. 点击底部主输入台：收起历史编辑框并将焦点切到底部输入台
+    let composer_r = app.hits.agent.hit_rect(AgentHit::ComposerInput).unwrap();
+    click(
+        &mut app,
+        (
+            composer_r.x + composer_r.w / 2.0,
+            composer_r.y + composer_r.h / 2.0,
+        ),
+    );
+    paint(&mut app);
+    assert!(app.agent.history_edit.is_none());
+    assert_eq!(app.focus, Focus::Agent(crate::app::AgentFocus::Composer));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
