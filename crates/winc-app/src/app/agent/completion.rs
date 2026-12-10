@@ -47,6 +47,45 @@ impl App {
             .completion
             .set_include_agy_builtin_skills(!is_builtin);
         let before = &text[..caret.min(text.len())];
+
+        // 1. 优先判定工作区外路径 `@` 查询（`C:\`、`D:/`、`/`、`~/`、`../` 及带空格引号 `@"..."`），
+        //    非外部路径 O(1) 返回 None，对原有工作区文件补全零开销
+        if let Some((ext_menu, ext_scan)) = self
+            .agent
+            .external_completion
+            .build_menu_nonblocking(&cwd, before)
+        {
+            self.agent.completion_menu = ext_menu;
+            clamp_completion_selected(&self.agent.completion_menu, &mut self.agent.completion_selected);
+            if let Some(req) = ext_scan {
+                if cfg!(test) && self.agent.host.is_none() {
+                    self.agent.external_completion.scan_sync_and_store(&req);
+                    if let Some((ready_menu, _)) = self
+                        .agent
+                        .external_completion
+                        .build_menu_nonblocking(&cwd, before)
+                    {
+                        self.agent.completion_menu = ready_menu;
+                        clamp_completion_selected(
+                            &self.agent.completion_menu,
+                            &mut self.agent.completion_selected,
+                        );
+                    }
+                } else {
+                    self.ensure_agent_host_only();
+                    if let Some(host) = &self.agent.host {
+                        let _ = host.scan_external_dir_async(
+                            req.dir_key,
+                            req.dir_path,
+                            req.generation,
+                        );
+                    }
+                }
+            }
+            return;
+        }
+
+        // 2. 常规三触发符（`/` 命令、`#` 技能、`@` 当前工作区文件）补全
         let (menu, needs_file_scan) = self.agent.completion.build_menu_nonblocking(
             &cwd,
             text,
@@ -55,13 +94,7 @@ impl App {
             &self.agent.available_commands,
         );
         self.agent.completion_menu = menu;
-        if let Some(m) = &self.agent.completion_menu {
-            if self.agent.completion_selected >= m.items.len() {
-                self.agent.completion_selected = 0;
-            }
-        } else {
-            self.agent.completion_selected = 0;
-        }
+        clamp_completion_selected(&self.agent.completion_menu, &mut self.agent.completion_selected);
         if needs_file_scan && !cwd.trim().is_empty() {
             if cfg!(test) && self.agent.host.is_none() {
                 let _ = self.agent.completion.files_for(&cwd);
@@ -102,6 +135,26 @@ impl App {
         }
     }
 
+    /// 接收后台单层浅扫描回传的工作区外目录条目，并无阻塞刷新当前 `@` 外部路径补全菜单。
+    ///
+    /// 参数:
+    /// - `res`: 后台单层目录扫描结果快照
+    pub(in crate::app) fn handle_agent_external_dir_entries(
+        &mut self,
+        res: winc_agent::ExternalDirScanResult,
+    ) {
+        if self.agent.external_completion.apply_scan_result(res) {
+            let text = self.agent.composer.text();
+            let caret = self.agent.composer.caret().min(text.len());
+            let cwd = self.agent_cwd();
+            if super::external_completion::detect_external_at_trigger(&text[..caret], &cwd).is_some()
+            {
+                self.refresh_agent_completion();
+                self.request_redraw();
+            }
+        }
+    }
+
     /// 上下移动补全菜单激活行。
     pub(crate) fn move_agent_completion(&mut self, delta: isize) {
         let Some(menu) = &self.agent.completion_menu else {
@@ -136,6 +189,13 @@ impl App {
         let new_caret = replace_start + item.insert_text.len();
         self.agent.composer.set_text(&new_text);
         self.agent.composer.set_caret(new_caret, false);
+        // 外部目录候选采纳后无缝钻入下一级目录，不关闭菜单也不提前固化为文件原子
+        if super::external_completion::is_directory_completion_item(&item) {
+            self.agent.completion_selected = 0;
+            self.refresh_agent_completion();
+            self.request_redraw();
+            return;
+        }
         // 登记已采纳的 `#skill` / `@file` 为原子令牌，支持后续单次 Backspace/Delete 整块删除
         self.register_committed_composer_atom(&item.insert_text);
         self.agent.completion_menu = None;
@@ -152,5 +212,18 @@ impl App {
             return true;
         }
         false
+    }
+}
+
+fn clamp_completion_selected(
+    menu: &Option<winc_agent::completion::CompletionMenu>,
+    selected: &mut usize,
+) {
+    if let Some(m) = menu {
+        if *selected >= m.items.len() {
+            *selected = 0;
+        }
+    } else {
+        *selected = 0;
     }
 }

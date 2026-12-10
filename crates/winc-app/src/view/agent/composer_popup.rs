@@ -54,9 +54,11 @@ pub(super) fn draw_completion_popup(
     app.hits.agent.completion_card = Some(card);
 
     let head = Rect::new(card.x + 14.0, card.y + 5.0, card.w - 28.0, 20.0);
+    let is_external = crate::app::agent::external_completion::is_external_completion_menu(menu);
     let kind_lbl = match menu.kind {
         winc_agent::completion::CompletionKind::Command => "内置命令",
         winc_agent::completion::CompletionKind::Skill => "技能",
+        winc_agent::completion::CompletionKind::File if is_external => "外部文件",
         winc_agent::completion::CompletionKind::File => "工作区文件",
     };
     let selected = app
@@ -72,17 +74,23 @@ pub(super) fn draw_completion_popup(
     ui::draw_keycap_pill(app, frame, head.right(), head.y + 10.0, "Tab / Enter", card);
 
     let scroll = selected.saturating_sub(visible.saturating_sub(1));
-    let items: Vec<(String, String)> = menu
+    let items: Vec<(String, String, bool)> = menu
         .items
         .iter()
         .skip(scroll)
         .take(visible)
-        .map(|it| (it.label.clone(), it.description.clone()))
+        .map(|it| {
+            (
+                it.label.clone(),
+                it.description.clone(),
+                crate::app::agent::external_completion::is_directory_completion_item(it),
+            )
+        })
         .collect();
     let kind = menu.kind;
 
     let mut y = card.y + header_h + 2.0;
-    for (offset, (label, detail)) in items.iter().enumerate() {
+    for (offset, (label, detail, is_dir)) in items.iter().enumerate() {
         let idx = scroll + offset;
         let row = Rect::new(card.x + 6.0, y, card.w - 12.0, row_h - 2.0);
         let hit = AgentHit::CompletionItem(idx);
@@ -108,6 +116,10 @@ pub(super) fn draw_completion_popup(
             winc_agent::completion::CompletionKind::Skill => {
                 icons::sparkle(frame, (row.x + 13.0, rcy), icon_col, row);
                 row.x + 24.0
+            }
+            winc_agent::completion::CompletionKind::File if *is_dir => {
+                icons::folder_small(frame, (row.x + 15.0, rcy), icon_col, row);
+                row.x + 26.0
             }
             winc_agent::completion::CompletionKind::File => {
                 draw_file_icon(frame, p, (row.x + 10.0, rcy), label, row) + 6.0

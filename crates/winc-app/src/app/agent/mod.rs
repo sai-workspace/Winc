@@ -19,6 +19,7 @@ pub mod context_treemap;
 pub mod context_window;
 pub mod event_updates;
 pub mod events;
+pub mod external_completion;
 pub mod focus;
 pub mod fold_state;
 pub mod git_branch;
@@ -201,6 +202,8 @@ pub struct AgentState {
     pub(crate) composer_expanded: bool,
     /// `/`, `#`, `@` 三触发符补全引擎缓存。
     pub(crate) completion: CompletionCache,
+    /// 工作区外 `@` 路径单层浅目录 LRU 补全缓存。
+    pub(crate) external_completion: external_completion::ExternalPathCompletionCache,
     /// 当前激活的补全弹窗列表。
     pub(crate) completion_menu: Option<CompletionMenu>,
     /// 补全列表选中行索引。
@@ -409,6 +412,7 @@ impl Default for AgentState {
             next_paste_seq: 0,
             composer_expanded: false,
             completion: CompletionCache::default(),
+            external_completion: external_completion::ExternalPathCompletionCache::default(),
             completion_menu: None,
             completion_selected: 0,
             completion_suppress_offset: None,

@@ -126,6 +126,8 @@ pub enum AgentHostEvent {
         /// 是否为最终完成批次
         complete: bool,
     },
+    /// 后台异步单层扫描工作区外目录完成（供 `@C:\...` / `@/...` 等外部路径补全零阻塞消费）
+    ExternalDirEntries(crate::external_dir_scan::ExternalDirScanResult),
 }
 
 /// 进程池中托管的单个实时后端驱动（支持后台异步非阻塞启动或直连句柄）。
@@ -196,6 +198,8 @@ pub struct AgentHost {
     pub(crate) discovery_in_flight: Arc<AtomicBool>,
     /// 当前在途的 `@` 工作区文件扫描取消标志（新扫描启动时立即取消旧扫描）
     pub(crate) completion_scan_cancel: std::sync::Mutex<Option<Arc<AtomicBool>>>,
+    /// 当前在途的 `@` 外部目录单层扫描取消标志（切换目标目录时立即取消旧扫描）
+    pub(crate) external_dir_scan_cancel: std::sync::Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl AgentHost {
@@ -221,6 +225,7 @@ impl AgentHost {
             worker_runtime: None,
             discovery_in_flight: Arc::new(AtomicBool::new(false)),
             completion_scan_cancel: std::sync::Mutex::new(None),
+            external_dir_scan_cancel: std::sync::Mutex::new(None),
         }
     }
 
@@ -686,7 +691,8 @@ impl AgentHost {
                 | AgentHostEvent::WorkerActionResult { .. }
                 | AgentHostEvent::ModelLogoFetched { .. }
                 | AgentHostEvent::DiscoveredSessions(_)
-                | AgentHostEvent::CompletionFiles { .. } => events.push(ev),
+                | AgentHostEvent::CompletionFiles { .. }
+                | AgentHostEvent::ExternalDirEntries(_) => events.push(ev),
             }
         }
         events

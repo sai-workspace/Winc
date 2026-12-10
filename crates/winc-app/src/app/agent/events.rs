@@ -50,6 +50,9 @@ impl App {
                 } => {
                     self.handle_agent_completion_files(cwd, generation, files, complete);
                 }
+                AgentHostEvent::ExternalDirEntries(res) => {
+                    self.handle_agent_external_dir_entries(res);
+                }
             }
         }
         let sidebar_agent = self.panels.sidebar.visible

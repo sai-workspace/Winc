@@ -12,6 +12,7 @@
 
 pub mod backend_id;
 pub mod connection_test;
+pub mod external_dir_scan;
 pub mod host;
 mod host_tasks;
 pub mod image_bridge;
@@ -28,6 +29,9 @@ pub use backend_id::{
     backend_display_badge, canonical_backend_id, merge_all_backend_sessions, merge_backend_sessions,
 };
 pub use connection_test::{ConnectionTestResult, test_provider_connection};
+pub use external_dir_scan::{
+    ExternalDirEntry, ExternalDirScanResult, scan_external_dir_shallow,
+};
 pub use host::{AgentHost, AgentHostEvent, ConnectDiscoveryEvent};
 pub use model_logos::ModelLogoFetchResult;
 pub use sai_core::{

@@ -280,6 +280,57 @@ impl AgentHost {
         Ok(())
     }
 
+    /// 【宿主桥接】【后台异步单层扫描外部目录】供 `@C:\...` / `@/...` / `@~/...` / `@../...` 使用，
+    /// 仅读取单个目录的直接子项并立即取消旧目录扫描，绝不阻塞 GUI 主线程。
+    ///
+    /// 参数:
+    /// - `dir_key`: 规范化缓存键
+    /// - `dir_path`: 待读取的目标目录路径
+    /// - `generation`: `ExternalPathCompletionCache` 分配的单调代际号
+    ///
+    /// 返回:
+    /// - 派发成功返回 `Ok(())`
+    ///
+    /// # Errors
+    ///
+    /// 当后台异步运行时初始化失败时返回错误。
+    pub fn scan_external_dir_async(
+        &self,
+        dir_key: String,
+        dir_path: PathBuf,
+        generation: u64,
+    ) -> Result<()> {
+        let rt = runtime()?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = self.external_dir_scan_cancel.lock()
+            && let Some(prev) = guard.replace(Arc::clone(&cancel))
+        {
+            prev.store(true, Ordering::Relaxed);
+        }
+        let out_tx = self.tx.clone();
+        let wake = self.wake_coalesced_fn();
+        rt.spawn_blocking(move || {
+            let (entries, truncated) =
+                crate::external_dir_scan::scan_external_dir_shallow(&dir_path, &cancel);
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            let result = crate::external_dir_scan::ExternalDirScanResult {
+                dir_key,
+                generation,
+                entries,
+                truncated,
+            };
+            if out_tx
+                .send(AgentHostEvent::ExternalDirEntries(result))
+                .is_ok()
+            {
+                (wake)();
+            }
+        });
+        Ok(())
+    }
+
     /// 【宿主桥接】【异步获取供应商图标】在后台查询本地缓存与 `models.dev` 获取供应商 SVG 图标。
     pub fn fetch_provider_logo(
         &self,
