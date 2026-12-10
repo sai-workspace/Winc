@@ -166,6 +166,10 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             Some((path, None)) => format!("打开路径：{path}"),
             None => "打开目标路径".to_owned(),
         },
+        AgentHit::ToolOpenUrl(idx) => match app.hits.agent.url_targets.get(idx) {
+            Some(url) => format!("在浏览器中打开：{url}"),
+            None => "在浏览器中打开网页".to_owned(),
+        },
         AgentHit::PlanEntryToggle(_) => "展开或收起该步骤快照的完整任务列表".to_owned(),
         AgentHit::TreeToggleAllTools => "切换是否显示全部工具调用节点".to_owned(),
         AgentHit::ThreadClose(_) => "关闭此后台并行线程".to_owned(),

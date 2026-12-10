@@ -48,6 +48,7 @@ mod agent_v23_startup_perf;
 mod agent_v24_btw_and_subagent_view;
 mod agent_v25_perf_tuning;
 mod agent_v26_sticky_fold;
+mod agent_v27_web_search;
 mod editor;
 #[cfg(unix)]
 mod git;

@@ -559,3 +559,26 @@ pub(super) fn code_sandbox(frame: &mut Frame<'_>, center: (f32, f32), color: Col
     ];
     frame.stroke(&strokes, 1.15, color, clip);
 }
+
+/// 绘制右上角外链跳转矢量图标（方框缺口 + 右上指斜箭头，用于网络搜索结果链接悬停提示）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标中心点
+/// - `color`: 线条颜色
+/// - `clip`: 裁剪区域
+pub(super) fn external_link(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let (cx, cy) = center;
+    let strokes = [
+        // 左侧与底侧开放方框
+        Stroke::Line(cx - 0.6, cy - 3.6, cx - 3.8, cy - 3.6),
+        Stroke::Line(cx - 3.8, cy - 3.6, cx - 3.8, cy + 3.8),
+        Stroke::Line(cx - 3.8, cy + 3.8, cx + 3.6, cy + 3.8),
+        Stroke::Line(cx + 3.6, cy + 3.8, cx + 3.6, cy + 0.6),
+        // 右上外指斜箭头
+        Stroke::Line(cx - 0.6, cy + 0.6, cx + 3.8, cy - 3.8),
+        Stroke::Line(cx + 0.8, cy - 3.8, cx + 3.8, cy - 3.8),
+        Stroke::Line(cx + 3.8, cy - 3.8, cx + 3.8, cy - 0.8),
+    ];
+    frame.stroke(&strokes, 1.15, color, clip);
+}

@@ -227,7 +227,7 @@ fn build_tool_meta(app: &App, entry: &Entry) -> Option<StickyFoldVisual> {
         ToolCardKind::Move => StickyFoldIcon::Move,
         ToolCardKind::Subagent => StickyFoldIcon::Subagent,
         ToolCardKind::Mcp => StickyFoldIcon::Mcp,
-        ToolCardKind::Web => StickyFoldIcon::Web,
+        ToolCardKind::WebSearch | ToolCardKind::Web => StickyFoldIcon::Web,
         ToolCardKind::Skill => StickyFoldIcon::Skill,
         ToolCardKind::SwitchMode => StickyFoldIcon::SwitchMode,
         ToolCardKind::Jev => StickyFoldIcon::Jev,

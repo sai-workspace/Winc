@@ -16,6 +16,8 @@ mod read_parse;
 mod shell_fmt;
 mod specialty;
 pub(in crate::view::agent) mod turn_changes;
+mod web_search;
+mod web_search_parse;
 
 pub(in crate::view::agent) use read_group::{
     collect_expanded_read_group_child_spans, draw_read_group, expanded_group_header_summary,
@@ -60,6 +62,7 @@ pub(in crate::view::agent) enum ToolCardKind {
     Move,
     Subagent,
     Mcp,
+    WebSearch,
     Web,
     Skill,
     SwitchMode,
@@ -106,11 +109,11 @@ pub(in crate::view::agent) fn classify_tool(args: &ToolViewArgs<'_>) -> ToolCard
     if k == "mcp" || n.starts_with("mcp__") || n == "call_mcp_tool" {
         return ToolCardKind::Mcp;
     }
+    if matches!(n.as_str(), "web_search" | "search_web" | "websearch") {
+        return ToolCardKind::WebSearch;
+    }
     if k == "fetch"
-        || matches!(
-            n.as_str(),
-            "web_fetch" | "webfetch" | "web_search" | "search_web" | "fetch_url" | "read_url_content"
-        )
+        || matches!(n.as_str(), "web_fetch" | "webfetch" | "fetch_url" | "read_url_content")
     {
         return ToolCardKind::Web;
     }
@@ -196,6 +199,7 @@ pub(in crate::view::agent) fn sticky_tool_summary(
         ToolCardKind::CodeMode => code_mode::sticky_summary(args),
         ToolCardKind::Command => command::sticky_summary(args),
         ToolCardKind::Question => question::sticky_summary(app, args),
+        ToolCardKind::WebSearch => web_search::sticky_summary(app, args),
         ToolCardKind::ReadSearch => explore::sticky_summary(app, args),
         other => specialty::sticky_summary(app, args, other),
     };
@@ -223,6 +227,7 @@ pub(in crate::view::agent) fn measure_tool_height(
         ToolCardKind::CodeMode => code_mode::measure_height(app, frame, args, content_w),
         ToolCardKind::Command => command::measure_height(app, frame, args, content_w),
         ToolCardKind::Question => question::measure_height(app, frame, args, content_w),
+        ToolCardKind::WebSearch => web_search::measure_height(app, frame, args, content_w),
         ToolCardKind::ReadSearch => explore::measure_height(app, frame, args, content_w),
         other => specialty::measure_height(app, frame, args, other, content_w),
     }
@@ -248,6 +253,7 @@ pub(in crate::view::agent) fn draw_tool(
         ToolCardKind::CodeMode => code_mode::draw(app, frame, args, rect, clip),
         ToolCardKind::Command => command::draw(app, frame, args, rect, clip),
         ToolCardKind::Question => question::draw(app, frame, args, rect, clip),
+        ToolCardKind::WebSearch => web_search::draw(app, frame, args, rect, clip),
         ToolCardKind::ReadSearch => explore::draw(app, frame, args, rect, clip),
         other => specialty::draw(app, frame, args, other, rect, clip),
     }

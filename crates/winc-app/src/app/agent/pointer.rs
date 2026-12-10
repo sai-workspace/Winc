@@ -411,6 +411,7 @@ impl App {
                     self.open_agent_location(&path, line);
                 }
             }
+            AgentHit::ToolOpenUrl(idx) => self.open_agent_url_target(idx),
             AgentHit::CodeCopy(cid) => {
                 if let Some(code) = self.hits.agent.code_text(cid) {
                     self.copy_agent_text(&code);

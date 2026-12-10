@@ -110,6 +110,8 @@ pub enum AgentHit {
     ToolDiffOpen(usize),
     /// 点击读取/探索工具卡片中的第 `file_idx` 项打开本地文件（可选定位行号）。
     ToolOpenFile(usize),
+    /// 点击网络搜索或工具卡片中的第 `url_idx` 条网页链接，使用系统默认浏览器打开。
+    ToolOpenUrl(usize),
     /// 复制时间线内第 `code_id` 个代码块。
     CodeCopy(u64),
     /// 将第 `code_id` 个代码块插入当前焦点编辑器。
@@ -424,6 +426,7 @@ impl AgentHit {
                 | Self::ComposerCodeMode
                 | Self::ToolOutputExpand(_)
                 | Self::ToolOpenFile(_)
+                | Self::ToolOpenUrl(_)
                 | Self::PlanEntryToggle(_)
                 | Self::TurnWorkToggle(_)
                 | Self::TreeToggleAllTools
@@ -582,6 +585,8 @@ pub(crate) struct AgentHits {
     pub(crate) tool_diffs: Vec<winc_agent::acp::ToolDiff>,
     /// 读取/探索卡片文件跳转目标 `(路径, 可选起始行号)`。
     pub(crate) file_targets: Vec<(String, Option<usize>)>,
+    /// 网络搜索结果卡片外链跳转目标（仅保留 `http`/`https` 网址）。
+    pub(crate) url_targets: Vec<String>,
     /// 本帧上下文窗口 Treemap 区块目标与提示文本列表 `(分类槽位, 可选源明细下标, 提示文案)`。
     pub(crate) context_tile_tips: Vec<(u8, Option<usize>, String)>,
     /// 本帧左侧用户消息跳转轨道各轮次对应的内容纵向锚点（`content_top`，逻辑像素）。
@@ -638,6 +643,7 @@ impl AgentHits {
         self.thread_list_rect = Rect::default();
         self.tool_diffs.clear();
         self.file_targets.clear();
+        self.url_targets.clear();
         self.context_tile_tips.clear();
         self.overview_targets.clear();
         self.sticky_prompt_target = None;

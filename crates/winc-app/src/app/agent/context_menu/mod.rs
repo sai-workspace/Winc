@@ -49,6 +49,11 @@ pub enum AgentMenuTarget {
         line: Option<usize>,
         diff_idx: Option<usize>,
     },
+    /// 时间线网络搜索结果外链条目。
+    WebLink {
+        url: String,
+        entry_id: Option<u64>,
+    },
     /// 时间线思考过程折叠行或展开正文。
     Thought { entry_id: u64 },
     /// 时间线系统通知或错误提示卡片。

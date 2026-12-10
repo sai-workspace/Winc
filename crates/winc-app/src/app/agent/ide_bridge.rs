@@ -343,6 +343,20 @@ impl App {
         }
     }
 
+    /// 使用系统默认浏览器打开 Agent 搜索卡片中记录的第 `idx` 条网页链接（仅放行 `http`/`https`）。
+    ///
+    /// 参数:
+    /// - `idx`: `app.hits.agent.url_targets` 中的链接下标
+    pub(crate) fn open_agent_url_target(&mut self, idx: usize) {
+        let Some(url) = self.hits.agent.url_targets.get(idx).cloned() else {
+            return;
+        };
+        if let Err(err) = crate::system::open_url(&url) {
+            self.agent.push_toast(format!("无法打开网页链接：{err}"), true);
+            self.request_redraw();
+        }
+    }
+
     /// 复制 Agent 代码块文本或消息正文到系统剪贴板。
     pub(crate) fn copy_agent_text(&mut self, text: &str) {
         let _ = self.clipboard.set_text(text.to_string(), false);

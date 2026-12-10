@@ -185,6 +185,18 @@ impl App {
                 }
             }
             AgentMenuTarget::InspectorCard => vec![item(Cmd::CopyInspector, true)],
+            AgentMenuTarget::WebLink { url, entry_id } => {
+                let can_open = crate::system::openable_url(url);
+                let mut menu = vec![
+                    Item(Global::OpenWithDefaultApp, can_open),
+                    Item(Global::CopyLinkUrl, !url.trim().is_empty()),
+                ];
+                if entry_id.is_some() {
+                    menu.push(Separator);
+                    menu.push(item(Cmd::CopyToolOutput, true));
+                }
+                menu
+            }
         }
     }
 

@@ -330,6 +330,18 @@ impl App {
                     diff_idx: None,
                 })
             }
+            AgentHit::ToolOpenUrl(idx) => {
+                let url = self.hits.agent.url_targets.get(idx)?.clone();
+                let entry_id = self
+                    .hits
+                    .agent
+                    .tool_rects
+                    .iter()
+                    .rev()
+                    .find(|(r, _)| r.contains(x, y))
+                    .map(|&(_, eid)| eid);
+                Some(AgentMenuTarget::WebLink { url, entry_id })
+            }
             AgentHit::ToolDiffOpen(idx) => {
                 let diff = self.hits.agent.tool_diffs.get(idx)?;
                 Some(AgentMenuTarget::FileRef {

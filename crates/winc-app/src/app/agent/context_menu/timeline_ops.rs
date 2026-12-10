@@ -185,6 +185,9 @@ impl App {
                 line,
                 diff_idx,
             } => self.run_file_ref_menu(&path, line, diff_idx, command),
+            AgentMenuTarget::WebLink { url, entry_id } => {
+                self.run_web_link_menu(&url, entry_id, command);
+            }
             AgentMenuTarget::Thought { entry_id } => {
                 self.run_thought_menu(entry_id, command);
             }
@@ -439,6 +442,32 @@ impl App {
             Global::Reveal => {
                 let resolved = self.resolve_agent_path(path);
                 self.reveal_in_file_manager(&resolved);
+            }
+            _ => {}
+        }
+    }
+
+    /// 执行网络搜索外链右键菜单命令（默认浏览器打开、复制链接、复制原始搜索输出）。
+    fn run_web_link_menu(&mut self, url: &str, entry_id: Option<u64>, command: MenuCommand) {
+        use AgentMenuCommand as Cmd;
+        use MenuCommand as Global;
+
+        match command {
+            Global::OpenWithDefaultApp => {
+                if let Err(err) = crate::system::open_url(url) {
+                    self.agent.push_toast(format!("无法打开网页链接：{err}"), true);
+                    self.request_redraw();
+                }
+            }
+            Global::CopyLinkUrl => {
+                self.set_clipboard(url.to_owned(), false);
+                self.agent.push_toast("已复制链接地址", false);
+                self.request_redraw();
+            }
+            Global::Agent(Cmd::CopyToolOutput) => {
+                if let Some(eid) = entry_id {
+                    self.run_tool_card_menu(eid, command);
+                }
             }
             _ => {}
         }
