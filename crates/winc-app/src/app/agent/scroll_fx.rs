@@ -224,6 +224,13 @@ impl App {
                 st.scroll = (st.scroll - dy).max(0.0);
                 self.request_redraw();
             }
+            AgentModal::PersonalHub(st) => {
+                let max = (self.hits.agent.modal_scroll_content
+                    - self.hits.agent.modal_scroll_viewport)
+                    .max(0.0);
+                st.scroll = (st.scroll - dy).clamp(0.0, max);
+                self.request_redraw();
+            }
             AgentModal::Btw(st) => {
                 let max = st.max_scroll.max(
                     (self.hits.agent.modal_scroll_content - self.hits.agent.modal_scroll_viewport)
@@ -531,6 +538,9 @@ impl App {
                 st.base_prompt.view.scroll = target_px;
             }
             AgentModal::WorkerDetail(st) => {
+                st.scroll = target_px;
+            }
+            AgentModal::PersonalHub(st) => {
                 st.scroll = target_px;
             }
             AgentModal::Btw(st) => {

@@ -522,6 +522,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                     | Setting::AgentPromptConfig
                     | Setting::AgentCodeMode
                     | Setting::AgentSystemPrompt
+                    | Setting::AgentPersonalBots
             ) =>
         {
             let label = match row.setting {
@@ -531,6 +532,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                 Setting::AgentPromptConfig => t!("settings-agent-prompt-config-button"),
                 Setting::AgentCodeMode => t!("settings-agent-codemode-button"),
                 Setting::AgentSystemPrompt => t!("settings-agent-system-prompt-button"),
+                Setting::AgentPersonalBots => t!("settings-agent-personal-bots-button"),
                 _ => unreachable!(),
             };
             draw_action_button(

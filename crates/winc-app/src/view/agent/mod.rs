@@ -258,6 +258,7 @@ fn modal_already_shows_note(app: &App, toast_msg: &str) -> bool {
         Some(AgentModal::Jev(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         Some(AgentModal::PromptConfig(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         Some(AgentModal::CodeMode(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
+        Some(AgentModal::PersonalHub(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         Some(AgentModal::Btw(st)) => st.status_note.as_ref().map(|(s, _)| s.as_str()),
         _ => None,
     };

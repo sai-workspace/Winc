@@ -411,6 +411,8 @@ fn sticky_top_user_prompt_floats_when_scrolled_past_and_jumps_back_cleanly() {
         time_used_seconds: 12,
         created_at: 0,
         updated_at: 0,
+        wake_at: None,
+        wake_reason: None,
     });
     app.agent.transcript.update_plan(vec![winc_agent::acp::PlanItem {
         content: "核验宽屏右侧留白收拢与窄屏避让".into(),
@@ -541,6 +543,8 @@ fn sticky_top_user_prompt_floats_when_scrolled_past_and_jumps_back_cleanly() {
         time_used_seconds: 12,
         created_at: 0,
         updated_at: 0,
+        wake_at: None,
+        wake_reason: None,
     });
     dark_app.agent.transcript.update_plan(vec![winc_agent::acp::PlanItem {
         content: "暗色主题视觉核验".into(),

@@ -212,6 +212,8 @@ fn sticky_fold_stacks_under_prompt_for_long_tool_and_hud_avoids_both() {
         time_used_seconds: 9,
         created_at: 0,
         updated_at: 0,
+        wake_at: None,
+        wake_reason: None,
     });
     app.agent.transcript.update_plan(vec![PlanItem {
         content: "核对 Code Mode 吸顶折叠与 HUD 避让".into(),

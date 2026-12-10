@@ -37,6 +37,7 @@ pub mod panel_motion;
 pub mod path_links;
 mod path_links_cache;
 mod path_links_parse;
+pub mod personal_panel;
 pub mod pointer;
 pub mod prompt_config_panel;
 pub mod scroll_fx;
@@ -352,6 +353,8 @@ pub struct AgentState {
     pub(crate) turn_touched_workspace: bool,
     /// 当前在「设置 → AI」框架内嵌激活的 Agent 配置子页（`None` 表示普通设置列表）。
     pub(crate) settings_subpage: Option<SettingsAgentSubpage>,
+    /// 缓存的全局 `Needs You` 待处理条目数量（用于顶栏轻量徽标展示）。
+    pub(crate) personal_inbox_pending: usize,
 }
 
 impl Default for AgentState {
@@ -489,6 +492,7 @@ impl Default for AgentState {
             code_mode_loaded: false,
             turn_touched_workspace: false,
             settings_subpage: None,
+            personal_inbox_pending: 0,
         }
     }
 }

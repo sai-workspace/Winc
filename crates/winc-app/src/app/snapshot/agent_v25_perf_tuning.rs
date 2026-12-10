@@ -72,6 +72,8 @@ fn animation_idle_gates_and_close_agent_prevent_background_redraw_loops() {
         time_used_seconds: 12,
         created_at: 0,
         updated_at: 0,
+        wake_at: None,
+        wake_reason: None,
     });
     assert!(
         !app.agent_animating(),

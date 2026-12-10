@@ -188,6 +188,8 @@ fn fix3_top_right_hud_adapts_builtin_goal_and_workers_and_docked_header_buttons(
         time_used_seconds: 95,
         created_at: 1_700_000_000,
         updated_at: 1_700_000_095,
+        wake_at: None,
+        wake_reason: None,
     });
     app.handle_agent_acp_event(
         "builtin",

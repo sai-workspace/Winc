@@ -21,6 +21,8 @@ pub(crate) enum SettingsAgentSubpage {
     CodeMode,
     /// 当前会话系统提示词与工具暴露审查。
     SystemPrompt,
+    /// Personal Bots、`Needs You` 审批收件箱与 `Up Next` 调度计划。
+    PersonalBots,
 }
 
 impl SettingsAgentSubpage {
@@ -34,6 +36,7 @@ impl SettingsAgentSubpage {
             Self::PromptConfig => "内置提示词配置",
             Self::CodeMode => "Code Mode 沙箱",
             Self::SystemPrompt => "系统提示词审查",
+            Self::PersonalBots => "Personal Bots 与 Needs You",
         }
     }
 
@@ -47,6 +50,7 @@ impl SettingsAgentSubpage {
             Self::PromptConfig => Setting::AgentPromptConfig,
             Self::CodeMode => Setting::AgentCodeMode,
             Self::SystemPrompt => Setting::AgentSystemPrompt,
+            Self::PersonalBots => Setting::AgentPersonalBots,
         }
     }
 }

@@ -353,6 +353,8 @@ fn agent_inputs_queue_hud_and_image_viewer_offer_full_context_menus() {
         time_used_seconds: 5,
         created_at: 0,
         updated_at: 0,
+        wake_at: None,
+        wake_reason: None,
     });
     app.agent.transcript.update_plan(vec![
         PlanItem {

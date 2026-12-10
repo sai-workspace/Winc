@@ -30,6 +30,8 @@ pub enum ChildViewHit {
     StopWorker,
     /// 在子视图顶部直接合并当前托管 Worker 的 Worktree 变更（`true` 为 squash）
     MergeWorker(bool),
+    /// 将当前托管 Worker 的隔离 Git Worktree 一键在 Winc 编辑器/终端/差异视图中打开接管
+    OpenWorktreeInIde,
     /// 在子视图顶部直接批准当前托管 Worker 的第 `idx` 个权限选项
     PermAllow(usize),
     /// 在子视图顶部直接拒绝当前托管 Worker 的挂起权限请求

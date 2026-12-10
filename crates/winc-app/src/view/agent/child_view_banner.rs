@@ -152,6 +152,25 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         app.hits.agent.push(det_r, det_hit);
         right_edge = det_r.x - gap;
 
+        if *has_worktree {
+            let open_w = ui::action_button_w(app, frame, "打开 Worktree", 92.0);
+            if right_edge - open_w > back_r.right() + 90.0 {
+                let open_r = Rect::new(right_edge - open_w, row1.y, open_w, 24.0);
+                let open_hit = AgentHit::ChildView(ChildViewHit::OpenWorktreeInIde);
+                draw_action_button(
+                    app,
+                    frame,
+                    open_r,
+                    "打开 Worktree",
+                    ButtonRole::Normal,
+                    true,
+                    hover == Some(open_hit),
+                );
+                app.hits.agent.push(open_r, open_hit);
+                right_edge = open_r.x - gap;
+            }
+        }
+
         if *busy {
             let stop_w = ui::action_button_w(app, frame, "停止", 46.0);
             if right_edge - stop_w > back_r.right() + 90.0 {

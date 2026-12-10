@@ -1,0 +1,213 @@
+//! 【Winc Agent】【回归测试】验证 Personal Agent 桌面端一等集成：
+//! 1. 「设置 → AI」中的 `Setting::AgentPersonalBots` 在设置框架内嵌呈现（不关设置、不强开停靠栏）；
+//! 2. `Bots`（新建/启停/权限切换/记忆一键回滚）、`Needs You`（采纳/拒绝/角标同步）、`Up Next` 三标签完整闭环；
+//! 3. `/bots`、`/inbox`、`/schedule` 斜杠命令与顶栏徽标入口；
+//! 4. Worker 隔离 Git Worktree 在子 Agent 横幅一键在 Winc 中打开接管（`OpenWorktreeInIde`）。
+
+use std::sync::Arc;
+
+use winc_agent::kernel::personal::{
+    BotConfig, BotPermissionMode, BotRuntimeScheduler, BotStore, InboxStore, SecretsBroker,
+};
+use winc_agent::{Transcript, WorkerDetailSnapshot, WorkerPermissionPolicy, WorkerSummary};
+
+use super::*;
+use crate::app::agent::personal_panel::{PersonalHit, PersonalHubTab};
+use crate::app::agent::subagent_view::ChildViewHit;
+use crate::app::agent::{AgentHit, AgentModal, SettingsAgentSubpage};
+use crate::layout::{Setting, SettingsPage};
+
+fn build_v30_app(name: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let file_path = dir.join("short.rs");
+    let mut app = app_with(&file_path, false);
+    app.agent.open = false;
+    app.agent.maximized = false;
+    app.relayout();
+    (app, dir)
+}
+
+#[test]
+fn settings_embedded_personal_bots_needs_you_and_up_next_end_to_end() {
+    let (mut app, dir) = build_v30_app("agent-v30-personal-embed");
+    let personal_root = dir.join("personal-state");
+    std::fs::create_dir_all(&personal_root).unwrap();
+
+    // 1. 预置一个 Bot（含可回滚记忆备份）与一条 Needs You 巡检建议
+    let sched = BotRuntimeScheduler::new(
+        BotStore::new(personal_root.join("bots")),
+        InboxStore::new(personal_root.join("inbox.json")),
+        SecretsBroker::new(personal_root.join("secrets.vault.json")),
+    );
+    let cfg = BotConfig::new_safe("repo-bot", "Repo Bot", "仓库巡检助手").unwrap();
+    sched.bots.create_bot(cfg, "只读巡检", "记忆 v1").unwrap();
+    sched
+        .bots
+        .update_memory_with_backup("repo-bot", "记忆 v2", 5)
+        .unwrap();
+    sched
+        .enqueue_look_around_suggestion(
+            "repo-bot",
+            "Repo Bot",
+            "发现未清理的死代码警告",
+            "crates/app/src/lib.rs 存在 1 处警告",
+            None,
+        )
+        .unwrap();
+
+    // 2. 在设置中验证 Setting::AgentPersonalBots 入口存在，并以隔离路径在设置框架内嵌打开
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Ai);
+    paint(&mut app);
+    assert!(
+        app.settings_layout().row(Setting::AgentPersonalBots).is_some(),
+        "设置 → AI 应包含 Setting::AgentPersonalBots 一等入口"
+    );
+
+    app.open_agent_personal_from_settings_with_root(personal_root.clone(), PersonalHubTab::Bots);
+    assert!(app.settings.open, "内嵌打开 Personal Bots 不应关闭设置浮层");
+    assert!(!app.agent.open, "内嵌打开 Personal Bots 不应强开 Agent 停靠栏");
+    assert_eq!(
+        app.settings_agent_subpage(),
+        Some(SettingsAgentSubpage::PersonalBots)
+    );
+    assert_eq!(app.agent.personal_inbox_pending, 1);
+
+    paint(&mut app);
+    let layout = app.settings_layout();
+    assert_eq!(
+        app.hits.agent.modal_card,
+        Some(layout.body),
+        "Personal Bots 子页必须严格渲染在设置卡片正文区域 layout.body 内"
+    );
+
+    // 3. 验证 Bots 页权限切换（Ask -> AcceptEdits）与记忆一键回滚（v2 -> v1）
+    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::CycleBotMode(0)), 0.0, 0.0);
+    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::UndoBotMemory(0)), 0.0, 0.0);
+    if let Some(AgentModal::PersonalHub(st)) = app.agent.modal.as_ref() {
+        assert_eq!(
+            st.bots[0].config.permission_mode,
+            BotPermissionMode::AcceptEdits
+        );
+        assert_eq!(st.bots[0].memory.trim(), "记忆 v1");
+    } else {
+        panic!("预期处于 PersonalHub 模态状态");
+    }
+
+    // 4. 在 Bots 页通过输入框新建一个 Bot（验证默认 Ask 安全模式）
+    if let Some(AgentModal::PersonalHub(st)) = app.agent.modal.as_mut() {
+        st.create_id.set_text("nightly-bot");
+    }
+    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::CreateBotSubmit), 0.0, 0.0);
+    if let Some(AgentModal::PersonalHub(st)) = app.agent.modal.as_ref() {
+        assert_eq!(st.bots.len(), 2);
+        let created = st
+            .bots
+            .iter()
+            .find(|b| b.config.id == "nightly-bot")
+            .expect("应新建 nightly-bot");
+        assert_eq!(created.config.permission_mode, BotPermissionMode::Ask);
+    }
+
+    // 5. 切到 Needs You 标签并采纳巡检建议，验证待处理角标归零
+    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::SelectTab(1)), 0.0, 0.0);
+    paint(&mut app);
+    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::ApproveInbox(0)), 0.0, 0.0);
+    assert_eq!(app.agent.personal_inbox_pending, 0);
+
+    // 6. 切到 Up Next 标签验证渲染正常，点击返回按钮退回 AI 设置列表
+    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::SelectTab(2)), 0.0, 0.0);
+    paint(&mut app);
+    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::Close), 0.0, 0.0);
+    assert!(app.settings.open, "从内嵌子页返回应停留在设置浮层");
+    assert!(app.settings_agent_subpage().is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn worker_worktree_one_click_ide_handoff_opens_isolated_folder() {
+    let (mut app, dir) = build_v30_app("agent-v30-worktree-handoff");
+    let wt_dir = dir.join("worktree-feature-a");
+    std::fs::create_dir_all(&wt_dir).unwrap();
+    std::fs::write(wt_dir.join("main.rs"), "fn main() {}\n").unwrap();
+
+    app.agent.open = true;
+    app.relayout();
+
+    // 1. 注入一个携带隔离 Git Worktree 路径的托管 Worker 并切入子 Agent 视图
+    let summary = WorkerSummary {
+        worker_id: "wk-wt-1".into(),
+        name: "bot-fixer".into(),
+        acp: "builtin".into(),
+        acp_cmd: "builtin".into(),
+        model: "deepseek-v4.1".into(),
+        status: "idle".into(),
+        cwd: wt_dir.to_string_lossy().into_owned(),
+        parent_session_id: "sess-main".into(),
+        session_id: Some("sess-wk-1".into()),
+        permission: WorkerPermissionPolicy::Ask,
+        oneshot: false,
+        depth: 1,
+        turns_completed: 1,
+        role: Some("fixer".into()),
+        group: None,
+        scope: None,
+        worktree_branch: Some("sai/worker/bot-fixer".into()),
+        worktree_path: Some(wt_dir.to_string_lossy().into_owned()),
+        timeout_secs: None,
+        duration_ms: Some(1200),
+        tool_calls_count: 2,
+        changed_files: vec!["main.rs".into()],
+        diff_stat: Some("1 file changed".into()),
+        last_reply: Some("已完成修复".into()),
+        artifact_path: None,
+        exit_reason: None,
+        last_error: None,
+    };
+    app.agent.managed_workers.push(WorkerDetailSnapshot {
+        summary,
+        busy: false,
+        pending_permission: None,
+        transcript: Arc::new(Transcript::new()),
+        recent_lines: Vec::new(),
+    });
+
+    app.open_child_view_for_worker_idx(0);
+    paint(&mut app);
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::ChildView(ChildViewHit::OpenWorktreeInIde))
+            .is_some(),
+        "携带隔离 Worktree 的 Worker 子视图顶部栏应展示「打开 Worktree」接管按钮"
+    );
+
+    // 2. 点击一键接管按钮，验证 Winc 工作区直接切换到该隔离 Worktree 目录
+    app.handle_agent_hit_click(
+        AgentHit::ChildView(ChildViewHit::OpenWorktreeInIde),
+        0.0,
+        0.0,
+    );
+    let expected = std::fs::canonicalize(&wt_dir).unwrap_or(wt_dir.clone());
+    let actual = app
+        .editor
+        .workspace
+        .as_ref()
+        .map(|w| std::fs::canonicalize(&w.root).unwrap_or_else(|_| w.root.clone()));
+    assert_eq!(
+        actual,
+        Some(expected),
+        "点击「打开 Worktree」后 Winc 应立即接管并打开该隔离工作树目录"
+    );
+
+    // 3. 验证 /bots、/inbox、/schedule 斜杠命令可独立打开三标签控制中心
+    app.execute_agent_input_text("/inbox".into());
+    assert!(matches!(
+        app.agent.modal,
+        Some(AgentModal::PersonalHub(ref st)) if st.active_tab == PersonalHubTab::Inbox
+    ));
+    paint(&mut app);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

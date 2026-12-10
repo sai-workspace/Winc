@@ -52,6 +52,46 @@ impl App {
                     self.request_redraw();
                 }
             }
+            ChildViewHit::OpenWorktreeInIde => {
+                let wt_info = self
+                    .agent
+                    .child_view
+                    .as_ref()
+                    .and_then(|v| match &v.source {
+                        ChildAgentViewSource::Worker { worker_id, .. } => self
+                            .agent
+                            .managed_workers
+                            .iter()
+                            .find(|w| w.summary.worker_id == *worker_id)
+                            .and_then(|w| {
+                                w.summary
+                                    .worktree_path
+                                    .as_deref()
+                                    .map(|p| (w.summary.name.clone(), std::path::PathBuf::from(p)))
+                            }),
+                        _ => None,
+                    });
+                if let Some((w_name, wt_path)) = wt_info {
+                    #[allow(
+                        clippy::disallowed_methods,
+                        reason = "托管 Worker 的隔离 Git Worktree 位于本机文件系统"
+                    )]
+                    let exists = wt_path.is_dir();
+                    if exists {
+                        self.open_folder_now(&wt_path);
+                        self.agent.push_toast(
+                            format!("已接管 Worker `{w_name}` 的隔离 Worktree: {}", wt_path.display()),
+                            false,
+                        );
+                    } else {
+                        self.agent.push_toast(
+                            format!("Worktree 目录不存在或已清理: {}", wt_path.display()),
+                            true,
+                        );
+                    }
+                    self.request_redraw();
+                }
+            }
             ChildViewHit::PermAllow(opt_idx) => {
                 let req = self.active_child_worker_permission().map(|(wid, p)| {
                     let opt = p.options.get(opt_idx).map(|o| o.option_id.clone());

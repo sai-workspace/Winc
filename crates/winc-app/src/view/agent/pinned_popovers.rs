@@ -38,6 +38,7 @@ fn popover_card_x(timeline_rect: Rect, bar: Rect, card_w: f32) -> f32 {
 pub(super) fn goal_status_meta(p: &Palette, status: ThreadGoalStatus) -> (&'static str, Color) {
     match status {
         ThreadGoalStatus::Active => ("运行中", p.accent),
+        ThreadGoalStatus::Sleeping => ("休眠待唤醒", p.text_muted),
         ThreadGoalStatus::Paused => ("已暂停", p.warning),
         ThreadGoalStatus::Blocked => ("已阻塞", p.warning),
         ThreadGoalStatus::UsageLimited => ("限流等待", p.warning),

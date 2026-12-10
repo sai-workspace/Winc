@@ -273,6 +273,8 @@ fn code_mode_goal_async_turn_settles_and_folds_exec_and_nested_tools_into_worked
         time_used_seconds: 12,
         created_at: 1_700_000_000,
         updated_at: 1_700_000_012,
+        wake_at: None,
+        wake_reason: None,
     });
 
     // 2. 内核发起无 PromptFinished 的自动续跑：思考 -> Code Mode exec -> 嵌套 bash / read
@@ -402,6 +404,8 @@ fn code_mode_goal_async_turn_settles_and_folds_exec_and_nested_tools_into_worked
                 time_used_seconds: 28,
                 created_at: 1_700_000_000,
                 updated_at: 1_700_000_028,
+                wake_at: None,
+                wake_reason: None,
             })),
         },
     );
@@ -546,6 +550,8 @@ fn goal_turn_started_renders_chapter_badges_splits_worked_folds_and_opens_goal_m
         time_used_seconds: 84,
         created_at: 1_700_000_000,
         updated_at: 1_700_000_084,
+        wake_at: None,
+        wake_reason: None,
     });
 
     // 1. 推送第 1 轮 GoalTurnStarted + 思考 + 总结

@@ -24,6 +24,7 @@ pub(super) mod inspector;
 pub(super) mod jev;
 pub(super) mod memory;
 pub(super) mod memory_detail;
+pub(super) mod personal;
 pub(super) mod picker;
 pub(super) mod picker_chrome;
 pub(super) mod picker_context;
@@ -109,6 +110,7 @@ fn draw_modal_body(app: &mut App, frame: &mut Frame<'_>, modal_kind: ModalKind, 
         ModalKind::ImageViewer => image_viewer::draw(app, frame, card),
         ModalKind::WorkerDetail => worker_detail::draw(app, frame, card),
         ModalKind::Btw => btw::draw(app, frame, card),
+        ModalKind::PersonalHub => personal::draw(app, frame, card),
         ModalKind::Picker => unreachable!(),
     }
 }
@@ -170,6 +172,7 @@ pub(super) enum ModalKind {
     ImageViewer,
     WorkerDetail,
     Btw,
+    PersonalHub,
 }
 
 fn modal_tag(app: &App) -> Option<ModalKind> {
@@ -189,6 +192,7 @@ fn modal_tag(app: &App) -> Option<ModalKind> {
         AgentModal::ImageViewer(_) => Some(ModalKind::ImageViewer),
         AgentModal::WorkerDetail(_) => Some(ModalKind::WorkerDetail),
         AgentModal::Btw(_) => Some(ModalKind::Btw),
+        AgentModal::PersonalHub(_) => Some(ModalKind::PersonalHub),
     }
 }
 

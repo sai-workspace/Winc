@@ -676,6 +676,7 @@ impl App {
             Setting::AgentPromptConfig => return self.open_agent_prompt_config_from_settings(),
             Setting::AgentCodeMode => return self.open_agent_codemode_from_settings(),
             Setting::AgentSystemPrompt => return self.open_agent_system_prompt_from_settings(),
+            Setting::AgentPersonalBots => return self.open_agent_personal_from_settings(),
             Setting::Keymap => return self.open_keymap_menu_at(row.control),
             Setting::KeyMatches => return self.show_key_matches(),
             _ => return,

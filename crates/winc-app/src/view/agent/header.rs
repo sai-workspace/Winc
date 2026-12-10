@@ -126,6 +126,30 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
             app.hits.agent.push(r, AgentHit::HeaderTree);
             cursor_right -= step;
         }
+        // Personal Bots / Needs You 顶栏轻量入口（无待办时呈柔和图标，有待办时显示克制数字胶囊）
+        let pending = app.agent.personal_inbox_pending;
+        let personal_w = if pending > 0 { 52.0 } else { BUTTON_SMALL };
+        if cursor_right - personal_w >= left_x + 96.0 {
+            let r = Rect::new(cursor_right - personal_w, btn_y, personal_w, BUTTON_SMALL);
+            let hovered = hover == Some(AgentHit::HeaderPersonalHub);
+            draw_button(frame, p, r, bar, hovered, false);
+            let icon_col = if pending > 0 {
+                p.warning
+            } else if hovered {
+                p.text
+            } else {
+                p.text_dim
+            };
+            if pending > 0 {
+                icons::sparkle(frame, (r.x + 10.0, r.y + r.h / 2.0), icon_col, bar);
+                let badge = format!("{pending}");
+                ui_text_small(frame, app, r.x + 20.0, r, &badge, p.warning, bar);
+            } else {
+                icons::sparkle(frame, center(r), icon_col, bar);
+            }
+            app.hits.agent.push(r, AgentHit::HeaderPersonalHub);
+            cursor_right -= personal_w + 4.0;
+        }
         cursor_right -= 4.0;
     }
 

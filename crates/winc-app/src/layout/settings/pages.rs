@@ -432,6 +432,7 @@ impl SettingsPage {
                             S::AgentPromptConfig,
                             S::AgentCodeMode,
                             S::AgentSystemPrompt,
+                            S::AgentPersonalBots,
                         ],
                     ),
                     group(
@@ -702,6 +703,7 @@ impl Setting {
             | S::AgentPromptConfig
             | S::AgentCodeMode
             | S::AgentSystemPrompt
+            | S::AgentPersonalBots
             | S::AiHeader(_)
             | S::AddAiHeader => SettingsPage::Ai,
             S::ExplorerMenu | S::FileAssociations => SettingsPage::General,

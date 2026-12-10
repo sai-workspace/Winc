@@ -198,7 +198,8 @@ impl Setting {
             | S::AgentConnect
             | S::AgentPromptConfig
             | S::AgentCodeMode
-            | S::AgentSystemPrompt => return None,
+            | S::AgentSystemPrompt
+            | S::AgentPersonalBots => return None,
             // 提示词保存在单独的文件中。
             S::AiCommitPrompt => return None,
         })
@@ -385,6 +386,7 @@ impl Setting {
             Setting::AgentPromptConfig => t!("settings-agent-prompt-config"),
             Setting::AgentCodeMode => t!("settings-agent-codemode"),
             Setting::AgentSystemPrompt => t!("settings-agent-system-prompt"),
+            Setting::AgentPersonalBots => t!("settings-agent-personal-bots"),
             Setting::LatexPath => t!("settings-latex-path"),
             Setting::TerminalModule => t!("settings-terminal-module"),
             Setting::RemoteModule => t!("settings-remote-module"),
@@ -571,6 +573,7 @@ impl Setting {
             Setting::AgentPromptConfig => Some(t!("settings-agent-prompt-config-desc")),
             Setting::AgentCodeMode => Some(t!("settings-agent-codemode-desc")),
             Setting::AgentSystemPrompt => Some(t!("settings-agent-system-prompt-desc")),
+            Setting::AgentPersonalBots => Some(t!("settings-agent-personal-bots-desc")),
             Setting::LatexPath => Some(t!("settings-latex-path-desc")),
             Setting::LatexFocus => Some(t!("settings-latex-focus-desc")),
             Setting::TerminalShell => Some(t!("settings-terminal-shell-desc")),

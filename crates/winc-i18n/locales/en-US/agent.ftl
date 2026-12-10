@@ -31,6 +31,9 @@ settings-agent-codemode-button = Configure
 settings-agent-system-prompt = System Prompt Inspector
 settings-agent-system-prompt-desc = Inspect the assembled system prompt and exposed tool schemas of the active session (/system-prompt)
 settings-agent-system-prompt-button = Inspect
+settings-agent-personal-bots = Personal Bots & Needs You
+settings-agent-personal-bots-desc = Manage local Bot-as-a-Folder profiles, permission modes, memory undo, global Needs You queue, and Up Next schedules (/bots, /inbox)
+settings-agent-personal-bots-button = Manage Bots
 
 agent-tip-divider = Drag to resize Agent panel (double-click to reset)
 agent-tip-thread-switcher = Switch or search conversation threads

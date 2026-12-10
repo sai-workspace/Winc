@@ -75,6 +75,19 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             "输入自定义上下文上限（支持 128k、256k、1m 或 max）".to_owned()
         }
         AgentHit::InspectorCopy => "复制当前审查页全文".to_owned(),
+        AgentHit::HeaderPersonalHub => {
+            if app.agent.personal_inbox_pending > 0 {
+                format!(
+                    "Personal Bots 与 Needs You（{} 条待处理，/inbox）",
+                    app.agent.personal_inbox_pending
+                )
+            } else {
+                "Personal Bots、Needs You 与 Up Next 控制中心 (/bots)".to_owned()
+            }
+        }
+        AgentHit::ChildView(crate::app::agent::subagent_view::ChildViewHit::OpenWorktreeInIde) => {
+            "在 Winc 编辑器、差异视图与终端中一键接管此 Worker 的隔离 Git Worktree".to_owned()
+        }
         AgentHit::HeaderNewThread => with_key("新建对话线程", Some(Action::NewAgentThread)),
         AgentHit::PermissionOption(idx) => {
             let perm = app.agent.permission.as_ref()?;

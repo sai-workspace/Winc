@@ -488,6 +488,7 @@ checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
  "num-traits",
+ "serde",
  "windows-link",
 ]
 
@@ -3082,7 +3083,6 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 [[package]]
 name = "sai-core"
 version = "0.3.0"
-source = "git+https://github.com/sai-workspace/sai.git?rev=37992b472efeb384bab3377e06a716ae25fdcb98#37992b472efeb384bab3377e06a716ae25fdcb98"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

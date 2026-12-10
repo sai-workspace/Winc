@@ -31,6 +31,9 @@ settings-agent-codemode-button = 配置沙箱
 settings-agent-system-prompt = 系统提示词审查
 settings-agent-system-prompt-desc = 只读查看当前会话实际组装的系统提示词与暴露工具列表（/system-prompt）
 settings-agent-system-prompt-button = 审查查看
+settings-agent-personal-bots = Personal Bots 与 Needs You
+settings-agent-personal-bots-desc = 管理本地 Bot-as-a-Folder 档案、权限模式、记忆回滚、全局 Needs You 收件箱与 Up Next 调度（/bots · /inbox）
+settings-agent-personal-bots-button = 管理 Bots
 
 agent-tip-divider = 拖动调整 Agent 面板宽度（双击恢复默认）
 agent-tip-thread-switcher = 切换或搜索对话线程

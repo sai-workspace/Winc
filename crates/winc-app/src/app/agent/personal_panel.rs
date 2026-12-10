@@ -1,0 +1,376 @@
+//! 【Winc Agent】【Personal Agent 控制面状态机】承接 `Bots`、`Needs You` 与 `Up Next` 三标签视图，
+//! 同时支持在「设置 → AI」框架内嵌呈现以及通过 `/bots`、`/inbox`、`/schedule` 与顶栏入口快速调起。
+
+#[cfg(test)]
+use std::path::PathBuf;
+
+#[cfg(test)]
+use winc_agent::kernel::personal::{BotStore, SecretsBroker};
+use winc_agent::kernel::personal::{
+    BotConfig, BotPermissionMode, BotProfile, BotRuntimeScheduler, InboxResolutionKind, InboxStore,
+    NeedsYouItem, NeedsYouKind, UpNextItem, short_inbox_id,
+};
+
+use super::modals::AgentModal;
+use super::settings_embed::SettingsAgentSubpage;
+use super::App;
+use crate::app::Focus;
+use crate::field::TextField;
+
+/// Personal Agent 三标签页签枚举。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersonalHubTab {
+    /// Bot-as-a-Folder 列表、权限模式、启停与记忆回滚
+    Bots,
+    /// 全局 `Needs You` 异步审批、出站域名放行、提问与巡检建议
+    Inbox,
+    /// 全机 `Up Next` 自动化与巡检计划队列
+    Schedule,
+}
+
+impl PersonalHubTab {
+    /// 返回页签序号（`0=Bots`, `1=Needs You`, `2=Up Next`）。
+    pub(crate) const fn slot(self) -> u8 {
+        match self {
+            Self::Bots => 0,
+            Self::Inbox => 1,
+            Self::Schedule => 2,
+        }
+    }
+
+    /// 由页签序号恢复枚举。
+    pub(crate) const fn from_slot(slot: u8) -> Self {
+        match slot {
+            1 => Self::Inbox,
+            2 => Self::Schedule,
+            _ => Self::Bots,
+        }
+    }
+}
+
+/// Personal Agent 面板内的交互点击动作枚举（挂接于单一 `AgentHit::Personal` 槽位）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersonalHit {
+    /// 切换顶部分段标签（`0=Bots`, `1=Needs You`, `2=Up Next`）。
+    SelectTab(u8),
+    /// 聚焦新建 Bot 的 ID 输入框。
+    CreateBotField,
+    /// 提交新建 Bot（默认 `Ask` 安全权限）。
+    CreateBotSubmit,
+    /// 切换第 `idx` 个 Bot 的启用/停用状态。
+    ToggleBotEnabled(usize),
+    /// 循环切换第 `idx` 个 Bot 的权限模式。
+    CycleBotMode(usize),
+    /// 一键回滚第 `idx` 个 Bot 的最近一次 `MEMORY.md` 改动。
+    UndoBotMemory(usize),
+    /// 批准或采纳第 `idx` 条 `Needs You` 条目。
+    ApproveInbox(usize),
+    /// 拒绝第 `idx` 条 `Needs You` 条目。
+    DenyInbox(usize),
+    /// 忽略并关闭第 `idx` 条 `Needs You` 条目。
+    DismissInbox(usize),
+    /// 手动刷新磁盘快照。
+    Refresh,
+    /// 关闭面板或返回「设置 → AI」。
+    Close,
+}
+
+/// Personal Agent 控制中心桌面端弹窗与设置内嵌共享状态。
+pub(crate) struct PersonalHubModalState {
+    pub(crate) scheduler: BotRuntimeScheduler,
+    pub(crate) active_tab: PersonalHubTab,
+    pub(crate) bots: Vec<BotProfile>,
+    pub(crate) inbox: Vec<NeedsYouItem>,
+    pub(crate) up_next: Vec<UpNextItem>,
+    pub(crate) scroll: f32,
+    pub(crate) create_id: TextField,
+    pub(crate) create_focused: bool,
+    pub(crate) status_note: Option<(String, bool)>,
+}
+
+impl PersonalHubModalState {
+    /// 使用默认本地仓储构造并加载最新快照。
+    pub(crate) fn load_default(tab: PersonalHubTab) -> Self {
+        Self::load_with_scheduler(BotRuntimeScheduler::default_scheduler(), tab)
+    }
+
+    /// 使用隔离目录构造（供离屏快照回归测试使用）。
+    #[cfg(test)]
+    pub(crate) fn load_with_root(root: PathBuf, tab: PersonalHubTab) -> Self {
+        let sched = BotRuntimeScheduler::new(
+            BotStore::new(root.join("bots")),
+            InboxStore::new(root.join("inbox.json")),
+            SecretsBroker::new(root.join("secrets.vault.json")),
+        );
+        Self::load_with_scheduler(sched, tab)
+    }
+
+    /// 使用指定调度协调器加载三标签快照。
+    pub(crate) fn load_with_scheduler(scheduler: BotRuntimeScheduler, tab: PersonalHubTab) -> Self {
+        let mut st = Self {
+            scheduler,
+            active_tab: tab,
+            bots: Vec::new(),
+            inbox: Vec::new(),
+            up_next: Vec::new(),
+            scroll: 0.0,
+            create_id: TextField::default(),
+            create_focused: false,
+            status_note: None,
+        };
+        st.refresh();
+        st
+    }
+
+    /// 重新加载 `Bots`、`Needs You` 与 `Up Next` 磁盘数据。
+    pub(crate) fn refresh(&mut self) {
+        match self.scheduler.bots.list_bots() {
+            Ok(list) => self.bots = list,
+            Err(err) => self.status_note = Some((format!("读取 Bots 失败: {err}"), true)),
+        }
+        match self.scheduler.inbox.list_pending_now(None) {
+            Ok(list) => self.inbox = list,
+            Err(err) => self.status_note = Some((format!("读取 Needs You 失败: {err}"), true)),
+        }
+        match self.scheduler.list_up_next_now() {
+            Ok(list) => self.up_next = list,
+            Err(err) => self.status_note = Some((format!("计算 Up Next 失败: {err}"), true)),
+        }
+    }
+
+    /// 判断屏幕坐标 `(x, y)` 是否命中新建 Bot 输入框。
+    pub(crate) fn contains_field_point(&self, x: f32, y: f32) -> bool {
+        self.create_id.view.area.contains(x, y)
+    }
+
+    /// 以安全默认 `Ask` 权限创建新 Bot。
+    pub(crate) fn create_bot(&mut self) {
+        let raw_id = self.create_id.text().trim().to_owned();
+        if raw_id.is_empty() {
+            self.status_note = Some(("请输入 Bot ID（例如 daily-review）".to_owned(), true));
+            return;
+        }
+        match BotConfig::new_safe(&raw_id, &raw_id, "Winc 桌面端创建")
+            .and_then(|cfg| self.scheduler.bots.create_bot(cfg, "", ""))
+        {
+            Ok(profile) => {
+                let id = profile.config.id.clone();
+                self.create_id.set_text("");
+                self.create_focused = false;
+                self.refresh();
+                self.status_note = Some((format!("已创建 Bot `{id}`（默认 Ask 权限）"), false));
+            }
+            Err(err) => self.status_note = Some((format!("创建失败: {err}"), true)),
+        }
+    }
+
+    /// 切换第 `idx` 个 Bot 的启用/停用状态并持久化。
+    pub(crate) fn toggle_bot_enabled(&mut self, idx: usize) {
+        let Some(mut profile) = self.bots.get(idx).cloned() else {
+            return;
+        };
+        profile.config.enabled = !profile.config.enabled;
+        match self.scheduler.bots.save_config(&mut profile.config) {
+            Ok(()) => {
+                let id = profile.config.id.clone();
+                let state = if profile.config.enabled { "启用" } else { "停用" };
+                self.refresh();
+                self.status_note = Some((format!("Bot `{id}` 已{state}"), false));
+            }
+            Err(err) => self.status_note = Some((format!("保存配置失败: {err}"), true)),
+        }
+    }
+
+    /// 循环切换第 `idx` 个 Bot 的权限模式。
+    pub(crate) fn cycle_bot_mode(&mut self, idx: usize) {
+        let Some(mut profile) = self.bots.get(idx).cloned() else {
+            return;
+        };
+        profile.config.permission_mode = match profile.config.permission_mode {
+            BotPermissionMode::ReadOnly => BotPermissionMode::Ask,
+            BotPermissionMode::Ask => BotPermissionMode::AcceptEdits,
+            BotPermissionMode::AcceptEdits => BotPermissionMode::FullAccess,
+            BotPermissionMode::FullAccess => BotPermissionMode::ReadOnly,
+        };
+        let next = profile.config.permission_mode;
+        match self.scheduler.bots.save_config(&mut profile.config) {
+            Ok(()) => {
+                let id = profile.config.id.clone();
+                self.refresh();
+                self.status_note = Some((format!("Bot `{id}` 权限模式已切换为 {next:?}"), false));
+            }
+            Err(err) => self.status_note = Some((format!("切换权限失败: {err}"), true)),
+        }
+    }
+
+    /// 一键回滚第 `idx` 个 Bot 的最近一次 `MEMORY.md` 快照。
+    pub(crate) fn undo_bot_memory(&mut self, idx: usize) {
+        let Some(bot_id) = self.bots.get(idx).map(|b| b.config.id.clone()) else {
+            return;
+        };
+        match self.scheduler.bots.undo_memory(&bot_id) {
+            Ok(Some(_)) => {
+                self.refresh();
+                self.status_note = Some((format!("已将 `{bot_id}` 的记忆回滚至上一份快照"), false));
+            }
+            Ok(None) => {
+                self.status_note = Some((format!("Bot `{bot_id}` 暂无可回滚的记忆备份"), false));
+            }
+            Err(err) => self.status_note = Some((format!("回滚记忆失败: {err}"), true)),
+        }
+    }
+
+    /// 裁决第 `idx` 条待处理的 `Needs You` 条目。
+    pub(crate) fn resolve_inbox_item(&mut self, idx: usize, kind: InboxResolutionKind) {
+        let Some(item) = self.inbox.get(idx).cloned() else {
+            return;
+        };
+        let short = short_inbox_id(&item.id).to_owned();
+        match self.scheduler.inbox.resolve(&item.id, kind, "winc") {
+            Ok(updated) => {
+                self.refresh();
+                self.status_note = Some((
+                    format!("已处理 #{short} ({:?}): {}", updated.status, updated.title),
+                    false,
+                ));
+            }
+            Err(err) => self.status_note = Some((format!("裁决失败: {err}"), true)),
+        }
+    }
+}
+
+/// 返回权限模式的中文短标签。
+pub(crate) const fn bot_mode_label_zh(mode: BotPermissionMode) -> &'static str {
+    match mode {
+        BotPermissionMode::ReadOnly => "只读",
+        BotPermissionMode::Ask => "询问 (Ask)",
+        BotPermissionMode::AcceptEdits => "允许编辑",
+        BotPermissionMode::FullAccess => "工作区放行",
+    }
+}
+
+impl App {
+    /// 打开独立居中的 Personal Agent 面板（`/bots`、`/inbox`、`/schedule` 或顶栏徽标入口）。
+    pub(crate) fn open_agent_personal_hub(&mut self, tab: PersonalHubTab) {
+        let st = PersonalHubModalState::load_default(tab);
+        self.agent.personal_inbox_pending = st.inbox.len();
+        self.agent.modal = Some(AgentModal::PersonalHub(Box::new(st)));
+        self.focus = Focus::Agent(super::AgentFocus::Modal);
+        self.request_redraw();
+    }
+
+    /// 在「设置 → AI」框架内嵌打开 Personal Bots 与 Needs You 管理子页（不关闭设置、不弹外浮窗）。
+    pub(crate) fn open_agent_personal_from_settings(&mut self) {
+        let st = PersonalHubModalState::load_default(PersonalHubTab::Bots);
+        self.agent.personal_inbox_pending = st.inbox.len();
+        self.enter_settings_agent_subpage(SettingsAgentSubpage::PersonalBots);
+        self.agent.modal = Some(AgentModal::PersonalHub(Box::new(st)));
+        self.focus = Focus::Agent(super::AgentFocus::Modal);
+        self.request_redraw();
+    }
+
+    /// 供离屏快照测试使用隔离根目录在「设置 → AI」框架内嵌打开 Personal Bots 子页。
+    #[cfg(test)]
+    pub(crate) fn open_agent_personal_from_settings_with_root(
+        &mut self,
+        root: PathBuf,
+        tab: PersonalHubTab,
+    ) {
+        let st = PersonalHubModalState::load_with_root(root, tab);
+        self.agent.personal_inbox_pending = st.inbox.len();
+        self.enter_settings_agent_subpage(SettingsAgentSubpage::PersonalBots);
+        self.agent.modal = Some(AgentModal::PersonalHub(Box::new(st)));
+        self.focus = Focus::Agent(super::AgentFocus::Modal);
+        self.request_redraw();
+    }
+
+    /// 刷新顶栏展示的 `Needs You` 待处理角标计数（仅按需调用，不在渲染帧内读盘）。
+    #[allow(dead_code)]
+    pub(crate) fn refresh_personal_inbox_badge(&mut self) {
+        if let Ok(items) = InboxStore::default_store().list_pending_now(None) {
+            self.agent.personal_inbox_pending = items.len();
+        }
+    }
+
+    /// 分发 Personal Agent 面板内全部交互控件点击。
+    pub(crate) fn handle_agent_personal_hit(&mut self, action: PersonalHit, x: f32, y: f32) {
+        match action {
+            PersonalHit::SelectTab(slot) => {
+                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    st.active_tab = PersonalHubTab::from_slot(slot);
+                    st.scroll = 0.0;
+                    st.create_focused = false;
+                }
+            }
+            PersonalHit::CreateBotField => {
+                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    st.create_focused = true;
+                    st.status_note = None;
+                }
+                self.focus = Focus::Agent(super::AgentFocus::Modal);
+                self.click_field(x, y);
+            }
+            PersonalHit::CreateBotSubmit => {
+                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    st.create_bot();
+                    self.agent.personal_inbox_pending = st.inbox.len();
+                }
+            }
+            PersonalHit::ToggleBotEnabled(idx) => {
+                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    st.toggle_bot_enabled(idx);
+                }
+            }
+            PersonalHit::CycleBotMode(idx) => {
+                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    st.cycle_bot_mode(idx);
+                }
+            }
+            PersonalHit::UndoBotMemory(idx) => {
+                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    st.undo_bot_memory(idx);
+                }
+            }
+            PersonalHit::ApproveInbox(idx) => {
+                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    let kind = match st.inbox.get(idx).map(|i| &i.payload) {
+                        Some(NeedsYouKind::Suggestion { .. }) => {
+                            InboxResolutionKind::AcceptSuggestion
+                        }
+                        _ => InboxResolutionKind::ApproveOnce,
+                    };
+                    st.resolve_inbox_item(idx, kind);
+                    self.agent.personal_inbox_pending = st.inbox.len();
+                }
+            }
+            PersonalHit::DenyInbox(idx) => {
+                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    st.resolve_inbox_item(idx, InboxResolutionKind::Deny { reason: None });
+                    self.agent.personal_inbox_pending = st.inbox.len();
+                }
+            }
+            PersonalHit::DismissInbox(idx) => {
+                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    st.resolve_inbox_item(idx, InboxResolutionKind::Dismiss);
+                    self.agent.personal_inbox_pending = st.inbox.len();
+                }
+            }
+            PersonalHit::Refresh => {
+                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    st.refresh();
+                    self.agent.personal_inbox_pending = st.inbox.len();
+                    st.status_note = Some(("已刷新本地 Bots、Needs You 与 Up Next".to_owned(), false));
+                }
+            }
+            PersonalHit::Close => {
+                if self.is_agent_modal_embedded_in_settings() {
+                    self.exit_settings_agent_subpage();
+                    return;
+                }
+                self.agent.modal = None;
+                self.focus = Focus::Agent(super::AgentFocus::Composer);
+            }
+        }
+        self.request_redraw();
+    }
+}

@@ -434,6 +434,8 @@ pub enum Setting {
     AgentCodeMode,
     /// 打开当前会话的系统提示词与工具暴露只读审查面板（`/system-prompt`）。
     AgentSystemPrompt,
+    /// 在设置框架内嵌管理 Personal Bots、Needs You 收件箱与 Up Next 计划（`/bots`）。
+    AgentPersonalBots,
     /// 「请求头」一组中名为该值的请求头（`ai.headers` 中的一项），右侧填写值。
     AiHeader(&'static str),
     /// 「请求头」一组末尾的「添加请求头…」：按「名称: 值」填写一项。

@@ -690,6 +690,15 @@ impl App {
             AgentHit::PromptConfig(action) => self.handle_agent_prompt_config_hit(action, x, y),
             AgentHit::Memory(action) => self.handle_agent_memory_hit(action, x, y),
             AgentHit::CodeMode(action) => self.handle_agent_codemode_hit(action, x, y),
+            AgentHit::Personal(action) => self.handle_agent_personal_hit(action, x, y),
+            AgentHit::HeaderPersonalHub => {
+                let tab = if self.agent.personal_inbox_pending > 0 {
+                    super::personal_panel::PersonalHubTab::Inbox
+                } else {
+                    super::personal_panel::PersonalHubTab::Bots
+                };
+                self.open_agent_personal_hub(tab);
+            }
             AgentHit::ImageViewer(action) => self.handle_agent_image_viewer_hit(action, x, y),
             AgentHit::UserBubble(_)
             | AgentHit::UserEdit(_)

@@ -470,6 +470,13 @@ impl App {
                                 self.save_agent_codemode_modal();
                                 return;
                             }
+                            Some(AgentModal::PersonalHub(st)) if st.create_focused => {
+                                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                                    st.create_bot();
+                                }
+                                self.request_redraw();
+                                return;
+                            }
                             Some(AgentModal::Btw(_)) => {
                                 self.submit_agent_btw_input();
                                 return;
@@ -640,6 +647,7 @@ impl App {
                 AgentModal::AcpConfig(st) => st.contains_field_point(x, y),
                 AgentModal::PromptConfig(st) => st.contains_field_point(x, y),
                 AgentModal::CodeMode(st) => st.contains_field_point(x, y),
+                AgentModal::PersonalHub(st) => st.contains_field_point(x, y),
                 AgentModal::Btw(st) => st.contains_field_point(x, y),
                 _ => false,
             };

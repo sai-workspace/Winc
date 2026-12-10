@@ -13,6 +13,7 @@ use super::connect::ConnectHit;
 use super::context_detail::ContextDetailHit;
 use super::image_viewer::ImageViewerHit;
 use super::memory_panel::MemoryModalHit;
+use super::personal_panel::PersonalHit;
 use super::prompt_config_panel::PromptConfigHit;
 use super::subagent_view::ChildViewHit;
 
@@ -29,6 +30,8 @@ pub enum AgentHit {
     HeaderNewThread,
     /// 顶部打开 `/tree` 会话树。
     HeaderTree,
+    /// 顶部打开 Personal Bots 与全局 `Needs You` 异步控制中心。
+    HeaderPersonalHub,
     /// 打开 `/goal` 长程目标控制弹窗（位于右上角悬浮 HUD）。
     HeaderGoal,
     /// 切换 Cursor 右侧/左侧分栏停靠方向。
@@ -298,6 +301,8 @@ pub enum AgentHit {
     Memory(MemoryModalHit),
     /// `/codemode` 持久 JS 沙箱配置弹窗交互动作。
     CodeMode(CodeModeHit),
+    /// `/bots`、`/inbox`、`/schedule` Personal Agent 控制中心交互动作。
+    Personal(PersonalHit),
     /// 内置图片查看器浮层交互控件。
     ImageViewer(ImageViewerHit),
     /// `Ctrl/Cmd+K` 内联快速编辑：采纳或执行。
@@ -500,6 +505,7 @@ impl AgentHit {
                 | Self::AcpConfig(AcpConfigHit::Field(_))
                 | Self::PromptConfig(PromptConfigHit::Field(_))
                 | Self::CodeMode(CodeModeHit::YieldField)
+                | Self::Personal(PersonalHit::CreateBotField)
                 | Self::Btw(BtwHit::Input)
                 | Self::ImageViewer(ImageViewerHit::Stage)
                 | Self::PickerSearchField

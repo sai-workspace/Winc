@@ -134,6 +134,7 @@ pub(crate) enum AgentModal {
     ImageViewer(super::image_viewer::ImageViewerState),
     WorkerDetail(super::worker_hud::WorkerDetailModalState),
     Btw(super::btw_panel::BtwModalState),
+    PersonalHub(Box<super::personal_panel::PersonalHubModalState>),
 }
 
 impl App {
@@ -708,6 +709,7 @@ impl App {
             Some(AgentModal::AcpConfig(st)) => st.focused_field_mut(),
             Some(AgentModal::PromptConfig(st)) => Some(st.focused_field_mut()),
             Some(AgentModal::CodeMode(st)) if st.yield_focused => Some(&mut st.yield_ms),
+            Some(AgentModal::PersonalHub(st)) if st.create_focused => Some(&mut st.create_id),
             Some(AgentModal::Btw(st)) => Some(&mut st.input),
             _ => {
                 if let Some(el) = &mut self.agent.elicitation

@@ -51,6 +51,7 @@ mod agent_v26_sticky_fold;
 mod agent_v27_web_search;
 mod agent_v28_external_completion;
 mod agent_v29_settings_embed_and_modal_layout;
+mod agent_v30_personal_bots_and_inbox;
 mod editor;
 #[cfg(unix)]
 mod git;

@@ -95,6 +95,7 @@ impl App {
                 Some(AgentModal::AcpConfig(st)) => st.status_note = None,
                 Some(AgentModal::PromptConfig(st)) => st.status_note = None,
                 Some(AgentModal::CodeMode(st)) => st.status_note = None,
+                Some(AgentModal::PersonalHub(st)) => st.status_note = None,
                 Some(AgentModal::Btw(st)) => st.status_note = None,
                 Some(AgentModal::Connect(st)) => {
                     st.status_note = None;

@@ -75,6 +75,15 @@ impl App {
             "/system-prompt" => self.request_agent_system_prompt(),
             "/prompt-config" | "/prompt" => self.handle_agent_prompt_config_command(rest),
             "/codemode" | "/code-mode" => self.handle_agent_codemode_command(rest),
+            "/bots" | "/bot" => {
+                self.open_agent_personal_hub(super::personal_panel::PersonalHubTab::Bots);
+            }
+            "/inbox" | "/needs" | "/needs-you" => {
+                self.open_agent_personal_hub(super::personal_panel::PersonalHubTab::Inbox);
+            }
+            "/schedule" | "/up-next" => {
+                self.open_agent_personal_hub(super::personal_panel::PersonalHubTab::Schedule);
+            }
             "/goal" => {
                 if rest.is_empty() {
                     self.open_agent_goal_modal();
