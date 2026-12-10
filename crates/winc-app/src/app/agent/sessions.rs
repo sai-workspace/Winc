@@ -618,6 +618,7 @@ impl App {
         self.agent.in_flight_prompts.push_back(prompt_id);
         self.agent.auto_follow = true;
         let backend = self.active_agent_backend_id();
+        self.mirror_agent_user_prompt(&backend, &sid, &text);
         if let Some(host) = &self.agent.host {
             let _ = host.send_to(
                 &backend,

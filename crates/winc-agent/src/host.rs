@@ -17,6 +17,7 @@ use crate::acp::backend::{
 use crate::acp::{AcpCommand, AcpConfig, AcpEvent, SessionSummary};
 use crate::backend_id::canonical_backend_id;
 use crate::connection_test::ConnectionTestResult;
+pub(crate) use crate::host_tasks::BackendDriver;
 use crate::kernel::BuiltinLaunchConfig;
 use crate::kernel::ai::WireApi;
 use crate::kernel::discovery::{DiscoveredModel, DiscoveredProviderResult};
@@ -128,50 +129,8 @@ pub enum AgentHostEvent {
     },
     /// 后台异步单层扫描工作区外目录完成（供 `@C:\...` / `@/...` 等外部路径补全零阻塞消费）
     ExternalDirEntries(crate::external_dir_scan::ExternalDirScanResult),
-}
-
-/// 进程池中托管的单个实时后端驱动（支持后台异步非阻塞启动或直连句柄）。
-pub(crate) enum BackendDriver {
-    /// 后台 `spawn_blocking` 启动中的非阻塞命令转发通道（UI 主线程零等待 TLS 与进程拉起）
-    Queued(tokio_mpsc::UnboundedSender<AcpCommand>),
-    /// 仅记录下发指令的轻量内存测试桩通道（供上层离线单测验证协议顺序）
-    Recording(std_mpsc::Sender<AcpCommand>),
-    /// 同步直连句柄（供单元测试桩等无运行时直连场景复用）
-    #[cfg(test)]
-    Direct(BackendHandle),
-}
-
-impl BackendDriver {
-    fn send(&self, cmd: AcpCommand) {
-        match self {
-            Self::Queued(tx) => {
-                let _ = tx.send(cmd);
-            }
-            Self::Recording(tx) => {
-                let _ = tx.send(cmd);
-            }
-            #[cfg(test)]
-            Self::Direct(handle) => handle.send(cmd),
-        }
-    }
-
-    fn shutdown_async(self, rt: &Runtime) {
-        match self {
-            Self::Queued(tx) => {
-                let _ = tx.send(AcpCommand::Shutdown);
-            }
-            Self::Recording(tx) => {
-                let _ = tx.send(AcpCommand::Shutdown);
-            }
-            #[cfg(test)]
-            Self::Direct(handle) => {
-                rt.spawn(async move {
-                    handle.shutdown().await;
-                });
-            }
-        }
-        let _ = rt;
-    }
+    /// 来自 `sai daemon` 宿主桥的下行控制指令（供 Bot 协调器驱动 Winc 活跃普通/ACP 会话）
+    DaemonHostCommand(sai_server::protocol::host_bridge::HostBridgeDownstream),
 }
 
 /// 进程池中托管的单个实时后端实例。
@@ -200,6 +159,8 @@ pub struct AgentHost {
     pub(crate) completion_scan_cancel: std::sync::Mutex<Option<Arc<AtomicBool>>>,
     /// 当前在途的 `@` 外部目录单层扫描取消标志（切换目标目录时立即取消旧扫描）
     pub(crate) external_dir_scan_cancel: std::sync::Mutex<Option<Arc<AtomicBool>>>,
+    /// 惰性建立的 `Winc -> sai daemon` 宿主双向镜像桥客户端
+    pub(crate) host_mirror: Option<sai_server::ipc::host_bridge_client::HostBridgeClient>,
 }
 
 impl AgentHost {
@@ -226,6 +187,7 @@ impl AgentHost {
             discovery_in_flight: Arc::new(AtomicBool::new(false)),
             completion_scan_cancel: std::sync::Mutex::new(None),
             external_dir_scan_cancel: std::sync::Mutex::new(None),
+            host_mirror: None,
         }
     }
 
@@ -696,7 +658,8 @@ impl AgentHost {
                 | AgentHostEvent::ModelLogoFetched { .. }
                 | AgentHostEvent::DiscoveredSessions(_)
                 | AgentHostEvent::CompletionFiles { .. }
-                | AgentHostEvent::ExternalDirEntries(_) => events.push(ev),
+                | AgentHostEvent::ExternalDirEntries(_)
+                | AgentHostEvent::DaemonHostCommand(_) => events.push(ev),
             }
         }
         events
@@ -724,6 +687,7 @@ impl AgentHost {
 
     /// 优雅关闭进程池中的所有后端实例与统一 Worker 运行时。
     pub fn shutdown(&mut self) {
+        self.shutdown_host_mirror();
         if let Some(wr) = self.worker_runtime.take() {
             wr.shutdown_all();
         }

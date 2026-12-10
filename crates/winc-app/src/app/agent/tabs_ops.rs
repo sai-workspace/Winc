@@ -77,6 +77,7 @@ impl App {
         if key != self.agent.active_tab_key {
             if let Some(slot) = self.agent.parallel_sessions.remove(key) {
                 let backend = winc_agent::canonical_backend_id(&slot.backend);
+                self.mirror_agent_tab_closed(&backend, slot.transcript.session_id.as_deref());
                 if slot.busy
                     && let Some(sid) = slot.transcript.session_id.as_deref()
                     && let Some(host) = &self.agent.host
@@ -104,6 +105,8 @@ impl App {
         // 2. 关闭当前前台标签：先取消自身在途任务，再优先切到相邻的另一已打开标签（支持跨内核）
         self.agent.child_view = None;
         let closing_backend = self.active_agent_backend_id();
+        let closing_sid = self.agent.transcript.session_id.clone();
+        self.mirror_agent_tab_closed(&closing_backend, closing_sid.as_deref());
         let closing_connecting = self.agent.connecting && self.agent.transcript.session_id.is_none();
         if self.agent.busy
             && let Some(sid) = self.agent.transcript.session_id.clone()

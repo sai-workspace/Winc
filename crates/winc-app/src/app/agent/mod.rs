@@ -18,6 +18,7 @@ pub mod context_menu;
 pub mod context_treemap;
 pub mod context_window;
 pub mod daemon_bots;
+pub mod daemon_mirror;
 pub mod event_updates;
 pub mod events;
 pub mod external_completion;

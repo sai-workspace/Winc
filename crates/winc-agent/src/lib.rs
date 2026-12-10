@@ -16,6 +16,7 @@ pub mod daemon_backend;
 pub mod daemon_client;
 pub mod external_dir_scan;
 pub mod host;
+pub mod host_mirror;
 mod host_tasks;
 pub mod image_bridge;
 pub mod model_logos;
@@ -40,6 +41,7 @@ pub use external_dir_scan::{
     ExternalDirEntry, ExternalDirScanResult, scan_external_dir_shallow,
 };
 pub use host::{AgentHost, AgentHostEvent, ConnectDiscoveryEvent};
+pub use sai_server::protocol::host_bridge::HostBridgeDownstream;
 pub use model_logos::ModelLogoFetchResult;
 pub use sai_core::{
     AgentPrefs, BuiltinBackend, BuiltinLaunchConfig, DEFAULT_MAX_SESSIONS_PER_BACKEND,

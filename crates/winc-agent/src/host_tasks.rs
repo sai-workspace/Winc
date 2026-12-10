@@ -5,10 +5,60 @@
 //! 3. 防重入合并的多后端磁盘历史会话异步扫描（`discover_sessions_async`）。
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc as std_mpsc};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
+use tokio::runtime::Runtime;
+use tokio::sync::mpsc as tokio_mpsc;
+
+use crate::acp::AcpCommand;
+#[cfg(test)]
+use crate::acp::backend::BackendHandle;
+
+/// 进程池中托管的单个实时后端驱动（支持后台异步非阻塞启动或直连句柄）。
+pub(crate) enum BackendDriver {
+    /// 后台 `spawn_blocking` 启动中的非阻塞命令转发通道（UI 主线程零等待 TLS 与进程拉起）
+    Queued(tokio_mpsc::UnboundedSender<AcpCommand>),
+    /// 仅记录下发指令的轻量内存测试桩通道（供上层离线单测验证协议顺序）
+    Recording(std_mpsc::Sender<AcpCommand>),
+    /// 同步直连句柄（供单元测试桩等无运行时直连场景复用）
+    #[cfg(test)]
+    Direct(BackendHandle),
+}
+
+impl BackendDriver {
+    pub(crate) fn send(&self, cmd: AcpCommand) {
+        match self {
+            Self::Queued(tx) => {
+                let _ = tx.send(cmd);
+            }
+            Self::Recording(tx) => {
+                let _ = tx.send(cmd);
+            }
+            #[cfg(test)]
+            Self::Direct(handle) => handle.send(cmd),
+        }
+    }
+
+    pub(crate) fn shutdown_async(self, rt: &Runtime) {
+        match self {
+            Self::Queued(tx) => {
+                let _ = tx.send(AcpCommand::Shutdown);
+            }
+            Self::Recording(tx) => {
+                let _ = tx.send(AcpCommand::Shutdown);
+            }
+            #[cfg(test)]
+            Self::Direct(handle) => {
+                rt.spawn(async move {
+                    handle.shutdown().await;
+                });
+            }
+        }
+        let _ = rt;
+    }
+}
 
 use crate::connection_test::test_provider_connection;
 use crate::host::{AgentHost, AgentHostEvent, ConnectDiscoveryEvent, runtime};

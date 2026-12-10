@@ -53,6 +53,9 @@ impl App {
                 AgentHostEvent::ExternalDirEntries(res) => {
                     self.handle_agent_external_dir_entries(res);
                 }
+                AgentHostEvent::DaemonHostCommand(cmd) => {
+                    self.handle_daemon_host_command(cmd);
+                }
             }
         }
         let sidebar_agent = self.panels.sidebar.visible
@@ -73,6 +76,7 @@ impl App {
     /// - `ev`: ACP 协议事件载荷
     pub(in crate::app) fn handle_agent_acp_event(&mut self, backend: &str, ev: AcpEvent) {
         let backend = winc_agent::canonical_backend_id(backend);
+        self.mirror_agent_acp_event(&backend, &ev);
         let is_active_backend = self.active_agent_backend_id() == backend;
 
         match ev {
