@@ -343,6 +343,7 @@ impl AgentMarkdownCache {
                 repeat: 0,
                 toggles: HashMap::new(),
                 bleed: (0.0, 0.0),
+                heading_number: None,
             };
             let env = Env {
                 color: text_color,

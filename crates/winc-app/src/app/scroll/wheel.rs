@@ -282,7 +282,7 @@ impl App {
         };
         let (mouse_x, mouse_y) = self.pointer.mouse;
         let over_terminal = !self.covered_by_overlay(mouse_x, mouse_y)
-            && self.terminal_dock_at(mouse_x, mouse_y).is_some();
+            && self.terminal_contains(mouse_x, mouse_y);
         (x.abs() >= 1.0 || y.abs() >= 1.0) && !over_terminal
     }
 
@@ -295,7 +295,7 @@ impl App {
     /// - 其他系统上为 `WHEEL_NOTCH`。
     pub(in crate::app) fn wheel_step(&self) -> (f32, f32) {
         let (x, y) = self.pointer.mouse;
-        if !self.covered_by_overlay(x, y) && self.terminal_dock_at(x, y).is_some() {
+        if !self.covered_by_overlay(x, y) && self.terminal_contains(x, y) {
             return (
                 self.metrics.terminal_cell * 3.0,
                 self.fonts.terminal_line_height * 3.0,

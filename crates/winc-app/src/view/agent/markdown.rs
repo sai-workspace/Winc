@@ -364,7 +364,7 @@ fn draw_laid_block(
                 if dst.bottom() < clip.y || dst.y > clip.bottom() {
                     continue;
                 }
-                frame.rect_corners(dst, *radii, *color, clip);
+                frame.rect_clipped(dst, *radii, *color, clip);
             }
             Item::Path {
                 strokes,
