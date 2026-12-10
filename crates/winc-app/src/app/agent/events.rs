@@ -379,9 +379,7 @@ impl App {
                         || self.agent.transcript.session_id.as_deref()
                             == Some(req.session_id.as_str()));
                 if is_fg {
-                    let record = QuestionRecord::pending_from_request(&req);
-                    self.agent.transcript.attach_pending_question(record);
-                    self.agent.elicitation = Some(ElicitationModalState::new(req));
+                    self.open_agent_elicitation(req);
                 } else if let Some(slot_key) =
                     self.find_parked_tab_key_by_session(&backend, &req.session_id)
                     && let Some(slot) = self.agent.parallel_sessions.get_mut(&slot_key)
@@ -441,6 +439,7 @@ impl App {
                 }
                 self.agent.background.on_prompt_finished(&stop_reason);
                 if !self.agent.busy {
+                    self.clear_agent_elicitation_if_matches(None);
                     self.agent.turn_started_at = None;
                     if std::mem::take(&mut self.agent.turn_touched_workspace) {
                         self.sync_agent_workspace_changes();
@@ -469,6 +468,7 @@ impl App {
                 self.agent.in_flight_prompts.retain(|id| *id != prompt_id);
                 self.agent.busy = !self.agent.in_flight_prompts.is_empty();
                 if !self.agent.busy {
+                    self.clear_agent_elicitation_if_matches(None);
                     self.agent.turn_started_at = None;
                 }
                 self.agent.transcript.push_notice(message, true);

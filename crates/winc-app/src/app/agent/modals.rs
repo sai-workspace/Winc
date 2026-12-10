@@ -6,16 +6,13 @@
 //! - `/goal` 长程目标控制弹窗
 //! - `/system-prompt` 系统提示词与工具架构审查浮层
 
-use std::collections::HashSet;
-
-use serde_json::{Map, Value};
 use winc_agent::acp::{
-    AcpCommand, ElicitationField, ElicitationFieldKind, ElicitationRequest, GoalCommandOp,
-    PermissionRequest, SessionTreeSnapshot, SystemPromptSnapshot, ThreadGoalStatus,
+    AcpCommand, GoalCommandOp, PermissionRequest, SessionTreeSnapshot, SystemPromptSnapshot,
+    ThreadGoalStatus,
 };
-use winc_agent::transcript::{QuestionAnswer, QuestionRecord, QuestionRecordItem};
 
 use super::connect::ConnectModalState;
+pub(crate) use super::elicitation::ElicitationModalState;
 pub(crate) use super::tree_view::{TreeDisplayRow, TreeViewerState};
 use super::App;
 use crate::app::Focus;
@@ -33,67 +30,6 @@ impl PermissionModalState {
             req,
             selected_idx: 0,
         }
-    }
-}
-
-/// `ask_user` 提问抽屉状态。
-pub(crate) struct ElicitationModalState {
-    pub(crate) req: ElicitationRequest,
-    pub(crate) field_index: usize,
-    /// 各题选中的预设选项索引集合。
-    pub(crate) selections: Vec<HashSet<usize>>,
-    /// 各题聚焦高亮的选项位置（含末尾自定义输入槽）。
-    pub(crate) cursors: Vec<usize>,
-    /// 各题用户自填自由输入。
-    pub(crate) custom_inputs: Vec<TextField>,
-    pub(crate) editing_custom: bool,
-}
-
-impl ElicitationModalState {
-    pub(crate) fn new(req: ElicitationRequest) -> Self {
-        let count = req.fields.len().max(1);
-        let selections = vec![HashSet::new(); count];
-        let cursors = vec![0; count];
-        let mut custom_inputs = Vec::with_capacity(count);
-        for f in &req.fields {
-            let mut tf = TextField::default();
-            match &f.kind {
-                ElicitationFieldKind::Text { default }
-                | ElicitationFieldKind::Number { default, .. }
-                    if !default.is_empty() =>
-                {
-                    tf.set_text(default);
-                }
-                _ => {}
-            }
-            custom_inputs.push(tf);
-        }
-        if custom_inputs.is_empty() {
-            custom_inputs.push(TextField::default());
-        }
-        Self {
-            req,
-            field_index: 0,
-            selections,
-            cursors,
-            custom_inputs,
-            editing_custom: false,
-        }
-    }
-
-    pub(crate) fn current_field(&self) -> Option<&ElicitationField> {
-        self.req.fields.get(self.field_index)
-    }
-
-    pub(crate) fn custom_option_index(&self, field_idx: usize) -> usize {
-        self.req
-            .fields
-            .get(field_idx)
-            .map_or(0, |f| match &f.kind {
-                ElicitationFieldKind::SingleSelect(opts)
-                | ElicitationFieldKind::MultiSelect { options: opts, .. } => opts.len(),
-                _ => 0,
-            })
     }
 }
 
@@ -150,189 +86,6 @@ impl App {
                 option_id,
             });
         }
-        self.request_redraw();
-    }
-
-    /// 在 `ask_user` 提问表单多题之间前后翻题。
-    pub(crate) fn step_agent_elicitation(&mut self, delta: isize) {
-        let Some(el) = &mut self.agent.elicitation else {
-            return;
-        };
-        if el.req.fields.is_empty() {
-            return;
-        }
-        let len = el.req.fields.len() as isize;
-        el.field_index = (el.field_index as isize + delta).rem_euclid(len) as usize;
-        el.editing_custom = matches!(
-            el.req.fields.get(el.field_index).map(|f| &f.kind),
-            Some(ElicitationFieldKind::Text { .. } | ElicitationFieldKind::Number { .. })
-        );
-        self.request_redraw();
-    }
-
-    /// 切换 Elicitation 当前题目中指定选项的选中态；单选模式可直接点击即选中。
-    pub(crate) fn elicitation_toggle_option(&mut self, option_idx: usize) {
-        let Some(el) = &mut self.agent.elicitation else {
-            return;
-        };
-        let fidx = el.field_index;
-        let Some(field) = el.req.fields.get(fidx) else {
-            return;
-        };
-        let custom_idx = el.custom_option_index(fidx);
-        if option_idx == custom_idx {
-            el.editing_custom = true;
-            if let Some(c) = el.cursors.get_mut(fidx) {
-                *c = option_idx;
-            }
-            self.focus = Focus::Agent(super::AgentFocus::Modal);
-            self.request_redraw();
-            return;
-        }
-        el.editing_custom = false;
-        match &field.kind {
-            ElicitationFieldKind::MultiSelect { .. } => {
-                let set = &mut el.selections[fidx];
-                if set.contains(&option_idx) {
-                    set.remove(&option_idx);
-                } else {
-                    set.insert(option_idx);
-                }
-            }
-            _ => {
-                el.selections[fidx].clear();
-                el.selections[fidx].insert(option_idx);
-            }
-        }
-        self.request_redraw();
-    }
-
-    ///  提交当前 Elicitation 问答表单（`accept`）或拒绝（`cancel`）。
-    pub(crate) fn submit_agent_elicitation(&mut self, accept: bool) {
-        let Some(el) = self.agent.elicitation.take() else {
-            return;
-        };
-        if !accept {
-            if let Some(host) = &self.agent.host {
-                host.send(AcpCommand::AnswerElicitation {
-                    rpc_id: el.req.rpc_id,
-                    action: "cancel".into(),
-                    content: None,
-                });
-            }
-            self.agent.transcript.record_question_answer(QuestionRecord {
-                message: el.req.message,
-                url: el.req.url,
-                pending: false,
-                cancelled: true,
-                items: Vec::new(),
-                raw_output: None,
-            });
-            self.focus = Focus::Agent(super::AgentFocus::Composer);
-            self.request_redraw();
-            return;
-        }
-
-        let mut content = Map::new();
-        let mut records = Vec::new();
-        for (i, field) in el.req.fields.iter().enumerate() {
-            let sel = &el.selections[i];
-            let custom = el.custom_inputs[i].text().trim().to_string();
-            let (val, option_labels, answer) = match &field.kind {
-                ElicitationFieldKind::MultiSelect { options: opts, .. } => {
-                    let mut picked_vals = Vec::new();
-                    let mut picked_labels = Vec::new();
-                    for &idx in sel {
-                        if let Some(o) = opts.get(idx) {
-                            picked_vals.push(o.value.clone());
-                            picked_labels.push(o.label.clone());
-                        }
-                    }
-                    if !custom.is_empty() {
-                        picked_vals.push(custom.clone());
-                        picked_labels.push(custom.clone());
-                    }
-                    let labels: Vec<String> = opts.iter().map(|o| o.label.clone()).collect();
-                    (
-                        Value::Array(picked_vals.into_iter().map(Value::String).collect()),
-                        labels,
-                        QuestionAnswer::Selected(picked_labels),
-                    )
-                }
-                ElicitationFieldKind::SingleSelect(opts) => {
-                    let (chosen_val, chosen_label) = if !custom.is_empty() {
-                        (custom.clone(), custom)
-                    } else if let Some(o) = sel.iter().next().and_then(|&idx| opts.get(idx)) {
-                        (o.value.clone(), o.label.clone())
-                    } else {
-                        (String::new(), String::new())
-                    };
-                    let labels: Vec<String> = opts.iter().map(|o| o.label.clone()).collect();
-                    (
-                        Value::String(chosen_val),
-                        labels,
-                        if chosen_label.is_empty() {
-                            QuestionAnswer::Unanswered
-                        } else {
-                            QuestionAnswer::Selected(vec![chosen_label])
-                        },
-                    )
-                }
-                ElicitationFieldKind::Boolean { default } => {
-                    let b = if sel.is_empty() { *default } else { sel.contains(&0) };
-                    (
-                        Value::Bool(b),
-                        vec!["是".into(), "否".into()],
-                        QuestionAnswer::Boolean(b),
-                    )
-                }
-                ElicitationFieldKind::Number { integer, .. } => {
-                    let num_val = if *integer {
-                        custom
-                            .parse::<i64>()
-                            .map(Value::from)
-                            .unwrap_or_else(|_| Value::String(custom.clone()))
-                    } else {
-                        custom
-                            .parse::<f64>()
-                            .ok()
-                            .and_then(serde_json::Number::from_f64)
-                            .map(Value::Number)
-                            .unwrap_or_else(|| Value::String(custom.clone()))
-                    };
-                    (num_val, Vec::new(), QuestionAnswer::Text(custom))
-                }
-                ElicitationFieldKind::Text { .. } => (
-                    Value::String(custom.clone()),
-                    Vec::new(),
-                    QuestionAnswer::Text(custom),
-                ),
-            };
-            records.push(QuestionRecordItem {
-                question: field.title.clone(),
-                description: field.description.clone(),
-                options: option_labels,
-                answer,
-            });
-            content.insert(field.key.clone(), val);
-        }
-
-        if let Some(host) = &self.agent.host {
-            host.send(AcpCommand::AnswerElicitation {
-                rpc_id: el.req.rpc_id,
-                action: "accept".into(),
-                content: Some(Value::Object(content)),
-            });
-        }
-        self.agent.transcript.record_question_answer(QuestionRecord {
-            message: el.req.message,
-            url: el.req.url,
-            pending: false,
-            cancelled: false,
-            items: records,
-            raw_output: None,
-        });
-        self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.request_redraw();
     }
 

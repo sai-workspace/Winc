@@ -129,6 +129,7 @@ impl App {
                 if !is_terminal {
                     self.mark_foreground_async_turn_activity();
                 } else {
+                    self.clear_agent_elicitation_if_matches(Some(&call_id));
                     self.refresh_foreground_async_turn_after_tool();
                 }
                 self.agent.record_tool_diffs(&diffs);
@@ -396,6 +397,13 @@ impl App {
                 if !is_terminal {
                     Self::mark_slot_async_turn_activity(slot);
                 } else {
+                    if slot
+                        .elicitation
+                        .as_ref()
+                        .is_some_and(|el| el.req.elicitation_id == call_id)
+                    {
+                        slot.elicitation = None;
+                    }
                     Self::refresh_slot_async_turn_after_tool(slot);
                 }
                 for d in &diffs {

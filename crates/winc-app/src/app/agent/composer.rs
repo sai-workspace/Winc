@@ -337,6 +337,9 @@ impl App {
                 _ => self.on_key_field(event, base, cmd),
             },
             super::AgentFocus::Modal => {
+                if self.handle_agent_elicitation_key(event, base, cmd, shift) {
+                    return;
+                }
                 match &event.logical_key {
                     Key::Named(NamedKey::Escape) => {
                         if let Some(AgentModal::Picker(p)) = &mut self.agent.modal

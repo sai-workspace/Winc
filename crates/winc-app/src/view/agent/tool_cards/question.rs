@@ -31,6 +31,110 @@ fn resolve_record(app: &App, args: &ToolViewArgs<'_>) -> Option<QuestionRecord> 
         })
 }
 
+/// 代理提问卡片聚合状态语义。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuestionCardStatus {
+    Pending,
+    Cancelled,
+    Failed,
+    Unanswered,
+    Answered,
+}
+
+/// 综合问答记录与工具状态计算卡片语义状态，避免取消或未答条目误标为「已回答」。
+fn classify_question_status(
+    record: Option<&QuestionRecord>,
+    tool_status: &str,
+) -> QuestionCardStatus {
+    let low = tool_status.trim().to_ascii_lowercase();
+    let is_pending = record.is_some_and(|r| r.pending)
+        || (record.is_none() && matches!(low.as_str(), "in_progress" | "pending" | "running"));
+    if is_pending {
+        return QuestionCardStatus::Pending;
+    }
+    let is_cancelled = record.is_some_and(|r| r.cancelled)
+        || matches!(low.as_str(), "cancelled" | "canceled");
+    if is_cancelled {
+        return QuestionCardStatus::Cancelled;
+    }
+    if matches!(low.as_str(), "failed" | "error") {
+        return QuestionCardStatus::Failed;
+    }
+    if let Some(r) = record {
+        let has_raw = r.raw_output.as_deref().is_some_and(|s| !s.trim().is_empty());
+        let has_any_answer = r.items.iter().any(|it| match &it.answer {
+            QuestionAnswer::Selected(v) => !v.is_empty(),
+            QuestionAnswer::Text(t) => !t.trim().is_empty(),
+            QuestionAnswer::Boolean(_) => true,
+            QuestionAnswer::Pending | QuestionAnswer::Cancelled | QuestionAnswer::Unanswered => {
+                false
+            }
+        });
+        if !r.items.is_empty() && !has_any_answer && !has_raw {
+            return QuestionCardStatus::Unanswered;
+        }
+    }
+    QuestionCardStatus::Answered
+}
+
+/// 计算单题回答状态点着色（已回答绿、等待黄、取消/未答中性灰）。
+fn answer_dot_color(p: &Palette, ans: &QuestionAnswer) -> Color {
+    match ans {
+        QuestionAnswer::Pending => p.warning,
+        QuestionAnswer::Cancelled | QuestionAnswer::Unanswered => p.text_dim,
+        QuestionAnswer::Selected(v) if v.is_empty() => p.text_dim,
+        QuestionAnswer::Text(t) if t.trim().is_empty() => p.text_dim,
+        QuestionAnswer::Selected(_) | QuestionAnswer::Text(_) | QuestionAnswer::Boolean(_) => {
+            p.git_added
+        }
+    }
+}
+
+/// 生成卡片顶栏标题：展开态不重复正文题干，仅呈现语义分类或独立背景说明；折叠态展示首题摘要。
+fn header_title_for_card(
+    record: Option<&QuestionRecord>,
+    fallback_title: &str,
+    is_open: bool,
+) -> String {
+    if let Some(rec) = record {
+        let count = rec.items.len();
+        if is_open {
+            let top_msg = rec.message.trim();
+            let first_q = rec.items.first().map(|i| i.question.trim()).unwrap_or("");
+            if !top_msg.is_empty() && top_msg != first_q {
+                return top_msg.to_owned();
+            }
+            if count > 1 {
+                return format!("代理提问 · {count} 个问题");
+            }
+            return "代理提问".to_owned();
+        }
+        if count > 1 {
+            let first = rec.items[0].question.trim();
+            if !first.is_empty() {
+                return format!("{count} 个问题 · {first}");
+            }
+            return format!("{count} 个问题");
+        }
+        let summary = rec.summary_title();
+        if !summary.trim().is_empty() {
+            return summary;
+        }
+    }
+    let clean = fallback_title.trim();
+    if clean.is_empty()
+        || clean.starts_with("向用户提问")
+        || matches!(
+            clean.to_ascii_lowercase().as_str(),
+            "ask_user" | "ask_question" | "askuserquestion" | "ask_user_question"
+        )
+    {
+        "代理提问".to_owned()
+    } else {
+        clean.to_owned()
+    }
+}
+
 /// 将单题回答枚举格式化为简洁可读文案与语义着色。
 fn format_answer(p: &Palette, ans: &QuestionAnswer) -> (String, Color) {
     match ans {
@@ -58,34 +162,14 @@ fn format_answer(p: &Palette, ans: &QuestionAnswer) -> (String, Color) {
 /// 为顶部吸顶折叠标题栏提供代理提问卡片精简标题与状态胶囊。
 pub(super) fn sticky_summary(app: &App, args: &ToolViewArgs<'_>) -> (String, Option<String>) {
     let record = resolve_record(app, args);
-    let (is_pending, is_cancelled) = match record.as_ref() {
-        Some(r) => (r.pending, r.cancelled),
-        None => {
-            let low = args.status.trim().to_ascii_lowercase();
-            (
-                matches!(low.as_str(), "in_progress" | "pending" | "running"),
-                matches!(low.as_str(), "cancelled" | "canceled"),
-            )
-        }
+    let status = match classify_question_status(record.as_ref(), args.status) {
+        QuestionCardStatus::Pending => "等待回答",
+        QuestionCardStatus::Cancelled => "已取消",
+        QuestionCardStatus::Failed => "提问失败",
+        QuestionCardStatus::Unanswered => "未作答",
+        QuestionCardStatus::Answered => "已回答",
     };
-    let status = if is_pending {
-        "等待回答"
-    } else if is_cancelled {
-        "已取消"
-    } else {
-        "已回答"
-    };
-    let title = record
-        .as_ref()
-        .map(QuestionRecord::summary_title)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| {
-            if args.title.trim().is_empty() {
-                "向用户确认".to_owned()
-            } else {
-                args.title.trim().to_owned()
-            }
-        });
+    let title = header_title_for_card(record.as_ref(), args.title, false);
     (title, Some(status.to_owned()))
 }
 
@@ -152,18 +236,11 @@ pub(super) fn draw(
     let is_open = is_tool_open(app, args);
     let record = resolve_record(app, args);
 
-    let (is_pending, is_cancelled) = match record.as_ref() {
-        Some(r) => (r.pending, r.cancelled),
-        None => {
-            let low = args.status.trim().to_ascii_lowercase();
-            (
-                matches!(low.as_str(), "in_progress" | "pending" | "running"),
-                matches!(low.as_str(), "cancelled" | "canceled"),
-            )
-        }
-    };
-    let border = if is_pending {
+    let card_status = classify_question_status(record.as_ref(), args.status);
+    let border = if card_status == QuestionCardStatus::Pending {
         p.warning.alpha(0.36)
+    } else if card_status == QuestionCardStatus::Failed {
+        p.error.alpha(0.36)
     } else {
         ui::hairline(p)
     };
@@ -176,7 +253,7 @@ pub(super) fn draw(
         clip,
     );
 
-    // 1. 卡片顶栏：问号图标 + 首题标题 + 状态胶囊 + 折叠箭头
+    // 1. 卡片顶栏：问号图标 + 语义标题（展开不重复正文题干）+ 状态胶囊 + 折叠箭头
     let head = Rect::new(
         rect.x + 1.0,
         rect.y + 1.0,
@@ -188,12 +265,11 @@ pub(super) fn draw(
         frame.rect_clipped(head.inset(2.0, 2.0), RADIUS_ROW, p.hover, clip);
     }
     let hcy = head.y + head.h / 2.0;
-    let icon_col = if is_pending {
-        p.warning
-    } else if is_cancelled {
-        p.text_dim
-    } else {
-        p.accent
+    let icon_col = match card_status {
+        QuestionCardStatus::Pending => p.warning,
+        QuestionCardStatus::Failed => p.error,
+        QuestionCardStatus::Cancelled | QuestionCardStatus::Unanswered => p.text_dim,
+        QuestionCardStatus::Answered => p.accent,
     };
     agent_icons::question_mark(frame, (head.x + 14.0, hcy), icon_col, clip);
 
@@ -211,20 +287,24 @@ pub(super) fn draw(
         clip,
     );
 
-    let (status_lbl, status_bg, status_fg) = if is_pending {
-        (
+    let (status_lbl, status_bg, status_fg) = match card_status {
+        QuestionCardStatus::Pending => (
             "等待回答",
             ui::tinted_surface(ui::elevated_surface(p), p.warning, 0.14),
             p.warning,
-        )
-    } else if is_cancelled {
-        ("已取消", ui::soft_surface(p), p.text_dim)
-    } else {
-        (
+        ),
+        QuestionCardStatus::Cancelled => ("已取消", ui::soft_surface(p), p.text_dim),
+        QuestionCardStatus::Failed => (
+            "提问失败",
+            ui::tinted_surface(ui::elevated_surface(p), p.error, 0.14),
+            p.error,
+        ),
+        QuestionCardStatus::Unanswered => ("未作答", ui::soft_surface(p), p.text_dim),
+        QuestionCardStatus::Answered => (
             "已回答",
             ui::tinted_surface(ui::elevated_surface(p), p.git_added, 0.12),
             p.git_added,
-        )
+        ),
     };
     let bw = ui::measure_pill_w(app, frame, status_lbl);
     let badge_x = chevron_x - 10.0 - bw;
@@ -240,17 +320,7 @@ pub(super) fn draw(
         clip,
     );
 
-    let title_str = record
-        .as_ref()
-        .map(QuestionRecord::summary_title)
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| {
-            if args.title.trim().is_empty() {
-                "向用户确认".to_owned()
-            } else {
-                args.title.trim().to_owned()
-            }
-        });
+    let title_str = header_title_for_card(record.as_ref(), args.title, is_open);
     let text_x = head.x + 27.0;
     let title_txt = truncate_end(
         frame,
@@ -303,11 +373,7 @@ pub(super) fn draw(
                             frame,
                             (rect.x + 16.5, row.y + row.h / 2.0),
                             2.0,
-                            if matches!(item.answer, QuestionAnswer::Pending) {
-                                p.warning
-                            } else {
-                                p.git_added
-                            },
+                            answer_dot_color(p, &item.answer),
                             clip,
                         );
                     }
@@ -344,5 +410,68 @@ pub(super) fn draw(
             ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
             y += 16.5;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use winc_agent::transcript::QuestionRecordItem;
+
+    use super::*;
+
+    #[test]
+    fn expanded_header_never_duplicates_question_body() {
+        let single = QuestionRecord {
+            message: String::new(),
+            url: None,
+            pending: false,
+            cancelled: true,
+            items: vec![QuestionRecordItem {
+                question: "你说的「收回监控」具体指哪一项？".into(),
+                description: String::new(),
+                options: vec!["保持现状".into()],
+                answer: QuestionAnswer::Cancelled,
+            }],
+            raw_output: None,
+        };
+        assert_eq!(header_title_for_card(Some(&single), "ask_user", true), "代理提问");
+        assert_eq!(
+            header_title_for_card(Some(&single), "ask_user", false),
+            "你说的「收回监控」具体指哪一项？"
+        );
+        assert_eq!(
+            classify_question_status(Some(&single), "failed"),
+            QuestionCardStatus::Cancelled
+        );
+
+        let multi = QuestionRecord {
+            message: String::new(),
+            url: None,
+            pending: false,
+            cancelled: false,
+            items: vec![
+                QuestionRecordItem {
+                    question: "问题一".into(),
+                    description: String::new(),
+                    options: Vec::new(),
+                    answer: QuestionAnswer::Unanswered,
+                },
+                QuestionRecordItem {
+                    question: "问题二".into(),
+                    description: String::new(),
+                    options: Vec::new(),
+                    answer: QuestionAnswer::Unanswered,
+                },
+            ],
+            raw_output: None,
+        };
+        assert_eq!(
+            header_title_for_card(Some(&multi), "ask_user", true),
+            "代理提问 · 2 个问题"
+        );
+        assert_eq!(
+            classify_question_status(Some(&multi), "completed"),
+            QuestionCardStatus::Unanswered
+        );
     }
 }

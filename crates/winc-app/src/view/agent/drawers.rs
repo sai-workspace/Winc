@@ -84,13 +84,21 @@ pub(super) fn measure_drawer_height(app: &App, frame: &mut Frame<'_>, panel_w: f
         return (68.0 + title_lines as f32 * 18.0 + btn_rows as f32 * 30.0).min(244.0);
     }
     if let Some(el) = &app.agent.elicitation {
+        let title_lines = el
+            .current_field()
+            .map(|f| {
+                wrap_text_lines(frame, &f.title, app.fonts.ui, inner_w)
+                    .len()
+                    .clamp(1, 2)
+            })
+            .unwrap_or(1);
         let opt_count = el.current_field().map_or(0, |f| match &f.kind {
             ElicitationFieldKind::SingleSelect(opts)
-            | ElicitationFieldKind::MultiSelect { options: opts, .. } => opts.len().min(4),
+            | ElicitationFieldKind::MultiSelect { options: opts, .. } => opts.len().min(6),
             ElicitationFieldKind::Boolean { .. } => 2,
             _ => 0,
         });
-        return (114.0 + opt_count as f32 * 28.0).min(304.0);
+        return (94.0 + title_lines as f32 * 19.0 + opt_count as f32 * 28.0).min(344.0);
     }
     0.0
 }
@@ -253,7 +261,18 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         rect,
     );
 
-    let (field_idx, total_fields, title_txt, options_list, selections, editing_custom) = {
+    let (
+        field_idx,
+        total_fields,
+        title_txt,
+        options_list,
+        is_multi,
+        placeholder,
+        kind_badge,
+        selections,
+        cursor_idx,
+        editing_custom,
+    ) = {
         let Some(el) = app.agent.elicitation.as_ref() else {
             return;
         };
@@ -261,32 +280,69 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         let Some(field) = el.current_field() else {
             return;
         };
-        let opts: Vec<String> = match &field.kind {
-            ElicitationFieldKind::SingleSelect(list)
-            | ElicitationFieldKind::MultiSelect { options: list, .. } => {
-                list.iter().take(4).map(|o| o.label.clone()).collect()
-            }
-            ElicitationFieldKind::Boolean { .. } => vec!["是 (True)".into(), "否 (False)".into()],
-            _ => Vec::new(),
-        };
+        let (opts, multi, ph, badge): (Vec<String>, bool, &'static str, &'static str) =
+            match &field.kind {
+                ElicitationFieldKind::SingleSelect(list) => (
+                    list.iter().take(6).map(|o| o.label.clone()).collect(),
+                    false,
+                    if list.is_empty() {
+                        "请输入回答…"
+                    } else {
+                        "其他补充说明…"
+                    },
+                    "单选",
+                ),
+                ElicitationFieldKind::MultiSelect { options: list, .. } => (
+                    list.iter().take(6).map(|o| o.label.clone()).collect(),
+                    true,
+                    if list.is_empty() {
+                        "请输入回答…"
+                    } else {
+                        "其他补充说明…"
+                    },
+                    "多选",
+                ),
+                ElicitationFieldKind::Boolean { .. } => (
+                    vec!["是 (True)".into(), "否 (False)".into()],
+                    false,
+                    "可选补充说明…",
+                    "确认",
+                ),
+                ElicitationFieldKind::Number { .. } => {
+                    (Vec::new(), false, "请输入数字…", "数字")
+                }
+                ElicitationFieldKind::Text { .. } => {
+                    (Vec::new(), false, "请输入回答…", "输入")
+                }
+            };
         let selected = el
             .selections
             .get(el.field_index)
             .cloned()
             .unwrap_or_default();
+        let cursor = el.cursors.get(el.field_index).copied().unwrap_or(0);
         (
             el.field_index,
             total,
             field.title.clone(),
             opts,
+            multi,
+            ph,
+            badge,
             selected,
+            cursor,
             el.editing_custom,
         )
     };
 
     let mut y = card.y + 11.0;
     let top_row = Rect::new(card.x + 14.0, y, (card.w - 28.0).max(30.0), 20.0);
-    let step_badge = format!("第 {} / {} 题", field_idx + 1, total_fields);
+    let step_badge = if total_fields > 1 {
+        format!("第 {} / {} 题", field_idx + 1, total_fields)
+    } else {
+        "代理提问".to_owned()
+    };
+    let step_w = ui::measure_pill_w(app, frame, &step_badge);
     ui::draw_pill_badge(
         app,
         frame,
@@ -296,6 +352,17 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         ui::soft_surface(p),
         Some(ui::soft_divider(p)),
         p.text_muted,
+        card,
+    );
+    ui::draw_pill_badge(
+        app,
+        frame,
+        top_row.x + step_w + 6.0,
+        top_row.y + 10.0,
+        kind_badge,
+        ui::tinted_surface(fill, p.accent, 0.12),
+        None,
+        p.accent,
         card,
     );
     if total_fields > 1 {
@@ -352,16 +419,29 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     }
     y += 24.0;
 
-    let q_row = Rect::new(card.x + 14.0, y, (card.w - 28.0).max(30.0), 20.0);
-    let q_str = truncate_end(frame, &title_txt, app.fonts.ui, q_row.w);
-    ui_text(frame, app, q_row.x, q_row, &q_str, p.text, card);
-    y += 24.0;
+    let inner_w = (card.w - 28.0).max(30.0);
+    let footer_y = (card.bottom() - 35.0).max(card.y + 44.0);
+    let q_lines = wrap_text_lines(frame, &title_txt, app.fonts.ui, inner_w);
+    for line in q_lines.iter().take(2) {
+        if y + 18.0 > footer_y - 4.0 {
+            break;
+        }
+        let q_row = Rect::new(card.x + 14.0, y, inner_w, 19.0);
+        ui_text(frame, app, q_row.x, q_row, line, p.text, card);
+        y += 19.0;
+    }
+    y += 5.0;
 
+    let drawer_key_focused =
+        app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && !editing_custom;
     for (idx, opt_label) in options_list.iter().enumerate() {
-        let row = Rect::new(card.x + 14.0, y, (card.w - 28.0).max(30.0), 25.0);
+        if y + 25.0 > footer_y - 4.0 {
+            break;
+        }
+        let row = Rect::new(card.x + 14.0, y, inner_w, 25.0);
         let hit = AgentHit::ElicitationOption(idx);
         let chosen = selections.contains(&idx);
-        let row_hov = hover == Some(hit);
+        let row_hov = hover == Some(hit) || (drawer_key_focused && cursor_idx == idx);
         if chosen {
             frame.rect_clipped(row, RADIUS_ROW + 2.0, ui::neutral_selected(p, fill), card);
             if row_hov {
@@ -370,22 +450,43 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         } else {
             draw_button(frame, p, row, card, row_hov, false);
         }
-        icons::checkbox(
-            frame,
-            (row.x + 12.0, row.y + row.h / 2.0),
-            chosen.then_some(true),
-            p.accent,
-            p.text_dim.alpha(0.65),
-            p.text_on_accent,
-            card,
-        );
+        let icon_center = (row.x + 12.0, row.y + row.h / 2.0);
+        if is_multi {
+            icons::checkbox(
+                frame,
+                icon_center,
+                chosen.then_some(true),
+                p.accent,
+                p.text_dim.alpha(0.65),
+                p.text_on_accent,
+                card,
+            );
+        } else {
+            // 单选/布尔使用圆形单选指示点，与多选复选框清晰区分
+            let outer = Rect::new(icon_center.0 - 5.5, icon_center.1 - 5.5, 11.0, 11.0);
+            ui::draw_bordered_card(
+                frame,
+                outer,
+                5.5,
+                if chosen {
+                    p.accent
+                } else {
+                    p.text_dim.alpha(0.65)
+                },
+                fill,
+                card,
+            );
+            if chosen {
+                let dot = Rect::new(icon_center.0 - 2.8, icon_center.1 - 2.8, 5.6, 5.6);
+                frame.rect_clipped(dot, 2.8, p.accent, card);
+            }
+        }
         let line = truncate_end(frame, opt_label, app.fonts.ui_small, row.w - 30.0);
         ui_text_small(frame, app, row.x + 24.0, row, &line, p.text, card);
         app.hits.agent.push(row.intersect(rect), hit);
         y += 28.0;
     }
 
-    let footer_y = (card.bottom() - 35.0).max(y + 4.0);
     let submit_w = ui::action_button_w(app, frame, "提交", 56.0);
     let cancel_w = ui::action_button_w(app, frame, "取消", 52.0);
     let input_w = (card.w - 28.0 - submit_w - cancel_w - 14.0).max(60.0);
@@ -399,7 +500,7 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
                 frame,
                 input_box.inset(8.0, 0.0),
                 tf,
-                "其他补充说明…",
+                placeholder,
                 focused_input,
             );
             if focused_input {
