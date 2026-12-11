@@ -465,8 +465,12 @@ impl App {
                                 self.save_agent_jev_modal();
                                 return;
                             }
-                            Some(AgentModal::AcpConfig(_)) => {
-                                self.save_agent_acp_modal(false);
+                            Some(AgentModal::AcpConfig(st)) => {
+                                if st.focused == super::acp_panel::AcpFormField::Env {
+                                    self.edit_field(|f| f.insert("\n"));
+                                } else {
+                                    self.save_agent_acp_modal(false);
+                                }
                                 return;
                             }
                             Some(AgentModal::CodeMode(_)) => {

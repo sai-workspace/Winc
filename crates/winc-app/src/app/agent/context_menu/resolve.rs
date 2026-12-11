@@ -193,6 +193,8 @@ impl App {
                     st.focused = AcpFormField::EntryCommand;
                 } else if st.launch_field.view.area.contains(x, y) {
                     st.focused = AcpFormField::LaunchCommand;
+                } else if st.env_field.view.area.contains(x, y) {
+                    st.focused = AcpFormField::Env;
                 }
             }
             AgentModal::Connect(st) => {

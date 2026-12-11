@@ -289,17 +289,26 @@ fn acp_config_modal_edits_entry_launch_adds_custom_and_persists_shared_models_js
     assert!(
         app.hits
             .agent
+            .hit_rect(AgentHit::AcpConfig(AcpConfigHit::Field(4)))
+            .is_some(),
+        "ACP 环境变量输入框应生成点击热区"
+    );
+    assert!(
+        app.hits
+            .agent
             .hit_rect(AgentHit::AcpConfig(AcpConfigHit::Save))
             .is_some(),
         "ACP 保存按钮应生成点击热区"
     );
 
-    // 3. 切换到 codex（下标 2：0=builtin, 1=agy, 2=codex），填写入口命令与启动命令并保存
+    // 3. 切换到 codex（下标 2：0=builtin, 1=agy, 2=codex），填写入口命令、启动命令与环境变量并保存
     app.handle_agent_hit_click(AgentHit::AcpConfig(AcpConfigHit::SelectBackend(2)), 0.0, 0.0);
     if let Some(AgentModal::AcpConfig(st)) = &mut app.agent.modal {
         assert_eq!(st.current_backend_id(), "codex");
         st.entry_field.set_text("npx");
         st.launch_field.set_text("-y @agentclientprotocol/codex-acp");
+        st.env_field
+            .set_text("OPENAI_BASE_URL=https://proxy.example/v1\nHTTP_PROXY=http://127.0.0.1:7890");
     }
     app.handle_agent_hit_click(AgentHit::AcpConfig(AcpConfigHit::Save), 0.0, 0.0);
 
@@ -307,14 +316,22 @@ fn acp_config_modal_edits_entry_launch_adds_custom_and_persists_shared_models_js
     let resolved = resolve_acp_spec_with_config(Some("codex"), "builtin", &saved);
     assert_eq!(resolved.program, "npx");
     assert_eq!(resolved.args, vec!["-y", "@agentclientprotocol/codex-acp"]);
+    assert_eq!(
+        resolved.env,
+        vec![
+            ("HTTP_PROXY".into(), "http://127.0.0.1:7890".into()),
+            ("OPENAI_BASE_URL".into(), "https://proxy.example/v1".into()),
+        ]
+    );
 
-    // 4. 点击「+ 新增自定义」，创建自定义 ACP 后端并设为默认启动后端
+    // 4. 点击「+ 新增自定义」，创建自定义 ACP 后端（含环境变量）并设为默认启动后端
     app.handle_agent_hit_click(AgentHit::AcpConfig(AcpConfigHit::AddCustom), 0.0, 0.0);
     if let Some(AgentModal::AcpConfig(st)) = &mut app.agent.modal {
         st.id_field.set_text("kimi");
         st.label_field.set_text("Kimi ACP");
         st.entry_field.set_text("/usr/local/bin/kimi");
         st.launch_field.set_text("acp --stdio");
+        st.env_field.set_text("KIMI_API_KEY=sk-kimi");
     }
     paint(&mut app);
     app.handle_agent_hit_click(AgentHit::AcpConfig(AcpConfigHit::SetDefault), 0.0, 0.0);
@@ -325,6 +342,7 @@ fn acp_config_modal_edits_entry_launch_adds_custom_and_persists_shared_models_js
     assert_eq!(kimi.label, "kimi");
     assert_eq!(kimi.program, "/usr/local/bin/kimi");
     assert_eq!(kimi.args, vec!["acp", "--stdio"]);
+    assert_eq!(kimi.env, vec![("KIMI_API_KEY".into(), "sk-kimi".into())]);
 
     // 5. 点击「删除后端」移除自定义项并确认默认启动后端安全回退为 builtin
     app.handle_agent_hit_click(AgentHit::AcpConfig(AcpConfigHit::ResetOrDelete), 0.0, 0.0);

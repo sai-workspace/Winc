@@ -472,6 +472,7 @@ impl AgentHost {
         let backend_id = resolved.label.clone();
         if let Some(existing) = self.backends.get(&backend_id)
             && existing.spec.raw_cmd == resolved.raw_cmd
+            && existing.spec.env == resolved.env
         {
             let epoch = existing.epoch;
             let spec_out = existing.spec.clone();
@@ -561,7 +562,7 @@ impl AgentHost {
                             spawn_spec.program,
                             spawn_spec.args,
                             cwd,
-                            Vec::new(),
+                            spawn_spec.env,
                             acp_tx_spawn,
                         )
                     }

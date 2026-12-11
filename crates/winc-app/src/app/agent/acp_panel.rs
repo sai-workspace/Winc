@@ -9,8 +9,8 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use winc_agent::acp::{
-    AcpConfig, EffectiveAcpBackend, combine_entry_and_launch, is_builtin_preset_id,
-    normalize_backend_key, program_exists,
+    AcpConfig, EffectiveAcpBackend, combine_entry_and_launch, format_acp_env_multiline,
+    is_builtin_preset_id, normalize_backend_key, parse_acp_env_text, program_exists,
 };
 use winc_agent::kernel::config_store::{load_acp_config, save_acp_config};
 
@@ -29,7 +29,7 @@ pub(crate) enum AcpConfigHit {
     SelectBackend(usize),
     /// 进入「新增自定义 ACP 后端」草稿模式
     AddCustom,
-    /// 点击聚焦第 `slot` 个表单输入框（0=ID, 1=名称, 2=入口命令, 3=启动命令）
+    /// 点击聚焦第 `slot` 个表单输入框（0=ID, 1=名称, 2=入口命令, 3=启动命令, 4=环境变量）
     Field(u8),
     /// 将当前选中或新建的后端设为默认启动后端并落盘
     SetDefault,
@@ -52,6 +52,8 @@ pub(crate) enum AcpFormField {
     EntryCommand,
     /// ACP 启动命令（子命令/参数或完整命令行）
     LaunchCommand,
+    /// ACP 附加环境变量（每行或分号分隔 `KEY=VALUE`）
+    Env,
 }
 
 impl AcpFormField {
@@ -62,6 +64,7 @@ impl AcpFormField {
             Self::Label => 1,
             Self::EntryCommand => 2,
             Self::LaunchCommand => 3,
+            Self::Env => 4,
         }
     }
 
@@ -71,7 +74,8 @@ impl AcpFormField {
             0 => Self::Id,
             1 => Self::Label,
             2 => Self::EntryCommand,
-            _ => Self::LaunchCommand,
+            3 => Self::LaunchCommand,
+            _ => Self::Env,
         }
     }
 }
@@ -99,6 +103,7 @@ pub(crate) struct AcpConfigModalState {
     pub(crate) label_field: TextField,
     pub(crate) entry_field: TextField,
     pub(crate) launch_field: TextField,
+    pub(crate) env_field: TextField,
     pub(crate) focused: AcpFormField,
     pub(crate) scroll: f32,
     pub(crate) status_note: Option<(String, bool)>,
@@ -133,6 +138,7 @@ impl AcpConfigModalState {
             label_field: TextField::default(),
             entry_field: TextField::default(),
             launch_field: TextField::default(),
+            env_field: TextField::multiline(),
             focused: AcpFormField::EntryCommand,
             scroll: 0.0,
             status_note: None,
@@ -170,6 +176,7 @@ impl AcpConfigModalState {
         self.label_field = TextField::default();
         self.entry_field = TextField::default();
         self.launch_field = TextField::default();
+        self.env_field = TextField::multiline();
 
         if self.adding_custom {
             self.focused = AcpFormField::Id;
@@ -186,6 +193,7 @@ impl AcpConfigModalState {
                 self.label_field = field_with_text(&row.label);
                 self.entry_field = field_with_text(&row.entry_command);
                 self.launch_field = field_with_text(&row.launch_command);
+                self.env_field = multiline_field_with_text(&format_acp_env_multiline(&row.env));
                 self.focused = AcpFormField::EntryCommand;
             }
             None => {}
@@ -211,6 +219,7 @@ impl AcpConfigModalState {
         self.label_field = TextField::default();
         self.entry_field = TextField::default();
         self.launch_field = TextField::default();
+        self.env_field = TextField::multiline();
         self.focused = AcpFormField::Id;
     }
 
@@ -231,6 +240,7 @@ impl AcpConfigModalState {
             AcpFormField::Label => Some(&mut self.label_field),
             AcpFormField::EntryCommand => Some(&mut self.entry_field),
             AcpFormField::LaunchCommand => Some(&mut self.launch_field),
+            AcpFormField::Env => Some(&mut self.env_field),
         }
     }
 
@@ -245,12 +255,14 @@ impl AcpConfigModalState {
                 AcpFormField::Label,
                 AcpFormField::EntryCommand,
                 AcpFormField::LaunchCommand,
+                AcpFormField::Env,
             ]
         } else {
             &[
                 AcpFormField::Label,
                 AcpFormField::EntryCommand,
                 AcpFormField::LaunchCommand,
+                AcpFormField::Env,
             ]
         };
         let pos = order.iter().position(|f| *f == self.focused).unwrap_or(0);
@@ -267,7 +279,12 @@ impl AcpConfigModalState {
         if !self.can_edit_form() {
             return false;
         }
-        let mut fields = vec![&self.label_field, &self.entry_field, &self.launch_field];
+        let mut fields = vec![
+            &self.label_field,
+            &self.entry_field,
+            &self.launch_field,
+            &self.env_field,
+        ];
         if self.adding_custom {
             fields.push(&self.id_field);
         }
@@ -328,11 +345,13 @@ impl AcpConfigModalState {
                 return Err("ACP 后端 ID 不能为空".into());
             }
             let norm_id = normalize_backend_key(raw_id);
+            let env = parse_acp_env_text(self.env_field.text())?;
             next.upsert_backend(
                 &norm_id,
                 Some(self.label_field.text().trim().to_owned()),
                 Some(self.entry_field.text().trim().to_owned()),
                 Some(self.launch_field.text().trim().to_owned()),
+                env,
             );
             norm_id
         } else {
@@ -415,6 +434,13 @@ fn field_with_text(val: &str) -> TextField {
     tf
 }
 
+fn multiline_field_with_text(val: &str) -> TextField {
+    let mut tf = TextField::multiline();
+    tf.set_text(val);
+    tf.set_caret(val.len(), false);
+    tf
+}
+
 impl App {
     /// 构造 `/acp` 后端下拉选择器的动态候选项列表（含内置内核、共享配置覆盖与自定义后端、配置面板快捷项）。
     ///
@@ -473,8 +499,13 @@ impl App {
                 format!("{} ({})", row.label, row.effective_cmd)
             };
             let detail = if row.is_customized {
+                let env_part = if row.env.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · 环境变量：{} 项", row.env.len())
+                };
                 format!(
-                    "入口：{} · 启动：{}",
+                    "入口：{} · 启动：{}{env_part}",
                     if row.entry_command.is_empty() { "-" } else { &row.entry_command },
                     if row.launch_command.is_empty() { "-" } else { &row.launch_command }
                 )

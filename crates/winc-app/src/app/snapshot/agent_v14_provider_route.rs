@@ -237,6 +237,7 @@ fn runtime_model_picker_routes_dynamically_between_local_providers_and_acp() {
         Some("Grok".into()),
         Some("grok".into()),
         Some("--no-auto-update agent stdio".into()),
+        std::collections::BTreeMap::new(),
     );
 
     // 1. 动态路由标签首项为「本地供应商」，随后包含自定义 ACP `grok` 与预设后端

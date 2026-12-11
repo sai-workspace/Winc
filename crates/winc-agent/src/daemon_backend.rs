@@ -19,6 +19,7 @@ pub fn daemon_resolved_spec() -> ResolvedAcpSpec {
     ResolvedAcpSpec {
         program: "daemon".into(),
         args: Vec::new(),
+        env: Vec::new(),
         label: "daemon".into(),
         raw_cmd: "daemon".into(),
         is_builtin: false,

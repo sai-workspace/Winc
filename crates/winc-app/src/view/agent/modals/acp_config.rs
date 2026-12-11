@@ -17,7 +17,8 @@ use crate::theme::SCROLLBAR_THUMB;
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::ui;
 use crate::view::{
-    ButtonRole, draw_action_button, draw_bar_field, truncate_end, ui_text_small,
+    AREA_LINE, ButtonRole, draw_action_button, draw_area_field, draw_bar_field, truncate_end,
+    ui_text_small, wrap_area_field,
 };
 use winc_agent::acp::is_builtin_preset_id;
 
@@ -84,6 +85,55 @@ fn draw_acp_field(
                 AgentHit::AcpConfig(AcpConfigHit::Field(field.slot())),
             );
         }
+    }
+}
+
+/// 绘制表单内多行环境变量输入域（标签 + 64px 原生多行输入盒 + 点击聚焦热区）。
+#[allow(clippy::too_many_arguments)]
+fn draw_acp_env_field(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    label: &str,
+    placeholder: &str,
+    tf: &mut TextField,
+    focused: AcpFormField,
+    clip: Rect,
+) {
+    let p = std::sync::Arc::clone(&app.palette);
+    let lbl_r = Rect::new(rect.x, rect.y, rect.w, 16.0);
+    let shown_lbl = truncate_end(frame, label, app.fonts.ui_small, rect.w);
+    ui_text_small(frame, app, lbl_r.x, lbl_r, &shown_lbl, p.text_muted, clip);
+
+    let box_r = Rect::new(rect.x, rect.y + 18.0, rect.w, (rect.h - 18.0).max(52.0));
+    let is_focus =
+        app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && focused == AcpFormField::Env;
+    if box_r.bottom() >= clip.y && box_r.y <= clip.bottom() {
+        let border = if is_focus { p.accent } else { ui::hairline(&p) };
+        ui::draw_bordered_card(frame, box_r, 6.0, border, ui::composer_surface(&p), clip);
+        let text_area = Rect::new(
+            box_r.x + 8.0,
+            box_r.y + 5.0,
+            (box_r.w - 16.0).max(40.0),
+            (box_r.h - 10.0).max(AREA_LINE),
+        );
+        let wrap = wrap_area_field(app, frame, text_area.w, tf, is_focus);
+        let caret = draw_area_field(
+            app,
+            frame,
+            text_area.intersect(clip),
+            tf,
+            wrap,
+            placeholder,
+            is_focus,
+        );
+        if is_focus {
+            app.ime.cursor = caret;
+        }
+        app.hits.agent.push(
+            box_r.intersect(clip),
+            AgentHit::AcpConfig(AcpConfigHit::Field(AcpFormField::Env.slot())),
+        );
     }
 }
 
@@ -242,7 +292,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         } else {
             py + pill_h
         };
-        let form_card_h = if st.can_edit_form() { 276.0 } else { 112.0 };
+        let form_card_h = if st.can_edit_form() { 364.0 } else { 112.0 };
         let total_content_h = 20.0 + selector_h + 12.0 + form_card_h + 6.0;
         let max_scroll = (total_content_h - view_r.h).max(0.0);
         st.scroll = st.scroll.clamp(0.0, max_scroll);
@@ -419,7 +469,20 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             );
             fy += 58.0;
 
-            // 第四行：实时实际执行命令预览 + 可用性状态胶囊
+            // 第四行：环境变量 Env（多行 KEY=VALUE，亦支持分号分隔）
+            draw_acp_env_field(
+                app,
+                frame,
+                Rect::new(fx, fy, fw, 80.0),
+                "环境变量 Env（可选，每行一条 KEY=VALUE 或用 ; 分隔）",
+                "例如 HTTP_PROXY=http://127.0.0.1:7890\nOPENAI_BASE_URL=https://api.example.com/v1",
+                &mut st.env_field,
+                focused,
+                view_r,
+            );
+            fy += 88.0;
+
+            // 第五行：实时实际执行命令预览 + 可用性状态胶囊
             let prev_r = Rect::new(fx, fy, fw, 38.0);
             if prev_r.bottom() >= view_r.y && prev_r.y <= view_r.bottom() {
                 let (preview_cmd, available) = st.live_command_preview();

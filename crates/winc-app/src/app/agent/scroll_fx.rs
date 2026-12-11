@@ -213,7 +213,11 @@ impl App {
                 self.request_redraw();
             }
             AgentModal::AcpConfig(st) => {
-                st.scroll = (st.scroll - dy).max(0.0);
+                if st.can_edit_form() && st.env_field.view.area.contains(x, y) {
+                    st.env_field.view.scroll = (st.env_field.view.scroll - dy).max(0.0);
+                } else {
+                    st.scroll = (st.scroll - dy).max(0.0);
+                }
                 self.request_redraw();
             }
             AgentModal::PromptConfig(st) => {
