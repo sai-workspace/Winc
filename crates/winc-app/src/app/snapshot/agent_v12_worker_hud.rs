@@ -280,3 +280,6 @@ fn worker_management_calls_do_not_pollute_hud_and_synced_worker_opens_child_view
     assert!(app.agent.child_view.is_some());
     paint(&mut app);
 }
+
+#[path = "bot_child_tabs.rs"]
+mod bot_child_tabs;

@@ -162,7 +162,9 @@ impl App {
             .clone()
             .filter(|p| !p.as_os_str().is_empty())
             .or_else(|| (!cwd.trim().is_empty()).then(|| PathBuf::from(&cwd)));
+        self.park_child_view();
         let slot = ThreadSlot {
+            child_tabs: std::mem::take(&mut self.agent.child_tabs),
             backend,
             backend_spec,
             backend_banner: self.agent.agent_banner.clone(),
@@ -254,6 +256,7 @@ impl App {
 
         // 2. 恢复完整对话流、活跃 Bot 身份、模型/模式配置与审批状态
         self.agent.active_bot = slot.active_bot;
+        self.agent.child_tabs = slot.child_tabs;
         self.agent.transcript = slot.transcript;
         self.agent.busy = slot.busy;
         self.agent.connecting = slot.connecting;
@@ -598,6 +601,8 @@ impl App {
         pending_resume_cwd: Option<String>,
     ) {
         self.agent.connecting = true;
+        self.agent.child_view = None;
+        self.agent.child_tabs.clear();
         self.agent.active_bot = None;
         self.agent.busy = false;
         self.agent.turn_started_at = Some(Instant::now());

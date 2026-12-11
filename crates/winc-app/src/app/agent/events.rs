@@ -30,6 +30,15 @@ impl App {
                     self.handle_agent_acp_event(&backend, event);
                 }
                 AgentHostEvent::Connect(cev) => self.handle_agent_connect_event(cev),
+                // 【Winc Agent】【同步子会话】旧 Bot 的在途通知只能触发刷新，不能覆盖当前 Bot 的快照
+                AgentHostEvent::Worker(winc_agent::WorkerRuntimeEvent::SnapshotsChanged(_)) => {
+                    if let Some(host) = &self.agent.host {
+                        let current = host.worker_snapshots();
+                        self.handle_agent_worker_event(
+                            winc_agent::WorkerRuntimeEvent::SnapshotsChanged(current),
+                        );
+                    }
+                }
                 AgentHostEvent::Worker(wev) => self.handle_agent_worker_event(wev),
                 AgentHostEvent::WorkerActionResult {
                     worker_id,

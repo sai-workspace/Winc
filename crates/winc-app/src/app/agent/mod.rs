@@ -5,6 +5,8 @@
 pub mod acp_panel;
 pub mod async_turn;
 pub mod btw_panel;
+mod child_history;
+mod child_tabs;
 pub mod codemode_panel;
 pub mod commands;
 pub mod completion;
@@ -348,6 +350,7 @@ pub struct AgentState {
     pub(crate) next_btw_id: u64,
     /// 当前切入的子 Agent / Worker 实时工作视图状态（`None` 表示处于主会话视图）。
     pub(crate) child_view: Option<subagent_view::ChildAgentViewState>,
+    pub(crate) child_tabs: Vec<child_tabs::ChildTab>,
     /// 缓存的内置内核 Code Mode 暴露模式（避免绘制帧频繁读盘 `models.json`）。
     pub(crate) cached_code_mode: winc_agent::kernel::tools::exposure::ToolMode,
     /// 是否已完成过 `cached_code_mode` 的首次磁盘读取（避免每次开关面板重复读盘）。
@@ -499,6 +502,7 @@ impl Default for AgentState {
             managed_workers: Vec::new(),
             next_btw_id: 1,
             child_view: None,
+            child_tabs: Vec::new(),
             cached_code_mode: winc_agent::kernel::tools::exposure::ToolMode::Direct,
             code_mode_loaded: false,
             turn_touched_workspace: false,

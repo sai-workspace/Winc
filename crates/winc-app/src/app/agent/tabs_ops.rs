@@ -17,7 +17,7 @@ impl App {
         let Some(tab) = tabs.get(tab_idx) else {
             return;
         };
-        if tab.is_active {
+        if tab.is_active && !tab.is_child() {
             self.focus = Focus::Agent(super::AgentFocus::Composer);
             self.request_redraw();
             return;
@@ -38,7 +38,11 @@ impl App {
     /// 参数:
     /// - `key`: 目标标签唯一键
     pub(crate) fn activate_agent_tab_by_key(&mut self, key: &str) {
+        if self.activate_child_tab(key) {
+            return;
+        }
         if key == self.agent.active_tab_key {
+            self.exit_child_agent_view();
             self.focus = Focus::Agent(super::AgentFocus::Composer);
             self.request_redraw();
             return;
@@ -46,7 +50,6 @@ impl App {
         let Some(slot) = self.agent.parallel_sessions.remove(key) else {
             return;
         };
-        self.agent.child_view = None;
         let old_key = self.agent.active_tab_key.clone();
         if !self.park_foreground_thread() {
             self.agent.tab_order.retain(|k| k != &old_key);
@@ -74,6 +77,9 @@ impl App {
     /// 参数:
     /// - `key`: 待关闭标签的唯一键
     pub(crate) fn close_agent_tab_by_key(&mut self, key: &str) {
+        if self.close_child_tab(key) {
+            return;
+        }
         // 1. 关闭后台驻留标签：取消在途任务、标记迟到建连丢弃计数并直接销毁，不影响当前前台标签
         if key != self.agent.active_tab_key {
             if let Some(slot) = self.agent.parallel_sessions.remove(key) {
@@ -142,6 +148,7 @@ impl App {
                     .or_insert(0) += 1;
             }
             self.restore_tab_slot(target_key, slot);
+            self.sync_agent_worker_scope();
             return;
         }
 

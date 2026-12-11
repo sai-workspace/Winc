@@ -212,7 +212,15 @@ impl App {
         let has_sid = tab.is_some_and(|t| !t.session_id.trim().is_empty());
         let has_cwd = tab.is_some_and(|t| !t.cwd.trim().is_empty());
         let can_tree = tab.is_some_and(|t| t.is_active && t.backend == "builtin");
-        let count = tabs.len();
+        if tab.is_some_and(|t| t.is_child()) {
+            return vec![
+                item(Cmd::CopyTitle, has_title),
+                item(Cmd::CopySessionId, has_sid),
+                Separator,
+                Item(Global::Close, true),
+            ];
+        }
+        let count = self.ordered_open_tab_keys().len();
 
         vec![
             item(Cmd::NewThread, true),
@@ -269,8 +277,17 @@ impl App {
         let has_title = !row.title.trim().is_empty();
         let has_sid = !row.session_id.trim().is_empty();
         let has_cwd = !row.cwd.trim().is_empty();
+        if row.is_child() {
+            return vec![
+                item(Cmd::OpenThread, true),
+                item(Cmd::CopyTitle, has_title),
+                item(Cmd::CopySessionId, has_sid),
+                Separator,
+                Item(Global::Close, self.child_tab_is_open(row)),
+            ];
+        }
         let is_open = row.tab_key.is_some();
-        let open_count = self.agent_open_tabs().len();
+        let open_count = self.ordered_open_tab_keys().len();
 
         let mut menu = vec![
             item(Cmd::OpenThread, true),

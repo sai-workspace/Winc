@@ -26,6 +26,7 @@ impl App {
         match ev {
             WorkerRuntimeEvent::SnapshotsChanged(list) => {
                 self.agent.managed_workers = list;
+                self.refresh_child_tabs();
                 self.agent
                     .subagents
                     .reconcile_managed_workers(&self.agent.managed_workers);

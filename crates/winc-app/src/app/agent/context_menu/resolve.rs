@@ -219,7 +219,8 @@ impl App {
     fn resolve_pinned_hud_card_context(&self, x: f32, y: f32) -> Option<AgentMenuTarget> {
         if let Some(hit) = self.hits.agent.hit_at(x, y) {
             match hit {
-                AgentHit::WorkerDetailOpen(idx) => {
+                AgentHit::WorkerDetailOpen(idx)
+                | AgentHit::ChildView(crate::app::agent::subagent_view::ChildViewHit::OpenWorker(idx)) => {
                     return Some(AgentMenuTarget::HudWorkers {
                         worker_idx: Some(idx),
                     });

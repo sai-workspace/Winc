@@ -44,6 +44,7 @@ pub(crate) struct ThreadSlot {
     pub(crate) workspace_override: Option<PathBuf>,
     /// 该标签若绑定常驻 Personal Bot，保存其 `(bot_id, bot_name)` 身份。
     pub(crate) active_bot: Option<(String, String)>,
+    pub(super) child_tabs: Vec<super::child_tabs::ChildTab>,
     pub(crate) transcript: Transcript,
     pub(crate) busy: bool,
     pub(crate) connecting: bool,
@@ -116,6 +117,7 @@ impl ThreadSlot {
             cwd: String::new(),
             workspace_override: None,
             active_bot: None,
+            child_tabs: Vec::new(),
             transcript,
             busy,
             connecting: false,
@@ -423,6 +425,7 @@ impl App {
     /// 汇总当前侧栏展示的线程行（按后端筛选条与搜索关键字联合过滤）。
     pub(crate) fn agent_thread_rows(&self) -> Vec<ThreadListRow> {
         let mut rows = self.agent_all_thread_rows();
+        self.insert_sidebar_children(&mut rows);
         if let Some(target) = self.agent.sidebar_backend_filter.as_deref() {
             let wanted = winc_agent::canonical_backend_id(target);
             rows.retain(|r| r.backend == wanted);

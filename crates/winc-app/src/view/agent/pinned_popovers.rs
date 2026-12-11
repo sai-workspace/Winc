@@ -189,7 +189,12 @@ pub(super) fn draw_hud_popover(
         let mut right_x = row.right() - 6.0;
         let mut view_pill_rect: Option<(Rect, AgentHit)> = None;
         if let Some(vhit) = item.view_hit {
-            let vw = ui::measure_pill_w(app, frame, "视图");
+            let action = if matches!(vhit, AgentHit::WorkerDetailOpen(_)) {
+                "详情"
+            } else {
+                "视图"
+            };
+            let vw = ui::measure_pill_w(app, frame, action);
             let vhov = hover == Some(vhit);
             let vr = Rect::new(right_x - vw, row.y + (row.h - 18.0) / 2.0, vw, 18.0);
             let (vbg, vbd, vfg) = if vhov {
@@ -205,7 +210,7 @@ pub(super) fn draw_hud_popover(
                     p.accent,
                 )
             };
-            let _ = ui::draw_pill_badge(app, frame, vr.x, cy, "视图", vbg, vbd, vfg, card);
+            let _ = ui::draw_pill_badge(app, frame, vr.x, cy, action, vbg, vbd, vfg, card);
             view_pill_rect = Some((vr, vhit));
             right_x -= vw + 6.0;
         } else if item.hit.is_some() {
@@ -441,13 +446,20 @@ fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
             Some(role) if !role.is_empty() => format!("{} ({role})", w.summary.name),
             _ => w.summary.name.clone(),
         };
+        let detail = AgentHit::WorkerDetailOpen(idx);
+        let view = AgentHit::ChildView(ChildViewHit::OpenWorker(idx));
+        let (primary, secondary) = if app.is_bot_thread() {
+            (view, detail)
+        } else {
+            (detail, view)
+        };
         out.push(LiveWorkerRow {
             label,
             badge: format!("{status_lbl} · {backend_lbl}{files_suffix}"),
             urgent: w.pending_permission.is_some(),
             animated: w.busy && w.pending_permission.is_none(),
-            hit: Some(AgentHit::WorkerDetailOpen(idx)),
-            view_hit: Some(AgentHit::ChildView(ChildViewHit::OpenWorker(idx))),
+            hit: Some(primary),
+            view_hit: Some(secondary),
         });
     }
     for agent in &app.agent.subagents.agents {
@@ -495,7 +507,7 @@ fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
             crate::app::agent::sessions::ThreadStatusKind::Running
                 | crate::app::agent::sessions::ThreadStatusKind::WaitingInput
         );
-        if !tab.is_active && is_live {
+        if !tab.is_active && !tab.is_child() && is_live {
             let b = winc_agent::backend_display_badge(&tab.backend);
             let waiting = tab.status == crate::app::agent::sessions::ThreadStatusKind::WaitingInput;
             let badge = if waiting {

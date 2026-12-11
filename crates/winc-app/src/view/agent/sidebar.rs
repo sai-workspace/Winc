@@ -613,7 +613,10 @@ fn draw_compact_thread_row(
     app.hits.agent.push(item.intersect(clip), select_hit);
 
     let mut right_edge = item.right() - 6.0;
-    if row.status != ThreadStatusKind::Inactive && (hovered || row.is_active) {
+    if row.status != ThreadStatusKind::Inactive
+        && (hovered || row.is_active)
+        && (!row.is_child() || app.child_tab_is_open(row))
+    {
         let close_hov = hover == Some(AgentHit::ThreadClose(idx));
         let close_r = Rect::new(right_edge - 17.0, cy - 8.5, 17.0, 17.0);
         draw_button(frame, p, close_r, item, close_hov, false);

@@ -1,0 +1,224 @@
+//! 【Winc Agent】【子会话标签】通过真实命中区域验证 Bot 下的子会话导航。
+
+use super::*;
+use crate::app::agent::subagent_view::ChildViewHit;
+
+/// 【Winc Agent】【验证点击】根据 name 创建附带一份守护进程 Worker 快照的 Bot 应用并返回
+fn bot_with_worker(name: &str) -> App {
+    use crate::app::agent::daemon_bots::SidebarBotEntry;
+    let dir = sample_folder(name);
+    let mut app = app_with(&dir, false);
+    app.agent.open = true;
+    app.agent.activated = true;
+    app.agent.maximized = true;
+    app.agent.motion = None;
+    app.agent.grow = None;
+    app.agent.active_backend = "daemon".into();
+    app.agent.active_bot = Some(("alpha".into(), "Alpha".into()));
+    app.agent.transcript.session_id = Some("bot_alpha".into());
+    app.agent
+        .transcript
+        .push_user("核对工作进度".into(), Vec::new());
+    app.agent.sidebar_bots = vec![SidebarBotEntry {
+        bot_id: "alpha".into(),
+        name: "Alpha".into(),
+        online: true,
+        active_workers: 1,
+    }];
+    let mut worker = sample_workers().remove(1);
+    worker.summary.parent_session_id = "bot_alpha".into();
+    worker.summary.status = "running".into();
+    worker.busy = true;
+    let tr = std::sync::Arc::make_mut(&mut worker.transcript);
+    tr.session_id = worker.summary.session_id.clone();
+    tr.push_user("子任务".into(), Vec::new());
+    tr.append_assistant("## 子任务结论\n\n**通过**\n\n```rust\nfn verify() {}\n```");
+    app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(vec![worker]));
+    app.relayout();
+    paint(&mut app);
+    app
+}
+
+/// 【Winc Agent】【验证点击】检查应用 app 中 hit 的中心命中目标，单击后重绘
+fn click_hit(app: &mut App, hit: AgentHit) {
+    let r = app.hits.agent.hit_rect(hit).expect("命中区域");
+    let point = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    assert_eq!(app.hits.agent.hit_at(point.0, point.1), Some(hit));
+    click(app, point);
+    paint(app);
+}
+
+/// 【Winc Agent】【标签导航】验证点击侧栏、切回主会话、再次激活与关闭时的会话隔离
+#[test]
+fn sidebar_opens_one_child_tab_and_preserves_parent() {
+    let mut app = bot_with_worker("bot-child-nav");
+    let parent = app.agent.active_tab_key.clone();
+    app.agent.composer.set_text("未发送的草稿");
+    app.agent
+        .recent_sessions
+        .push(winc_agent::acp::SessionSummary {
+            session_id: "sid-w2".into(),
+            backend: app.agent.managed_workers[0].summary.acp.clone(),
+            cwd: "/other".into(),
+            title: "子任务历史".into(),
+            parent_session_id: Some("bot_alpha".into()),
+            updated_at: String::new(),
+        });
+    paint(&mut app);
+
+    // 1. 【Winc Agent】【子会话入口】同一条运行中会话只出现一次，选择后不发起普通会话加载
+    let rows = app.agent_thread_rows();
+    assert_eq!(rows.iter().filter(|r| r.session_id == "sid-w2").count(), 1);
+    let idx = rows.iter().position(|r| r.session_id == "sid-w2").unwrap();
+    click_hit(&mut app, AgentHit::ThreadSelect(idx));
+    let tabs = app.agent_open_tabs();
+    assert_eq!(tabs.len(), 2);
+    assert!(tabs[1].is_active && tabs[1].title.starts_with("子会话"));
+    assert!(!tabs[0].is_active);
+    assert_eq!(app.agent.active_tab_key, parent);
+    assert_eq!(
+        app.agent.transcript.session_id.as_deref(),
+        Some("bot_alpha")
+    );
+    assert!(app.agent.pending_resume.is_none());
+    assert!(app.hits.agent.composer_card.is_none());
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::ChildView(ChildViewHit::Back))
+            .is_some()
+    );
+    let (code_id, _) = app
+        .hits
+        .agent
+        .code_blocks
+        .iter()
+        .find(|(_, text)| text.trim() == "fn verify() {}")
+        .expect("子会话中的 Markdown 代码块应渲染为可复制的代码卡片");
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::CodeCopy(*code_id))
+            .is_some()
+    );
+    app.with_child_view_timeline(|app| {
+        assert_eq!(app.agent.transcript.session_id.as_deref(), Some("sid-w2"));
+        assert!(
+            app.agent
+                .transcript
+                .entries
+                .iter()
+                .any(|e| e.text.contains("**通过**"))
+        );
+    });
+
+    // 2. 【Winc Agent】【返回与关闭】反复切换保留子视图独立状态，关闭不停止 Worker
+    app.agent
+        .child_view
+        .as_mut()
+        .unwrap()
+        .expanded_tools
+        .insert(71);
+    click_hit(&mut app, AgentHit::ThreadSelect(0));
+    assert!(app.agent.child_view.is_none());
+    assert!(app.hits.agent.code_blocks.is_empty());
+    click_hit(&mut app, AgentHit::AgentTab(1));
+    assert!(
+        app.agent
+            .child_view
+            .as_ref()
+            .unwrap()
+            .expanded_tools
+            .contains(&71)
+    );
+    click_hit(&mut app, AgentHit::ThreadSelect(idx));
+    assert_eq!(app.agent_open_tabs().len(), 2);
+    click_hit(&mut app, AgentHit::AgentTabClose(1));
+    assert_eq!(app.agent_open_tabs().len(), 1);
+    assert!(app.agent.child_view.is_none());
+    assert!(app.agent.managed_workers[0].busy);
+    assert_eq!(app.agent.composer.text(), "未发送的草稿");
+}
+
+/// 【Winc Agent】【浮窗导航】验证名称直达子标签，详情仍可访问，移除 Worker 后返回主会话
+#[test]
+fn bot_worker_name_opens_tab_and_details_remain_available() {
+    let mut app = bot_with_worker("bot-worker-name");
+    click_hit(&mut app, AgentHit::PinnedHudTab(2));
+    let title = AgentHit::ChildView(ChildViewHit::OpenWorker(0));
+    let detail = AgentHit::WorkerDetailOpen(0);
+    assert!(app.hits.agent.hit_rect(title).unwrap().w > app.hits.agent.hit_rect(detail).unwrap().w);
+    click_hit(&mut app, title);
+    assert!(app.agent.child_view.is_some());
+    click_hit(&mut app, AgentHit::AgentTab(0));
+    click_hit(&mut app, AgentHit::PinnedHudTab(2));
+    click_hit(&mut app, detail);
+    assert!(matches!(app.agent.modal, Some(AgentModal::WorkerDetail(_))));
+    click_hit(&mut app, title);
+    assert_eq!(app.agent_open_tabs().len(), 2);
+    app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(Vec::new()));
+    assert!(app.agent.child_view.is_none());
+    assert_eq!(app.agent_open_tabs().len(), 1);
+}
+
+/// 【Winc Agent】【多标签切换】验证 Worker 列表重新排序后仍可按标识切换，主标签之间独立驻留
+#[test]
+fn child_tabs_follow_the_parent_and_stable_worker_id() {
+    let mut app = bot_with_worker("bot-child-scope");
+    let mut workers = app.agent.managed_workers.clone();
+    let mut second = sample_workers().remove(0);
+    second.summary.parent_session_id = "bot_alpha".into();
+    workers.push(second);
+    app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(workers.clone()));
+    app.open_child_view_for_worker_idx(0);
+    app.open_child_view_for_worker_idx(1);
+    assert_eq!(app.agent_open_tabs().len(), 3);
+    workers.reverse();
+    app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(workers));
+    paint(&mut app);
+    click_hit(&mut app, AgentHit::AgentTab(1));
+    app.with_child_view_timeline(|a| {
+        assert_eq!(a.agent.transcript.session_id.as_deref(), Some("sid-w2"))
+    });
+    let parent = app.agent.active_tab_key.clone();
+    app.switch_agent_backend_tab_offline("builtin", Some("new-thread".into()), None);
+    assert!(app.agent.child_view.is_none());
+    assert!(app.agent_open_tabs().iter().all(|t| !t.is_child()));
+    app.activate_agent_tab_by_key(&parent);
+    let tabs = app.agent_open_tabs();
+    assert_eq!(tabs.iter().filter(|t| t.is_child()).count(), 2);
+    let idx = tabs.iter().position(|t| t.session_id == "sid-w2").unwrap();
+    app.activate_agent_tab_at(idx);
+    assert!(app.agent.child_view.is_some());
+}
+
+/// 【Winc Agent】【归档子会话】仅将当前 Bot 的内置历史记录识别为可单独查看的子会话
+#[test]
+fn archived_child_rows_respect_bot_ownership() {
+    let mut app = bot_with_worker("bot-child-archive");
+    for owner in ["bot_alpha", "bot_beta"] {
+        app.agent
+            .recent_sessions
+            .push(winc_agent::acp::SessionSummary {
+                session_id: format!("archive-{owner}"),
+                backend: "builtin".into(),
+                cwd: "/other".into(),
+                title: "历史任务".into(),
+                parent_session_id: Some(owner.into()),
+                updated_at: String::new(),
+            });
+    }
+    let rows = app.agent_thread_rows();
+    let mine = rows
+        .iter()
+        .find(|r| r.session_id == "archive-bot_alpha")
+        .unwrap();
+    assert!(mine.is_child() && mine.title.starts_with("子会话"));
+    assert!(
+        !rows
+            .iter()
+            .find(|r| r.session_id == "archive-bot_beta")
+            .unwrap()
+            .is_child()
+    );
+}

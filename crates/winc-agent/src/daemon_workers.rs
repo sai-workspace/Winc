@@ -66,9 +66,8 @@ impl AgentHost {
         self.daemon_workers.stop();
         self.daemon_workers.active_bot_id = normalized.clone();
         self.daemon_workers.scope_cwd = cwd.clone();
-        if let Ok(mut guard) = self.daemon_workers.cached_snapshots.write() {
-            guard.clear();
-        }
+        // 【宿主桥接】【切换 Bot】独立缓存使上一个请求晚到时只能更新旧作用域
+        self.daemon_workers.cached_snapshots = Arc::default();
 
         let Some(target_bot) = normalized else {
             // 切回本地后端：立即推送本地 WorkerRuntime 快照覆盖旧 daemon 列表

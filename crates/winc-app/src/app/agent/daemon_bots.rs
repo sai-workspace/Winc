@@ -129,6 +129,7 @@ impl App {
             && (self.agent.transcript.session_id.as_deref() == Some(session_id.as_str())
                 || self.agent.pending_resume.as_deref() == Some(session_id.as_str()))
         {
+            self.exit_child_agent_view();
             self.agent.active_bot = Some((bot_id, bot_name));
             self.sync_agent_worker_scope();
             self.focus = Focus::Agent(super::AgentFocus::Composer);

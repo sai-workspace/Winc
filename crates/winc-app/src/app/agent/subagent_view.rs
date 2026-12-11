@@ -40,15 +40,15 @@ pub enum ChildViewHit {
 
 /// 可切入子 Agent 视图的底层数据来源。
 pub(crate) enum ChildAgentViewSource {
-    /// 托管 Worker：按 `Arc::as_ptr` 缓存最新只读 `Transcript` 副本，仅在快照变更时同步，渲染帧零克隆
+    /// 托管 Worker：按快照弱引用缓存最新只读 `Transcript` 副本，仅在快照变更时同步，渲染帧零克隆
     Worker {
         worker_id: String,
-        cached_ptr: usize,
+        cached_ptr: std::sync::Weak<Transcript>,
         cached_transcript: Box<Transcript>,
     },
     /// 本地可读日志子代理：按需读取并增量刷新本地 `agy`/`sai` 只读 `Transcript`
     Subagent {
-        entry_id: u64,
+        entry_id: Option<u64>,
         child_id: String,
         role_label: String,
         phase_label: String,
@@ -97,7 +97,7 @@ impl ChildAgentViewState {
         Self {
             source: ChildAgentViewSource::Worker {
                 worker_id,
-                cached_ptr: 0,
+                cached_ptr: std::sync::Weak::new(),
                 cached_transcript: Box::new(Transcript::new()),
             },
             scroll: 0.0,
@@ -114,7 +114,7 @@ impl ChildAgentViewState {
 
     /// 构造指向本地日志子代理的子视图状态。
     pub(crate) fn for_subagent(
-        entry_id: u64,
+        entry_id: Option<u64>,
         child_id: String,
         role_label: String,
         phase_label: String,
@@ -295,21 +295,7 @@ impl App {
 
     /// 按 `worker_id` 切入托管 Worker 的完整原生工作渲染视图。
     pub(crate) fn open_child_view_for_worker_id(&mut self, worker_id: &str) {
-        if !self
-            .agent
-            .managed_workers
-            .iter()
-            .any(|w| w.summary.worker_id == worker_id)
-        {
-            return;
-        }
-        self.agent.modal = None;
-        self.agent.pinned_hud_tab = None;
-        self.agent.markdown_cache.clear();
-        self.agent.text_selection = None;
-        self.agent.child_view = Some(ChildAgentViewState::for_worker(worker_id.to_owned()));
-        self.focus = Focus::Agent(AgentFocus::Panel);
-        self.request_redraw();
+        self.show_child_tab(ChildAgentViewState::for_worker(worker_id.to_owned()));
     }
 
     /// 按主时间线工具条目 `entry_id` 切入对应子代理或关联 Worker 的工作渲染视图。
@@ -348,20 +334,9 @@ impl App {
                         .push_toast("该子代理暂无可读的本地工作日志", false);
                     return false;
                 };
-                self.agent.modal = None;
-                self.agent.pinned_hud_tab = None;
-                self.agent.markdown_cache.clear();
-                self.agent.text_selection = None;
-                self.agent.child_view = Some(ChildAgentViewState::for_subagent(
-                    eid,
-                    cid,
-                    role_label,
-                    phase_label,
-                    running,
-                    transcript,
+                self.show_child_tab(ChildAgentViewState::for_subagent(
+                    Some(eid), cid, role_label, phase_label, running, transcript,
                 ));
-                self.focus = Focus::Agent(AgentFocus::Panel);
-                self.request_redraw();
                 true
             }
             None => false,
@@ -373,7 +348,7 @@ impl App {
     /// 返回:
     /// - 原先处于子视图并已成功退出时返回 `true`
     pub(crate) fn exit_child_agent_view(&mut self) -> bool {
-        if self.agent.child_view.take().is_some() {
+        if self.park_child_view() {
             self.agent.markdown_cache.clear();
             self.agent.text_selection = None;
             self.focus = Focus::Agent(AgentFocus::Composer);
@@ -391,7 +366,7 @@ impl App {
             _ => None,
         };
         let active_eid = match self.agent.child_view.as_ref().map(|v| &v.source) {
-            Some(ChildAgentViewSource::Subagent { entry_id, .. }) => Some(*entry_id),
+            Some(ChildAgentViewSource::Subagent { entry_id, .. }) => *entry_id,
             _ => None,
         };
 
@@ -443,7 +418,7 @@ impl App {
             _ => false,
         };
         if need_exit_missing_worker {
-            self.agent.child_view = None;
+            self.close_active_child_tab();
             self.agent.markdown_cache.clear();
             self.agent.push_toast("Worker 已关闭，已返回主会话", false);
             return;
@@ -456,7 +431,7 @@ impl App {
                 last_refresh,
                 ..
             }) if *running && last_refresh.elapsed() >= SUBAGENT_VIEW_REFRESH_INTERVAL => {
-                Some(*entry_id)
+                *entry_id
             }
             _ => None,
         };
@@ -523,8 +498,8 @@ impl App {
                     .find(|w| w.summary.worker_id == *worker_id)
                 {
                     Some(w) => {
-                        let ptr = std::sync::Arc::as_ptr(&w.transcript) as usize;
-                        if *cached_ptr != ptr {
+                        let ptr = std::sync::Arc::downgrade(&w.transcript);
+                        if !cached_ptr.ptr_eq(&ptr) {
                             **cached_transcript = (*w.transcript).clone();
                             *cached_ptr = ptr;
                         }

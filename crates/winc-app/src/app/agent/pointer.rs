@@ -204,23 +204,7 @@ impl App {
             AgentHit::StickyUserPrompt => self.jump_to_agent_sticky_prompt(),
             AgentHit::StickyFoldCollapse => self.collapse_agent_sticky_fold(),
             AgentHit::ThreadSelect(idx) | AgentHit::RecentResume(idx) => {
-                let rows = self.agent_thread_rows();
-                if let Some(row) = rows.get(idx) {
-                    let tab_key = row.tab_key.clone();
-                    let sid = row.session_id.clone();
-                    let backend = row.backend.clone();
-                    let cwd = row.cwd.clone();
-                    self.open_agent();
-                    if let Some(key) = tab_key {
-                        self.activate_agent_tab_by_key(&key);
-                    } else {
-                        self.switch_or_resume_agent_thread_for_backend(
-                            &sid,
-                            Some(&backend),
-                            (!cwd.trim().is_empty()).then_some(cwd.as_str()),
-                        );
-                    }
-                }
+                self.select_agent_sidebar_thread(idx);
             }
             AgentHit::ThreadClose(idx) => {
                 self.close_agent_thread_at_row(idx);

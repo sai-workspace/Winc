@@ -179,7 +179,9 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         Some(AgentModal::Picker(pk)) if pk.kind == AgentPickerKind::Session
     );
 
-    let tabs = if !app.agent.parallel_sessions.is_empty() && avail_w >= 136.0 {
+    let tabs = if (!app.agent.parallel_sessions.is_empty() || !app.agent.child_tabs.is_empty())
+        && avail_w >= 136.0
+    {
         app.agent_open_tabs()
     } else {
         Vec::new()
@@ -268,7 +270,7 @@ fn draw_multi_tabs(
 
     for (slot_pos, idx) in (start_idx..end_idx).enumerate() {
         let tab = &tabs[idx];
-        let badge_label = if show_backend_badges {
+        let badge_label = if show_backend_badges && !tab.is_child() {
             winc_agent::backend_display_badge(&tab.backend)
         } else {
             String::new()
@@ -470,6 +472,15 @@ fn draw_single_title_switcher(
 ) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
+    let child = app.agent.child_view.as_ref().and_then(|_| {
+        app.agent_open_tabs()
+            .into_iter()
+            .enumerate()
+            .find(|(_, t)| t.is_child() && t.is_active)
+    });
+    let close_hit = child
+        .as_ref()
+        .map_or(AgentHit::HeaderClose, |(idx, _)| AgentHit::AgentTabClose(*idx));
     let title_raw = app
         .agent
         .transcript
@@ -477,9 +488,10 @@ fn draw_single_title_switcher(
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("新对话");
+    let title_raw = child.as_ref().map_or(title_raw, |(_, tab)| tab.title.as_str());
     let waiting = app.agent.permission.is_some() || app.agent.elicitation.is_some();
     let active_backend = app.active_agent_backend_id();
-    let show_single_badge = active_backend != "builtin";
+    let show_single_badge = active_backend != "builtin" && child.is_none();
     let badge_label = if show_single_badge {
         winc_agent::backend_display_badge(&active_backend)
     } else {
@@ -556,7 +568,7 @@ fn draw_single_title_switcher(
             chev_color,
             pill,
         );
-        draw_tab_close(frame, p, cr, hover == Some(AgentHit::HeaderClose), pill);
+        draw_tab_close(frame, p, cr, hover == Some(close_hit), pill);
         (cr.x - 16.0, Some(cr))
     } else {
         icons::chevron(
@@ -594,7 +606,7 @@ fn draw_single_title_switcher(
     // 5. 先压入整枚胶囊切换器命中区，再压入内嵌关闭键命中区，确保逆序命中优先响应关闭
     app.hits.agent.push(pill, AgentHit::HeaderThreadSwitcher);
     if let Some(cr) = close_rect {
-        app.hits.agent.push(cr, AgentHit::HeaderClose);
+        app.hits.agent.push(cr, close_hit);
     }
 
     if show_new_btn {

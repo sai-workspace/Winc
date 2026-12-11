@@ -119,6 +119,7 @@ impl App {
                 });
             }
         }
+        self.append_open_child_tabs(&mut tabs);
         tabs
     }
 
