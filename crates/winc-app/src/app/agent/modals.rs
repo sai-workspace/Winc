@@ -172,7 +172,7 @@ impl App {
                         active: m.id == self.agent.current_mode,
                     })
                     .collect();
-                ("执行权限模式 (/mode)".into(), list)
+                ("执行权限模式 (/perm)".into(), list)
             }
             AgentPickerKind::Backend => {
                 let list = self.build_agent_backend_picker_items();

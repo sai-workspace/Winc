@@ -43,7 +43,7 @@ impl App {
                     self.apply_agent_config_option("thought_level", rest);
                 }
             }
-            "/mode" => {
+            "/perm" | "/mode" => {
                 if rest.is_empty() {
                     self.open_agent_picker(AgentPickerKind::Mode);
                 } else {

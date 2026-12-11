@@ -9,7 +9,7 @@ const LOCAL_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("connect", "接入 OpenAI / Anthropic / Gemini 或自定义模型供应商"),
     ("model", "切换当前对话使用的模型"),
     ("effort", "调节模型思考深度（off / low / medium / high / max）"),
-    ("mode", "切换执行权限模式（default / accept-edits / plan / yolo）"),
+    ("perm", "切换执行权限模式（default / accept-edits / plan / yolo，兼容 /mode）"),
     ("tree", "查看树状对话历史并交互式跳转或分支分叉"),
     ("fork", "从当前位置分叉创建独立子会话"),
     ("compact", "智能压缩早期对话上下文并生成检查点"),
@@ -51,7 +51,7 @@ pub(super) fn is_local_slash_input(trimmed: &str) -> bool {
     LOCAL_SLASH_COMMANDS.iter().any(|(cmd, _)| *cmd == name)
         || matches!(
             name.as_str(),
-            "thinking" | "prompt" | "code-mode" | "memories" | "session" | "rename"
+            "mode" | "thinking" | "prompt" | "code-mode" | "memories" | "session" | "rename"
         )
 }
 
