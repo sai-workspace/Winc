@@ -72,6 +72,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Checkout sai workspace
+        shell: bash
+        run: git clone --depth 1 --branch main https://github.com/sai-workspace/sai.git ../sai
+
       - name: Install Rust toolchain and targets
         shell: bash
         run: |
