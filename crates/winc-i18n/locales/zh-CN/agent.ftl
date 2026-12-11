@@ -36,22 +36,6 @@ settings-agent-personal-bots-desc = 管理本地 Bot-as-a-Folder 档案、权限
 settings-agent-personal-bots-button = 管理 Bots
 
 agent-tip-divider = 拖动调整 Agent 面板宽度（双击恢复默认）
-agent-tip-thread-switcher = 切换或搜索对话线程
-agent-tip-new-thread = 新建 Agent 对话线程
-agent-tip-tree = 会话分支树与回溯分叉 (/tree)
-agent-tip-connect = 接入或配置 AI 模型供应商 (/connect)
-agent-tip-goal = 长程自治目标控制台 (/goal)
-agent-tip-inspector = 系统提示词与工具暴露审查 (/system-prompt)
-agent-tip-auto-follow = 新消息到达时自动滚到底部
-agent-tip-maximize = 切换 Codex 双栏全宽工作区
-agent-tip-close = 收起 Agent 面板
-agent-tip-attach-context = 附加当前活动文件或选区上下文
-agent-tip-auto-attach = 切换自动附加当前活动文件与诊断
-agent-tip-pick-mode = 切换执行权限模式 (/mode)
-agent-tip-pick-model = 切换对话大模型 (/model)
-agent-tip-pick-effort = 调节模型思考深度 (/effort)
-agent-tip-submit = 发送对话消息或立即插话引导
-agent-tip-stop = 中止当前生成的回合
 
 agent-menu-new-thread = 新建对话
 agent-menu-new-thread-in-ws = 在此工作区新建对话

@@ -36,22 +36,6 @@ settings-agent-personal-bots-desc = Manage local Bot-as-a-Folder profiles, permi
 settings-agent-personal-bots-button = Manage Bots
 
 agent-tip-divider = Drag to resize Agent panel (double-click to reset)
-agent-tip-thread-switcher = Switch or search conversation threads
-agent-tip-new-thread = New Agent Thread
-agent-tip-tree = Session Branch Tree (/tree)
-agent-tip-connect = Connect AI Model Provider (/connect)
-agent-tip-goal = Autonomous Goal Console (/goal)
-agent-tip-inspector = System Prompt & Tools Inspector (/system-prompt)
-agent-tip-auto-follow = Auto-follow latest messages
-agent-tip-maximize = Toggle Codex dual-column workspace
-agent-tip-close = Collapse Agent Panel
-agent-tip-attach-context = Attach active editor file or selection context
-agent-tip-auto-attach = Toggle auto-attaching active file & diagnostics
-agent-tip-pick-mode = Switch execution mode (/mode)
-agent-tip-pick-model = Switch model (/model)
-agent-tip-pick-effort = Adjust reasoning effort (/effort)
-agent-tip-submit = Send message or steer active turn
-agent-tip-stop = Stop current agent turn
 
 agent-menu-new-thread = New Conversation
 agent-menu-new-thread-in-ws = New Conversation in Workspace
