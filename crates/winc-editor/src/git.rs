@@ -1217,7 +1217,11 @@ impl Git {
             .env("GIT_SEQUENCE_EDITOR", ":")
             // 不验证签名：验证需要运行 `gpg.program`，仓库配置不可信时它可以是任意命令；验证结果
             // 还会混入 `log`、`show`、`stash list` 的输出，破坏解析。
-            .args(["-c", "log.showSignature=false"]);
+            .args(["-c", "log.showSignature=false"])
+            // 固定英文输出：出错原因与状态都按 `error:`、`fatal:` 等英文前缀解析，系统语言为中文等
+            // 非英文时这些前缀会变，说明里只剩无关的第一行。`LANGUAGE` 优先于 `LC_ALL`，一并清掉。
+            .env("LC_ALL", "C")
+            .env("LANGUAGE", "C");
         // 配置不可信：fsmonitor 和仓库里定义的过滤器都不运行；必需的过滤器被清空命令后 `git` 会
         // 报错，不会把没经过过滤的内容当成结果。会改仓库的操作在此之前已经被拒绝，剩下的只读命令
         // 中只有 `diff.*.textconv` 会运行仓库配置的命令，`blame`、`diff` 总是带 `--no-textconv`。
