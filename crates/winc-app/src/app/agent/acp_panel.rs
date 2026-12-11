@@ -1,5 +1,5 @@
 //! 【Winc Agent】【`/acp config` 共享 ACP 入口与启动命令 GUI 配置面板状态机】
-//! 专职负责读取、编辑、校验并持久化共享 `models.json -> acp` 配置段（与 `sai-tui` 互通）：
+//! 专职负责读取、编辑、校验并持久化共享 `acp.json` 配置段（与 `sai-tui` 互通）：
 //! 1. 为内置预设（`agy` / `codex` / `claude` / `gemini` / `opencode`）自定义入口命令与启动命令；
 //! 2. 新增或删除任意自定义 ACP v1 后端条目；
 //! 3. 设置桌面端与终端端共享的默认启动后端（`defaultBackend`）；
@@ -35,7 +35,7 @@ pub(crate) enum AcpConfigHit {
     SetDefault,
     /// 恢复预设默认命令或删除自定义后端
     ResetOrDelete,
-    /// 校验并保存当前配置到共享 `models.json`
+    /// 校验并保存当前配置到共享 `acp.json`
     Save,
     /// 保存当前配置并立即切换至该 ACP 后端
     SaveAndSwitch,
@@ -333,7 +333,7 @@ impl AcpConfigModalState {
         (raw, ok)
     }
 
-    /// 校验并将当前编辑的后端入口/启动命令写回共享 `models.json`。
+    /// 校验并将当前编辑的后端入口/启动命令写回共享 `acp.json`。
     ///
     /// 返回:
     /// - 成功返回 `(规范后端 ID, 提示文案)`
@@ -385,7 +385,7 @@ impl AcpConfigModalState {
         Ok((target_id, msg))
     }
 
-    /// 恢复内置预设默认命令或删除自定义 ACP 后端并写回 `models.json`。
+    /// 恢复内置预设默认命令或删除自定义 ACP 后端并写回 `acp.json`。
     pub(crate) fn reset_or_delete_current(&mut self) -> Result<String, String> {
         if self.adding_custom {
             self.adding_custom = false;
@@ -542,10 +542,10 @@ impl App {
         list
     }
 
-    /// 打开 `/acp config` 共享 ACP 入口与启动命令配置浮层（读取默认 `models.json`）。
+    /// 打开 `/acp config` 共享 ACP 入口与启动命令配置浮层（读取默认 `acp.json`）。
     pub(crate) fn open_agent_acp_modal(&mut self) {
         let Some(models_path) = self.agent_models_path() else {
-            self.agent.push_toast("无法定位内核 models.json 路径", true);
+            self.agent.push_toast("无法定位内核 acp.json 路径", true);
             return;
         };
         self.open_agent_acp_modal_with_path(models_path);
@@ -581,7 +581,7 @@ impl App {
         let sub = parts.next().unwrap_or("").to_ascii_lowercase();
         let tail = parts.next().unwrap_or("").trim();
         let Some(path) = self.agent_models_path() else {
-            self.agent.push_toast("无法定位 models.json 配置路径", true);
+            self.agent.push_toast("无法定位 acp.json 配置路径", true);
             return;
         };
         match sub.as_str() {
@@ -612,7 +612,7 @@ impl App {
                     let _ = cfg.remove_or_reset_backend(tail);
                 }
                 match save_acp_config(&path, &cfg) {
-                    Ok(()) => self.agent.push_toast("已重置 ACP 配置并写入 models.json", false),
+                    Ok(()) => self.agent.push_toast("已重置 ACP 配置并写入 acp.json", false),
                     Err(err) => self.agent.push_toast(format!("重置失败：{err}"), true),
                 }
             }

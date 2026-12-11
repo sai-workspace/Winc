@@ -1,9 +1,9 @@
 //! 【Winc Agent】【`/jev` System One 路由与权限审核 GUI 配置状态与热重载】
-//! 专职负责加载、编辑、校验并持久化 `models.json` 中的 `jev` 配置段：
+//! 专职负责加载、编辑、校验并持久化 `agent.json` 中的 `jev` 配置段：
 //! 1. 接入连接：自定义 Endpoint（留空走官方地址）、API Key（支持 `$TYPESAFE_API_KEY` 环境变量引用）、Model；
 //! 2. 语义路由（Noul）：开关、概率阈值（`0.0..=1.0`）、单次最多工具/技能/记忆上限、超时秒数（`1..=60`）；
 //! 3. 权限自动审核（Choice）：开关、最低概率（`0.5..=1.0`）、最低置信度（`0.5..=1.0`）、超时秒数（`1..=30`）；
-//! 4. 校验通过后增量写入 `models.json` 并通过 `__reload_jev__` 原地热重载内置内核路由器与审核策略。
+//! 4. 校验通过后增量写入 `agent.json` 并通过 `__reload_jev__` 原地热重载内置内核路由器与审核策略。
 
 use std::path::PathBuf;
 
@@ -310,10 +310,10 @@ pub(crate) const fn jev_defaults_hint() -> (&'static str, &'static str) {
 }
 
 impl App {
-    /// 打开 `/jev` System One 路由与权限审核配置面板（读取默认 `models.json`）。
+    /// 打开 `/jev` System One 路由与权限审核配置面板（读取默认 `agent.json`）。
     pub(crate) fn open_agent_jev_modal(&mut self) {
         let Some(models_path) = self.agent_models_path() else {
-            self.agent.push_toast("无法定位内核 models.json 路径", true);
+            self.agent.push_toast("无法定位内核 agent.json 路径", true);
             return;
         };
         self.open_agent_jev_modal_with_path(models_path);
@@ -365,7 +365,7 @@ impl App {
         }
     }
 
-    /// 校验并持久化 `/jev` 面板配置至 `models.json`，随后原地热重载内置内核路由器与审核策略。
+    /// 校验并持久化 `/jev` 面板配置至 `agent.json`，随后原地热重载内置内核路由器与审核策略。
     pub(crate) fn save_agent_jev_modal(&mut self) {
         let result = match &self.agent.modal {
             Some(AgentModal::Jev(st)) => match st.build_validated_config() {

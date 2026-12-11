@@ -223,7 +223,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         if hint_w >= 48.0 {
             let shown_hint = truncate_end(
                 frame,
-                "共享保存至 models.json -> acp（支持自定义命令）",
+                "共享保存至 acp.json（支持自定义命令）",
                 app.fonts.ui_small,
                 hint_w,
             );

@@ -1,9 +1,9 @@
 //! 【Winc Agent】【`/codemode` 持久 JS 沙箱配置状态与热重载】
-//! 专职负责读取、编辑、校验并持久化共享 `models.json -> tools` 中的 Code Mode 暴露策略：
+//! 专职负责读取、编辑、校验并持久化共享 `agent.json -> tools` 中的 Code Mode 暴露策略：
 //! 1. 顶层工具暴露模式（`Direct` / `CodeMode` / `CodeModeOnly`）；
 //! 2. 非核心工具延迟暴露开关（`deferNonCore`）；
 //! 3. `exec` 默认 yield 等待时长（`defaultExecYieldTimeMs`，范围 `500..=300000` ms）；
-//! 4. 校验通过后增量写入 `models.json`，同步更新内存缓存并下发 `__reload_tools__` 原地热重载。
+//! 4. 校验通过后增量写入 `agent.json`，同步更新内存缓存并下发 `__reload_tools__` 原地热重载。
 
 use std::path::PathBuf;
 
@@ -31,7 +31,7 @@ pub enum CodeModeHit {
     PresetYield(u64),
     /// 恢复全部字段为默认值。
     ResetDefaults,
-    /// 校验并持久化配置至 `models.json` 后原地热重载。
+    /// 校验并持久化配置至 `agent.json` 后原地热重载。
     Save,
     /// 关闭弹窗（放弃未保存草稿）。
     Cancel,
@@ -39,7 +39,7 @@ pub enum CodeModeHit {
 
 /// `/codemode` 桌面端配置弹窗状态。
 pub(crate) struct CodeModeModalState {
-    /// 目标共享 `models.json` 文件路径。
+    /// 用于定位共享配置的 `models.json` 路径。
     pub(crate) models_path: PathBuf,
     /// 从磁盘加载的原始 `ToolPolicyConfig`（保存时保留其余字段不被覆盖）。
     base_config: ToolPolicyConfig,
@@ -56,7 +56,7 @@ pub(crate) struct CodeModeModalState {
 }
 
 impl CodeModeModalState {
-    /// 从给定共享 `models.json` 加载当前 Code Mode 配置并初始化弹窗草稿。
+    /// 从给定共享 `agent.json` 加载当前 Code Mode 配置并初始化弹窗草稿。
     ///
     /// 参数:
     /// - `models_path`: 共享 `models.json` 文件路径
@@ -158,7 +158,7 @@ impl App {
         self.agent.cached_code_mode
     }
 
-    /// 从磁盘 `models.json` 刷新内存中的 `cached_code_mode` 缓存。
+    /// 从磁盘 `agent.json` 刷新内存中的 `cached_code_mode` 缓存。
     pub(crate) fn refresh_cached_agent_code_mode(&mut self) {
         let path = self.agent_models_path();
         self.agent.cached_code_mode = load_tool_policy(path.as_deref()).mode;
@@ -213,7 +213,7 @@ impl App {
             return;
         };
         let Some(path) = self.agent_models_path() else {
-            self.agent.push_toast("无法定位内核 models.json 路径", true);
+            self.agent.push_toast("无法定位内核 agent.json 路径", true);
             return;
         };
         let mut policy = load_tool_policy(Some(&path));
@@ -238,10 +238,10 @@ impl App {
         self.request_redraw();
     }
 
-    /// 打开 `/codemode` 桌面端配置弹窗（读取默认 `models.json`）。
+    /// 打开 `/codemode` 桌面端配置弹窗（读取默认 `agent.json`）。
     pub(crate) fn open_agent_codemode_modal(&mut self) {
         let Some(models_path) = self.agent_models_path() else {
-            self.agent.push_toast("无法定位内核 models.json 路径", true);
+            self.agent.push_toast("无法定位内核 agent.json 路径", true);
             return;
         };
         self.open_agent_codemode_modal_with_path(models_path);
@@ -260,7 +260,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 校验并持久化当前 `/codemode` 弹窗配置至 `models.json`，随后原地热重载内置内核。
+    /// 校验并持久化当前 `/codemode` 弹窗配置至 `agent.json`，随后原地热重载内置内核。
     pub(crate) fn save_agent_codemode_modal(&mut self) {
         let prepared = match &self.agent.modal {
             Some(AgentModal::CodeMode(st)) => match st.build_validated_config() {

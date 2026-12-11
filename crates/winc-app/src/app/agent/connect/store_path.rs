@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use winc_agent::paths::{collapse_home_dir, kernel_models_path, legacy_kernel_models_paths};
+use winc_agent::paths::{collapse_home_dir, kernel_models_path};
 
 /// 便携版或内置配置目录中 Agent 子目录名（与 `sai` 默认目录名一致，便于后续无缝共享）。
 const AGENT_STORAGE_DIR: &str = "sai-agent";
@@ -54,13 +54,10 @@ pub(crate) fn resolve_winc_launch_storage_paths() -> AgentStoragePaths {
         };
     }
 
-    // 2. 标准模式若标准路径已有文件或不存在旧版兼容文件，显式透传主路径，确保首次写入后热重载零分叉
-    let primary = kernel_models_path();
-    if let Some(p) = primary {
-        let has_legacy_only =
-            !p.is_file() && legacy_kernel_models_paths().iter().any(|l| l.is_file());
+    // 2. 【Winc Agent】【解析路径】旧版目录的只读回退统一由共享配置层处理
+    if let Some(p) = kernel_models_path() {
         return AgentStoragePaths {
-            models_path: (!has_legacy_only).then_some(p),
+            models_path: Some(p),
             sessions_dir: None,
             memories_dir: None,
         };

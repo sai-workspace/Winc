@@ -1,5 +1,5 @@
 //! 【Winc Agent】【`/prompt-config` 内置提示词配置 GUI 浮层】
-//! 提供紧凑克制的双卡配置视图（与 `sai-tui` 共享 `models.json`）：
+//! 提供紧凑克制的双卡配置视图（与 `sai-tui` 共享 `agent.json`）：
 //! 1. 顶部状态条：展示「已自定义 / 内核默认」状态胶囊与 KV 缓存无损热重载说明；
 //! 2. 卡片 1（外部指令文件路径）：单行输入 + `AGENTS.md` / `CLAUDE.md` / `清空` 快捷按钮 + 实时磁盘存在性与字符数预览；
 //! 3. 卡片 2（开头内置系统提示词）：多行可滚动编辑器（`draw_area_field` + 原生滚动条）+ 字符数统计；
@@ -82,7 +82,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         let summary_w = (status_r.right() - after_pill - 10.0).max(40.0);
         let summary = truncate_end(
             frame,
-            "与 sai-tui 共享 models.json · 保存原地热重载，不击穿 KV 缓存",
+            "与 sai-tui 共享 agent.json · 保存原地热重载，不击穿 KV 缓存",
             app.fonts.ui_small,
             summary_w,
         );

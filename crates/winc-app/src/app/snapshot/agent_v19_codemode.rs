@@ -43,7 +43,7 @@ fn shoot_v19(app: &mut App, name: &str) {
 fn codemode_modal_persists_validates_and_renders_light_and_dark() {
     let (mut app, dir) = build_v19_app("agent-v19-codemode-modal", false);
     let models_path = dir.join("codemode-models.json");
-    std::fs::write(&models_path, r#"{"providers":[]}"#).unwrap();
+    std::fs::write(&models_path, r#"{"providers":{}}"#).unwrap();
 
     // 1. `/codemode` 与 `/code-mode` 均打开图形化配置弹窗
     app.execute_agent_input_text("/code-mode".into());

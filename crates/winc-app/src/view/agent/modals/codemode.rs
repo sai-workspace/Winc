@@ -1,5 +1,5 @@
 //! 【Winc Agent】【`/codemode` 持久 JS 沙箱配置 GUI 浮层】
-//! 提供紧凑克制的双卡配置视图（与 `sai-tui` 共享 `models.json -> tools`）：
+//! 提供紧凑克制的双卡配置视图（与 `sai-tui` 共享 `agent.json -> tools`）：
 //! 1. 顶部状态条：当前生效模式胶囊与共享热重载说明；
 //! 2. 卡片 1（运行模式）：`Direct` / `CodeMode` / `CodeModeOnly` 三态单选卡片；
 //! 3. 卡片 2（暴露与沙箱参数）：`deferNonCore` 延迟开关与 `defaultExecYieldTimeMs` 数值输入框（附 `5s`/`10s`/`30s`/`60s` 快捷预设）；
@@ -110,7 +110,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         let summary_w = (status_r.right() - after_pill - 10.0).max(40.0);
         let summary = truncate_end(
             frame,
-            "与 sai-tui 共享 models.json -> tools · 仅对内置内核生效，保存立即热重载",
+            "与 sai-tui 共享 agent.json -> tools · 仅对内置内核生效，保存立即热重载",
             app.fonts.ui_small,
             summary_w,
         );

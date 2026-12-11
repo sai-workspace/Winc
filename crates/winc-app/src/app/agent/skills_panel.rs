@@ -1,9 +1,9 @@
 //! 【Winc Agent】【`/skills` 技能暴露策略 GUI 配置状态与热重载】
-//! 专职负责读取 `models.json` 的 `skills` 策略与当前工作区/内置技能清单，支持：
+//! 专职负责读取 `agent.json` 的 `skills` 策略与当前工作区/内置技能清单，支持：
 //! 1. 内置技能与外部技能的 4 态默认暴露面切换（`索引 / 仅名 / Jev / 隐藏`）；
 //! 2. 按来源筛选（全部 / 内置 / 外部）与关键词搜索；
 //! 3. 单技能细粒度暴露面覆盖与单项/全量恢复默认；
-//! 4. 实时持久化至 `models.json` 并通过 `__reload_skills__` 原地热重载内置内核。
+//! 4. 实时持久化至 `agent.json` 并通过 `__reload_skills__` 原地热重载内置内核。
 
 use std::path::{Path, PathBuf};
 
@@ -112,10 +112,10 @@ impl SkillsModalState {
 }
 
 impl App {
-    /// 打开 `/skills` 技能暴露策略配置面板（读取默认 `models.json` 与当前工作区技能）。
+    /// 打开 `/skills` 技能暴露策略配置面板（读取默认 `agent.json` 与当前工作区技能）。
     pub(crate) fn open_agent_skills_modal(&mut self) {
         let Some(models_path) = self.agent_models_path() else {
-            self.agent.push_toast("无法定位内核 models.json 路径", true);
+            self.agent.push_toast("无法定位内核 agent.json 路径", true);
             return;
         };
         self.open_agent_skills_modal_with_path(models_path);
@@ -253,7 +253,7 @@ impl App {
         }
     }
 
-    /// 重新扫描磁盘技能目录并重新读取 `models.json`。
+    /// 重新扫描磁盘技能目录并重新读取 `agent.json`。
     pub(crate) fn skills_modal_reload(&mut self) {
         let path = match &self.agent.modal {
             Some(AgentModal::Skills(st)) => st.models_path.clone(),

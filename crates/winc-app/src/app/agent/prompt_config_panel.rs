@@ -1,8 +1,8 @@
 //! 【Winc Agent】【`/prompt-config` 内置提示词配置状态与热重载】
-//! 专职负责读取、编辑、校验并持久化共享 `models.json` 中的内置提示词配置：
+//! 专职负责读取、编辑、校验并持久化共享 `agent.json` 中的内置提示词配置：
 //! 1. 外部指令文件路径（`instructionFile`）：支持 `AGENTS.md` / `CLAUDE.md` / 任意 `xxx.md`（含 `~/` 与相对路径实时检视）；
 //! 2. 开头内置系统提示词（`basePrompt`）：多行编辑内核开场定位与核心原则，留空或点「恢复默认」回到内置默认常量；
-//! 3. 持久化写入 `sai-agent/models.json`（与 `sai-tui` 共享），同步清理遗留 `prefs.instruction_file` 并下发 `__reload_prompt__` 原地热重载（不击穿 KV 缓存）。
+//! 3. 持久化写入 `sai-agent/agent.json`（与 `sai-tui` 共享），同步清理遗留 `prefs.instruction_file` 并下发 `__reload_prompt__` 原地热重载（不击穿 KV 缓存）。
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ pub enum PromptConfigHit {
     ClearFile,
     /// 将开头内置提示词恢复为内核默认常量。
     ResetBase,
-    /// 保存配置至共享 `models.json` 并热重载内核。
+    /// 保存配置至共享 `agent.json` 并热重载内核。
     Save,
     /// 关闭弹窗（丢弃未保存草稿）。
     Cancel,
@@ -74,7 +74,7 @@ impl PromptConfigField {
 
 /// `/prompt-config` 桌面端配置弹窗状态。
 pub(crate) struct PromptConfigModalState {
-    /// 目标共享 `models.json` 路径。
+    /// 用于定位共享配置的 `models.json` 路径。
     pub(crate) models_path: PathBuf,
     /// 当前工作区目录（用于实时解析相对指令文件路径与文件存在性）。
     pub(crate) cwd: String,
@@ -91,7 +91,7 @@ pub(crate) struct PromptConfigModalState {
 }
 
 impl PromptConfigModalState {
-    /// 从给定共享 `models.json`（及可选遗留 `prefs.instruction_file` 回退）构建弹窗状态。
+    /// 从给定共享 `agent.json`（及可选遗留 `prefs.instruction_file` 回退）构建弹窗状态。
     ///
     /// 参数:
     /// - `models_path`: 共享 `models.json` 文件路径
@@ -105,7 +105,7 @@ impl PromptConfigModalState {
         cwd: String,
         fallback_instruction_file: Option<&str>,
     ) -> Self {
-        // 1. 优先读取 models.json 中的共享配置，若未设置指令路径再回退遗留 prefs
+        // 1. 优先读取 agent.json 中的共享配置，若未设置指令路径再回退遗留 prefs
         let cfg = load_prompt_config(Some(&models_path));
         let effective_file = cfg.instruction_file.as_deref().or_else(|| {
             fallback_instruction_file
@@ -225,7 +225,7 @@ impl App {
             return;
         }
         let Some(models_path) = self.agent_models_path() else {
-            self.agent.push_toast("无法定位内核 models.json 路径", true);
+            self.agent.push_toast("无法定位内核 agent.json 路径", true);
             return;
         };
         let mut parts = rest.splitn(2, char::is_whitespace);
@@ -282,10 +282,10 @@ impl App {
         }
     }
 
-    /// 打开 `/prompt-config` 内置提示词配置弹窗（读取默认 `models.json`）。
+    /// 打开 `/prompt-config` 内置提示词配置弹窗（读取默认 `agent.json`）。
     pub(crate) fn open_agent_prompt_config_modal(&mut self) {
         let Some(models_path) = self.agent_models_path() else {
-            self.agent.push_toast("无法定位内核 models.json 路径", true);
+            self.agent.push_toast("无法定位内核 agent.json 路径", true);
             return;
         };
         self.open_agent_prompt_config_modal_with_path(models_path);
@@ -308,7 +308,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 校验并持久化当前 `/prompt-config` 弹窗表单至共享 `models.json`，随后原地热重载内置内核。
+    /// 校验并持久化当前 `/prompt-config` 弹窗表单至共享 `agent.json`，随后原地热重载内置内核。
     pub(crate) fn save_agent_prompt_config_modal(&mut self) {
         let prepared = match &self.agent.modal {
             Some(AgentModal::PromptConfig(st)) => match st.build_validated_config() {

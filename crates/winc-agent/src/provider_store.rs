@@ -3,10 +3,10 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use sai_core::kernel::ai::WireApi;
 use sai_core::kernel::config_store::{
-    ModelFileEntry, ModelsFile, ProviderFileEntry, parse_models_file_strict, read_models_file,
+    ConfigUpdate, ModelFileEntry, ProviderFileEntry, delete_provider, read_models_file,
 };
 use sai_core::kernel::discovery::DiscoveredModel;
 
@@ -40,7 +40,7 @@ pub struct LocalProvidersSnapshot {
     pub default_provider: Option<String>,
     /// `models.json` 根级 `defaultModel`
     pub default_model: Option<String>,
-    /// `models.json -> acp.defaultBackend`（`None` 或 `"builtin"` 表示默认启动本地供应商内核）
+    /// `acp.json -> defaultBackend`（`None` 或 `"builtin"` 表示默认启动本地供应商内核）
     pub default_backend: String,
 }
 
@@ -128,29 +128,7 @@ pub fn load_local_providers_snapshot(path: Option<&Path>) -> LocalProvidersSnaps
 /// 返回:
 /// - 删除成功返回 `Ok(true)`，未找到对应供应商返回 `Ok(false)`
 pub fn delete_local_provider(path: &Path, provider_id: &str) -> Result<bool> {
-    let mut doc = read_models_file(path).unwrap_or_default();
-    let actual_key = doc
-        .providers
-        .keys()
-        .find(|k| k.eq_ignore_ascii_case(provider_id))
-        .cloned();
-    let Some(key) = actual_key else {
-        return Ok(false);
-    };
-    doc.providers.remove(&key);
-
-    // 1. 若删除的正是默认供应商，清空默认指向以免残留失效引用
-    if doc
-        .default_provider
-        .as_deref()
-        .is_some_and(|p| p.eq_ignore_ascii_case(&key))
-    {
-        doc.default_provider = None;
-        doc.default_model = None;
-    }
-
-    write_models_file(path, &doc)?;
-    Ok(true)
+    delete_provider(path, provider_id)
 }
 
 /// 【本地供应商】【重命名并保存】更新供应商配置；若用户修改了既有供应商 ID，同时清理旧键并保留自定义 Header。
@@ -180,7 +158,8 @@ pub fn save_local_provider(
     set_default_model: Option<&str>,
     set_builtin_default_route: bool,
 ) -> Result<()> {
-    let mut doc = read_models_file(path).unwrap_or_default();
+    let mut update = ConfigUpdate::open(path)?;
+    let doc = &mut update.config;
 
     // 1. 若编辑已有供应商且更改了 ID，继承旧条目的 headers / cache_retention 并移除旧键
     let old_key = original_id.and_then(|orig| {
@@ -276,15 +255,13 @@ pub fn save_local_provider(
         doc.default_provider = Some(provider_id.to_owned());
         doc.default_model = Some(first_model.id.clone());
     }
-    if set_builtin_default_route
-        && let Some(acp) = doc.acp.as_mut()
-    {
+    if set_builtin_default_route && let Some(acp) = doc.acp.as_mut() {
         acp.default_backend = None;
         let normalized = acp.normalized();
         doc.acp = (!normalized.is_empty()).then_some(normalized);
     }
 
-    write_models_file(path, &doc)
+    update.save()
 }
 
 /// 【本地供应商】【切换默认启动路由至本地供应商】清除 `acp.defaultBackend` 并可选更新默认供应商与模型。
@@ -301,7 +278,8 @@ pub fn set_default_route_to_local(
     default_provider: Option<&str>,
     default_model: Option<&str>,
 ) -> Result<()> {
-    let mut doc = read_models_file(path).unwrap_or_default();
+    let mut update = ConfigUpdate::open(path)?;
+    let doc = &mut update.config;
     if let Some(acp) = doc.acp.as_mut() {
         acp.default_backend = None;
         let normalized = acp.normalized();
@@ -313,7 +291,7 @@ pub fn set_default_route_to_local(
     if let Some(model) = default_model.filter(|s| !s.trim().is_empty()) {
         doc.default_model = Some(model.to_owned());
     }
-    write_models_file(path, &doc)
+    update.save()
 }
 
 /// 将 API Key 脱敏为 Magpie 风格短文本（环境变量占位原样保留，长密钥保留前后缀）。
@@ -400,91 +378,53 @@ fn model_entry_to_discovered(entry: ModelFileEntry) -> DiscoveredModel {
     }
 }
 
-/// 【本地供应商】【原子化持久化写盘】自动创建缺失的父目录（无 `sai` 预装时也能独立初始化），
-/// 先写同目录临时文件落盘并原子替换目标文件，最后严格回读校验确保 JSON 完整可解析。
-///
-/// 参数:
-/// - `path`: 目标 `models.json` 绝对路径
-/// - `doc`: 待写入的 `ModelsFile` 配置文档
-///
-/// 返回:
-/// - 落盘并回读校验通过时返回 `Ok(())`
-fn write_models_file(path: &Path, doc: &ModelsFile) -> Result<()> {
-    // 1. 强制确保目标父目录存在（兼容仅安装 Winc、未初始化 sai-agent 目录的全新环境）
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("无法创建配置目录 {}", parent.display()))?;
-    }
-
-    // 2. 序列化配置并优先走同目录临时文件 + 落盘替换，避免半写损坏
-    let json_text = serde_json::to_string_pretty(doc)?;
-    let write_res = write_via_temp_file(path, json_text.as_bytes());
-    if write_res.is_err() {
-        std::fs::write(path, json_text.as_bytes())
-            .with_context(|| format!("写入配置文件失败 {}", path.display()))?;
-    }
-
-    // 3. 回读并严格校验 JSON 结构，确保配置确实已落盘且可被内置内核正常加载
-    parse_models_file_strict(path).map_err(|msg| anyhow::anyhow!(msg))?;
-    Ok(())
-}
-
-/// 在目标文件同级目录创建唯一临时文件、刷盘并替换目标路径（失败时自动清理临时文件）。
-fn write_via_temp_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let stem = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("models.json");
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let tmp = parent.join(format!(".{stem}.tmp.{}.{nanos}", std::process::id()));
-
-    let write_step = (|| -> std::io::Result<()> {
-        let mut file = std::fs::File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    if let Err(err) = write_step {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(err);
-    }
-
-    match std::fs::rename(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            #[cfg(windows)]
-            {
-                if path.exists() {
-                    let _ = std::fs::remove_file(path);
-                    if std::fs::rename(&tmp, path).is_ok() {
-                        return Ok(());
-                    }
-                }
-            }
-            let _ = std::fs::remove_file(&tmp);
-            Err(err)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// 【本地供应商】【路由切换回归】验证清除默认后端时保留 ACP 命令、环境变量和独立行为配置。
+    #[test]
+    fn switching_to_local_keeps_separate_backend_and_agent_settings() {
+        let dir =
+            std::env::temp_dir().join(format!("winc-provider-split-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("models.json");
+        let acp = dir.join("acp.json");
+        let agent = dir.join("agent.json");
+        let settings = r#"{ "basePrompt": "unchanged" }"#;
+        std::fs::write(&agent, settings).unwrap();
+        std::fs::write(
+            &acp,
+            r#"{"defaultBackend":"codex","backends":[{"id":"codex","env":{"CODEX_PATH":"/usr/bin/codex"}}]}"#,
+        ).unwrap();
+        assert_eq!(
+            load_local_providers_snapshot(Some(&path)).default_backend,
+            "codex"
+        );
+
+        set_default_route_to_local(&path, Some("local"), Some("model")).unwrap();
+        let snapshot = load_local_providers_snapshot(Some(&path));
+        assert_eq!(snapshot.default_backend, "builtin");
+        assert_eq!(snapshot.default_provider.as_deref(), Some("local"));
+        assert_eq!(snapshot.default_model.as_deref(), Some("model"));
+        let backend: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&acp).unwrap()).unwrap();
+        assert!(backend.get("defaultBackend").is_none());
+        assert_eq!(
+            backend["backends"][0]["env"]["CODEX_PATH"],
+            "/usr/bin/codex"
+        );
+        let models: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(models.get("acp").is_none() && models.get("basePrompt").is_none());
+        assert_eq!(std::fs::read_to_string(agent).unwrap(), settings);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn provider_crud_and_route_default_roundtrip() {
-        let dir = std::env::temp_dir().join(format!(
-            "winc-provider-store-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("winc-provider-store-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("models.json");
 
@@ -534,7 +474,10 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&base);
-        let nested_path = base.join("fresh-winc").join("sai-agent").join("models.json");
+        let nested_path = base
+            .join("fresh-winc")
+            .join("sai-agent")
+            .join("models.json");
         assert!(!nested_path.exists());
 
         let model = DiscoveredModel {

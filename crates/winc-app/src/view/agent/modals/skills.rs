@@ -153,7 +153,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         }
         let hint_w = (stat_r.right() - sx - 8.0).max(0.0);
         if hint_w > 90.0 {
-            let hint = truncate_end(frame, "修改即时写入 models.json 并热重载", app.fonts.ui_small, hint_w);
+            let hint = truncate_end(frame, "修改即时写入 agent.json 并热重载", app.fonts.ui_small, hint_w);
             let hw = frame.measure(Font::ui(app.fonts.ui_small), &hint);
             ui_text_small(
                 frame,

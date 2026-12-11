@@ -136,7 +136,7 @@ impl App {
     /// 在「设置 → AI」内嵌打开 API 接入与 ACP 路由管理子页（不关闭设置、不强开 Agent 停靠栏）。
     pub(crate) fn open_embedded_agent_route_hub(&mut self) {
         let Some(models_path) = self.agent_models_path() else {
-            self.agent.push_toast("无法定位内核 models.json 路径", true);
+            self.agent.push_toast("无法定位共享配置目录", true);
             self.request_redraw();
             return;
         };
@@ -153,7 +153,7 @@ impl App {
     /// 在「设置 → AI」内嵌打开内置提示词配置子页（`/prompt-config`）。
     pub(crate) fn open_embedded_agent_prompt_config(&mut self) {
         let Some(models_path) = self.agent_models_path() else {
-            self.agent.push_toast("无法定位内核 models.json 路径", true);
+            self.agent.push_toast("无法定位共享配置目录", true);
             self.request_redraw();
             return;
         };
@@ -164,7 +164,7 @@ impl App {
     /// 在「设置 → AI」内嵌打开 Code Mode 持久沙箱配置子页（`/codemode`）。
     pub(crate) fn open_embedded_agent_codemode(&mut self) {
         let Some(models_path) = self.agent_models_path() else {
-            self.agent.push_toast("无法定位内核 models.json 路径", true);
+            self.agent.push_toast("无法定位共享配置目录", true);
             self.request_redraw();
             return;
         };
