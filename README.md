@@ -2,10 +2,10 @@
   <img src="./crates/winc-app/assets/icon.svg" alt="winc" width="128" />
 </p>
 
-<h1 align="center">Winc</h1>
+<h1 align="center">Winc (SAI Edition)</h1>
 
 <p align="center">
-  A lighter, faster, more comfortable desktop editor.
+  A lightweight, fast desktop editor based on upstream <a href="https://github.com/DEEIX-AI/Winc">Winc</a>, natively integrated with the <code>sai</code> multi-protocol AI Agent workspace.
 </p>
 
 <p align="center">
@@ -13,198 +13,110 @@
 </p>
 
 <p align="center">
-  <a href="https://winc.si"><img alt="Website" src="https://img.shields.io/badge/Website-winc.si-black" /></a>
-  <a href="https://winc.si/sponsor"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa" /></a>
-  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue" /></a>
-  <a href="https://github.com/DEEIX-AI/cpui"><img alt="Built with CPUI" src="https://img.shields.io/badge/Built%20with-CPUI-6e40c9" /></a>
-  <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-b7410e" />
-  <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Linux%20%7C%20Windows-555" />
-</p>
-
-<p align="center">
-  <a href="https://winc.si/downloads"><img alt="Download Winc" src="./.github/assets/download-en.svg" /></a>
+  <code>GPL-3.0-or-later</code> · <code>Rust 2024</code> · <code>macOS | Linux | Windows</code> · <code>Agent: sai-core</code>
 </p>
 
 ## Overview
 
-winc is a desktop editor built with Rust and [CPUI](https://github.com/DEEIX-AI/cpui), our own UI toolkit. It starts in about a tenth of a second, stays light with large files open, and responds to every keystroke and scroll at once.
+This repository (`sai-workspace/Winc`) builds on [DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc)—a high-performance desktop editor written in Rust with [CPUI](https://github.com/DEEIX-AI/cpui)—and integrates the headless `sai-core` kernel and `sai-server` remote daemon gateway from `sai-workspace/sai` directly into the editor through the `winc-agent` facade crate.
 
-Winc is pronounced /wɪŋk/, like *wink*. 
-
-A blink takes 100–400 ms; Winc goes from a cold start to its first frame in 95 ms, ready in the wink of an eye.
-
-| Measure | Result |
-| --- | --- |
-| Cold start to first frame | 95 ms |
-| Memory with a 100 MB file open | 35 MB |
-| Opening a 3.9 GB file with 41 million lines | 154 ms |
-| Keystroke to frame | 1.0 ms |
-| Frame time while scrolling | 0.6 ms |
-
-Measured on macOS; results vary with hardware and system load.
+It preserves Winc's fast cold start, gigabyte-scale file handling, Git tools, integrated terminal, SSH/WSL remote editing, and rich previews while adding a native multi-backend AI Agent workspace that shares configuration, sessions, and background daemon state with the `sai` TUI and `sai-mobile`.
 
 ## Features
 
+### 1. Native Desktop AI Agent Workspace (`winc-agent`)
+
 | Area | Capabilities |
 | --- | --- |
-| Editing | Multiple cursors, find and replace, split panes, native input methods, smooth scrolling in gigabyte-sized files, and a Vim mode that also works in previews, the file tree, and Git logs |
-| Syntax | Highlighting for common programming, markup, data, and configuration languages, with lightweight go-to-definition and find usages that need no language server |
-| Formatting | Whole-file formatting through rustfmt, Prettier, Black, Ruff, gofmt, and other external tools |
-| Preview | Markdown with math and Mermaid diagrams, images, SVG, PDF and LaTeX (macOS and Windows, and PDF on Linux with poppler-utils), Word documents, and spreadsheets, with the source one click away |
-| Git | Side-by-side diffs with word-level highlights, all uncommitted changes in one tab, staging by hunk, committing selected lines, push, a commit graph, and blame |
-| Project | A file tree, quick open, and project search that follows `.gitignore`, in the sidebar or a dialog, with results as a list or a tree |
-| Terminal | An integrated terminal with split panes and tab groups that loads project Python environments automatically; save run configurations in `.winc/run.json`, or run the current Python or shell script in the terminal |
-| Remote | SSH remote: edit, search, format, use Git, and open terminals in folders on Linux, macOS and Windows hosts; on Windows, open folders in WSL distributions |
-| Interface | Sixteen built-in light and dark themes, your own themes from JSON files, and a complete interface in English and Simplified Chinese |
-| Modules | Git, the terminal, and SSH remote can each be turned off; the start page sets up appearance, theme, language, and modules on first launch |
-| Updates | Signed in-app updates on all three platforms, with the release notes shown after each update |
+| **Multi-Backend Concurrent Tabs** | Run the built-in multi-protocol kernel (Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, etc.) alongside external ACP v1 backends (`agy`, `codex`, `claude`, `gemini`, `opencode`, or custom commands). Each tab binds its own workspace and shares split `models.json`, `agent.json`, and `acp.json` configs with `sai`. |
+| **Conversation & Context Controls** | Streaming tool cards and collapsible worked-duration bars, docked sticky prompt bar and overview jump rail, clickable file-path links into the editor, file/image uploads with a built-in zoom/pan/rotate image viewer, inline history message editing with tree-branch resend (`/tree`), and an ephemeral `/btw` side-question panel. |
+| **Visual Kernel Consoles** | Provider connect wizard (`/connect`), ACP config modal (`/acp-config`), context window dashboard with treemap, cache stats, trend sparkline, and prompt/tool drill-down (`/context`), built-in prompt config (`/prompt-config`), dual-scope memory manager (`/memory`), Skills and Jev config panels (`/skills`, `/jev`), Code Mode JS sandbox (`/codemode`), and long-running goal HUD (`/goal`). |
+| **Workers & Personal Bots** | Top-right Worker HUD and detail modal for live concurrent workers; send messages directly to daemon workers, open Bot workers in dedicated child tabs, manage `/bots`, `/inbox`, and `/schedule` panels, and connect web/mobile clients via the embedded `sai-server` remote gateway. |
 
-On touchscreens, tap to press buttons and place the caret, double-tap to select a word, swipe to scroll, drag scrollbars and dividers, and hold for 500 ms to open the context menu. On Windows, the title bar and window edges also respond to touch, with the same snapping as the mouse.
+### 2. Core Editor Capabilities (from Upstream Winc)
 
-Image, SVG, and PDF previews zoom with Ctrl (⌘ on macOS) and the wheel, a pinch, or Ctrl/⌘ with `+`, `-`, and `0`, keeping the point under the pointer in place. Scroll or drag to pan, and double-click to fit the window again.
+| Area | Capabilities |
+| --- | --- |
+| **Editing & Navigation** | Multiple cursors, find and replace, split panes, smooth scrolling in gigabyte-sized files, native IME support, file tree, quick open, `.gitignore`-aware project search, and Vim mode across editor, previews, file tree, and Git logs |
+| **Syntax & Formatting** | Ahead-of-time compiled DFA syntax highlighting, lightweight no-LSP go-to-definition and find usages, LSP client (`winc-lsp`), and external formatting via rustfmt, Prettier, Black, Ruff, gofmt, etc. |
+| **Rich Previews** | Markdown (with math and Mermaid), images, SVG, PDF, Word documents, and spreadsheets with smooth zoom/pan and one-click source switching |
+| **Git, Terminal & Remote** | Side-by-side word-level diffs, hunk staging, line-level commits, commit graph, and blame; integrated split/tabbed terminal (`winc-pty`) with `.winc/run.json`; SSH remote editing/search/Git/terminal and WSL support on Windows |
+| **Interface & Localization** | 16 built-in light and dark themes, custom JSON themes, and full English and Simplified Chinese UI |
 
-## Platforms
+## Prebuilt Downloads
 
-| Platform | Requirements | Package |
-| --- | --- | --- |
-| macOS | macOS 11 or later, Apple silicon or Intel | Disk image, Homebrew |
-| Linux | x86_64 or ARM64, glibc 2.28 or later, X11 or Wayland | AppImage, deb, rpm, Arch repository |
-| Windows | Windows 10 1809 or later, x86_64 or ARM64 | NSIS, MSI, portable ZIP, winget, Scoop |
+`sai-workspace/Winc` publishes cross-platform archives via independent CI/Release workflows (see GitHub Releases):
 
-Download winc from [winc.si](https://winc.si/downloads); every version is on [GitHub Releases](https://github.com/DEEIX-AI/Winc/releases). winc is developed and tested mainly on macOS.
-
-On macOS, winc is also available through Homebrew, and Homebrew installs update in the app.
-
-```sh
-brew install --cask winc
-```
-
-On Windows, winc is also available through winget and Scoop. winget installs update in the app; Scoop installs update with `scoop update winc`.
-
-```powershell
-winget install DEEIX-AI.Winc
-scoop bucket add extras; scoop install extras/winc
-```
-
-On Arch Linux and Arch-based distributions such as CachyOS and Omarchy (x86_64), install winc from the official repository; it then updates with `sudo pacman -Syu`.
-
-```bash
-sudo pacman -S winc
-```
-
-To use the signed winc repository instead, which also serves Arch Linux ARM (aarch64), run this command. It adds the repository ahead of the others so that pacman installs and updates winc from it; running it again reorders an earlier setup.
-
-```bash
-curl --proto '=https' --tlsv1.2 -fLO https://winc.si/releases/arch/install-arch.sh && sudo bash install-arch.sh
-```
-
-The portable ZIP keeps settings and state in the `data` folder beside `winc.exe`. Without that folder, they are kept in the user profile.
+- **Linux**: `winc-linux-x86_64.tar.gz`, `winc-linux-aarch64.tar.gz`
+- **Windows**: `winc-windows-x86_64.zip` (includes `winc.exe`, `winc-pty.exe`, `conpty.dll`, `OpenConsole.exe`)
+- **macOS**: `winc-macos-arm64.tar.gz`, `winc-macos-x86_64.tar.gz`
 
 ## Command Line
 
 ```bash
-winc .                  # open the current folder
-winc -a .               # add the current folder to the current window
-winc file.rs:12:5       # open a file at a line and column
-winc --wait file        # wait until the tab closes, for example as the Git editor
+winc .                      # open the current folder
+winc -a .                   # add the current folder to the current window
+winc file.rs:12:5           # open a file at a line and column
+winc --wait file            # wait until the tab closes (e.g., as the Git editor)
 cargo build 2>&1 | winc -   # read standard input
 ```
 
-Homebrew, the Windows installers, winget, Scoop, and the deb, rpm, and Arch packages put `winc` on `PATH`; the portable ZIP does not. On macOS, choose **Winc → Install winc Command…** in the menu bar or run **Shell Command: Install winc Command** from the command palette; for the AppImage, use the command palette.
-
-On macOS the app is launched by the system and does not inherit the environment of your shell. Run `winc --new-instance` to keep it.
-
 ## Building from Source
 
-winc builds with Rust 1.99.1; `rust-toolchain.toml` selects the toolchain automatically.
+This repository depends on a sibling `sai` checkout (`Cargo.toml` references `../sai/crates/sai-core` and `../sai/crates/sai-server`). `rust-toolchain.toml` pins **Rust 1.99.1** automatically.
 
 ```bash
-cargo run --release                 # build and run
+# 1. Clone Winc and sai side by side in the same parent directory
+git clone git@github.com:sai-workspace/Winc.git
+git clone git@github.com:sai-workspace/sai.git
+
+# 2. Build and run Winc
+cd Winc
+cargo run --release                 # build and launch
 cargo run --release -- <path>       # open a file or folder
 ```
 
-For versioning, signing configuration and release workflows, see [Releasing winc](release/README.md).
-
-## Development
+On Linux (Debian/Ubuntu), install system GUI build dependencies first:
 
 ```bash
-cargo xtask test                    # test the crates changed since HEAD on macOS and Linux
-cargo xtask test --all              # test the whole workspace on macOS and Linux
-cargo clippy --workspace --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-cargo xtask bench                   # measure startup, memory, and scrolling against budgets
+sudo apt-get install -y build-essential pkg-config \
+  libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev
 ```
 
-On Windows, use `cargo test --workspace --locked --no-fail-fast` to test the whole workspace.
+## Development & Testing
 
-The interface is written in Rust. Windows come from winit, and rendering is done on the CPU by [CPUI](https://github.com/DEEIX-AI/cpui)'s renderer, `cpui-render`. On macOS, frames are written directly to an IOSurface.
+```bash
+# Agent core and desktop snapshot regression suite (matching sai-ci.yml)
+cargo clippy -p winc-config -p winc-agent -p winc-app --lib --tests --locked -- -D warnings
+cargo test -p winc-agent --locked
+cargo test -p winc-app --lib --locked -- snapshot::agent
 
-The workspace is split into crates by responsibility:
+# Workspace tests and benchmarks (macOS / Linux)
+cargo xtask test
+cargo xtask test --all
+cargo xtask bench
+```
+
+On Windows, run `cargo test --workspace --locked --no-fail-fast`.
+
+### Workspace Crates
 
 | Crate | Responsibility |
 | --- | --- |
-| `winc-core` | Text, editing, undo, and diffing, independent of the interface |
-| `winc-syntax` | Syntax highlighting: language definitions compiled ahead of time into DFA tables |
-| `winc-editor` | Editor logic: documents, file tree, search, Git, and formatting |
-| `winc-vim` | Vim mode without the interface: key notation, the command table, parsing, and evaluation |
-| `winc-backend` | File system access for local paths and for paths on remote hosts |
-| `winc-server` | The server process that runs on a remote host and serves file operations over SSH |
-| `winc-watch` | Watches folders on the machine that holds them (WSL distributions, remote hosts) |
-| `winc-preview` | Previews for images, SVG, Markdown, PDF, Word documents, and spreadsheets |
-| `winc-typeset` | Layout for the Markdown preview |
-| `winc-pty` | Terminal emulation and the pseudo-terminal helper process |
-| `winc-config` | Configuration and state files |
-| `winc-i18n` | Interface strings (Fluent bundles) |
-| `winc-version` | The product version, read from the `VERSION` file |
-| `winc-app` | The application: windows, events, and views |
-| `winc` | The executable's entry point, which only calls into `winc-app` |
-| `xtask` | Development automation: tests, benchmarks, and packaging |
+| `winc-agent` | Desktop Agent facade bridging `sai-core`, `sai-server`, and `winc-preview` image decoding |
+| `winc-core` | Headless text kernel: coordinates, selection, editing, undo, and cursor movement |
+| `winc-syntax` | Syntax highlighting analysis |
+| `winc-search` | High-performance local and remote search engine |
+| `winc-lsp` | Language Server Protocol client and document sync |
+| `winc-editor` | Headless editor logic: documents, tabs, file tree, Git, and formatting |
+| `winc-vim` | Headless Vim mode key notation, command table, parsing, and evaluation |
+| `winc-backend` / `winc-server` / `winc-watch` | Local/remote filesystem abstraction, SSH remote helper server, and directory watcher |
+| `winc-preview` / `winc-typeset` / `winc-emoji` | Image/SVG/Markdown/PDF/document previews, typesetting, and emoji rules |
+| `winc-pty` | Terminal VT emulation and PTY helper process |
+| `winc-config` / `winc-i18n` / `winc-version` | Configuration files, Fluent localization bundles, and versioning |
+| `winc-app` / `winc` / `xtask` | CPUI desktop application, executable entry point, and automation tasks |
 
-## Contributing
+## Upstream Attribution & License
 
-Contributions are welcome. Please read [CONTRIBUTING.md](.github/CONTRIBUTING.md) before you open a pull request, and open it against the `dev` branch. All contributors sign the [Contributor License Agreement](.github/CLA.md) and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md). To report a vulnerability, see [SECURITY.md](.github/SECURITY.md).
-
-## Sponsorship
-
-Winc is free and open source. Thank you to every sponsor: your support goes into developing and maintaining Winc.
-
-- **Individuals:** monthly on Afdian, or once with WeChat Pay
-- **Companies:** open to sponsorship and partnerships; please say what you have in mind when you write
-- **Infrastructure:** CI runners, servers and other resources
-
-To sponsor as an individual, visit [winc.si/sponsor](https://winc.si/sponsor), or:
-
-<details>
-<summary>Afdian and WeChat Pay</summary>
-<br>
-
-Afdian: [afdian.com/a/chenyme](https://afdian.com/a/chenyme)
-
-<img src="https://winc.si/sponsor/wechat.jpg" alt="WeChat Pay QR code" width="220">
-
-</details>
-
-For company or infrastructure sponsorship, write to [support@deeix.com](mailto:support@deeix.com) or [chenyme03@gmail.com](mailto:chenyme03@gmail.com).
-
-Want to be listed as a sponsor? Email [support@deeix.com](mailto:support@deeix.com) your name, and a message if you like.
-
-## Contact
-
-- Website: [winc.si](https://winc.si)
-- Email: [support@deeix.com](mailto:support@deeix.com)
-- Telegram: [t.me/deeix_chat](https://t.me/deeix_chat)
-- QQ group: 260867503
-- X: [@DEEIX_AI](https://x.com/DEEIX_AI)
-
-<img src="./.github/assets/qq-group.jpg" alt="QR code for QQ group 260867503" width="200" />
-
-## Links
-
-- [CPUI](https://github.com/DEEIX-AI/cpui)
-- [Rust](https://www.rust-lang.org)
-- [DEEIX AI](https://deeix.com)
-- [LINUX DO](https://linux.do)
-
-## License
-
-winc is licensed under the [GNU General Public License, version 3](LICENSE) or (at your option) any later version. Versions before 0.2.0 were released under the Apache License, Version 2.0. See [NOTICE](NOTICE).
+- Derived from [DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc) (Copyright 2026 Chenyme and DEEIX AI) and licensed under **[GPL-3.0-or-later](./LICENSE)**. See [NOTICE](./NOTICE) for CPUI and third-party notices.
+- Agent kernel and gateway capabilities are provided by `sai-workspace/sai` (`sai-core` and `sai-server` dual-licensed under `GPL-3.0-or-later OR AGPL-3.0-or-later`).
