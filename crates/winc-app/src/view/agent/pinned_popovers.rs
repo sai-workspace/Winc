@@ -446,20 +446,13 @@ fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
             Some(role) if !role.is_empty() => format!("{} ({role})", w.summary.name),
             _ => w.summary.name.clone(),
         };
-        let detail = AgentHit::WorkerDetailOpen(idx);
-        let view = AgentHit::ChildView(ChildViewHit::OpenWorker(idx));
-        let (primary, secondary) = if app.is_bot_thread() {
-            (view, detail)
-        } else {
-            (detail, view)
-        };
         out.push(LiveWorkerRow {
             label,
             badge: format!("{status_lbl} · {backend_lbl}{files_suffix}"),
             urgent: w.pending_permission.is_some(),
             animated: w.busy && w.pending_permission.is_none(),
-            hit: Some(primary),
-            view_hit: Some(secondary),
+            hit: Some(AgentHit::ChildView(ChildViewHit::OpenWorker(idx))),
+            view_hit: Some(AgentHit::WorkerDetailOpen(idx)),
         });
     }
     for agent in &app.agent.subagents.agents {

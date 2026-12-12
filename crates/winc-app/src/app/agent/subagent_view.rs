@@ -240,6 +240,21 @@ impl App {
         {
             return None;
         }
+        // 【子代理】【定位等待目标】优先使用明确目标，避免输出提及其他 Worker 时误跳转
+        if let Some(input) = raw_input {
+            let target = input.get("target").or_else(|| {
+                let targets = input.get("targets")?.as_array()?;
+                (targets.len() == 1).then(|| &targets[0])
+            });
+            if let Some(target) = target.and_then(serde_json::Value::as_str) {
+                let target = target.trim();
+                let workers = &self.agent.managed_workers;
+                return workers
+                    .iter()
+                    .position(|w| w.summary.worker_id == target)
+                    .or_else(|| workers.iter().position(|w| w.summary.name == target));
+            }
+        }
         if let Some(agent_id) = self
             .agent
             .subagents
@@ -266,7 +281,7 @@ impl App {
                 return Some(idx);
             }
             if let Some(inp) = raw_input {
-                for key in ["target", "worker_id", "name", "Role", "role"] {
+                for key in ["worker_id", "name", "Role", "role"] {
                     if let Some(val) = inp.get(key).and_then(serde_json::Value::as_str) {
                         let t = val.trim();
                         if !t.is_empty() && (t == wid || t == w.summary.name) {

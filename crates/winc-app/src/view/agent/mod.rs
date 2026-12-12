@@ -114,7 +114,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
             let avail_h = (main_area.bottom() - header_bottom).max(0.0);
             let b_h = banner_h.min(avail_h);
             let f_h = foot_h.min((avail_h - b_h).max(0.0));
-            let banner_rect = Rect::new(main_area.x, header_bottom, main_area.w, b_h);
+            let mut banner_rect = Rect::new(main_area.x, header_bottom, main_area.w, b_h);
             let foot_rect = Rect::new(
                 main_area.x,
                 (main_area.bottom() - f_h).max(banner_rect.bottom()),
@@ -128,10 +128,13 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
                 (foot_rect.y - banner_rect.bottom()).max(0.0),
             );
             app.hits.agent.composer_card = None;
-            child_view_banner::draw_banner(app, frame, banner_rect);
             app.with_child_view_timeline(|app| {
+                // 【子代理】【顶栏布局】使用子会话正文的列宽和导航留白
+                let (x, width) = timeline::column_span_for_timeline(app, child_timeline_rect);
+                banner_rect = Rect::new(x, header_bottom, width, b_h);
                 timeline::draw_timeline(app, frame, child_timeline_rect);
             });
+            child_view_banner::draw_banner(app, frame, banner_rect);
             if let Some(layout) = composer {
                 composer::draw_composer(app, frame, foot_rect, layout);
             } else {

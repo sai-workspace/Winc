@@ -95,11 +95,7 @@ pub(super) fn draw(
     let title_text = format_semantic_title(app, args, card_kind);
     let can_open_view = card_kind == ToolCardKind::Subagent
         && app.can_open_subagent_view_for_tool(args.entry_id, args.raw_input, args.output);
-    let view_pill_w = if can_open_view {
-        ui::measure_pill_w(app, frame, "工作视图") + 8.0
-    } else {
-        0.0
-    };
+    let view_hit = AgentHit::ChildView(ChildViewHit::OpenSubagent(args.entry_id));
     let badge_w = badge
         .as_deref()
         .map(|b| ui::measure_pill_w(app, frame, b) + 8.0)
@@ -110,10 +106,10 @@ pub(super) fn draw(
     let head_w = if has_body {
         rect.w
     } else {
-        (text_w + 48.0 + badge_w + view_pill_w + status_reserve(args.status)).min(rect.w)
+        (text_w + 48.0 + badge_w + status_reserve(args.status)).min(rect.w)
     };
     let head = Rect::new(rect.x, rect.y, head_w, head_h);
-    let hovered = hover == Some(hit);
+    let hovered = hover == Some(hit) || (can_open_view && hover == Some(view_hit));
     if hovered {
         frame.rect_clipped(
             if has_body { head.inset(2.0, 2.0) } else { head },
@@ -145,33 +141,6 @@ pub(super) fn draw(
         clip,
     );
 
-    let mut subagent_view_hit_rect: Option<(Rect, AgentHit)> = None;
-    if can_open_view {
-        let vw = ui::measure_pill_w(app, frame, "工作视图");
-        if right_edge - vw > ix + 48.0 {
-            let vhit = AgentHit::ChildView(ChildViewHit::OpenSubagent(args.entry_id));
-            let vhov = hover == Some(vhit);
-            let vr = Rect::new(right_edge - vw, cy - 9.0, vw, 18.0);
-            let base = ui::elevated_surface(p);
-            let (vbg, vbd, vfg) = if vhov {
-                (
-                    ui::tinted_surface(base, p.accent, 0.22),
-                    Some(p.accent.alpha(0.55)),
-                    p.accent,
-                )
-            } else {
-                (
-                    ui::tinted_surface(base, p.accent, 0.10),
-                    Some(p.accent.alpha(0.30)),
-                    p.accent,
-                )
-            };
-            let _ = ui::draw_pill_badge(app, frame, vr.x, cy, "工作视图", vbg, vbd, vfg, clip);
-            subagent_view_hit_rect = Some((vr, vhit));
-            right_edge = right_edge - vw - 6.0;
-        }
-    }
-
     if let Some(b) = badge.as_deref() {
         let bw = ui::measure_pill_w(app, frame, b);
         if right_edge - bw > ix + 52.0 {
@@ -195,8 +164,10 @@ pub(super) fn draw(
         ui_text_small(frame, app, text_x, head, &txt, title_col, clip);
     }
     app.hits.agent.push(head.intersect(clip), hit);
-    if let Some((vr, vhit)) = subagent_view_hit_rect {
-        app.hits.agent.push(vr.intersect(clip), vhit);
+    // 【子代理】【打开工作视图】标题直达子会话，右侧箭头保留输出展开操作
+    if can_open_view {
+        let title = Rect::new(head.x, head.y, (head.w - 20.0).max(0.0), head.h);
+        app.hits.agent.push(title.intersect(clip), view_hit);
     }
 
     // 4. 展开输出框与内联图像预览

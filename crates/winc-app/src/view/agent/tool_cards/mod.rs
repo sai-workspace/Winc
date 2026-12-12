@@ -98,7 +98,9 @@ pub(in crate::view::agent) fn classify_tool(args: &ToolViewArgs<'_>) -> ToolCard
     if k == "move" || matches!(n.as_str(), "move_file" | "rename_file" | "move") {
         return ToolCardKind::Move;
     }
-    if k == "subagent"
+    if matches!(k.as_str(), "subagent" | "worker")
+        || n == "worker"
+        || n.starts_with("worker ")
         || matches!(
             n.as_str(),
             "subagent" | "invoke_subagent" | "swarm" | "run_workflow" | "agent" | "task"

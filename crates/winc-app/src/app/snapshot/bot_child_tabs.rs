@@ -288,3 +288,35 @@ fn worker_ack_follows_parked_draft() {
     assert!(app.hits.agent.composer_card.is_none());
     assert!(app.interactive_child_worker().is_none());
 }
+
+/// 【Winc Agent】【等待入口】无参数，验证等待行标题直接进入子会话，右侧仍可展开，无返回值
+#[test]
+fn worker_wait_title_opens_child_tab() {
+    use winc_agent::transcript::{Entry, EntryKind};
+
+    let mut app = bot_with_worker("bot-worker-wait");
+    app.agent.transcript.entries.push(Entry {
+        id: 72,
+        text: String::new(),
+        kind: EntryKind::Tool {
+            call_id: "wait-2".into(),
+            name: "worker".into(),
+            title: "worker wait w-2".into(),
+            kind: "other".into(),
+            status: "in_progress".into(),
+            raw_input: Some(json!({"action": "wait", "target": "w-2"})),
+            output: String::new(),
+            diffs: Vec::new(),
+            images: Vec::new(),
+            expanded: false,
+            image_collapsed: false,
+        },
+    });
+    paint(&mut app);
+    let title = AgentHit::ChildView(ChildViewHit::OpenSubagent(72));
+    let row = app.hits.agent.hit_rect(AgentHit::ToolToggle(72)).unwrap();
+    assert!(row.w > app.hits.agent.hit_rect(title).unwrap().w);
+    click_hit(&mut app, title);
+    assert!(app.agent.child_view.is_some());
+    assert!(app.agent.modal.is_none());
+}
