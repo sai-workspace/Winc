@@ -103,7 +103,14 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
         }
         if app.agent.child_view.is_some() {
             let banner_h = child_view_banner::measure_banner_height(app);
-            let foot_h = child_view_banner::measure_footer_height(app);
+            let composer = app
+                .interactive_child_worker()
+                .is_some()
+                .then(|| composer::measure_composer_layout(app, frame, main_area.w, main_area.h));
+            let foot_h = composer.as_ref().map_or_else(
+                || child_view_banner::measure_footer_height(app),
+                |layout| layout.height,
+            );
             let avail_h = (main_area.bottom() - header_bottom).max(0.0);
             let b_h = banner_h.min(avail_h);
             let f_h = foot_h.min((avail_h - b_h).max(0.0));
@@ -125,7 +132,11 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
             app.with_child_view_timeline(|app| {
                 timeline::draw_timeline(app, frame, child_timeline_rect);
             });
-            child_view_banner::draw_footer(app, frame, foot_rect);
+            if let Some(layout) = composer {
+                composer::draw_composer(app, frame, foot_rect, layout);
+            } else {
+                child_view_banner::draw_footer(app, frame, foot_rect);
+            }
             app.hits.agent.toast_anchor_y = child_timeline_rect.bottom();
             return;
         }

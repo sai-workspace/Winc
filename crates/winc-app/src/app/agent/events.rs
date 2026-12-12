@@ -41,6 +41,15 @@ impl App {
                 }
                 AgentHostEvent::Worker(wev) => self.handle_agent_worker_event(wev),
                 AgentHostEvent::WorkerActionResult {
+                    send_id: Some(id),
+                    ok,
+                    message,
+                    ..
+                } => {
+                    self.finish_child_send(id, ok, message);
+                }
+                AgentHostEvent::WorkerActionResult {
+                    send_id: None,
                     worker_id,
                     ok,
                     message,

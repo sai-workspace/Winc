@@ -300,6 +300,9 @@ fn child_agent_view_switches_conditionally_for_workers_and_local_subagents() {
         "子视图横幅应提供返回主会话按钮"
     );
 
+    assert!(app.hits.agent.composer_card.is_none());
+    assert!(app.interactive_child_worker().is_none());
+
     // 6. 在顶部切换条一键切到托管 Worker 0，验证子视图工具折叠态独立于主会话
     let w0_chip = app
         .hits
@@ -308,6 +311,8 @@ fn child_agent_view_switches_conditionally_for_workers_and_local_subagents() {
         .expect("多子 Agent 时顶部切换条应展示 Worker 0 快捷切换项");
     click(&mut app, (w0_chip.x + w0_chip.w / 2.0, w0_chip.y + w0_chip.h / 2.0));
     paint(&mut app);
+    assert!(app.hits.agent.composer_card.is_some());
+    assert_eq!(app.interactive_child_worker().unwrap().worker_id, "w-1");
     let child_tool_id = app.agent.managed_workers[0]
         .transcript
         .entries

@@ -20,7 +20,8 @@ impl App {
 
     /// 输入框按下 Enter 时的动作：优先采纳补全弹窗项，否则按配置直接发送或插入换行。
     pub(crate) fn agent_composer_enter(&mut self, shift_or_alt: bool) {
-        if let Some(menu) = &self.agent.completion_menu
+        if self.agent.child_view.is_none()
+            && let Some(menu) = &self.agent.completion_menu
             && let Some(item) = menu.items.get(self.agent.completion_selected).cloned()
         {
             if item.command_name.is_some()
@@ -47,6 +48,10 @@ impl App {
 
     /// 显式触发发送当前输入内容（包括附加文本上下文、图片、斜杠指令或正常提示词）。
     pub(crate) fn submit_agent_composer(&mut self) {
+        if self.agent.child_view.is_some() {
+            self.submit_child_worker_text();
+            return;
+        }
         let raw_draft = self.agent.composer.text().to_string();
         let raw_text = expand_pasted_placeholders(&raw_draft, &self.agent.pasted_blocks);
         let trimmed = raw_text.trim().to_string();
@@ -146,6 +151,10 @@ impl App {
 
     /// 立即引导（Live Steer）：即使当前模式为 `Queue`，也将输入直接作为引导指令发出。
     pub(crate) fn agent_steer_now(&mut self) {
+        if self.agent.child_view.is_some() {
+            self.submit_child_worker_text();
+            return;
+        }
         let raw_draft = self.agent.composer.text().to_string();
         let raw_text = expand_pasted_placeholders(&raw_draft, &self.agent.pasted_blocks);
         let trimmed = raw_text.trim();
@@ -272,6 +281,7 @@ impl App {
                 _ => self.on_key_field(event, base, cmd),
             },
             super::AgentFocus::Composer => match &event.logical_key {
+                Key::Named(NamedKey::Escape) if self.exit_child_agent_view() => {}
                 Key::Named(NamedKey::Escape) => {
                     if !self.dismiss_agent_completion() {
                         if self.agent.busy {
@@ -285,7 +295,8 @@ impl App {
                     self.move_agent_completion(-1);
                 }
                 Key::Named(NamedKey::ArrowUp)
-                    if self.agent.composer.text().is_empty()
+                    if self.agent.child_view.is_none()
+                        && self.agent.composer.text().is_empty()
                         && !self.agent.prompt_queue.is_empty() =>
                 {
                     self.pop_queued_prompt_to_composer();
@@ -327,7 +338,7 @@ impl App {
                 }
                 _ if cmd && base == "v" => {
                     // Shift+V 强制原样直贴不折叠；常规 Cmd/Ctrl+V 优先图片，其次按阈值折叠大段文本
-                    if !shift && self.paste_image_into_agent() {
+                    if self.agent.child_view.is_none() && !shift && self.paste_image_into_agent() {
                         return;
                     }
                     if !self.paste_text_into_agent_composer(!shift) {
@@ -678,6 +689,7 @@ impl App {
         }
         if self.agent.open
             && self.layout.agent.w > 0.0
+            && (self.agent.child_view.is_none() || self.interactive_child_worker().is_some())
             && self.agent.composer.view.area.contains(x, y)
         {
             return Some(Focus::Agent(super::AgentFocus::Composer));

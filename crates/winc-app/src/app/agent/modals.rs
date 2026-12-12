@@ -425,11 +425,13 @@ impl App {
             self.cancel_agent_btw_request_only();
         }
         if self.agent.modal.take().is_some() {
-            self.focus = Focus::Agent(if self.agent.child_view.is_some() {
-                super::AgentFocus::Panel
-            } else {
-                super::AgentFocus::Composer
-            });
+            self.focus = Focus::Agent(
+                if self.agent.child_view.is_some() && self.interactive_child_worker().is_none() {
+                    super::AgentFocus::Panel
+                } else {
+                    super::AgentFocus::Composer
+                },
+            );
             self.request_redraw();
             return true;
         }

@@ -365,6 +365,47 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     }
 }
 
+/// 【Winc Agent】【绘制发送栏】按 app 当前目标在 frame 的 toolbar 内绘制收件人和发送按钮，clip 限制命中范围
+pub(super) fn draw_worker_send(app: &mut App, frame: &mut Frame<'_>, toolbar: Rect, clip: Rect) {
+    let Some(worker) = app.interactive_child_worker() else {
+        return;
+    };
+    let label = format!("发送给 {} · {}", worker.worker_id, worker.name);
+    let pending = app.child_send_pending();
+    let caption = if pending { "发送中" } else { "发送" };
+    let width = ui::action_button_w(app, frame, caption, 56.0).min(toolbar.w);
+    let button = Rect::new(toolbar.right() - width, toolbar.y, width, toolbar.h);
+    let text = truncate_end(
+        frame,
+        &label,
+        app.fonts.ui_small,
+        (button.x - toolbar.x - 10.0).max(0.0),
+    );
+    ui_text_small(
+        frame,
+        app,
+        toolbar.x,
+        toolbar,
+        &text,
+        app.palette.text_muted,
+        clip,
+    );
+    let hit = AgentHit::ChildView(ChildViewHit::SendToWorker);
+    let enabled = !pending && !app.agent.composer.text().trim().is_empty();
+    draw_action_button(
+        app,
+        frame,
+        button,
+        caption,
+        ButtonRole::Primary,
+        enabled,
+        app.pointer.hover == Hover::Agent(hit),
+    );
+    if enabled {
+        app.hits.agent.push(button.intersect(clip), hit);
+    }
+}
+
 /// 在子 Agent 视图底部绘制紧凑状态栏（替代主会话输入台，明确提示只读实时查看与一键返回）。
 pub(super) fn draw_footer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     if rect.h <= 1.0 || rect.w <= 40.0 || app.agent.child_view.is_none() {
@@ -404,7 +445,7 @@ pub(super) fn draw_footer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     icons::chevron(frame, (inner.x + 5.0, cy), 4.6, Direction::Left, p.accent, inner);
     let hint = truncate_end(
         frame,
-        "正在查看子 Agent 工作渲染视图（实时只读同步）· 按 Esc 返回主会话",
+        "只读记录 · 按 Esc 返回主会话",
         app.fonts.ui_small,
         (back_r.x - inner.x - 22.0).max(40.0),
     );

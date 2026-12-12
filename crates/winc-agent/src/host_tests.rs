@@ -281,3 +281,123 @@ fn fast_builtin_session_scanner_handles_large_files_tail_rename_and_limit() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 【宿主桥接】【验证追加指令】模拟本地多轮会话，核对目标、指令原文和回执编号
+#[test]
+fn send_worker_keeps_target_and_reports_acceptance() {
+    use crate::{WorkerRpcRequest, WorkerRpcResponse, WorkerRuntimeHandle};
+    use sai_core::WorkerRuntimeConfig;
+
+    // 1. 【宿主桥接】【模拟后端】每次收到指令时记录目标会话和文本，直接结束本轮
+    let root = std::env::temp_dir().join(format!("winc-worker-send-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let (seen, prompts) = std::sync::mpsc::channel();
+    let config = WorkerRuntimeConfig {
+        runs_root: Some(root.join("runs")),
+        backend_factory: Some(Arc::new(move |_, _, _, _, events| {
+            let (tx, mut rx) = tokio_mpsc::unbounded_channel();
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let _ = events.send(AcpEvent::Initialized {
+                    agent_name: "mock".into(),
+                    agent_version: "1".into(),
+                });
+                while let Some(command) = rx.recv().await {
+                    match command {
+                        AcpCommand::NewSession { .. } => {
+                            let _ = events.send(AcpEvent::SessionReady {
+                                session_id: "child".into(),
+                                config_options: vec![],
+                                modes: vec![],
+                                current_mode: None,
+                                current_model_name: None,
+                                tier: None,
+                                is_load: false,
+                            });
+                        }
+                        AcpCommand::Prompt {
+                            session_id,
+                            prompt_id,
+                            text,
+                            ..
+                        } => {
+                            let _ = seen.send((session_id, text));
+                            let _ = events.send(AcpEvent::PromptFinished {
+                                prompt_id,
+                                stop_reason: "end_turn".into(),
+                                usage: None,
+                            });
+                        }
+                        AcpCommand::Shutdown => break,
+                        _ => {}
+                    }
+                }
+            });
+            Ok(BackendHandle::from_channel(tx))
+        })),
+        ..Default::default()
+    };
+    let rt = super::runtime().unwrap();
+    let wr = rt.block_on(async { WorkerRuntimeHandle::spawn(config) });
+    let mut host = AgentHost::new(Arc::new(|| {}));
+    host.worker_runtime = Some(wr.clone());
+    let response = rt.block_on(wr.dispatch_rpc(WorkerRpcRequest::Spawn {
+        cwd: root.to_string_lossy().into_owned(),
+        acp: Some("builtin".into()),
+        model: None,
+        effort: None,
+        mode: None,
+        name: None,
+        role: None,
+        group: None,
+        prompt: Some("首轮".into()),
+        permission: None,
+        readonly: true,
+        scope: None,
+        timeout_secs: Some(5),
+        worktree: false,
+        oneshot: false,
+        wait: true,
+        parent_session_id: Some("parent".into()),
+        depth: 0,
+    }));
+    let WorkerRpcResponse::Ok {
+        worker: Some(worker),
+        ..
+    } = response
+    else {
+        panic!("无法启动模拟 Worker");
+    };
+    let timeout = Duration::from_secs(2);
+    prompts.recv_timeout(timeout).unwrap();
+
+    // 2. 【宿主桥接】【发送复查】错误归属必须拒绝，正确目标只能接收一次
+    let id = worker.worker_id;
+    assert!(
+        host.send_worker("other", id.clone(), "错误归属".into())
+            .is_err()
+    );
+    let send_id = host
+        .send_worker("parent", id.clone(), "追加\n说明".into())
+        .unwrap();
+    assert_eq!(
+        prompts.recv_timeout(timeout).unwrap(),
+        ("child".into(), "追加\n说明".into())
+    );
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if host.drain().iter().any(|event| {
+            matches!(event,
+                AgentHostEvent::WorkerActionResult { worker_id, send_id: Some(seq), ok: true, .. }
+                    if worker_id == &id && *seq == send_id
+            )
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "未收到发送回执");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(prompts.try_recv().is_err());
+    host.shutdown();
+    let _ = std::fs::remove_dir_all(root);
+}

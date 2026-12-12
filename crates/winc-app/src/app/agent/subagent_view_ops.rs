@@ -32,6 +32,11 @@ impl App {
                     self.open_agent_worker_detail(idx);
                 }
             }
+            ChildViewHit::SendToWorker => {
+                if self.interactive_child_worker().is_some() {
+                    self.submit_agent_composer();
+                }
+            }
             ChildViewHit::StopWorker => {
                 if let Some(ChildAgentViewSource::Worker { worker_id, .. }) =
                     self.agent.child_view.as_ref().map(|v| &v.source)
@@ -112,6 +117,50 @@ impl App {
                 }
             }
         }
+    }
+
+    /// 【Winc Agent】【提交子会话】展开当前 Worker 的文本草稿并投递，收到成功回执前保留内容
+    pub(super) fn submit_child_worker_text(&mut self) {
+        let Some(worker) = self.interactive_child_worker() else {
+            return;
+        };
+        if self.child_send_pending() {
+            return;
+        }
+        // 1. 【Winc Agent】【检查消息】控制面只接收文本，禁止执行父会话命令或携带父会话附件
+        if !self.agent.attached_images.is_empty() || !self.agent.attached_contexts.is_empty() {
+            self.agent
+                .push_toast("Worker 仅支持文本消息，请移除附件", true);
+            self.request_redraw();
+            return;
+        }
+        let prompt = super::composer_paste::expand_pasted_placeholders(
+            self.agent.composer.text(),
+            &self.agent.pasted_blocks,
+        );
+        if prompt.trim().is_empty() {
+            return;
+        }
+        // 2. 【Winc Agent】【固定目标】使用稳定编号，不根据列表位置或名称重新查找目标
+        let Some(host) = &self.agent.host else {
+            self.agent.push_toast("Worker 尚未连接，消息未发送", true);
+            self.request_redraw();
+            return;
+        };
+        match host.send_worker(
+            &worker.parent_session_id,
+            worker.worker_id.clone(),
+            prompt.clone(),
+        ) {
+            Ok(id) => {
+                self.track_child_send(id, prompt);
+                if let Some(view) = &mut self.agent.child_view {
+                    view.auto_follow = true;
+                }
+            }
+            Err(err) => self.agent.push_toast(err.to_string(), true),
+        }
+        self.request_redraw();
     }
 
     /// 查找当前正在查看的托管 Worker 挂起权限请求（用于顶部审批栏操作）。

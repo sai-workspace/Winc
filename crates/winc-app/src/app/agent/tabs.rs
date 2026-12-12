@@ -601,7 +601,7 @@ impl App {
         pending_resume_cwd: Option<String>,
     ) {
         self.agent.connecting = true;
-        self.agent.child_view = None;
+        self.park_child_view();
         self.agent.child_tabs.clear();
         self.agent.active_bot = None;
         self.agent.busy = false;

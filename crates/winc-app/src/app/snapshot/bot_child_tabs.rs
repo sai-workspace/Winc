@@ -28,6 +28,7 @@ fn bot_with_worker(name: &str) -> App {
     let mut worker = sample_workers().remove(1);
     worker.summary.parent_session_id = "bot_alpha".into();
     worker.summary.status = "running".into();
+    worker.summary.oneshot = false;
     worker.busy = true;
     let tr = std::sync::Arc::make_mut(&mut worker.transcript);
     tr.session_id = worker.summary.session_id.clone();
@@ -81,7 +82,17 @@ fn sidebar_opens_one_child_tab_and_preserves_parent() {
         Some("bot_alpha")
     );
     assert!(app.agent.pending_resume.is_none());
-    assert!(app.hits.agent.composer_card.is_none());
+    assert!(app.hits.agent.composer_card.is_some());
+    assert!(app.agent.composer.text().is_empty());
+    assert!(app.hits.agent.hit_rect(AgentHit::ComposerStop).is_none());
+    app.agent.composer.set_text("子会话草稿");
+    paint(&mut app);
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::ChildView(ChildViewHit::SendToWorker))
+            .is_some()
+    );
     assert!(
         app.hits
             .agent
@@ -122,7 +133,9 @@ fn sidebar_opens_one_child_tab_and_preserves_parent() {
     click_hit(&mut app, AgentHit::ThreadSelect(0));
     assert!(app.agent.child_view.is_none());
     assert!(app.hits.agent.code_blocks.is_empty());
+    assert_eq!(app.agent.composer.text(), "未发送的草稿");
     click_hit(&mut app, AgentHit::AgentTab(1));
+    assert_eq!(app.agent.composer.text(), "子会话草稿");
     assert!(
         app.agent
             .child_view
@@ -221,4 +234,57 @@ fn archived_child_rows_respect_bot_ownership() {
             .unwrap()
             .is_child()
     );
+}
+
+/// 【Winc Agent】【验证投递】点击发送、回车和即时引导都不能向主会话发送指令，失败时保留子标签草稿
+#[test]
+fn child_send_does_not_fall_back_to_parent() {
+    let mut app = bot_with_worker("child-send");
+    app.agent.busy = true;
+    let count = app.agent.transcript.entries.len();
+    app.agent.composer.set_text("父会话草稿");
+    app.open_child_view_for_worker_idx(0);
+    app.agent.composer.set_text("/new 仅交给 Worker");
+    app.on_agent_composer_changed();
+    paint(&mut app);
+    assert_eq!(app.interactive_child_worker().unwrap().worker_id, "w-2");
+    assert!(app.agent.completion_menu.is_none());
+    assert!(app.hits.agent.hit_rect(AgentHit::ComposerSubmit).is_none());
+    click_hit(&mut app, AgentHit::ChildView(ChildViewHit::SendToWorker));
+    assert!(app.agent.toast.as_ref().is_some_and(|(_, error, _)| *error));
+    app.agent_steer_now();
+    app.agent_composer_enter(!app.agent.submit_with_enter(&app.config));
+    assert_eq!(app.agent.composer.text(), "/new 仅交给 Worker");
+    assert_eq!(app.agent.transcript.entries.len(), count);
+    assert!(app.agent.prompt_queue.is_empty());
+    app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(Vec::new()));
+    assert_eq!(app.agent.composer.text(), "父会话草稿");
+    assert!(app.agent.busy);
+}
+
+/// 【Winc Agent】【验证回执】回执到达时，主会话与已修改的草稿均不受影响
+#[test]
+fn worker_ack_follows_parked_draft() {
+    let mut app = bot_with_worker("child-ack");
+    app.agent.composer.set_text("父会话草稿");
+    app.open_child_view_for_worker_idx(0);
+    app.agent.composer.set_text("草稿");
+    app.track_child_send(1, "草稿".into());
+    app.agent.composer.set_text("新草稿");
+    app.finish_child_send(1, true, "成功".into());
+    assert_eq!(app.agent.composer.text(), "新草稿");
+    app.track_child_send(2, "新草稿".into());
+    app.exit_child_agent_view();
+    app.finish_child_send(2, true, "成功".into());
+    assert_eq!(app.agent.composer.text(), "父会话草稿");
+    app.open_child_view_for_worker_idx(0);
+    assert!(app.agent.composer.text().is_empty());
+    let mut workers = app.agent.managed_workers.clone();
+    workers[0].summary.oneshot = true;
+    workers[0].summary.status = "completed".into();
+    workers[0].busy = false;
+    app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(workers));
+    paint(&mut app);
+    assert!(app.hits.agent.composer_card.is_none());
+    assert!(app.interactive_child_worker().is_none());
 }

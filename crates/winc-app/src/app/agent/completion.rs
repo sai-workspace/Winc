@@ -67,6 +67,10 @@ impl App {
 
     /// 根据当前激活输入台（历史消息编辑框或底部主输入台）文字与光标偏移重算补全菜单。
     pub(crate) fn refresh_agent_completion(&mut self) {
+        if self.agent.child_view.is_some() {
+            self.agent.completion_menu = None;
+            return;
+        }
         let (text, caret) = self.active_completion_text_and_caret();
         let text = text.to_owned();
         if let Some(suppress_at) = self.agent.completion_suppress_offset {

@@ -447,3 +447,15 @@ pub fn daemon_detach_worker(bot_id: &str, target: Option<&str>) -> Result<String
             .to_owned())
     })
 }
+
+/// 【守护进程】【追加指令】用 client 向 bot_id 下的 worker_id 投递 prompt，返回投递结果与提示
+pub(crate) async fn bot_worker_send(
+    client: &AttachClient,
+    bot_id: &str,
+    worker_id: &str,
+    prompt: &str,
+) -> Result<(bool, String)> {
+    client
+        .bot_worker_send(bot_id, worker_id, prompt, false, None)
+        .await
+}

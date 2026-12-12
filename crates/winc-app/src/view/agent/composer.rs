@@ -94,7 +94,7 @@ pub(super) fn measure_composer_layout(
     let lines = wrap.lines().clamp(1, active_cap);
     app.agent.composer = composer;
 
-    let show_tray = col_w >= 260.0;
+    let show_tray = app.agent.child_view.is_none() && col_w >= 260.0;
     let top_inner = composer_top_inner_pad(show_tray);
     let img_h = if app.agent.attached_images.is_empty() {
         0.0
@@ -149,7 +149,7 @@ pub(super) fn draw_composer(
 
     // 1. 一体化 12px 单层圆角卡片 + 无缝内嵌顶部环境微区分区（消除双层嵌套与脏灰浮影）
     let (col_x, col_w) = ui::column_span(rect, 14.0);
-    let show_tray = col_w >= 260.0;
+    let show_tray = app.agent.child_view.is_none() && col_w >= 260.0;
     let card = Rect::new(col_x, rect.y + 4.0, col_w, (rect.h - CARD_OUTER_V).max(60.0));
     let focused = app.focus == Focus::Agent(crate::app::AgentFocus::Composer);
     let fill = ui::composer_surface(p);
@@ -210,7 +210,9 @@ pub(super) fn draw_composer(
     let mut composer = std::mem::take(&mut app.agent.composer);
     let total_lines = wrap.lines();
     let area = Rect::new(card.x + 12.0, y, area_w, area_h);
-    let ph_raw = if app.agent.busy {
+    let ph_raw = if app.agent.child_view.is_some() {
+        "输入发给当前 Worker 的消息…"
+    } else if app.agent.busy {
         "输入内容插话引导，或排队执行…"
     } else if area.w < 320.0 {
         "输入需求、/ 命令、@ 文件或 # 技能…"
@@ -242,6 +244,10 @@ pub(super) fn draw_composer(
         (card.w - 24.0).max(40.0),
         26.0,
     );
+    if app.agent.child_view.is_some() {
+        super::child_view_banner::draw_worker_send(app, frame, tb, rect);
+        return;
+    }
     let tb_cy = tb.y + tb.h / 2.0;
     let send_size = 26.0;
     let send_radius = send_size / 2.0;

@@ -23,8 +23,8 @@ use crate::kernel::ai::WireApi;
 use crate::kernel::discovery::{DiscoveredModel, DiscoveredProviderResult};
 use crate::model_logos::ModelLogoFetchResult;
 use crate::{
-    WorkerDetailSnapshot, WorkerHostBridge, WorkerRpcRequest, WorkerRpcResponse,
-    WorkerRuntimeEvent, WorkerRuntimeHandle,
+    WorkerDetailSnapshot, WorkerHostBridge, WorkerRpcRequest, WorkerRuntimeEvent,
+    WorkerRuntimeHandle,
 };
 use sai_core::WorkerRuntimeConfig;
 
@@ -100,6 +100,8 @@ pub enum AgentHostEvent {
     Worker(WorkerRuntimeEvent),
     /// GUI 直接触发的 Worker 控制操作（合并/停止/关闭）异步执行反馈
     WorkerActionResult {
+        /// 仅发送动作携带的唯一回执编号
+        send_id: Option<u64>,
         /// 目标 Worker ID
         worker_id: String,
         /// 操作是否成功
@@ -152,7 +154,7 @@ pub struct AgentHost {
     pub(crate) active_backend: String,
     pub(crate) launch: BuiltinLaunchConfig,
     /// 惰性初始化的统一无头 Worker 编排运行时（仅在首次启动 Agent 时拉起，零冷启动开销）
-    worker_runtime: Option<WorkerRuntimeHandle>,
+    pub(crate) worker_runtime: Option<WorkerRuntimeHandle>,
     /// 多后端磁盘会话扫描在途防重入标志
     pub(crate) discovery_in_flight: Arc<AtomicBool>,
     /// 当前在途的 `@` 工作区文件扫描取消标志（新扫描启动时立即取消旧扫描）
@@ -334,73 +336,72 @@ impl AgentHost {
         }
     }
 
-    /// 将指定隔离 Worktree Worker 的代码变更安全合并回源仓库（异步执行并通过 `WorkerActionResult` 回传）。
-    pub fn merge_worker(&self, target: String, squash: bool, keep: bool) {
-        if self.try_dispatch_daemon_worker_action(target.clone(), "merge", squash, keep) {
-            return;
+    /// 【宿主桥接】【追加指令】向 parent_session_id 所属的 target 投递 prompt，返回回执编号或目标失效错误
+    pub fn send_worker(
+        &self,
+        parent_session_id: &str,
+        target: String,
+        prompt: String,
+    ) -> Result<u64> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_SEND: AtomicU64 = AtomicU64::new(1);
+        // 1. 【宿主桥接】【核对归属】禁止在守护进程和本地运行时之间回退到同名 Worker
+        let bot = crate::kernel::personal::extract_bot_id_from_session_key(parent_session_id);
+        if bot.as_deref().map(str::to_ascii_lowercase) != self.daemon_workers.active_bot_id
+            || !self.worker_snapshots().iter().any(|w| {
+                w.summary.worker_id == target
+                    && w.summary.parent_session_id == parent_session_id
+                    && w.summary.is_interactive()
+            })
+        {
+            anyhow::bail!("Worker 已关闭或已切换所属会话");
         }
+        if prompt.trim().is_empty() {
+            anyhow::bail!("Worker 消息不能为空");
+        }
+        // 2. 【宿主桥接】【分发消息】只等待投递结果，回复经现有快照同步
+        let id = NEXT_SEND.fetch_add(1, Ordering::Relaxed);
         self.dispatch_worker_action(
+            target.clone(),
+            WorkerRpcRequest::Send {
+                target,
+                prompt,
+                wait: false,
+                timeout_secs: None,
+            },
+            Some(id),
+        )?;
+        Ok(id)
+    }
+
+    /// 【宿主桥接】【合并改动】按 squash 和 keep 选项合并 target 的隔离工作区，结果经事件返回
+    pub fn merge_worker(&self, target: String, squash: bool, keep: bool) {
+        let _ = self.dispatch_worker_action(
             target.clone(),
             WorkerRpcRequest::Merge {
                 target,
                 squash,
                 keep,
             },
+            None,
         );
     }
 
-    /// 取消指定运行中 Worker 的当前回合（异步执行并回传反馈）。
+    /// 【宿主桥接】【停止回合】取消 target 当前任务，结果经事件返回
     pub fn cancel_worker(&self, target: String) {
-        if self.try_dispatch_daemon_worker_action(target.clone(), "cancel", false, false) {
-            return;
-        }
-        self.dispatch_worker_action(target.clone(), WorkerRpcRequest::Cancel { target });
+        let _ =
+            self.dispatch_worker_action(target.clone(), WorkerRpcRequest::Cancel { target }, None);
     }
 
-    /// 关闭指定 Worker 并清理关联 Worktree（异步执行并回传反馈）。
+    /// 【宿主桥接】【关闭会话】关闭 target 并清理关联工作区，结果经事件返回
     pub fn close_worker(&self, target: String) {
-        if self.try_dispatch_daemon_worker_action(target.clone(), "close", false, false) {
-            return;
-        }
-        self.dispatch_worker_action(
+        let _ = self.dispatch_worker_action(
             target.clone(),
             WorkerRpcRequest::Close {
                 target: Some(target),
                 all: false,
             },
-        );
-    }
-
-    /// 内部公共异步动作派发器：通过 `WorkerRuntimeHandle` 执行控制请求并唤醒 GUI 接收反馈。
-    fn dispatch_worker_action(&self, worker_id: String, request: WorkerRpcRequest) {
-        let Some(wr) = self.worker_runtime.clone() else {
-            return;
-        };
-        let Ok(rt) = runtime() else {
-            return;
-        };
-        let _guard = rt.enter();
-        let out_tx = self.tx.clone();
-        let wake = self.wake.clone();
-        wr.dispatch_detached(
-            request,
-            Some(Box::new(move |resp| {
-                let (ok, message) = match resp {
-                    WorkerRpcResponse::Ok { message, .. }
-                    | WorkerRpcResponse::Sessions { message, .. } => (true, message),
-                    WorkerRpcResponse::Err { message } => (false, message),
-                };
-                if out_tx
-                    .send(AgentHostEvent::WorkerActionResult {
-                        worker_id,
-                        ok,
-                        message,
-                    })
-                    .is_ok()
-                {
-                    (wake)();
-                }
-            })),
+            None,
         );
     }
 

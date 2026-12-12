@@ -1,13 +1,51 @@
-//! 【Winc Agent】【子会话标签】在主会话内保存只读子标签，独立维护时间线位置与折叠状态。
+//! 【Winc Agent】【子会话标签】在主会话内保存子标签与输入草稿，独立维护时间线位置与折叠状态。
 
+use super::composer_paste::{PastedTextBlock, expand_pasted_placeholders};
 use super::sessions::{ThreadListRow, ThreadStatusKind};
 use super::subagent_view::{ChildAgentViewSource, ChildAgentViewState, ChildViewHit};
-use super::{AgentFocus, App, Focus};
+use super::{AgentFocus, AgentState, App, AttachedContext, AttachedImage, Focus};
+use crate::field::TextField;
+use winc_agent::WorkerSummary;
+
+/// 【Winc Agent】【隔离草稿】标签激活时暂存父会话的完整输入状态，切出时保存子标签的输入状态
+#[derive(Default)]
+struct ChildDraft {
+    field: TextField,
+    contexts: Vec<AttachedContext>,
+    images: Vec<AttachedImage>,
+    image_seq: usize,
+    atoms: Vec<String>,
+    blocks: Vec<PastedTextBlock>,
+    paste_seq: usize,
+    expanded: bool,
+}
+
+impl AgentState {
+    /// 【Winc Agent】【切换草稿】与第 index 个子标签交换输入框、附件和粘贴原文，清除跨标签补全
+    fn swap_child_draft(&mut self, index: usize) {
+        use std::mem::swap;
+        let draft = &mut self.child_tabs[index].draft;
+        swap(&mut draft.field, &mut self.composer);
+        swap(&mut draft.contexts, &mut self.attached_contexts);
+        swap(&mut draft.images, &mut self.attached_images);
+        swap(&mut draft.image_seq, &mut self.next_image_seq);
+        swap(&mut draft.atoms, &mut self.composer_committed_atoms);
+        swap(&mut draft.blocks, &mut self.pasted_blocks);
+        swap(&mut draft.paste_seq, &mut self.next_paste_seq);
+        swap(&mut draft.expanded, &mut self.composer_expanded);
+        self.completion_menu = None;
+        self.completion_suppress_offset = None;
+        self.completion_selected = 0;
+    }
+}
 
 /// 当前标签的视图由 `AgentState` 持有，切出时归还到对应标签
 pub(crate) struct ChildTab {
     row: ThreadListRow,
     parked: Option<ChildAgentViewState>,
+    interactive: bool,
+    draft: ChildDraft,
+    pending_send: Option<(u64, String)>,
 }
 
 impl ThreadListRow {
@@ -173,8 +211,10 @@ impl App {
                 return true;
             };
             let Some(w) = workers.iter().find(|w| w.summary.worker_id == id) else {
-                return false;
+                // 【Winc Agent】【恢复草稿】前台标签由同步逻辑先归还父会话草稿再移除
+                return tab.parked.is_none();
             };
+            tab.interactive = w.summary.is_interactive();
             tab.row.status = if w.pending_permission.is_some() {
                 ThreadStatusKind::WaitingInput
             } else if w.busy {
@@ -206,13 +246,14 @@ impl App {
         let Some(view) = self.agent.child_view.take() else {
             return false;
         };
-        if let Some(tab) = self
+        if let Some(index) = self
             .agent
             .child_tabs
-            .iter_mut()
-            .find(|t| t.parked.is_none())
+            .iter()
+            .position(|t| t.parked.is_none())
         {
-            tab.parked = Some(view);
+            self.agent.swap_child_draft(index);
+            self.agent.child_tabs[index].parked = Some(view);
         }
         true
     }
@@ -248,7 +289,21 @@ impl App {
             return;
         };
         if !self.child_tab_is_open(&row) {
+            let interactive = match &view.source {
+                ChildAgentViewSource::Worker { worker_id, .. } => self
+                    .agent
+                    .managed_workers
+                    .iter()
+                    .any(|w| &w.summary.worker_id == worker_id && w.summary.is_interactive()),
+                ChildAgentViewSource::Subagent { .. } => false,
+            };
             self.agent.child_tabs.push(ChildTab {
+                interactive,
+                pending_send: None,
+                draft: ChildDraft {
+                    field: TextField::multiline(),
+                    ..Default::default()
+                },
                 row,
                 parked: Some(view),
             });
@@ -294,21 +349,33 @@ impl App {
         };
         if self.agent.child_tabs[index].parked.is_some() {
             self.park_child_view();
+            self.agent.swap_child_draft(index);
             self.agent.child_view = self.agent.child_tabs[index].parked.take();
             self.agent.markdown_cache.clear();
             self.agent.text_selection = None;
         }
         self.agent.modal = None;
         self.agent.pinned_hud_tab = None;
-        self.focus = Focus::Agent(AgentFocus::Panel);
+        self.focus = Focus::Agent(if self.interactive_child_worker().is_some() {
+            AgentFocus::Composer
+        } else {
+            AgentFocus::Panel
+        });
         self.request_redraw();
         true
     }
 
     /// 【Winc Agent】【关闭子标签】移除当前查看的标签并恢复主会话，不终止 Worker
     pub(super) fn close_active_child_tab(&mut self) {
-        self.agent.child_tabs.retain(|t| t.parked.is_some());
+        let active = self
+            .agent
+            .child_tabs
+            .iter()
+            .position(|t| t.parked.is_none());
         self.exit_child_agent_view();
+        if let Some(index) = active {
+            self.agent.child_tabs.remove(index);
+        }
     }
 
     /// 【Winc Agent】【关闭子标签】按 key 关闭标签，返回是否属于子会话
@@ -330,5 +397,119 @@ impl App {
             }
         }
         true
+    }
+
+    /// 【Winc Agent】【核对发送目标】返回前台子标签对应的可交互 Worker，排除日志、已关闭和其他 Bot 的会话
+    pub(crate) fn interactive_child_worker(&self) -> Option<&WorkerSummary> {
+        let ChildAgentViewSource::Worker { worker_id, .. } =
+            &self.agent.child_view.as_ref()?.source
+        else {
+            return None;
+        };
+        let tab = self.agent.child_tabs.iter().find(|t| t.parked.is_none())?;
+        if !tab.interactive {
+            return None;
+        }
+        let worker = &self
+            .agent
+            .managed_workers
+            .iter()
+            .find(|w| &w.summary.worker_id == worker_id)?
+            .summary;
+        if !worker.is_interactive() {
+            return None;
+        }
+        if self.is_bot_thread() {
+            let parent = winc_agent::kernel::personal::extract_bot_id_from_session_key(
+                &worker.parent_session_id,
+            )?;
+            let bot = self
+                .agent
+                .active_bot
+                .as_ref()
+                .map(|(id, _)| id.as_str())
+                .or_else(|| {
+                    self.agent
+                        .transcript
+                        .session_id
+                        .as_deref()?
+                        .strip_prefix("bot_")
+                })?;
+            if !parent.eq_ignore_ascii_case(bot) {
+                return None;
+            }
+        }
+        Some(worker)
+    }
+
+    /// 【Winc Agent】【检查回执】返回当前标签是否有未确认的消息
+    pub(crate) fn child_send_pending(&self) -> bool {
+        self.agent
+            .child_tabs
+            .iter()
+            .any(|tab| tab.parked.is_none() && tab.pending_send.is_some())
+    }
+
+    /// 【Winc Agent】【登记发送】把回执编号 id 和指令 prompt 绑定到当前子标签
+    pub(in crate::app) fn track_child_send(&mut self, id: u64, prompt: String) {
+        if let Some(tab) = self
+            .agent
+            .child_tabs
+            .iter_mut()
+            .find(|tab| tab.parked.is_none())
+        {
+            tab.pending_send = Some((id, prompt));
+        }
+    }
+
+    /// 【Winc Agent】【确认发送】按 id 查找原草稿，ok 时仅清除未修改的正文，用 message 展示结果
+    pub(in crate::app) fn finish_child_send(&mut self, id: u64, ok: bool, message: String) {
+        let tab = self
+            .agent
+            .child_tabs
+            .iter_mut()
+            .chain(
+                self.agent
+                    .parallel_sessions
+                    .values_mut()
+                    .flat_map(|slot| slot.child_tabs.iter_mut()),
+            )
+            .find(|tab| {
+                tab.pending_send
+                    .as_ref()
+                    .is_some_and(|(pending, _)| *pending == id)
+            });
+        let Some(tab) = tab else { return };
+        let Some((_, prompt)) = tab.pending_send.take() else {
+            return;
+        };
+        if ok {
+            // 1. 【Winc Agent】【定位原文】切出标签后草稿驻留在标签内部
+            let (field, blocks, seq, expanded) = if tab.parked.is_some() {
+                let d = &mut tab.draft;
+                (
+                    &mut d.field,
+                    &mut d.blocks,
+                    &mut d.paste_seq,
+                    &mut d.expanded,
+                )
+            } else {
+                (
+                    &mut self.agent.composer,
+                    &mut self.agent.pasted_blocks,
+                    &mut self.agent.next_paste_seq,
+                    &mut self.agent.composer_expanded,
+                )
+            };
+            // 2. 【Winc Agent】【核对原文】保留请求发出后编辑的新内容
+            if expand_pasted_placeholders(field.text(), blocks) == prompt {
+                field.set_text("");
+                blocks.clear();
+                *seq = 0;
+                *expanded = false;
+            }
+        }
+        self.agent.push_toast(message, !ok);
+        self.request_redraw();
     }
 }

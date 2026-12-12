@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use crate::daemon_client::ensure_daemon_attach_client_async;
 use crate::host::{AgentHost, AgentHostEvent, runtime};
-use crate::{WorkerDetailSnapshot, WorkerRuntimeEvent};
+use crate::{WorkerDetailSnapshot, WorkerRpcRequest, WorkerRpcResponse, WorkerRuntimeEvent};
 
 /// 活跃 `daemon` Bot 标签下与 `sai daemon` 同步 Worker 快照的周期（版本未变时服务端直接返回 30 字节 `unchanged: true`）。
 const DAEMON_WORKER_POLL_INTERVAL: Duration = Duration::from_millis(450);
@@ -177,55 +177,22 @@ impl AgentHost {
         true
     }
 
-    /// 若当前处于 `daemon` Bot 作用域，将 `cancel`/`close`/`merge` 动作路由至 `sai daemon` 并立即回传结果与新快照。
-    ///
-    /// 返回:
-    /// - 已路由至守护进程返回 `true`，需回退本地 `WorkerRuntime` 返回 `false`
-    pub(crate) fn try_dispatch_daemon_worker_action(
+    /// 【宿主桥接】【分发控制动作】按 worker_id 路由 request，send_id 标记发送回执，返回是否成功启动任务
+    pub(crate) fn dispatch_worker_action(
         &self,
         worker_id: String,
-        action: &'static str,
-        squash: bool,
-        keep: bool,
-    ) -> bool {
-        let Some(bot_id) = self.daemon_workers.active_bot_id.clone() else {
-            return false;
-        };
-        let Ok(rt) = runtime() else {
-            return true;
-        };
-        let cache = Arc::clone(&self.daemon_workers.cached_snapshots);
+        request: WorkerRpcRequest,
+        send_id: Option<u64>,
+    ) -> anyhow::Result<()> {
+        let rt = runtime()?;
         let out_tx = self.tx.clone();
         let wake = self.wake_coalesced_fn();
-        let launch_bg = self.launch.clone();
-        let cwd_path = PathBuf::from(self.daemon_workers.scope_cwd.clone());
-
-        rt.spawn(async move {
-            let (ok, message) = match ensure_daemon_attach_client_async(cwd_path, launch_bg).await {
-                Ok(client) => {
-                    let res = client
-                        .bot_worker_action(&bot_id, &worker_id, action, squash, keep)
-                        .await;
-                    if let Ok((_, Some(list))) =
-                        client.list_bot_worker_snapshots(&bot_id, None).await
-                    {
-                        if let Ok(mut guard) = cache.write() {
-                            *guard = list.clone();
-                        }
-                        let _ = out_tx.send(AgentHostEvent::Worker(
-                            WorkerRuntimeEvent::SnapshotsChanged(list),
-                        ));
-                    }
-                    match res {
-                        Ok((ok, msg)) => (ok, msg),
-                        Err(err) => (false, format!("执行守护进程 Worker 操作失败：{err}")),
-                    }
-                }
-                Err(err) => (false, format!("连接 sai daemon 失败：{err}")),
-            };
+        let target = worker_id.clone();
+        let finish = move |ok, message| {
             if out_tx
                 .send(AgentHostEvent::WorkerActionResult {
                     worker_id,
+                    send_id,
                     ok,
                     message,
                 })
@@ -233,7 +200,76 @@ impl AgentHost {
             {
                 (wake)();
             }
+        };
+        // 1. 【宿主桥接】【本地控制】复用 WorkerRuntime 的非阻塞派发通道
+        let Some(bot_id) = self.daemon_workers.active_bot_id.clone() else {
+            let Some(wr) = &self.worker_runtime else {
+                anyhow::bail!("本地 Worker 运行时尚未启动");
+            };
+            let _guard = rt.enter();
+            wr.dispatch_detached(
+                request,
+                Some(Box::new(move |resp| match resp {
+                    WorkerRpcResponse::Ok { message, .. }
+                    | WorkerRpcResponse::Sessions { message, .. } => finish(true, message),
+                    WorkerRpcResponse::Err { message } => finish(false, message),
+                })),
+            );
+            return Ok(());
+        };
+
+        // 2. 【宿主桥接】【远程控制】固定提交时的 Bot 与缓存，避免切换后更新另一个 Bot
+        let cache = Arc::clone(&self.daemon_workers.cached_snapshots);
+        let out_tx = self.tx.clone();
+        let wake = self.wake_coalesced_fn();
+        let launch_bg = self.launch.clone();
+        let cwd_path = PathBuf::from(self.daemon_workers.scope_cwd.clone());
+        rt.spawn(async move {
+            let client = match ensure_daemon_attach_client_async(cwd_path, launch_bg).await {
+                Ok(client) => client,
+                Err(err) => {
+                    finish(false, format!("连接守护进程失败：{err}"));
+                    return;
+                }
+            };
+            let result = match request {
+                WorkerRpcRequest::Send { prompt, .. } => {
+                    crate::daemon_client::bot_worker_send(&client, &bot_id, &target, &prompt).await
+                }
+                WorkerRpcRequest::Cancel { .. } => {
+                    client
+                        .bot_worker_action(&bot_id, &target, "cancel", false, false)
+                        .await
+                }
+                WorkerRpcRequest::Close { .. } => {
+                    client
+                        .bot_worker_action(&bot_id, &target, "close", false, false)
+                        .await
+                }
+                WorkerRpcRequest::Merge { squash, keep, .. } => {
+                    client
+                        .bot_worker_action(&bot_id, &target, "merge", squash, keep)
+                        .await
+                }
+                _ => anyhow::Result::Err(anyhow::anyhow!("不支持的 Worker 操作")),
+            };
+            let (ok, message) =
+                result.unwrap_or_else(|err| (false, format!("Worker 操作失败：{err}")));
+            finish(ok, message);
+            if let Ok((_, Some(list))) = client.list_bot_worker_snapshots(&bot_id, None).await {
+                if let Ok(mut guard) = cache.write() {
+                    *guard = list.clone();
+                }
+                if out_tx
+                    .send(AgentHostEvent::Worker(
+                        WorkerRuntimeEvent::SnapshotsChanged(list),
+                    ))
+                    .is_ok()
+                {
+                    (wake)();
+                }
+            }
         });
-        true
+        Ok(())
     }
 }

@@ -110,7 +110,7 @@ impl App {
         }
 
         // 2. 关闭当前前台标签：先取消自身在途任务，再优先切到相邻的另一已打开标签（支持跨内核）
-        self.agent.child_view = None;
+        self.park_child_view();
         let closing_backend = self.active_agent_backend_id();
         let closing_sid = self.agent.transcript.session_id.clone();
         self.mirror_agent_tab_closed(&closing_backend, closing_sid.as_deref());
