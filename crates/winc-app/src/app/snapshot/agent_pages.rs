@@ -204,6 +204,16 @@ fn profile_notes_projects_and_delivery_are_per_bot() {
     shoot_if_asked(&mut app, "bot-settings-light");
     let read = || store.load_bot("daily").unwrap().unwrap();
     let act = |app: &mut App, r| preference(app, r);
+    act(&mut app, R::Open(S::Model));
+    state(&mut app).profile.models = vec!["local/fast".into(), "local/reasoning".into()];
+    paint(&mut app);
+    act(&mut app, R::ChooseModel(Some(1)));
+    assert_eq!(read().config.model.as_deref(), Some("local/reasoning"));
+    assert!(state(&mut app).profile.focus.is_none());
+    shoot_if_asked(&mut app, "bot-startup-model");
+    act(&mut app, R::ChooseModel(None));
+    assert_eq!(read().config.model, None);
+    act(&mut app, R::Back);
     act(&mut app, R::Open(S::Inactivity));
     act(&mut app, R::Days(14));
     assert_eq!(read().config.preferences.inactive_days, 14);

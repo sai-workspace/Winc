@@ -28,12 +28,6 @@ impl PersonalHubModalState {
                 cfg.name = first.into();
                 cfg.description = second.into();
             }
-            Section::Model => {
-                if !line(first, 256) || first.contains(char::is_whitespace) {
-                    return Err("模型标识不能含空白或标签".into());
-                }
-                cfg.model = (!first.is_empty()).then(|| first.to_owned());
-            }
             Section::Projects => {
                 let mut folders = Vec::new();
                 for line in first.lines().map(str::trim).filter(|s| !s.is_empty()) {
@@ -139,7 +133,7 @@ impl PersonalHubModalState {
         }
         self.profile_back();
         self.status_note = Some((
-            if matches!(section, Section::Model | Section::Projects) {
+            if matches!(section, Section::Projects) {
                 "已保存，重新启动此 Bot 后使用新的启动配置"
             } else {
                 "已保存"

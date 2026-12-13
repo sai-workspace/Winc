@@ -32,7 +32,7 @@ pub enum Preference {
     Focus(bool),
     Save,
     ChooseProject(usize),
-    ChooseModel(usize),
+    ChooseModel(Option<usize>),
     ConfirmFull,
     Tool(&'static str),
     DefaultTools,
@@ -210,7 +210,6 @@ impl PersonalHubModalState {
         use Section::*;
         let (first, second) = match section {
             Identity => (cfg.name.clone(), cfg.description.clone()),
-            Model => (cfg.model.clone().unwrap_or_default(), String::new()),
             Projects => (
                 cfg.workspaces
                     .iter()
@@ -264,9 +263,7 @@ impl PersonalHubModalState {
         }
         page.second.set_text(&second);
         page.focus = match section {
-            Identity | Model | Projects | Ask | Upkeep | Computer | Soul | Memory | Archive => {
-                Some(false)
-            }
+            Identity | Projects | Ask | Upkeep | Computer | Soul | Memory | Archive => Some(false),
             Skill => Some(page.selected_skill.is_none()),
             _ => None,
         };
@@ -314,9 +311,28 @@ impl PersonalHubModalState {
                     self.profile.first.set_text(&list.join("\n"));
                 }
             }
-            P::ChooseModel(n) => {
-                if let Some(value) = self.profile.models.get(n) {
-                    self.profile.first.set_text(value)
+            P::ChooseModel(index) => {
+                if self.profile.section != Section::Model {
+                    return false;
+                }
+                // 1. 【Winc Agent】【启动模型】只接受当前目录内的选项，空选择明确恢复内核默认
+                let model = match index {
+                    Some(n) => {
+                        let Some(key) = self.profile.models.get(n) else {
+                            return false;
+                        };
+                        Some(key.clone())
+                    }
+                    None => None,
+                };
+                if cfg.model == model {
+                    return false;
+                }
+                // 2. 保存成功后从档案刷新选中行，不中断运行中的任务
+                cfg.model = model;
+                if self.persist(cfg) {
+                    self.status_note = Some(("已保存，下次启动此 Bot 时生效".into(), false));
+                    return true;
                 }
             }
             P::Tool(tool) => {
@@ -399,6 +415,8 @@ impl App {
 
     /// 【Winc Agent】【设置操作】按 action 执行设置变更，x、y 为输入框点击位置，无返回值。
     pub(super) fn profile_action(&mut self, action: Preference, x: f32, y: f32) {
+        let launch =
+            (action == Preference::Open(Section::Model)).then(|| self.agent_launch_config());
         let builtin = self.active_agent_is_builtin()
             || (self.agent.active_backend == "daemon" && self.agent.active_bot.is_some());
         let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal else {
@@ -426,6 +444,17 @@ impl App {
                         .collect()
                 })
                 .unwrap_or_default();
+            // 1. 【Winc Agent】【启动模型】没有前台内核时读取本地已配置模型
+            if st.profile.models.is_empty()
+                && let Some(launch) = launch
+            {
+                st.profile.models = winc_agent::kernel::config::ModelRegistry::load(&launch)
+                    .sorted_models()
+                    .into_iter()
+                    .filter(|model| model.is_configured())
+                    .map(|model| model.full_key())
+                    .collect();
+            }
         }
         let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal else {
             return;

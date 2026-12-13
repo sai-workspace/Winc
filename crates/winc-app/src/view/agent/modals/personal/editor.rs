@@ -96,27 +96,34 @@ pub(super) fn draw(pane: &mut Pane<'_, '_>, st: &mut State, i: usize) {
                     "点击切换为协调器，支持安排子任务。"
                 })],
             );
-            field(
-                pane,
-                page,
-                false,
-                "启动模型",
-                "留空使用内核默认模型，或填写供应商/模型",
-            );
-            pane.caption("常驻 Bot 使用 SAI 内置内核。模型在重新启动后生效。");
-            save(pane);
-            if !page.models.is_empty() {
-                let rows: Vec<_> = page
-                    .models
-                    .iter()
-                    .enumerate()
-                    .map(|(n, m)| {
-                        Row::action(Some(I::Cpu), m, "", Hit::Profile(Pref::ChooseModel(n)))
-                            .selected(m == page.first.text())
-                    })
-                    .collect();
-                pane.group("可选模型", &rows);
+            let selected = c.model.as_deref();
+            let mut rows = vec![
+                Row::action(
+                    Some(I::Cpu),
+                    "跟随内核默认",
+                    "",
+                    Hit::Profile(Pref::ChooseModel(None)),
+                )
+                .selected(selected.is_none()),
+            ];
+            for (index, model) in page.models.iter().enumerate() {
+                rows.push(
+                    Row::action(
+                        None,
+                        model,
+                        "",
+                        Hit::Profile(Pref::ChooseModel(Some(index))),
+                    )
+                    .selected(selected == Some(model.as_str())),
+                );
             }
+            pane.group("启动模型", &rows);
+            if let Some(key) = selected
+                && !page.models.iter().any(|m| m == key)
+            {
+                pane.caption(&format!("当前配置的模型不在可选列表中 · {key}"));
+            }
+            pane.caption("选择后自动保存，下次启动此 Bot 时生效。");
         }
         S::Computer => {
             pane.title(&format!(
