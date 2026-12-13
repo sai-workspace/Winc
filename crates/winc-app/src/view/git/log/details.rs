@@ -12,7 +12,7 @@ use winc_i18n::t;
 use super::*;
 use crate::app::git::log::{AUTHOR_BLOCK, DETAILS_FOOTER, Wrapped};
 
-/// 提示中「单击比较」所按修饰键的写法（见 `App::command_held`）。
+/// 提示中「单击多选」所按修饰键的写法（见 `App::command_held`）。
 const COMMAND: &str = if cfg!(target_os = "macos") {
     "⌘"
 } else {
@@ -82,8 +82,13 @@ pub(super) fn draw_details(
     if let Some(compare) = &view.compare {
         return draw_compare(app, frame, view, compare, area, (hits, long_files));
     }
-    // 最下面一行快捷键提示在 `draw_details_footer` 里画（不跟着内容淡入）。
-    let area = Rect::new(area.x, area.y, area.w, area.h - DETAILS_FOOTER);
+    // 最下面一行快捷键提示在 `draw_details_footer` 里画（不跟着内容淡入）；留 2px 呼吸间距避免裁切文字紧贴底线。
+    let area = Rect::new(
+        area.x,
+        area.y,
+        area.w,
+        (area.h - DETAILS_FOOTER - 2.0).max(0.0),
+    );
     let Some(selected) = view.selected.and_then(|i| view.commits.get(i)) else {
         // 和其他空列表共用 `draw_empty_state`。
         draw_empty_state(
@@ -165,24 +170,34 @@ pub(super) fn draw_details(
 
     // 指向这个提交的分支、标签：列表里放不下时截短、收成「+N」，这里写全名，放不下换行；
     // 点击复制名称。
-    let refs = badges(p, commit);
+    let refs = badges(p, commit, false);
     if !refs.is_empty() {
         y += 8.0;
         let mut bx = x;
         for (i, (badge, (r, _))) in refs.iter().zip(commit.labels()).enumerate() {
             let size = app.fonts.ui_small;
-            let w = frame.measure(Font::ui(size), &badge.text) + badge.pad();
+            let w = badge.total_width(frame, size);
             if bx > x && bx + w > x + width {
                 bx = x;
                 y += 24.0;
             }
-            let text = truncate_end(frame, &badge.text, size, width - badge.pad()).into_owned();
             let row = Rect::new(x, y, width, 22.0);
-            let badge = Badge {
-                text,
-                ..badge.clone()
+            let avail = (width - badge.pad()).max(0.0);
+            let badge = if badge.total_width(frame, size) > width {
+                let full = match &badge.prefix {
+                    Some(pfx) => format!("{pfx}{}", badge.text),
+                    None => badge.text.clone(),
+                };
+                Badge {
+                    prefix: None,
+                    text: ellipsize(frame, &full, size, avail).into_owned(),
+                    truncated: true,
+                    ..badge.clone()
+                }
+            } else {
+                badge.clone()
             };
-            let end = draw_badge(app, frame, (bx, row), &badge, area);
+            let end = draw_badge(app, frame, (bx, row), &badge, area).right();
             if r.name().is_some() {
                 let rect = Rect::new(bx, y + 3.0, end - bx, 16.0);
                 // 以徽章自身的字色叠加，在实色和淡色的底上都能看出悬停。
@@ -289,7 +304,7 @@ pub(super) fn draw_details(
         }
         y += 22.0;
     }
-    y = draw_branches(app, frame, details, (x, y, width), area);
+    y = draw_branches(app, frame, details, (x, y, width), area, hits);
 
     // 改动的文件。
     y += 12.0;
@@ -335,6 +350,7 @@ fn draw_branches(
     details: Option<&winc_editor::git::log::Details>,
     (x, mut y, width): (f32, f32, f32),
     area: Rect,
+    hits: &mut Vec<(Rect, LogTarget)>,
 ) -> f32 {
     let p = &*app.palette;
     let size = app.fonts.ui_small;
@@ -356,17 +372,24 @@ fn draw_branches(
         ui_text_small(frame, app, start, row, text, p.text_muted, area);
         return y + 22.0;
     }
+    let expanded =
+        details.is_some_and(|d| app.git.log.branches_expanded.as_deref() == Some(d.oid.as_str()));
     let local = |name: &str| (app.git.branches.iter()).any(|b| !b.remote && b.name == name);
     let gap = frame.measure(Font::ui(size), "  ");
     let (mut bx, mut line) = (start, 1);
+    let mut overflowed = false;
     for (i, name) in branches.iter().enumerate() {
         let w = frame.measure(Font::ui(size), name);
         if bx > start && bx + w > x + width {
-            // 最后一行放不下：剩下的收成「+N」。
-            if line == BRANCH_LINES {
+            // 未展开且最后一行放不下：剩下的收成可点击的「等另外 N 个」。
+            if !expanded && line == BRANCH_LINES {
                 let more = t!("git-log-details-branches-more", count = branches.len() - i);
                 let row = Rect::new(x, y, width, 22.0);
-                ui_text_small(frame, app, bx, row, &more, p.text_dim, area);
+                let hovered = app.pointer.hover == Hover::Log(LogTarget::ToggleBranches);
+                let end = ui_text_small(frame, app, bx, row, &more, link(p, hovered), area);
+                let hit = Rect::new(bx, y, end - bx, 22.0).intersect(area);
+                hits.push((hit, LogTarget::ToggleBranches));
+                overflowed = true;
                 break;
             }
             (bx, line) = (start, line + 1);
@@ -380,6 +403,19 @@ fn draw_branches(
         };
         let shown = truncate_end(frame, name, size, x + width - bx);
         bx = ui_text_small(frame, app, bx, row, &shown, ink, area) + gap;
+    }
+    if expanded && line > BRANCH_LINES && !overflowed {
+        let collapse = t!("git-log-details-collapse");
+        let w = frame.measure(Font::ui(size), collapse);
+        if bx > start && bx + w > x + width {
+            bx = start;
+            y += 20.0;
+        }
+        let row = Rect::new(x, y, width, 22.0);
+        let hovered = app.pointer.hover == Hover::Log(LogTarget::ToggleBranches);
+        let end = ui_text_small(frame, app, bx, row, collapse, link(p, hovered), area);
+        let hit = Rect::new(bx, y, end - bx, 22.0).intersect(area);
+        hits.push((hit, LogTarget::ToggleBranches));
     }
     y + 22.0
 }
@@ -409,12 +445,16 @@ fn draw_compare_versions(
             mono(app, frame, (end, row), short(shown), p.accent, area)
         } else {
             let badge = Badge {
+                prefix: None,
                 text: shown.to_owned(),
                 fill: p.accent.alpha(p.accent.a * 0.16),
                 ink: p.accent,
+                prefix_ink: p.accent,
                 mark: None,
+                label_index: None,
+                truncated: false,
             };
-            draw_badge(app, frame, (end, row), &badge, area)
+            draw_badge(app, frame, (end, row), &badge, area).right()
         };
         if let Some(commit) = commit {
             // 放不下的从末尾截短，不把半个字切在栏的右边缘。
@@ -535,6 +575,11 @@ fn draw_compare(
         },
     }
     let row = Rect::new(x, y, width, 20.0);
+    // 选中几个提交时 `Esc` 只留下当前的提交，不是退出一个比较。
+    let esc = match compare.commits {
+        Some(_) => t!("git-log-hint-exit-multi"),
+        None => t!("git-log-hint-exit-compare"),
+    };
     let items: [(String, &str); 3] = if app.git.log.file.is_some() {
         [
             ("↑↓".into(), t!("git-log-hint-select-file")),
@@ -544,7 +589,7 @@ fn draw_compare(
     } else {
         [
             ("Tab".into(), t!("git-log-hint-file-list")),
-            ("Esc".into(), t!("git-log-hint-exit-compare")),
+            ("Esc".into(), esc),
             (
                 t!("git-log-hint-click").into(),
                 t!("git-log-hint-view-commit"),
@@ -597,12 +642,11 @@ fn draw_compare(
     }
 }
 
-/// 绘制详情一栏最下面一行快捷键提示：如何用键盘进入文件列表，以及 `⌘` 单击另一个提交进入
-/// 比较。
+/// 绘制详情一栏最下面一行快捷键提示：如何用键盘进入文件列表，以及 `⌘` 单击逐个选中几个
+/// 提交。
 ///
-/// 不写这一行时，`⌘` 单击这一操作不容易被发现。不画在 `draw_details` 里：换选中的提交时详情
-/// 的内容淡入（`DETAILS_FADE`），这一行和提交无关，跟着一起淡入会使每次点击都闪烁一次。
-/// 比较两个版本时提示在比较的内容里，这里不画。
+/// 不画在 `draw_details` 里：换选中的提交时详情的内容淡入（`DETAILS_FADE`），这一行和提交
+/// 无关，跟着淡入会使每次点击都闪烁一次。比较、合并查看时提示在比较的内容里，这里不画。
 pub(super) fn draw_details_footer(
     app: &App,
     frame: &mut Frame<'_>,
@@ -641,7 +685,7 @@ pub(super) fn draw_details_footer(
             ),
             (
                 t!("git-log-hint-cmd-click", key = COMMAND),
-                t!("git-log-hint-compare"),
+                t!("git-log-hint-multi-select"),
             ),
         ]
     };

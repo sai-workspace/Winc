@@ -113,6 +113,12 @@ impl App {
     /// - `profile`: 目标 Personal Bot 配置与画像
     pub(crate) fn open_daemon_bot_tab(&mut self, profile: &BotProfile) {
         let bot_id = profile.config.id.clone();
+        // 【Agent】【打开对话】独立设置窗口关闭即销毁，由主编辑窗口创建或复用常驻标签
+        if self.is_settings_window() {
+            self.link.shared.request(crate::winc::Request::OpenBotChat(bot_id));
+            self.close_settings();
+            return;
+        }
         let bot_name = profile.config.name.clone();
         let session_id = format!("bot_{bot_id}");
 

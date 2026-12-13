@@ -1,0 +1,87 @@
+//! 【窗口管理】【窗口请求】定义窗口间传递的操作和文档交接数据。
+
+use super::*;
+
+/// 打开独立设置窗口时的目标位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTarget {
+    /// 打开设置（如已打开则切到前台）。
+    Default,
+    /// 打开并切到指定分类页。
+    Page(crate::layout::SettingsPage),
+    /// 打开并定位到指定设置项。
+    Setting(crate::layout::Setting),
+    /// 打开并切到指定插件详情页。
+    Plugin(usize),
+}
+
+/// 窗口要本层代做的事：新建窗口、切换到其他窗口等窗口自身无法完成的操作，先记录下来，
+/// 由 [`Winc`] 在处理完当前事件后执行。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
+    NewWindow(Option<PathBuf>),
+    /// 新建一个窗口并在其中打开指定文件。
+    NewWindowFile(PathBuf),
+    /// 打开或聚焦全局单例的独立「设置」窗口。
+    OpenSettings(SettingsTarget),
+    /// 从设置窗口在最近活跃的主编辑窗口中打开文件（没有主编辑窗口时新建一个）。
+    OpenInEditor(PathBuf),
+    /// 【Agent】【打开对话】独立设置窗口将 Bot 标识交给主编辑窗口。
+    OpenBotChat(String),
+    /// 从设置窗口在最近活跃的主编辑窗口中打开插件只读文档标签。
+    OpenPluginDoc(PathBuf, crate::layout::PluginDoc),
+    /// 「打开」面板选中了不在本窗口目录中的文件，按 [`Winc::window_for`] 另选窗口打开它。
+    OpenOutside(PathBuf),
+    /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
+    MoveToNewWindow(WindowKey, Handoff),
+    /// 启动时为上次开着的目录新建窗口：用该目录记下的大小和位置，不相对当前窗口错开。
+    RestoreWindow(PathBuf),
+    /// 把窗口 `.0` 切到前台（它开着要打开的目录）；有激活令牌 `.1` 时凭它切换（Wayland）。
+    Focus(WindowKey, Option<String>),
+    /// 窗口 `.0` 修改了最近列表（见 `App::change_recent`）：其他窗口做同样的修改。
+    Recent(Option<WindowKey>, crate::app::RecentChange),
+    /// 文件或目录从 `.0` 移到了 `.1`（在一个窗口剪切、到另一个窗口粘贴）：各窗口里打开的
+    /// 文件、最近的文件、文件树跟着更新。
+    Moved(PathBuf, PathBuf),
+    /// 文件树中拖动的各项 `.1` 此刻经过窗口 `.0`，`.2` 为是否按着 `⌥` 复制：该窗口标出落点。
+    /// `.0` 为 `None` 时不在任何其他窗口上，之前经过的窗口不再标出落点。
+    DragOver(Option<WindowKey>, Vec<PathBuf>, bool),
+    /// 在窗口 `.0` 上松开了文件树中拖动的各项 `.1`，`.2` 为是否按着 `⌥` 复制：由该窗口按落点
+    /// 放下（见 [`App::drop_dragged_in`]）。
+    DropOn(WindowKey, Vec<PathBuf>, bool),
+}
+
+/// 从一个窗口移到另一个窗口的文档（见 [`Request::MoveToNewWindow`]）。
+///
+/// 文档不能复制：各份请求共享同一批文档，由接收的窗口取走一次。两份相等当且仅当是同一批。
+#[derive(Clone)]
+pub struct Handoff(Rc<RefCell<Vec<winc_editor::Document>>>);
+
+impl Handoff {
+    /// 交出 `documents`。
+    pub fn new(documents: Vec<winc_editor::Document>) -> Handoff {
+        Handoff(Rc::new(RefCell::new(documents)))
+    }
+
+    /// 取走交出的文档；再取时为空。
+    pub fn take(&self) -> Vec<winc_editor::Document> {
+        std::mem::take(&mut *self.0.borrow_mut())
+    }
+}
+
+impl std::fmt::Debug for Handoff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Handoff")
+            .field(&self.0.borrow().len())
+            .finish()
+    }
+}
+
+impl PartialEq for Handoff {
+    fn eq(&self, other: &Handoff) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Handoff {}

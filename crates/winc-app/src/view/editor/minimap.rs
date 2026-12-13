@@ -69,11 +69,6 @@ impl MinimapCache {
             self.panes.clear();
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn prepared_rows(&self, pane: PaneId) -> Option<usize> {
-        self.panes.get(&pane).map(|rows| rows.prepared)
-    }
 }
 
 /// 一个窗格的缩略图行：按文档行号缓存的绘制内容，以及拼成整个缩略图的像素缓冲区。
@@ -400,7 +395,7 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
                 glyphs(
                     (line_chars, &tokens),
                     segment,
-                    tab_width,
+                    doc.cell_rule(tab_width),
                     columns,
                     |glyph| {
                         row_glyphs.push(glyph);
@@ -471,7 +466,7 @@ impl MinimapGlyph {
 fn glyphs(
     (chars, tokens): (&[char], &[Token]),
     (range, indent): (Range<usize>, usize),
-    tab_width: usize,
+    rule: text::CellRule,
     columns: usize,
     mut f: impl FnMut(MinimapGlyph),
 ) {
@@ -483,8 +478,24 @@ fn glyphs(
             break;
         }
         let column = cell;
-        let width = behind.cells(c, cell, tab_width);
+        let width = behind.cells(c, cell, rule);
         cell += width;
+        if rule.controls
+            && let Some(label) = text::control_label(c)
+        {
+            for (k, ch) in label.chars().enumerate() {
+                if column + k >= columns {
+                    break;
+                }
+                f(MinimapGlyph {
+                    ch,
+                    column: (column + k) as u16,
+                    width: 1,
+                    kind: TokenKind::Comment,
+                });
+            }
+            continue;
+        }
         if width == 0 || c.is_whitespace() {
             continue;
         }

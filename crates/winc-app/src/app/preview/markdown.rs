@@ -21,19 +21,18 @@ use winc_preview::markdown::{self, Markdown};
 use winc_preview::svg;
 
 use super::images::system_glyphs;
-// 缓存的清理只有测试直接调用。
-#[cfg(test)]
-pub(in crate::app) use targets::{CACHE_AGE, clean_cache};
 use targets::{download, is_remote, load_downloaded};
 pub(crate) use targets::{image_path, local_target, percent_decode};
 use winit::keyboard::{Key, NamedKey};
 
+use crate::app::lsp::LspSource;
 use crate::app::{App, Focus, UserEvent};
 use crate::system;
 
 mod block_menu;
 pub(crate) use block_menu::{BlockTarget, CALLOUT_ALERTS};
 mod book;
+mod code;
 pub(crate) mod drag;
 mod folds;
 mod images;
@@ -179,8 +178,8 @@ pub(crate) struct MarkdownPreview {
     checked: Option<u64>,
     /// 正在后台解析的版本号（`revision`）。
     pending: Option<u64>,
-    /// 最近一次解析所用的软换行显示方式，见 [`App::markdown_soft_breaks`]。
-    soft_breaks: markdown::SoftBreaks,
+    /// 最近一次解析所用的选项，见 [`App::markdown_options`]。
+    options: markdown::Options,
     /// 最近一次解析当前文档所用的时间（含拼接整段文字）；尚未解析过时为 `None`。
     ///
     /// 决定可编辑的预览是否在界面线程上解析，见 [`INLINE_PARSE`]。
@@ -224,6 +223,8 @@ pub(crate) struct MarkdownPreview {
     /// 鼠标进入标题指示条的时刻，满 `TOC_HOVER_DELAY` 后列表展开；
     /// 不在指示条和标题列表上时为 `None`。
     pub toc_rest: Option<std::time::Instant>,
+    /// 刚复制过的代码块（排版结果中的那段文字）和提示「已复制」显示到的时刻。
+    pub copied: Option<(std::sync::Arc<str>, std::time::Instant)>,
     /// 本次停留是否已展开标题列表。
     pub toc_shown: bool,
     /// 鼠标进入（`true`）或离开（`false`）标题指示条时指示条加深、变淡的时钟；不在过渡中时为
@@ -424,7 +425,7 @@ impl Default for MarkdownPreview {
             lines: None,
             checked: None,
             pending: None,
-            soft_breaks: markdown::SoftBreaks::Lines,
+            options: markdown::Options::default(),
             cost: None,
             scrolls: HashMap::new(),
             layout: None,
@@ -443,6 +444,7 @@ impl Default for MarkdownPreview {
             pending_anchor: None,
             toc_fade: None,
             toc_rest: None,
+            copied: None,
             toc_shown: false,
             toc_glow: None,
             toc_left: 0.0,
@@ -655,16 +657,20 @@ pub(crate) fn shown_area(app: &App) -> Option<cpui_render::Rect> {
 }
 
 impl App {
-    /// 设置中软换行的显示方式（`markdown.strictLineBreaks`）。与上次解析所用的不同时作废解析
-    /// 结果，下一次绘制前按新的方式重新解析。
-    fn markdown_soft_breaks(&mut self) -> markdown::SoftBreaks {
-        let wanted = match self.config.markdown_strict_breaks {
-            Some(true) => markdown::SoftBreaks::Joined,
-            _ => markdown::SoftBreaks::Lines,
+    /// 设置中的解析选项：软换行的显示方式（`markdown.strictLineBreaks`）和 front matter 的排法
+    /// （`markdown.frontVertical`）。与上次解析所用的不同时作废解析结果，下一次绘制前按新的选项
+    /// 重新解析。
+    fn markdown_options(&mut self) -> markdown::Options {
+        let wanted = markdown::Options {
+            soft_breaks: match self.config.markdown_strict_breaks {
+                Some(true) => markdown::SoftBreaks::Joined,
+                _ => markdown::SoftBreaks::Lines,
+            },
+            front_vertical: self.config.markdown_front_vertical == Some(true),
         };
         let md = &mut self.preview.markdown;
-        if md.soft_breaks != wanted {
-            md.soft_breaks = wanted;
+        if md.options != wanted {
+            md.options = wanted;
             md.checked = None;
             md.pending = None;
         }
@@ -690,7 +696,7 @@ impl App {
             self.preview.markdown.reset(Some(id));
             self.keep_markdown_drag_current();
         }
-        let soft_breaks = self.markdown_soft_breaks();
+        let options = self.markdown_options();
         let md = &mut self.preview.markdown;
         if md.checked == Some(revision) {
             return;
@@ -749,10 +755,10 @@ impl App {
                 (markdown::parse(&fenced), None)
             } else if edited {
                 // 块之间多出的空行显示为空段落，与可编辑的预览在界面线程上的解析一致。
-                let parsed = markdown::parse_with(&text, soft_breaks);
+                let parsed = markdown::parse_with(&text, options);
                 (parsed.with_blank_lines(&text), None)
             } else {
-                (markdown::parse_with(&text, soft_breaks), None)
+                (markdown::parse_with(&text, options), None)
             };
             let done = Done::Parsed(id, revision, parsed, started.elapsed(), lines);
             if sender.send(done).is_ok()
@@ -772,7 +778,7 @@ impl App {
         if !self.markdown_live() {
             return false;
         }
-        let soft_breaks = self.markdown_soft_breaks();
+        let options = self.markdown_options();
         let Some(doc) = self.editor.active() else {
             return false;
         };
@@ -807,7 +813,7 @@ impl App {
         }
         let started = std::time::Instant::now();
         let text = rope.to_string();
-        let parsed = markdown::parse_with(&text, soft_breaks).with_blank_lines(&text);
+        let parsed = markdown::parse_with(&text, options).with_blank_lines(&text);
         md.cost = Some(started.elapsed());
         md.pending = None;
         md.checked = Some(revision);
@@ -925,14 +931,14 @@ impl App {
     ///
     /// 目标同为 Markdown 时沿用当前的显示方式（分栏或只看预览）；`其他.md#标题` 在排版完成后
     /// 滚动到该标题。
-    fn open_markdown_file(&mut self, path: &Path, url: &str) {
+    fn open_markdown_file(&mut self, path: &Path, url: &str, lsp_source: Option<LspSource>) {
         let source = self.editor.active().map(|d| (d.id, d.preview_mode()));
         let count = self.editor.documents.len();
         let anchor = url
             .split_once('#')
             .map(|(_, anchor)| anchor.to_owned())
             .filter(|a| !a.is_empty());
-        self.open_path_then(path, move |app| {
+        self.open_lsp_path_then(path, lsp_source, move |app| {
             let Some(doc) = app.editor.active() else {
                 return;
             };
@@ -1087,7 +1093,7 @@ impl App {
     ///
     /// 可编辑的预览中改为放置文档的光标，见 [`App::click_live`]。
     pub(in crate::app) fn click_markdown(&mut self, x: f32, y: f32) {
-        self.focus = crate::app::Focus::Editor;
+        self.set_focus(crate::app::Focus::Editor);
         // 内容一栏两侧的空白：分栏时将键盘焦点交给预览，但不放置光标、不开始选择，保留已有选区。
         if !crate::app::preview::markdown::laid::in_content(self, x, y) {
             if !self.markdown_live() {
@@ -1183,7 +1189,7 @@ impl App {
             self.set_preview_mode(PreviewMode::Split);
         }
         self.preview.markdown.focused = false;
-        self.focus = crate::app::Focus::Editor;
+        self.set_focus(crate::app::Focus::Editor);
         self.place_caret_at_source(source);
     }
 
@@ -1201,7 +1207,7 @@ impl App {
         if !self.preview.markdown.area.contains(x, y) || (on_control && picture.is_none()) {
             return false;
         }
-        self.focus = crate::app::Focus::Editor;
+        self.set_focus(crate::app::Focus::Editor);
         if self.markdown_live() {
             self.preview.markdown.menu_image = self.image_at(x, y);
             self.preview.markdown.menu_source =

@@ -4,6 +4,8 @@
 
 use super::*;
 
+mod replace;
+
 /// 可编辑预览中光标位于块间空行上时，需要在前后补齐的分隔空行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) struct LiveGaps {
@@ -182,64 +184,14 @@ impl App {
                 // 删除表格后面的换行，避免留下空行。
                 let end = text.trim_end().len();
                 let (new, at) = (text[end..].trim_start_matches('\n').to_owned(), 0);
-                return self.replace_live_text(leaf.start, &text, &new, at);
+                return self.replace_live_text(leaf.start, &text, &new, leaf.start + at);
             }
             _ => return false,
         };
         let Some((new, at)) = cells::change(&text, caret.saturating_sub(leaf.start), change) else {
             return false;
         };
-        self.replace_live_text(leaf.start, &text, &new, at)
-    }
-
-    /// 将文档中从 `start` 起的原文 `old` 替换为 `new`。
-    ///
-    /// 只替换不同的部分，光标移到 `new` 中的 `caret` 处（字节偏移）。随后的重排中各块滑动到
-    /// 新位置。
-    pub(super) fn replace_live_text(
-        &mut self,
-        start: usize,
-        old: &str,
-        new: &str,
-        caret: usize,
-    ) -> bool {
-        self.preview.markdown.slide = true;
-        let prefix = old
-            .char_indices()
-            .zip(new.chars())
-            .find(|((_, a), b)| a != b)
-            .map_or(old.len().min(new.len()), |((i, _), _)| i);
-        let suffix = old[prefix..]
-            .chars()
-            .rev()
-            .zip(new[prefix..].chars().rev())
-            .take_while(|(a, b)| a == b)
-            .map(|(a, _)| a.len_utf8())
-            .sum::<usize>();
-        let Some(doc) = self.editor.active_mut() else {
-            return false;
-        };
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        let (a, b) = (
-            rope.byte_to_char(start + prefix),
-            rope.byte_to_char(start + old.len() - suffix),
-        );
-        doc.collapse_selections();
-        doc.selection = winc_core::Selection::new(a, b);
-        self.run(winc_editor::Command::Insert(
-            new[prefix..new.len() - suffix].to_owned(),
-        ));
-        if let Some(doc) = self.editor.active_mut()
-            && let Some(rope) = doc.text().rope()
-        {
-            let at = rope.byte_to_char((start + caret).min(rope.len_bytes()));
-            doc.selection = winc_core::Selection::point(at);
-        }
-        self.preview.markdown.goal = None;
-        self.start_live_editing();
-        true
+        self.replace_live_text(leaf.start, &text, &new, leaf.start + at)
     }
 
     /// 返回光标位于表格中时右键菜单的「表格」子菜单；不在表格中时为 `None`。
@@ -789,7 +741,10 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+        if !doc.selection.is_empty() {
+            return self.live_delete_selection();
+        }
+        if !doc.extra_selections().is_empty() {
             return false;
         }
         let caret = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
@@ -1017,6 +972,48 @@ impl App {
         true
     }
 
+    /// 删除选区时，若选区覆盖了某链接的全部可见文字，则连同隐藏的链接语法一并删除，避免残留
+    /// 空壳 `[](url)`。未命中时返回 `false`，交由普通删除处理。
+    pub(in crate::app) fn live_delete_selection(&mut self) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        if doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let before = doc.selection;
+        let from = rope.char_to_byte(before.from().min(rope.len_chars()));
+        let to = rope.char_to_byte(before.to().min(rope.len_chars()));
+        let start_line = rope.byte_to_line(from);
+        let end_line = rope.byte_to_line(to.saturating_sub(1).max(from));
+        let base = rope.line_to_byte(start_line);
+        let slice_end = if end_line + 1 < rope.len_lines() {
+            rope.line_to_byte(end_line + 1)
+        } else {
+            rope.len_bytes()
+        };
+        let text = rope.byte_slice(base..slice_end).to_string();
+        let Some(expanded) =
+            winc_preview::markdown::reveal::expand_deleted_links(&text, from - base..to - base)
+        else {
+            return false;
+        };
+        let (a, b) = (
+            rope.byte_to_char(base + expanded.start),
+            rope.byte_to_char(base + expanded.end),
+        );
+        let after = winc_core::Selection::point(a);
+        if !self.apply_live_transaction(a..b, String::new(), before, after) {
+            return false;
+        }
+        self.preview.markdown.goal = None;
+        self.start_live_editing();
+        true
+    }
+
     /// 处理正文末尾的向前删除键：光标位于块的最后一行末尾、其后隔着空行时，与下一块合并。
     ///
     /// 预览中不显示块之间的空行，逐个删除换行符时内容不变化。下一块不是正文（代码块、表格等）
@@ -1026,7 +1023,17 @@ impl App {
         if self.live_fenced_delete() {
             return true;
         }
-        if self.live_leaf().is_none_or(|l| !l.prose) {
+        if self.live_leaf().is_some_and(|l| !l.prose) {
+            return false;
+        }
+        if self
+            .editor
+            .active()
+            .is_some_and(|d| !d.selection.is_empty())
+        {
+            return self.live_delete_selection();
+        }
+        if self.live_leaf().is_none() {
             return false;
         }
         let Some(doc) = self.editor.active() else {
@@ -1035,7 +1042,7 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+        if !doc.extra_selections().is_empty() {
             return false;
         }
         let head = doc.selection.head.min(rope.len_chars());

@@ -180,6 +180,17 @@ impl Default for OutlineState {
     }
 }
 
+impl OutlineState {
+    /// 恢复目录现场中记录的大纲展开状态与高度，不播过渡动画。
+    pub(in crate::app) fn restore(&mut self, open: bool, height: f32) {
+        self.open = open;
+        self.motion = None;
+        if height > 0.0 {
+            self.height = height;
+        }
+    }
+}
+
 /// 记录收起状态时区分文档的键。
 ///
 /// 已保存的文件按路径区分，关闭后重新打开、重新启动后仍能对应；未保存过的文档按文档标识区分。
@@ -359,10 +370,11 @@ impl App {
         self.panels.outline.open = !self.panels.outline.open;
         self.panels.outline.motion = self.clock(TREE_ANIMATION).map(|clock| (from, clock));
         if !self.panels.outline.open && self.focus == Focus::Outline {
-            self.focus = Focus::Tree;
+            self.set_focus(Focus::Tree);
         }
         self.relayout();
         self.sync_outline(Instant::now());
+        self.remember_session();
         self.request_redraw();
     }
 
@@ -382,7 +394,7 @@ impl App {
         if !self.panels.outline.open {
             self.toggle_outline_section();
         }
-        self.focus = Focus::Outline;
+        self.set_focus(Focus::Outline);
         self.panels.outline.selected = None;
         self.sync_outline(Instant::now());
         self.request_redraw();
@@ -852,13 +864,13 @@ impl App {
             OutlineKind::Pages(tops) => {
                 if line != usize::MAX {
                     let top = tops.get(i).copied().unwrap_or(0.0);
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                     self.scroll_pdf_to_place(line, top);
                 }
             }
             OutlineKind::Anchors(anchors) => {
                 if let Some(anchor) = anchors.get(i).cloned().flatten() {
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                     self.jump_to_anchor(&anchor);
                 }
             }
@@ -870,7 +882,7 @@ impl App {
         match target {
             OutlineTarget::Row(i) => self.jump_to_outline(i),
             OutlineTarget::Arrow(i) => {
-                self.focus = Focus::Outline;
+                self.set_focus(Focus::Outline);
                 self.panels.outline.selected = Some(i);
                 self.toggle_outline(i);
             }
@@ -885,7 +897,7 @@ impl App {
         let rows = self.outline_rows();
         let Some(at) = self.outline_highlight(&rows) else {
             if matches!(key, Key::Named(NamedKey::Escape)) {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
             }
             return;
         };
@@ -917,7 +929,7 @@ impl App {
                 return;
             }
             Key::Named(NamedKey::Escape) => {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
                 self.request_redraw();
                 return;
             }

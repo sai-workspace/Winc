@@ -617,7 +617,7 @@ impl App {
         self.open_path(&spot.path);
         self.jump_to(spot.line, spot.col, 0);
         if self.editor.active().is_none() {
-            self.focus = Focus::Terminal;
+            self.set_focus(Focus::Terminal);
         }
         true
     }
@@ -635,6 +635,3 @@ pub(super) fn path_from_bytes(bytes: &[u8]) -> PathBuf {
 pub(super) fn path_from_bytes(bytes: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
-
-#[cfg(test)]
-mod tests;

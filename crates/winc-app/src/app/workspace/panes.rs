@@ -293,6 +293,7 @@ impl App {
         let gutter = self.gutter_width();
         let l = &mut self.layout;
         l.tabs = rects.tabs;
+        l.plugin_toolbar = Rect::default();
         l.editor = rects.editor;
         l.gutter = Rect::new(rects.editor.x, rects.editor.y, gutter, rects.editor.h);
         l.text = Rect::new(
@@ -375,10 +376,16 @@ impl App {
         self.caches.minimap.get_mut().retain_panes(&alive);
     }
 
+    pub(in crate::app) fn showing_background_pane(&self) -> bool {
+        self.panes
+            .front
+            .is_some_and(|front| front != self.editor.panes.focused)
+    }
+
     /// 把前台换成窗格 `pane`（点击、快捷键）：换完重新排版，焦点回到编辑区。
     pub(in crate::app) fn focus_pane(&mut self, pane: PaneId) {
         if self.switch_pane(pane) {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
             self.activate_editor_terminal();
             self.relayout();
             self.request_redraw();
@@ -444,7 +451,7 @@ impl App {
         );
         let under = self.background_pane_at(x, y);
         for pane in self.background_panes() {
-            self.focus = Focus::Tree;
+            self.set_focus(Focus::Tree);
             let inside = !dragging && under == Some(pane);
             self.with_pane(pane, |app| {
                 elsewhere |= inside;
@@ -461,7 +468,7 @@ impl App {
         }
         let fx = &mut self.motion.module_fx;
         (fx.preview, fx.browser, fx.run_file, fx.preview_mode) = buttons;
-        self.focus = focus;
+        self.set_focus(focus);
         self.pointer.drag = drag;
         self.pointer.hover = if elsewhere { Hover::None } else { hover };
         draw(self, true);
@@ -529,7 +536,7 @@ impl App {
     pub(in crate::app) fn overlay_covers(&self, x: f32, y: f32) -> bool {
         self.overlays.alert.is_some()
             || self.popup().is_some()
-            || self.overlays.form_dialog.is_some()
+            || self.overlays.has_dialog()
             || self.settings.open
             || (self.overlays.picker.open && self.layout.picker.contains(x, y))
     }
@@ -543,6 +550,12 @@ impl App {
         (self.panes.rects.iter())
             .find(|r| r.id != focused && (r.tabs.contains(x, y) || r.editor.contains(x, y)))
             .map(|r| r.id)
+    }
+
+    /// 点在前台以外的窗格里时该窗格；按在分隔线上是调整大小，不换。
+    pub(in crate::app) fn pane_to_press(&self, x: f32, y: f32) -> Option<PaneId> {
+        self.background_pane_at(x, y)
+            .filter(|_| self.pane_divider_at(x, y).is_none())
     }
 
     /// 各窗格的位置；没有拆分时是占满编辑区的唯一一个。
@@ -690,7 +703,7 @@ impl App {
         }
         self.forget_closed_panes();
         self.panes.dropped_into = Some(self.editor.panes.focused);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.request_redraw();
     }
@@ -769,7 +782,7 @@ impl App {
         if let Some(index) = self.editor.index_of(shown) {
             self.activate_tab(index);
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.activate_editor_terminal();
         self.relayout();
         self.request_redraw();
@@ -859,9 +872,34 @@ impl App {
         }
         // 编辑器已经把新窗格换到前台；标签栏和滚动条跟着换。
         self.park_pane_ui(old);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.request_redraw();
+    }
+
+    /// 在右侧分栏打开文件 `path`（VS Code 风格 `Alt/Option+点击`）：已有分栏时切到相邻窗格打开，
+    /// 否则向右拆分并在新窗格中仅打开该文件。
+    pub(in crate::app) fn open_path_beside(&mut self, path: &std::path::Path) {
+        let Some(old_doc) = self.editor.active().map(|d| d.id) else {
+            self.open_path(path);
+            return;
+        };
+        let created = if self.editor.panes.is_split() {
+            self.cycle_pane(true);
+            false
+        } else {
+            self.split_editor(Axis::Row);
+            true
+        };
+        self.open_path(path);
+        if created
+            && self.editor.active().is_some_and(|d| d.id != old_doc)
+            && let Some(idx) = self.editor.tabs().iter().position(|d| d.id == old_doc)
+        {
+            self.editor.close(idx);
+            self.relayout();
+            self.request_redraw();
+        }
     }
 
     /// 把当前标签移到新拆出的窗格，原窗格里不再有它；窗格里只有这一个标签时不动。

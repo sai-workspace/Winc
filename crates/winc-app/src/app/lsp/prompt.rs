@@ -33,6 +33,7 @@ impl App {
         match task {
             Background::Probe(probe) => self.lsp_probed(probe),
             Background::Semantic(result) => self.accept_lsp_semantic(result),
+            Background::Manifest(result) => self.manifest_checked(result),
             Background::Workspace(result) => self.finish_lsp_workspace(result),
             Background::Checked(checked) => self.lsp_checked(checked),
         }
@@ -58,15 +59,24 @@ impl App {
     /// 是否不经询问直接启动 `key`：模块开启，项目未设为不再询问，且用户为该项目启用过同一服务器
     /// 或设置为启动所有项目的语言服务器。
     ///
-    /// 上次启动失败或异常退出的服务器不再自动启动，避免每打开一个文件就重试一次；由用户启动或
-    /// 重新启动时再次尝试。
+    /// 在插件指定的存放程序的目录中找到的程序来自项目，只在用户为该项目启用过时自动启动。上次
+    /// 启动失败或异常退出的服务器不再自动启动，避免每打开一个文件就重试一次。由用户启动或重新
+    /// 启动时再次尝试。
     pub(super) fn auto_starts_lsp(&self, key: &ServerKey) -> bool {
         self.lsp_enabled()
             && !self.state.lsp_ignored.contains(&key.root)
-            && (self.config.lsp_auto_start == Some(true)
+            && (self.config.lsp_auto_start == Some(true) && !self.project_lsp_program(key)
                 || self.state.lsp_approved.contains(&key.record()))
             && !(self.link.shared.lsp.borrow().get(key))
                 .is_some_and(|server| server.client.is_none() && server.error.is_some())
+    }
+
+    /// `key` 的程序是否是查找时在插件指定的存放程序的目录里找到的。
+    fn project_lsp_program(&self, key: &ServerKey) -> bool {
+        self.lsp
+            .probes
+            .values()
+            .any(|probe| probe.found_in_project(key))
     }
 
     /// 记下用户为该项目启用了 `key`，之后需要时直接启动。
@@ -98,15 +108,69 @@ impl App {
         self.stop_all_lsp();
         self.close_lsp_offers(|_| true);
         let mut asked = self.link.shared.lsp_asked.borrow_mut();
-        for key in self.lsp.probes.values().flat_map(Probe::keys) {
-            asked.remove(&key.record());
+        for found in self.lsp.probes.values().flat_map(|probe| &probe.servers) {
+            if let Some(key) = found.selected() {
+                asked.remove(&key.record());
+            }
+            if found.guarded()
+                && let Ok(own) = &found.server
+            {
+                asked.remove(&own.record());
+            }
         }
         drop(asked);
         self.lsp.probes.clear();
         self.lsp.pending.clear();
+        self.lsp.project_starts.clear();
         self.lsp.requested = None;
         self.link.shared.lsp.borrow_mut().forget_exited();
         self.request_redraw();
+    }
+
+    pub(in crate::app) fn plugin_lsp_changed(&mut self, languages: &[&str]) {
+        if !self.lsp_enabled() {
+            return;
+        }
+        let ids: Vec<_> = self
+            .editor
+            .documents
+            .iter()
+            .filter_map(|doc| {
+                let language = doc.highlighter.language().id;
+                let stale = self.lsp.probes.get(&doc.id).is_some_and(|probe| {
+                    probe.language != language || languages.contains(&probe.language)
+                });
+                (stale || languages.contains(&language)).then_some(doc.id)
+            })
+            .collect();
+        let mut unused = std::collections::HashSet::new();
+        for &id in &ids {
+            if let Some(probe) = self.lsp.probes.remove(&id) {
+                unused.extend(probe.keys().cloned());
+            }
+            self.lsp.pending.remove(&id);
+        }
+        for key in self.lsp.probes.values().flat_map(Probe::keys) {
+            unused.remove(key);
+        }
+        self.close_lsp_offers(|key| unused.contains(key));
+        if self
+            .lsp
+            .requested
+            .as_ref()
+            .is_some_and(|key| unused.contains(key))
+        {
+            self.lsp.requested = None;
+        }
+        self.sync_lsp_documents();
+        let owner = self.lsp_owner();
+        let hub = self.lsp_hub();
+        for key in &unused {
+            hub.borrow_mut().leave_server(key, owner);
+        }
+        for id in ids {
+            self.probe_lsp(id, false);
+        }
     }
 
     /// 收起服务器满足 `offered` 的启用提示。
@@ -135,7 +199,7 @@ impl App {
             .iter()
             .filter(|doc| doc.supports_lsp())
         {
-            for key in self.lsp.keys(doc.id) {
+            for key in self.lsp.automatic_servers(doc.id) {
                 if self.auto_starts_lsp(key) && !keys.contains(key) {
                     keys.push(key.clone());
                 }
@@ -153,7 +217,7 @@ impl App {
     /// 返回 `false`，由调用方改为弹出状态菜单。
     pub(in crate::app) fn reoffer_lsp(&mut self, id: DocumentId) -> bool {
         let hub = self.lsp_hub();
-        let keys: Vec<ServerKey> = (self.lsp.keys(id))
+        let keys: Vec<ServerKey> = (self.lsp.automatic_servers(id))
             .filter(|key| !hub.borrow().known(key))
             .cloned()
             .collect();
@@ -198,12 +262,12 @@ impl App {
         self.notify_detailed(NoticeKind::Info, text, trust, NoticeAction::EnableLsp(key));
     }
 
-    /// 返回文档 `id` 使用的各服务器及其项目自身的服务器（改用包含它的服务器时两者不同）。
-    fn lsp_keys(&self, id: DocumentId) -> Vec<ServerKey> {
-        let mut keys: Vec<ServerKey> = self.lsp.keys(id).cloned().collect();
+    /// 借用导航来源时只返回本项目的服务器，否则同时返回当前服务器和本项目的服务器。
+    fn lsp_keys(&self, id: DocumentId) -> Vec<&ServerKey> {
+        let mut keys: Vec<_> = self.lsp.project_servers(id).collect();
         for own in self.lsp.own_keys(id) {
-            if !keys.contains(own) {
-                keys.push(own.clone());
+            if !keys.contains(&own) {
+                keys.push(own);
             }
         }
         keys
@@ -219,7 +283,8 @@ impl App {
     /// 服务器由各窗口共用，其他窗口同样停止使用。之后查找到该服务器时重新给出启用提示。
     pub(super) fn revoke_lsp(&mut self, id: DocumentId) {
         let keys = self.lsp_keys(id);
-        let records: Vec<String> = keys.iter().map(ServerKey::record).collect();
+        let roots: std::collections::HashSet<_> = keys.iter().map(|key| key.root.clone()).collect();
+        let records: Vec<String> = keys.into_iter().map(ServerKey::record).collect();
         let mut asked = self.link.shared.lsp_asked.borrow_mut();
         for record in &records {
             asked.remove(record);
@@ -232,11 +297,17 @@ impl App {
                     .retain(|record| !records.contains(record));
             });
         }
-        let used: Vec<ServerKey> = self.lsp.keys(id).cloned().collect();
+        let used: Vec<ServerKey> = self.lsp.project_servers(id).cloned().collect();
         for key in &used {
             self.lsp_hub().borrow_mut().revoke(key, self.lsp_owner());
         }
-        if !used.is_empty() {
+        let mut detached = false;
+        for root in roots {
+            detached |= self.disable_lsp_project(&root);
+        }
+        if detached && !self.lsp_hub().borrow().has_mail(self.lsp_owner()) {
+            self.sync_lsp_documents();
+        } else if !used.is_empty() {
             self.receive_lsp();
         }
         self.request_redraw();
@@ -245,6 +316,7 @@ impl App {
     /// 写入本项目不再询问的选择。
     pub(super) fn silence_lsp(&mut self, key: ServerKey) {
         let root = key.root;
+        self.disable_lsp_project(&root);
         self.close_lsp_offers(|offered| offered.root == root);
         self.update_state(move |state| {
             if !state.lsp_ignored.contains(&root) {

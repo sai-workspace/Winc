@@ -28,11 +28,17 @@ impl App {
     ///
     /// 相对路径时不在已打开目录里的跳过，一个都不剩时不复制。
     pub(in crate::app) fn copy_paths(&mut self, paths: &[PathBuf], relative: bool) {
+        let separator = self.path_separator_of(if relative {
+            Setting::CopyRelativePathSeparator
+        } else {
+            Setting::CopyPathSeparator
+        });
         let lines: Vec<String> = if relative {
             paths.iter().filter_map(|p| self.relative_path(p)).collect()
         } else {
             paths.iter().map(|p| path_to_copy(p)).collect()
         };
+        let lines = lines.iter().map(|line| separator.apply(line)).collect();
         let notice = if relative {
             t!("menu-copied-relative-path")
         } else {
@@ -155,7 +161,7 @@ impl App {
             contents: None,
             save: None,
         });
-        self.focus = Focus::Prompt;
+        self.set_focus(Focus::Prompt);
         self.ime.field_preedit.clear();
         self.scroll_tree_to(index, false);
         self.relayout();
@@ -188,7 +194,7 @@ impl App {
     }
 
     /// 改名完成：成功时更新文件树和已打开文档的路径，失败时恢复输入行并显示原因。
-    fn entry_renamed(
+    pub(in crate::app) fn entry_renamed(
         &mut self,
         mut entry: NameInput,
         path: &Path,
@@ -196,26 +202,35 @@ impl App {
     ) {
         match renamed {
             Ok(target) => {
-                if target != path
-                    && let Some(ws) = &mut self.editor.workspace
-                {
-                    ws.relocated(path, &target);
+                self.renamed_on_disk(path, &target);
+                if self.name_input_holds_focus() {
+                    self.set_focus(Focus::Tree);
                 }
-                self.paths_moved(path, &target);
-                self.focus = Focus::Tree;
                 if let Some(index) = self.editor.workspace.as_ref().and_then(|w| w.selected) {
                     self.scroll_tree_to(index, false);
                 }
             }
+            // 焦点已移到别处：放弃这次输入，只提示原因。
+            Err(e) if !self.name_input_holds_focus() => self.flash(e.to_string()),
             Err(e) => {
                 entry.error = Some(e.to_string());
                 self.panels.name_input = Some(entry);
-                self.focus = Focus::Prompt;
+                self.set_focus(Focus::Prompt);
             }
         }
 
         self.relayout();
         self.request_redraw();
+    }
+
+    /// 磁盘上的 `path` 已改名为 `target`：文件树和已打开的文档换成新路径。
+    pub(in crate::app) fn renamed_on_disk(&mut self, path: &Path, target: &Path) {
+        if target != path
+            && let Some(ws) = &mut self.editor.workspace
+        {
+            ws.relocated(path, target);
+        }
+        self.paths_moved(path, target);
     }
 
     /// 删除前先确认（[`App::show_confirm`]），确认后移到废纸篓。

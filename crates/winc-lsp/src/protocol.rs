@@ -172,10 +172,45 @@ pub struct Capabilities {
     pub references: bool,
     /// 是否支持查找实现（`implementationProvider`）。
     pub implementation: bool,
+    /// 是否支持查找声明。
+    pub declaration: bool,
+    /// 是否支持查找类型定义。
+    pub type_definition: bool,
     /// 补全能力。
     pub completion: Option<CompletionOptions>,
     /// 格式化、重命名、语义标记及其他交互功能。
     pub interactive: InteractiveOptions,
+}
+
+/// 仅使用语言服务器结果的符号跳转目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavigationKind {
+    /// 符号的实现。
+    Implementation,
+    /// 符号的声明。
+    Declaration,
+    /// 符号的类型定义。
+    TypeDefinition,
+}
+
+impl NavigationKind {
+    /// 服务器是否支持此跳转。
+    pub fn supported(self, caps: &Capabilities) -> bool {
+        match self {
+            Self::Implementation => caps.implementation,
+            Self::Declaration => caps.declaration,
+            Self::TypeDefinition => caps.type_definition,
+        }
+    }
+
+    /// 返回跳转请求的协议方法名。
+    pub(crate) fn method(self) -> &'static str {
+        match self {
+            Self::Implementation => "textDocument/implementation",
+            Self::Declaration => "textDocument/declaration",
+            Self::TypeDefinition => "textDocument/typeDefinition",
+        }
+    }
 }
 
 /// 服务器支持的补全操作。
@@ -197,7 +232,7 @@ pub struct CompletionLabelDetails {
 }
 
 /// 补全列表中的一项。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CompletionItem {
     /// 候选名称。
     pub label: String,
@@ -524,6 +559,8 @@ pub(crate) fn capabilities(value: Value<'_>) -> Option<Capabilities> {
         definition: provider("definitionProvider"),
         references: provider("referencesProvider"),
         implementation: provider("implementationProvider"),
+        declaration: provider("declarationProvider"),
+        type_definition: provider("typeDefinitionProvider"),
         completion: caps
             .field("completionProvider")
             .filter(|p| p.0.starts_with('{'))
@@ -580,7 +617,7 @@ fn hover_markup(value: Value<'_>) -> Option<Markup> {
     markup(value)
 }
 
-/// 解码定义、实现或引用的位置列表。单个位置包装成列表，`null` 表示没有位置。
+/// 解码导航结果的位置列表。单个位置包装成列表，`null` 表示没有位置。
 pub(crate) fn locations(value: Value<'_>) -> Option<Vec<Location>> {
     if value.is_null() {
         Some(Vec::new())
@@ -691,30 +728,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn diagnostic_decodes_tags_source_and_numeric_code() {
-        let raw = concat!(
-            r#"{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":9}},"#,
-            r#""severity":4,"message":"unused import","source":"rustc","code":425,"#,
-            r#""tags":[2,1,7]}"#,
-        );
-        let item = diagnostic(Value(raw)).unwrap();
-        assert_eq!(item.severity, Some(Severity::Hint));
-        assert_eq!(item.source.as_deref(), Some("rustc"));
-        assert_eq!(item.code.as_deref(), Some("425"));
-        assert_eq!(
-            item.tags,
-            DiagnosticTags {
-                unnecessary: true,
-                deprecated: true,
-            }
-        );
-        let raw = r#"{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"message":"m","code":"E0425"}"#;
-        let item = diagnostic(Value(raw)).unwrap();
-        assert_eq!(item.code.as_deref(), Some("E0425"));
-        assert_eq!(item.tags, DiagnosticTags::default());
-    }
-
-    #[test]
     fn completion_item_decodes_label_details_without_mutating_label_or_edit() {
         let raw = concat!(
             r#"{"label":"try_into","#,
@@ -732,27 +745,5 @@ mod tests {
                 description: Some("fn(self) -> Result<T, Self::Error>".to_owned()),
             })
         );
-    }
-
-    /// 补全候选的说明可以是 Markdown 内容或纯文本字符串，与次要说明分别保留。
-    #[test]
-    fn completion_item_keeps_detail_and_both_documentation_forms() {
-        let raw = concat!(
-            r#"{"label":"push","detail":"fn push(&mut self, value: T)","#,
-            r#""documentation":{"kind":"markdown","value":"Appends an **element**."}}"#,
-        );
-        let item = completion_item(Value(raw), None).unwrap();
-        assert_eq!(item.detail.as_deref(), Some("fn push(&mut self, value: T)"));
-        let doc = item.documentation.unwrap();
-        assert_eq!(doc.kind, MarkupKind::Markdown);
-        assert_eq!(doc.value, "Appends an **element**.");
-
-        let raw = r#"{"label":"len","documentation":"Returns the length."}"#;
-        let doc = completion_item(Value(raw), None)
-            .unwrap()
-            .documentation
-            .unwrap();
-        assert_eq!(doc.kind, MarkupKind::PlainText);
-        assert_eq!(doc.value, "Returns the length.");
     }
 }

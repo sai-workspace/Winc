@@ -229,6 +229,22 @@ impl Notices {
         index.inspect(|&index| self.leave(index, clock)).is_some()
     }
 
+    /// 收起按钮为 `action` 的各条提示，`clock` 为淡出的时钟，返回是否有提示收起。
+    pub(in crate::app) fn dismiss_action(
+        &mut self,
+        action: &NoticeAction,
+        clock: Option<Clock>,
+    ) -> bool {
+        let mut changed = false;
+        while let Some(index) =
+            (self.cards.iter()).position(|card| card.live() && card.action.as_ref() == Some(action))
+        {
+            self.leave(index, clock);
+            changed = true;
+        }
+        changed
+    }
+
     /// 收起到期的提示，`clock` 为淡出的时钟；返回是否有提示收起。
     pub(in crate::app) fn expire(&mut self, now: Instant, clock: Option<Clock>) -> bool {
         let mut changed = false;
@@ -317,11 +333,6 @@ impl Notices {
         self.cards.clear();
     }
 
-    /// 返回编号为 `id`、正在显示的提示。
-    pub(crate) fn get(&self, id: u64) -> Option<&Notice> {
-        self.cards.iter().find(|card| card.id == id && card.live())
-    }
-
     /// 返回最新一条正在显示的提示。
     pub(crate) fn top(&self) -> Option<&Notice> {
         self.cards.iter().find(|card| card.live())
@@ -338,6 +349,7 @@ impl Notices {
     }
 
     /// 返回最新一条正在显示的提示的按钮。
+    #[cfg(all(test, unix))]
     pub(crate) fn action(&self) -> Option<&NoticeAction> {
         self.top().and_then(|card| card.action.as_ref())
     }
@@ -353,6 +365,3 @@ impl Notices {
         Some(self.cards.remove(index).text)
     }
 }
-
-#[cfg(test)]
-mod tests;

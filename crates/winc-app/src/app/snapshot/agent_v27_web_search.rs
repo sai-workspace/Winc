@@ -214,6 +214,8 @@ fn web_search_card_renders_structured_results_links_expand_all_and_right_click_m
 #[test]
 fn web_search_card_integrates_with_sticky_fold_and_falls_back_on_error_text() {
     let (mut app, dir) = build_v27_app("agent-v27-sticky-and-fallback", true);
+    // 【Agent】【搜索标题】固定本例断言使用的中文标签，避免读取开发机的英文偏好
+    app.agent.prefs.tool_labels = winc_agent::transcript::ToolLabelStyle::Zh;
 
     // 1. 构造全部展开的 10 条搜索结果 + 报错纯文本搜索 + 空结果搜索（深色主题一并覆盖）
     app.agent.transcript.entries.push(Entry {

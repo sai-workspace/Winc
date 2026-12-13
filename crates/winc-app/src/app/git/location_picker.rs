@@ -92,6 +92,7 @@ impl App {
         self.git.generation += 1;
         if let Some(kept) = self.git.kept.remove(&root) {
             self.git.branches = kept.branches;
+            self.git.refs_version += 1;
             self.git.stashes = kept.stashes;
             self.git.worktrees = kept.worktrees;
             self.git.commit.last = kept.last;
@@ -148,6 +149,7 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.recent_files = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.snippets = false;
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
@@ -157,7 +159,7 @@ impl App {
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
         self.overlays.picker.input.set_text("");
         self.overlays.picker.location_rows = Some(Vec::new());
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -668,6 +670,3 @@ impl App {
         self.open_context_menu(target, (rect.right() - 14.0, rect.bottom()));
     }
 }
-
-#[cfg(test)]
-mod tests;

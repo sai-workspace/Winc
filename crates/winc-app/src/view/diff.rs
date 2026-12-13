@@ -195,6 +195,7 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     let Some(mut view) = app.editor.documents[index].diff.take() else {
         return;
     };
+    view.set_render_controls(app.render_control_characters());
     let parts = app.diff_parts(&view);
     let doc = &app.editor.documents[index];
     let visible = f64::from(parts.body.h / app.fonts.line_height);
@@ -966,7 +967,7 @@ fn draw_body(
             loaded = Some((side, line));
             line_chars(text_side, line, &mut chars);
             breaks = match view_wrap[side] {
-                Some((width, tab)) => wrap::breaks(&chars, width, tab),
+                Some((width, tab)) => wrap::breaks(&chars, width, app.cell_rule(tab)),
                 None => Breaks::default(),
             };
             prefix = std::cell::OnceCell::new();
@@ -978,14 +979,15 @@ fn draw_body(
         // 本段之外的列限制到本段的两端，绘制宽度为 0。
         let range = breaks.range(part.min(breaks.rows() - 1), chars.len());
         let last = range.end == chars.len();
+        let rule = view.cell_rule(tab_width);
         let cells = |col: usize| {
-            prefix.get_or_init(|| text::prefix_cells(&chars, tab_width))[col.min(chars.len())]
+            prefix.get_or_init(|| text::prefix_cells(&chars, rule))[col.min(chars.len())]
         };
         let lead = breaks.indent_of(part) as f32 - cells(range.start) as f32;
         let at = |col: usize| cells(col.clamp(range.start, range.end)) as f32 + lead;
         let origin_x = pane.text.x + DIFF_TEXT_PAD - scroll.x;
 
-        // 改动的字符：行首缩进和仅含空白的部分不标记。
+        // 改动的字符：含文字的改动不带首尾的空白，只含空白的改动照常标出。
         if let (Some(h), Some(shade)) = (hunk, shade)
             && let Some(marks) = view.inline[h].as_ref()
         {
@@ -1003,15 +1005,14 @@ fn draw_body(
                 marks
             };
             for mark in marks {
-                let end = mark.end.min(chars.len());
-                let from = (mark.start..end)
-                    .find(|&c| !chars[c].is_whitespace())
-                    .unwrap_or(end);
-                let to = (from..end)
-                    .rev()
-                    .find(|&c| !chars[c].is_whitespace())
-                    .map_or(from, |c| c + 1);
-                if from >= to || to <= range.start || from >= range.end {
+                let Some(Range {
+                    start: from,
+                    end: to,
+                }) = winc_editor::diff_view::mark_span(&chars, mark)
+                else {
+                    continue;
+                };
+                if to <= range.start || from >= range.end {
                     continue;
                 }
                 let x0 = origin_x + at(from) * app.metrics.cell;
@@ -1074,7 +1075,7 @@ fn draw_body(
         let shown = if app.word_highlights.is_empty() {
             0..0
         } else {
-            let prefix = prefix.get_or_init(|| text::prefix_cells(&chars, tab_width));
+            let prefix = prefix.get_or_init(|| text::prefix_cells(&chars, rule));
             let cell_at = |x: f32| ((x - origin_x) / app.metrics.cell - lead).max(0.0) as usize;
             let (left, right) = (cell_at(pane.text.x), cell_at(pane.text.right()) + 1);
             let first = prefix.partition_point(|&c| c <= left).saturating_sub(1);

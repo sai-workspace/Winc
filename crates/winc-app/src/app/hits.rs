@@ -46,9 +46,6 @@ pub(crate) struct DiagnosticHit {
 pub(crate) struct DiagnosticCardHit {
     /// 卡片及其与诊断所在行之间的空隙；指针在其中时卡片保持显示。
     pub(crate) zone: Rect,
-    /// 卡片的矩形，不含细边框；只供语言服务器的测试（只在 Unix 上运行）核对版式。
-    #[cfg(all(test, unix))]
-    pub(crate) card: Rect,
     /// 「快速修复」的点击区域；该处没有快速修复时为 `None`。
     pub(crate) fix: Option<Rect>,
     /// 右上角复制按钮的点击区域；指针不在卡片上时不显示，为 `None`。
@@ -71,6 +68,14 @@ pub(crate) struct SearchPreview {
     /// 最大的横向滚动量（逻辑像素）：最长的一行刚好露出时；放得下时为 0。
     pub max: f32,
 }
+
+/// 上一帧在 Markdown 预览中绘制的链接命中项：区域、地址、完整文字与悬停标题。
+pub(crate) type MarkdownLinkHit = (
+    cpui_render::Rect,
+    String,
+    Option<Arc<str>>,
+    Option<Arc<str>>,
+);
 
 /// 本帧绘制时记录的可点击范围与位置。
 #[derive(Default)]
@@ -116,6 +121,7 @@ pub struct Hits {
     pub(crate) diff: Vec<(Rect, DiffTarget)>,
     /// 状态栏右侧各可点击项的区域。
     pub(crate) status: Vec<(Rect, StatusItem)>,
+    pub(crate) plugin_status: Vec<(Rect, usize)>,
     /// 状态栏路径中各段的可点击区域，以及段序号。
     pub(crate) crumbs: Vec<(Rect, usize)>,
     /// 文件树工具栏各按钮的位置，绘制时填入，点击时使用。
@@ -162,8 +168,10 @@ pub struct Hits {
     /// 跳转条或 Vim 命令行的位置，绘制时记录。跳转条按前台的布局只绘制一次，其他窗格不能按
     /// 自身的编辑区推算它的位置。
     pub(crate) prompt_bar: Option<Rect>,
-    /// 上一帧绘制的链接：区域、地址和跨越折行的完整文字（预览控件没有文字），点击时据此查找。
-    pub(crate) markdown_links: Vec<(cpui_render::Rect, String, Option<Arc<str>>)>,
+    /// 上一帧绘制的链接：区域、地址、跨越折行的完整文字（预览控件没有文字）与悬停标题。
+    pub(crate) markdown_links: Vec<MarkdownLinkHit>,
+    /// 上一帧绘制的带有 `title` 属性的图片及其标题，悬停时据此提示。
+    pub(crate) markdown_image_titles: Vec<(cpui_render::Rect, Arc<str>)>,
     /// 上一帧在可编辑的预览中绘制的、原文可以改写的图片。
     pub(crate) markdown_images: Vec<crate::app::preview::markdown::resize::ImageAt>,
     /// 上一帧绘制的本地图片及其文件。
@@ -255,6 +263,7 @@ impl Hits {
             project,
             diff,
             status,
+            plugin_status,
             crumbs,
             tree_tools,
             tree_more,
@@ -277,6 +286,7 @@ impl Hits {
             status_message,
             prompt_bar,
             markdown_links,
+            markdown_image_titles,
             markdown_images,
             markdown_pictures,
             markdown_codes,
@@ -333,6 +343,7 @@ impl Hits {
         *project = Rect::default();
         diff.clear();
         status.clear();
+        plugin_status.clear();
         crumbs.clear();
         tree_tools.clear();
         *tree_more = None;
@@ -355,6 +366,7 @@ impl Hits {
         *status_message = None;
         *prompt_bar = None;
         markdown_links.clear();
+        markdown_image_titles.clear();
         markdown_images.clear();
         markdown_pictures.clear();
         markdown_codes.clear();

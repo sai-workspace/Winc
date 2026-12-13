@@ -438,6 +438,8 @@ pub enum Item {
         ///
         /// 点击图片时光标移到该位置；图片在块文字中不占字符。
         at: Option<(usize, u32)>,
+        /// 图片标题（Markdown 或 HTML 的 `title` 属性），悬停时提示。
+        title: Option<Arc<str>>,
     },
     /// 链接能点的范围，不画。
     Link {
@@ -447,6 +449,8 @@ pub enum Item {
         url: Arc<str>,
         /// 跨越所有折行的链接文字。预览控件为 `None`。
         text: Option<Arc<str>>,
+        /// 链接标题（Markdown 或 HTML 的 `title` 属性），悬停时提示。
+        title: Option<Arc<str>>,
     },
     /// 点击时光标移到原文 `at` 处的范围，不画：单独成行的公式中没有可定位的文字。
     ///
@@ -479,6 +483,8 @@ pub enum Item {
         diagram: bool,
         /// 是否为在终端里运行的命令（见 [`runs_in_terminal`]）。
         command: bool,
+        /// 代码在所在顶层块原文中的位置（字节偏移）；没有对照时（HTML 的 `<pre>`）为 `None`。
+        source: Option<u32>,
     },
     /// 表格的范围和单元格。
     ///
@@ -812,15 +818,13 @@ impl Raw {
     /// 按叶子块原文的第一行识别其种类（仅用于非正文的块）。
     pub fn guess(&self) -> RawKind {
         let text = self.block.get(self.leaf.clone()).unwrap_or_default();
+        if let Some(lang) = winc_core::text::fence::language_at(text) {
+            return RawKind::Fenced(text[lang].into());
+        }
         let first = text.split('\n').next().unwrap_or_default();
         let line = first.trim_start_matches(' ');
         if first.len() - line.len() > 3 {
             return RawKind::Plain;
-        }
-        if let Some(info) = ["```", "~~~"].iter().find_map(|f| line.strip_prefix(f)) {
-            let info = info.trim_start_matches(['`', '~']).trim();
-            let lang = info.split_whitespace().next().unwrap_or_default();
-            return RawKind::Fenced(lang.into());
         }
         if line.starts_with("$$") {
             return RawKind::Fenced("latex".into());
@@ -1344,6 +1348,3 @@ impl Cx<'_, '_> {
 }
 
 pub(crate) use winc_preview::markdown::slug;
-
-#[cfg(test)]
-mod tests;

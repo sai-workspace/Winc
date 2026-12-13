@@ -8,6 +8,7 @@ mod inline_diagnostics;
 mod line;
 
 pub(in crate::view) use gutter::{blame_ages, draw_blame_cell};
+pub(super) use line::{collect_bracket_colors, supports_bracket_colorization};
 
 use cpui_render::Color;
 use winc_config::BracketGuides;
@@ -77,10 +78,13 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     let origin_x = layout.text.x + pad - doc.scroll_x;
     let span = (origin_x, layout.text.right(), app.metrics.cell);
     let read_cap = line_read_cap(doc, columns.is_some(), span, (layout.text.x, tab_width));
-    // 括号对解析只在需要绘制引导线时构建，每帧最多分析 `BRACKET_BUDGET` 行；大文件不解析，
-    // 也不绘制引导线。
+    // 括号对解析在开启彩虹括号（非纯文本/Markdown/CSV）或括号对引导线时构建，每帧最多分析
+    // `BRACKET_BUDGET` 行；大文件不解析，也不绘制彩虹括号和引导线。
     let vertical_guides = app.config.bracket_pair_guides.unwrap_or_default();
-    if vertical_guides == BracketGuides::Off || doc.is_large() {
+    let colorize_brackets = app.config.bracket_pair_colorization != Some(false)
+        && line::supports_bracket_colorization(doc);
+    let need_brackets = colorize_brackets || vertical_guides != BracketGuides::Off;
+    if !need_brackets || doc.is_large() {
         doc.clear_brackets();
     } else {
         app.caches.highlight_pending |= doc.update_brackets(tab_width, BRACKET_BUDGET);
@@ -494,6 +498,8 @@ struct Scratch {
     inlay_hits: Vec<crate::app::hits::InlayHit>,
     /// 逐行复用：本行标为未使用的诊断覆盖的列（相对 `Row::chars`），升序且互不重叠。
     faded: Vec<Range<usize>>,
+    /// 逐行复用：本行彩虹括号的列（相对 `Row::chars`）与颜色，按列升序。
+    bracket_colors: Vec<(usize, Color)>,
     /// 当前文档可用的快速修复按钮。
     lsp_actions: Option<Rect>,
     /// 主光标的位置；输入法候选框跟随该位置。
@@ -533,6 +539,7 @@ impl Scratch {
             lsp_hits: Vec::new(),
             inlay_hits: Vec::new(),
             faded: Vec::new(),
+            bracket_colors: Vec::new(),
             lsp_actions: None,
             ime_cursor: None,
             caret: CaretDraw::default(),
@@ -752,11 +759,11 @@ impl Screen<'_> {
         }
     }
 
-    /// 绘制长行参考线（`editor.rulers`）：第 N 列之后的竖线，位于文字的下层，颜色同光标所在
-    /// 代码块的缩进参考线。
+    /// 绘制长行参考线（`editor.rulers`，没有设置时取语言的编辑器默认值）：第 N 列之后的竖线，
+    /// 位于文字的下层，颜色同光标所在代码块的缩进参考线。
     fn draw_rulers(&self, frame: &mut Frame<'_>) {
         let color = self.app.palette.indent_guide_active;
-        for &column in &self.app.config.editor_rulers {
+        for &column in crate::app::rulers(&self.app.config, self.doc) {
             let x = (self.origin_x + column as f32 * self.cell).round();
             let line = Rect::new(x, self.text_rect.y, 1.0, self.text_rect.h);
             frame.rect_clipped(line, 0.0, color, self.text_rect);

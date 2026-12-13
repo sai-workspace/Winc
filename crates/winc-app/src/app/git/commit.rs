@@ -31,7 +31,7 @@ use stash::STASH_GAP;
 pub(crate) use stash::StashLine;
 pub(crate) use strip::ActionStrip;
 mod drawer;
-pub(crate) use drawer::{DRAWER_CLOSED, DRAWER_TOP, Drawer};
+pub(crate) use drawer::*;
 mod worktrees;
 pub(crate) use context_row::ContextRow;
 pub(crate) use worktrees::WorktreeLine;
@@ -1271,7 +1271,7 @@ impl App {
     /// 进到看不见的输入框。
     pub(in crate::app) fn settle_commit_focus(&mut self) {
         if self.focus == Focus::CommitMessage && !self.commit_compose_shown() {
-            self.focus = Focus::CommitList;
+            self.set_focus(Focus::CommitList);
         }
     }
 
@@ -1464,7 +1464,7 @@ impl App {
         }
         self.set_sidebar_view(crate::layout::SidebarView::Commit);
         self.git_refresh();
-        self.focus = self.commit_view_focus();
+        self.set_focus(self.commit_view_focus());
         self.request_redraw();
     }
 }

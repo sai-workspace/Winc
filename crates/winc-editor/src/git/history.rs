@@ -102,11 +102,13 @@ impl Git {
             None => {}
         }
         add_revisions(&mut command, query);
+        // `--` 分隔版本与路径：存在与分支同名的目录或文件时，`git` 不会因无法区分版本与路径而
+        // 报错；以 `-` 开头的路径规格也不会被当作选项。
+        command.arg("--");
         if let Some(path) = query.path.as_ref().filter(|_| range.is_none()) {
-            command.arg("--").arg(slash_path(root, path)?);
-        } else if query.path.is_none() && !query.paths.is_empty() {
-            // 路径规格写在 `--` 之后：以 `-` 开头的也不会被当成选项。
-            command.arg("--").args(&query.paths);
+            command.arg(slash_path(root, path)?);
+        } else if query.path.is_none() {
+            command.args(&query.paths);
         }
         // 按提交号找到的提交固定排在最前面，打乱了父子顺序，不画图。
         let links = match query.skips_commits() && !query.graphless() && pinned.is_none() {
@@ -306,7 +308,13 @@ impl Git {
     /// Git 查询失败时返回原因。
     pub fn in_log(&self, root: &Path, oid: &str, cancel: &Cancel) -> Result<bool, String> {
         let mut command = self.command(root);
-        command.args(["for-each-ref", "--format=%(refname)", "--contains"]);
+        // 只需要知道是否至少有一个引用包含该提交：`--count=1` 命中首个分支即停止，避免遍历上千标签。
+        command.args([
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            "--contains",
+        ]);
         command.args([oid, "refs/heads", "refs/remotes", "refs/tags"]);
         if !self.run(&mut command, SHOW_TIMEOUT, cancel)?.is_empty() {
             return Ok(true);
@@ -538,12 +546,80 @@ impl Git {
         oid: &str,
         cancel: &Cancel,
     ) -> Result<Vec<CommitFile>, String> {
+        let mut files = self.diff_tree(root, parent, oid, &[], cancel)?;
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
+    }
+
+    /// 返回版本 `old`（`None` 为空树）到 `new` 之间，`paths`（绝对路径）这几个文件的改动及增删
+    /// 行数，按路径排序；没有改动的文件不在其中。
+    ///
+    /// 与打开这些文件的差异时对照的两个版本相同，行数因此与差异一致。改名的文件要把改名前后
+    /// 的路径都列在 `paths` 里，才能认出是改名。
+    ///
+    /// # Errors
+    ///
+    /// `git` 运行失败、超时或被取消时返回原因。
+    pub fn files_between(
+        &self,
+        root: &Path,
+        old: Option<&str>,
+        new: &str,
+        paths: &[PathBuf],
+        cancel: &Cancel,
+    ) -> Result<Vec<CommitFile>, String> {
+        // 没有路径时不加路径参数，会取回两个版本之间的全部改动。
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let old = match old {
+            Some(old) => old.to_owned(),
+            None => self.empty_tree(root, cancel)?,
+        };
+        let mut files = Vec::new();
+        for batch in super::pathspec::path_batches(root, paths) {
+            files.extend(self.diff_tree(root, Some(&old), new, &batch, cancel)?);
+        }
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
+    }
+
+    /// 空树的对象号。
+    ///
+    /// 不写死：SHA-1 和 SHA-256 的仓库里空树的对象号不同。
+    ///
+    /// # Errors
+    ///
+    /// `git` 运行失败、超时或被取消时返回原因。
+    pub(super) fn empty_tree(&self, root: &Path, cancel: &Cancel) -> Result<String, String> {
+        let mut command = self.command(root);
+        command.args(["hash-object", "-t", "tree", "--stdin"]);
+        let stdout = self.run(&mut command, SHOW_TIMEOUT, cancel)?;
+        let oid = String::from_utf8_lossy(&stdout).trim().to_owned();
+        if oid.is_empty() {
+            return Err("git hash-object returned no object id".to_owned());
+        }
+        Ok(oid)
+    }
+
+    /// `git diff-tree` 取 `parent`（根提交为 `None`）到 `oid` 改动的文件和行数，未排序；
+    /// `specs` 非空时只取这些路径参数（[`super::pathspec::relative_all`]）下的。
+    fn diff_tree(
+        &self,
+        root: &Path,
+        parent: Option<&str>,
+        oid: &str,
+        specs: &[std::ffi::OsString],
+        cancel: &Cancel,
+    ) -> Result<Vec<CommitFile>, String> {
         // 文件和行数一次取齐：`--raw` 的各条在前，`--numstat` 的各条按同样的顺序跟在后面。
+        // `-l200` 限定重命名检测上限，避免万级文件改动的大提交触发 O(N²) 耗时超时。
         let mut command = self.command(root);
         command.args([
             "diff-tree",
             "-r",
             "-M",
+            "-l200",
             "-z",
             "--no-commit-id",
             "--raw",
@@ -555,10 +631,9 @@ impl Git {
             // 根提交和空树比；不写空树的对象号：SHA-1 和 SHA-256 的仓库里该对象号不同。
             None => command.args(["--root", "--end-of-options", oid]),
         };
+        command.arg("--").args(specs);
         let stdout = self.run(&mut command, SHOW_TIMEOUT, cancel)?;
-        let mut files = parse_diff_tree(&stdout, root);
-        files.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(files)
+        Ok(parse_diff_tree(&stdout, root))
     }
 
     /// 文件 `path` 在版本 `rev`（提交号、分支名……；空字符串是暂存区）里的内容，套用检出时
