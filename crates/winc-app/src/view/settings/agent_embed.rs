@@ -158,8 +158,7 @@ fn draw_inspector_placeholder(app: &mut App, frame: &mut Frame<'_>, body: Rect) 
         "当前尚无活跃的 Agent 会话"
     };
     let title_r = Rect::new(inner.x, inner.y, inner.w, 22.0);
-    icons::sparkle(frame, (inner.x + 7.0, title_r.y + 11.0), p.accent, body);
-    ui_text(frame, app, inner.x + 22.0, title_r, title, p.text, body);
+    ui_text(frame, app, inner.x, title_r, title, p.text, body);
 
     let desc1 = if waiting {
         "内置内核初始化完成后，将自动载入当前会话的系统提示词与工具暴露 Schema。"

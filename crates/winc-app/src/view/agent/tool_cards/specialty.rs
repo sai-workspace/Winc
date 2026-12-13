@@ -203,7 +203,7 @@ fn draw_semantic_icon(
         ToolCardKind::SwitchMode => agent_icons::shield_mode(frame, center, false, color, clip),
         ToolCardKind::Jev => agent_icons::shield_audit(frame, center, color, clip),
         ToolCardKind::ReadSearch => icons::search(frame, center, 0.78, color, clip),
-        _ => icons::sparkle(frame, center, color, clip),
+        _ => icons::stroke(frame, icons::Icon::Wrench, center, color, clip),
     }
 }
 

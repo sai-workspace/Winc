@@ -1,6 +1,6 @@
 //! 【Winc Agent】【统一模型与供应商图标绘制】为输入台当前模型按钮、模型/后端选择浮层列表项
 //! 以及供应商接入/预设面板提供统一的 `models.dev` 单色矢量图标绘制能力；按主题色与物理缩放
-//! 光栅化，未命中、加载中或离线时优雅回退至原生星标或双字母徽标。
+//! 光栅化，未命中、加载中或离线时优雅回退至模型图标或双字母徽标。
 
 use cpui_render::{Color, Font, Frame, Rect};
 use winc_agent::model_logos::{
@@ -13,10 +13,10 @@ use crate::app::agent::AgentPickerKind;
 use crate::icons;
 use crate::view::ui_text_small;
 
-/// 输入台与选择浮层模型图标逻辑边长（`models.dev` 40×40 视口自带约 10% 光学留白，15px 视觉重量与 13px 线性星标一致）。
+/// 输入台与选择浮层模型图标逻辑边长（`models.dev` 40×40 视口自带约 10% 光学留白，15px 视觉重量与 13px 线性图标一致）。
 pub(super) const MODEL_LOGO_SIZE: f32 = 15.0;
 
-/// 【模型图标】【输入台模型按钮绘制】绘制当前模型的 `models.dev` 矢量图标，未就绪时静默回退星标。
+/// 【模型图标】【输入台模型按钮绘制】绘制当前模型的 `models.dev` 矢量图标，未就绪时静默回退芯片图标。
 ///
 /// 参数:
 /// - `app`: 应用状态（读取当前模型并维护图标缓存）
@@ -34,10 +34,10 @@ pub(super) fn draw_composer_model_logo(
     let raw_id = app.current_agent_model_raw_id();
     let display = app.current_agent_model_label();
     let backend = app.active_agent_backend_id();
-    draw_model_logo_or_sparkle(app, frame, &raw_id, &display, &backend, center, MODEL_LOGO_SIZE, color, clip);
+    draw_model_logo(app, frame, &raw_id, &display, &backend, center, MODEL_LOGO_SIZE, color, clip);
 }
 
-/// 【模型图标】【选择浮层行图标绘制】在模型或后端选择浮层行左侧绘制对应矢量图标，未就绪时回退星标。
+/// 【模型图标】【选择浮层行图标绘制】在模型或后端选择浮层行左侧绘制对应矢量图标，未就绪时回退芯片图标。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -62,7 +62,7 @@ pub(super) fn draw_picker_item_logo(
     match kind {
         AgentPickerKind::Model => {
             let backend = app.active_agent_backend_id();
-            draw_model_logo_or_sparkle(
+            draw_model_logo(
                 app,
                 frame,
                 item_id,
@@ -77,10 +77,10 @@ pub(super) fn draw_picker_item_logo(
         AgentPickerKind::Backend => {
             let canonical = winc_agent::canonical_backend_id(item_id);
             if canonical == "builtin" {
-                icons::sparkle(frame, center, color, clip);
+                icons::stroke(frame, icons::Icon::Cpu, center, color, clip);
                 return;
             }
-            draw_model_logo_or_sparkle(
+            draw_model_logo(
                 app,
                 frame,
                 "",
@@ -92,7 +92,7 @@ pub(super) fn draw_picker_item_logo(
                 clip,
             );
         }
-        _ => icons::sparkle(frame, center, color, clip),
+        _ => {}
     }
 }
 
@@ -198,9 +198,9 @@ pub(super) fn draw_provider_logo_in_box(
     );
 }
 
-/// 内部通用模型图标解析、按需拉取与星标回退绘制。
+/// 内部通用模型图标解析、按需拉取与芯片图标回退绘制。
 #[allow(clippy::too_many_arguments)]
-fn draw_model_logo_or_sparkle(
+fn draw_model_logo(
     app: &mut App,
     frame: &mut Frame<'_>,
     raw_id: &str,
@@ -212,7 +212,7 @@ fn draw_model_logo_or_sparkle(
     clip: Rect,
 ) {
     if raw_id.trim().is_empty() && display == "未选择模型" && backend == "builtin" {
-        icons::sparkle(frame, center, color, clip);
+        icons::stroke(frame, icons::Icon::Cpu, center, color, clip);
         return;
     }
 
@@ -259,7 +259,7 @@ fn draw_model_logo_or_sparkle(
         }
     }
 
-    // 2. 命中共享缓存则绘制光栅化 SVG，否则静默回退默认星标
+    // 2. 命中共享缓存则绘制光栅化 SVG，否则静默回退默认芯片图标
     if !draw_ready_svg(
         app,
         frame,
@@ -270,7 +270,7 @@ fn draw_model_logo_or_sparkle(
         color,
         clip,
     ) {
-        icons::sparkle(frame, center, color, clip);
+        icons::stroke(frame, icons::Icon::Cpu, center, color, clip);
     }
 }
 

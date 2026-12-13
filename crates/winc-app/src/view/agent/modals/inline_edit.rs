@@ -1,10 +1,10 @@
-//! Cursor 风格 `Ctrl/Cmd+K` 编辑器内联快速编辑悬浮条（带投影、Sparkle 徽标与键帽提示）。
+//! Cursor 风格 `Ctrl/Cmd+K` 编辑器内联快速编辑悬浮条（带投影、编辑图标与键帽提示）。
 
 use cpui_render::{Frame, Rect};
 
 use crate::app::agent::AgentHit;
 use crate::app::{App, Focus, Hover};
-use crate::icons;
+use crate::view::agent::icons;
 use crate::view::agent::ui;
 use crate::view::{
     ButtonRole, draw_action_button, draw_bar_field, draw_card, field_box, truncate_end,
@@ -47,7 +47,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     let head = Rect::new(card.x + 12.0, card.y + 8.0, card.w - 24.0, 20.0);
     let hcy = head.y + head.h / 2.0;
-    icons::sparkle(frame, (head.x + 7.0, hcy), p.accent, head);
+    icons::pencil_edit(frame, (head.x + 7.0, hcy), p.accent, head);
     let range_lbl = format!("{} · 第 {}-{} 行", inline.file_label, inline.start_line, inline.end_line);
     let right_limit = ui::draw_keycap_pill(app, frame, head.right(), hcy, "Enter 执行", head);
     let esc_x = ui::draw_keycap_pill(app, frame, right_limit - 5.0, hcy, "Esc 关闭", head);

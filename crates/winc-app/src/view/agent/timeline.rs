@@ -383,7 +383,7 @@ fn draw_empty_welcome(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         let ic_pos = (row.x + 16.0, row.y + 17.0);
         let ic_col = if hovered { p.text } else { p.text_dim };
         match idx {
-            0 => icons::sparkle(frame, ic_pos, ic_col, row),
+            0 => icons::tree_view(frame, ic_pos, ic_col, row),
             1 => icons::git(frame, ic_pos, 0.9, ic_col, row),
             _ => icons::terminal(frame, ic_pos, ic_col, row),
         }

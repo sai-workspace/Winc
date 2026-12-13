@@ -153,7 +153,7 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
             p.text_muted
         };
         match action {
-            Action::Conversations => icons::tree_view(frame, at, ink, r),
+            Action::Conversations => icons::chat(frame, at, ink, r),
             Action::Inbox => {
                 icons::bell(frame, at, ink, r);
                 if app.agent.personal_inbox_pending > 0 {
@@ -161,9 +161,9 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
                 }
             }
             Action::Git => icons::git(frame, at, 0.93, ink, r),
-            Action::Schedule => icons::history(frame, at, ink, r),
-            Action::ManageBots => icons::sparkle(frame, at, ink, r),
-            Action::Filters => icons::list_view(frame, at, ink, r),
+            Action::Schedule => icons::stroke(frame, icons::Icon::Calendar, at, ink, r),
+            Action::ManageBots => agent_icons::bot(frame, at, ink, r),
+            Action::Filters => icons::history(frame, at, ink, r),
             Action::Settings => icons::gear(frame, at, ink, r),
             Action::SwitchMode => agent_icons::editor_pane(frame, at, ink, r),
             _ => continue,

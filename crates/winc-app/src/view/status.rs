@@ -588,7 +588,7 @@ fn draw_agent_toggle(
     });
     let lit = app.agent.open || hovered;
     let color = if lit { p.text } else { p.text_muted };
-    icons::sparkle(frame, center, color.alpha(opacity), bar);
+    icons::chat(frame, center, color.alpha(opacity), bar);
     let waiting = app.agent.permission.is_some()
         || app.agent.elicitation.is_some()
         || app

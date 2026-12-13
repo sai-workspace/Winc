@@ -49,7 +49,7 @@ pub(super) fn draw_switch(
     if active {
         super::icons::editor_pane(frame, pos, ink, r);
     } else {
-        icons::sparkle(frame, pos, ink, r);
+        icons::chat(frame, pos, ink, r);
     }
     if w == width {
         ui_text_small(frame, app, r.x + 23.0, r, text, ink, r);

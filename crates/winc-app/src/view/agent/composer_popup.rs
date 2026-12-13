@@ -127,7 +127,7 @@ pub(super) fn draw_completion_popup(
                 row.x + 24.0
             }
             winc_agent::completion::CompletionKind::Skill => {
-                icons::sparkle(frame, (row.x + 13.0, rcy), icon_col, row);
+                agent_icons::book_skill(frame, (row.x + 13.0, rcy), icon_col, row);
                 row.x + 24.0
             }
             winc_agent::completion::CompletionKind::File if *is_dir => {

@@ -216,9 +216,7 @@ pub(super) fn draw_modal_header(
         _ => None,
     };
     let head = Rect::new(card.x + 18.0, card.y + 12.0, card.w - 36.0, 28.0);
-    let cy = head.y + head.h / 2.0;
-    icons::sparkle(frame, (head.x + 8.0, cy), p.accent, head);
-    ui_text(frame, app, head.x + 22.0, head, title, p.text, head);
+    ui_text(frame, app, head.x, head, title, p.text, head);
     let close_r = Rect::new(head.right() - 26.0, head.y + 1.0, 26.0, 26.0);
     draw_button(
         frame,

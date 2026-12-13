@@ -83,7 +83,7 @@ pub(super) fn draw_file_chip(
     app.hits.agent.push(inner_clip, hit);
 }
 
-/// 绘制单个 `#skill` 语义胶囊（紫罗兰柔色底 + `icons::sparkle` 图标）。
+/// 绘制单个 `#skill` 语义胶囊（紫罗兰柔色底 + 技能书页图标）。
 pub(super) fn draw_skill_chip(
     app: &App,
     frame: &mut Frame<'_>,
@@ -100,7 +100,7 @@ pub(super) fn draw_skill_chip(
 
     let inner_clip = rect.intersect(clip);
     let cy = rect.y + rect.h / 2.0;
-    icons::sparkle(frame, (rect.x + 11.0, cy), tint, inner_clip);
+    super::icons::book_skill(frame, (rect.x + 11.0, cy), tint, inner_clip);
     let tx = rect.x + 20.0;
     let shown = truncate_end(frame, name, app.fonts.ui_small, (rect.right() - 6.0 - tx).max(12.0));
     ui_text_small(frame, app, tx, rect, &shown, tint, inner_clip);

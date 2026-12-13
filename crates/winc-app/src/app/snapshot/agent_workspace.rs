@@ -486,3 +486,51 @@ fn git_entry_opens_clean_sibling_repositories() {
     assert!(app.layout.agent_navigation.w > 0.0 && app.hits.agent.composer_card.is_some());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// 【Winc Agent】【状态标识】无参数，验证空闲标签回收前缀空间，状态点和 Bot 入口保留点击区域，无返回值。
+#[test]
+fn session_icons_keep_state_and_navigation_distinct() {
+    for (dark, width) in [(false, 1450.0), (true, 930.0)] {
+        let mut app = blank_app(dark);
+        app.frame.renderer = Some(offscreen(&app, (width, 760.0), SCALE));
+        app.agent.open = true;
+        app.agent.activated = true;
+        app.agent.connecting = false;
+        app.agent.transcript.title = Some("项目结构与构建".into());
+        app.agent.transcript.session_id = Some("active".into());
+        app.agent.fallback_model_name = "workbuddy/hy4flash-free (opus)".into();
+        app.set_agent_workspace_mode(true);
+        paint(&mut app);
+        let switcher = |app: &App| {
+            app.hits
+                .agent
+                .hit_rect(AgentHit::HeaderThreadSwitcher)
+                .unwrap()
+        };
+        let idle = switcher(&app);
+        let theme = if dark { "dark" } else { "light" };
+        shoot_if_asked(&mut app, &format!("icons-{theme}"));
+        app.agent.busy = true;
+        paint(&mut app);
+        let working = switcher(&app);
+        assert_eq!(working.x, idle.x);
+        assert!(working.w > idle.w);
+        shoot_if_asked(&mut app, &format!("icons-busy-{theme}"));
+        app.agent.busy = false;
+        paint(&mut app);
+        assert_eq!(switcher(&app).w, idle.w);
+        for action in [
+            Action::Conversations,
+            Action::ManageBots,
+            Action::Schedule,
+            Action::Filters,
+        ] {
+            let hit = AgentHit::Workspace(action);
+            let r = app.hits.agent.hit_rect(hit).unwrap();
+            assert_eq!(
+                app.hits.agent.hit_at(r.x + r.w / 2.0, r.y + r.h / 2.0),
+                Some(hit)
+            );
+        }
+    }
+}

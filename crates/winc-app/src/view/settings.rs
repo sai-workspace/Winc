@@ -256,7 +256,7 @@ fn draw_nav_row(
         SettingsPage::Git => icons::git(frame, icon, 1.0, p.text, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, p.text, layout.nav),
         SettingsPage::Remote => icons::remote(frame, icon, p.text, layout.nav),
-        SettingsPage::Ai => icons::sparkle(frame, icon, p.text, layout.nav),
+        SettingsPage::Ai => icons::stroke(frame, icons::Icon::Cpu, icon, p.text, layout.nav),
         SettingsPage::Modules => icons::modules(frame, icon, p.text, layout.nav),
         SettingsPage::Keys => icons::keyboard(frame, icon, p.text, layout.nav),
         SettingsPage::About => icons::about(frame, icon, p.text, layout.nav),

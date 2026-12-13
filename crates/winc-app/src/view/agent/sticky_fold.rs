@@ -561,8 +561,8 @@ fn draw_sticky_icon(
         p.text_muted
     };
     match icon {
-        StickyFoldIcon::Thought => icons::sparkle(frame, pos, col, clip),
-        StickyFoldIcon::TurnWork => icons::sparkle(frame, pos, col, clip),
+        StickyFoldIcon::Thought => icons::stroke(frame, icons::Icon::Lightbulb, pos, col, clip),
+        StickyFoldIcon::TurnWork => icons::stroke(frame, icons::Icon::List, pos, col, clip),
         StickyFoldIcon::CodeMode => agent_icons::code_sandbox(frame, pos, col, clip),
         StickyFoldIcon::Command => icons::terminal(frame, pos, col, clip),
         StickyFoldIcon::Read => icons::files(frame, pos, 0.72, col, clip),
@@ -580,7 +580,7 @@ fn draw_sticky_icon(
         StickyFoldIcon::Skill => agent_icons::book_skill(frame, pos, col, clip),
         StickyFoldIcon::SwitchMode => agent_icons::shield_mode(frame, pos, false, col, clip),
         StickyFoldIcon::Jev => agent_icons::shield_audit(frame, pos, col, clip),
-        StickyFoldIcon::GenericTool => icons::sparkle(frame, pos, col, clip),
+        StickyFoldIcon::GenericTool => icons::stroke(frame, icons::Icon::Wrench, pos, col, clip),
         StickyFoldIcon::UserBubble => agent_icons::editor_pane(frame, pos, col, clip),
         StickyFoldIcon::Plan { frac } => {
             icons::progress_ring(frame, pos, frac, p.accent, ui::hairline(p), clip)

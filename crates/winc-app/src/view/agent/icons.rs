@@ -7,6 +7,22 @@ use cpui_render::{Color, Frame, Rect, Stroke};
 /// 通用线性图标笔宽（逻辑像素）。
 const STROKE: f32 = 1.3;
 
+/// 【Winc Agent】【Bot 入口】在 frame 的 center 绘制带天线的圆角轮廓，使用 color 和 clip，无返回值。
+pub(super) fn bot(frame: &mut Frame<'_>, (x, y): (f32, f32), color: Color, clip: Rect) {
+    let face = Rect::new(x - 5.5, y - 3.0, 11.0, 8.5);
+    frame.stroke(&Stroke::rounded_rect(face, 2.5), 1.25, color, clip);
+    frame.stroke(
+        &[
+            Stroke::Line(x, y - 5.5, x, y - 3.0),
+            Stroke::Line(x - 2.0, y + 0.5, x - 2.0, y + 2.0),
+            Stroke::Line(x + 2.0, y + 0.5, x + 2.0, y + 2.0),
+        ],
+        STROKE,
+        color,
+        clip,
+    );
+}
+
 /// 绘制发送箭头的上指线框图标（圆形发送键）。
 ///
 /// 参数:

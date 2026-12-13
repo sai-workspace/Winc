@@ -135,8 +135,8 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
             .as_ref()
             .map(|(_, name)| name.clone());
         let personal_label = match (active_bot_name.as_deref(), pending) {
-            (Some(name), p_cnt) if p_cnt > 0 => Some(format!("Bot:{name} · {p_cnt}")),
-            (Some(name), _) => Some(format!("Bot:{name}")),
+            (Some(name), p_cnt) if p_cnt > 0 => Some(format!("{name} · {p_cnt}")),
+            (Some(name), _) => Some(name.to_owned()),
             (None, p_cnt) if p_cnt > 0 => Some(format!("{p_cnt}")),
             (None, _) => None,
         };
@@ -160,12 +160,17 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
                 p.text_dim
             };
             if let Some(lbl) = personal_label {
-                icons::sparkle(frame, (r.x + 10.0, r.y + r.h / 2.0), icon_col, bar);
+                let at = (r.x + 11.0, r.y + r.h / 2.0);
+                if pending > 0 {
+                    icons::bell(frame, at, icon_col, r);
+                } else {
+                    agent_icons::bot(frame, at, icon_col, r);
+                }
                 let text_col = if pending > 0 { p.warning } else { p.accent };
                 let clipped = truncate_end(frame, &lbl, app.fonts.ui_small, (r.w - 24.0).max(12.0));
                 ui_text_small(frame, app, r.x + 20.0, r, &clipped, text_col, bar);
             } else {
-                icons::sparkle(frame, center(r), icon_col, bar);
+                agent_icons::bot(frame, center(r), icon_col, r);
             }
             app.hits.agent.push(r, AgentHit::HeaderPersonalHub);
             cursor_right -= personal_w + 4.0;
@@ -281,7 +286,9 @@ fn draw_multi_tabs(
         } else {
             0.0
         };
-        let desired = frame.measure(font, &tab.title) + 42.0 + badge_extra;
+        let live = matches!(tab.status, ThreadStatusKind::WaitingInput | ThreadStatusKind::Running);
+        let leading = if live { 16.0 } else if tab.is_child() { 21.0 } else { 9.0 };
+        let desired = frame.measure(font, &tab.title) + leading + 23.0 + badge_extra;
         let tw = desired.clamp(min_tab_w, max_tab_w);
         if cx + min_tab_w > tabs_right && slot_pos > 0 {
             break;
@@ -333,22 +340,15 @@ fn draw_multi_tabs(
         } else {
             0.0
         };
-        let has_live_dot = matches!(
-            tab.status,
-            ThreadStatusKind::WaitingInput | ThreadStatusKind::Running
-        );
-        let badge_x = if has_live_dot { r.x + 15.0 } else { r.x + 6.0 };
-        let will_draw_badge = badge_w > 0.0 && badge_x + badge_w + 8.0 <= text_right;
-
-        let tx = if will_draw_badge {
-            if has_live_dot {
-                let dot_col = if tab.status == ThreadStatusKind::WaitingInput {
-                    p.warning
-                } else {
-                    p.accent
-                };
-                agent_icons::status_dot(frame, (r.x + 8.5, cy), 2.4, dot_col, r);
-            }
+        // 1. 【Winc Agent】【会话标签】状态点和子代理标识共用一个位置，普通会话从文字开始
+        if live {
+            let ink = if tab.status == ThreadStatusKind::WaitingInput { p.warning } else { p.accent };
+            agent_icons::status_dot(frame, (r.x + 8.0, cy), 2.5, ink, r);
+        } else if tab.is_child() {
+            agent_icons::subagent_nodes(frame, (r.x + 10.0, cy), p.text_muted, r);
+        }
+        let badge_x = r.x + leading;
+        let tx = if badge_w > 0.0 && badge_x + badge_w + 12.0 <= text_right {
             let bh = 15.0;
             let br = Rect::new(badge_x, (cy - bh / 2.0).round(), badge_w, bh);
             let (bg, fg) = ui::backend_badge_colors(p, tab_surface, &tab.backend);
@@ -356,24 +356,7 @@ fn draw_multi_tabs(
             ui_text_small(frame, app, br.x + 4.5, br, &badge_label, fg, r);
             br.right() + 5.0
         } else {
-            let lead = (r.x + 10.0, cy);
-            match tab.status {
-                ThreadStatusKind::WaitingInput => {
-                    agent_icons::status_dot(frame, lead, 2.5, p.warning, r);
-                }
-                ThreadStatusKind::Running => {
-                    agent_icons::status_dot(frame, lead, 2.5, p.accent, r);
-                }
-                _ => {
-                    icons::sparkle(
-                        frame,
-                        lead,
-                        if tab.is_active { p.text } else { p.text_dim },
-                        r,
-                    );
-                }
-            }
-            r.x + 19.0
+            badge_x
         };
         if text_right > tx + 6.0 {
             let max_tw = (text_right - tx).max(6.0);
@@ -505,7 +488,16 @@ fn draw_single_title_switcher(
         0.0
     };
     let badge_extra = if show_single_badge { badge_w + 6.0 } else { 0.0 };
-    let lead = 24.0;
+    let bot = app.agent.active_bot.as_ref().filter(|_| child.is_none());
+    let lead = if bot.is_some() {
+        26.0
+    } else if waiting || app.agent.busy {
+        17.0
+    } else if child.is_some() {
+        22.0
+    } else {
+        9.0
+    };
     let show_new_btn = avail_w >= 88.0;
     let safe_avail = if show_new_btn {
         (avail_w - BUTTON_SMALL - TAB_GAP).max(44.0)
@@ -535,25 +527,14 @@ fn draw_single_title_switcher(
         frame.rect_clipped(pill, crate::theme::RADIUS_TAB, p.hover, bar);
     }
 
-    // 2. 左侧前置图标（运行/等待状态圆点或星芒图标）
-    let lead_pos = (pill.x + 13.0, cy);
-    if let Some((id, name)) = app.agent.active_bot.as_ref().filter(|_| child.is_none()) {
-        super::bot_overview::avatar(app,frame,Rect::new(lead_pos.0-9.0,cy-9.0,18.0,18.0),id,name);
-    } else if waiting {
-        agent_icons::status_dot(frame, lead_pos, 2.8, p.warning, pill);
-    } else if app.agent.busy {
-        agent_icons::status_dot(frame, lead_pos, 2.8, p.accent, pill);
-    } else {
-        icons::sparkle(
-            frame,
-            lead_pos,
-            if session_open || switcher_hov {
-                p.text_muted
-            } else {
-                p.text_dim
-            },
-            pill,
-        );
+    // 2. 【Winc Agent】【单会话】保留 Bot 身份与运行提醒，空闲时让出标题空间
+    if let Some((id, name)) = bot {
+        super::bot_overview::avatar(app, frame, Rect::new(pill.x + 4.0, cy - 9.0, 18.0, 18.0), id, name);
+    } else if waiting || app.agent.busy {
+        let ink = if waiting { p.warning } else { p.accent };
+        agent_icons::status_dot(frame, (pill.x + 9.0, cy), 2.6, ink, pill);
+    } else if child.is_some() {
+        agent_icons::subagent_nodes(frame, (pill.x + 11.0, cy), p.text_muted, pill);
     }
 
     // 3. 右侧内嵌关闭按钮 `×`（对齐左侧编辑区 `tab_close` / `draw_tab_close`）与历史切换下拉箭头 `∨`

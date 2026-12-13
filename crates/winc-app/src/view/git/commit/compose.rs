@@ -213,7 +213,7 @@ fn draw_generate_button(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
     let clip = clip.intersect(rect);
     match running {
         true => icons::spinner(frame, center(rect), 5.0, icons::spin_turn(), color, clip),
-        false => icons::sparkle(frame, center(rect), color, clip),
+        false => icons::stroke(frame, icons::Icon::Edit, center(rect), color, clip),
     }
 }
 

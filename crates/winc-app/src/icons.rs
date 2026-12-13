@@ -619,9 +619,9 @@ pub fn history(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Re
     draw(frame, icon, center, extent, RING_STROKE, color, clip);
 }
 
-/// 绘制「生成」图标，约 13×13：左下一个大的四角星，右上一个小的；星的四条边向内凹。
-pub fn sparkle(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw(frame, Icon::Sparkle, center, 13.0, STROKE, color, clip);
+/// 【Winc Agent】【聊天入口】以 center 为中心在 frame 绘制对话气泡，使用 color 和 clip，无返回值。
+pub fn chat(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::MessageSquare, center, 12.5, STROKE, color, clip);
 }
 
 /// 绘制「并排比较」图标，约 12×11：一个圆角框，中央一道竖线分成左右两栏，两栏内各一道短横。

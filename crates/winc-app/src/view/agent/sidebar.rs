@@ -602,22 +602,20 @@ fn draw_compact_thread_row(
 
     let stacked = item.h > 40.0;
     let cy = if stacked { item.bottom() - 13.0 } else { item.y + item.h / 2.0 };
+    // 1. 【Winc Agent】【会话列表】标题和模型名从同一列开始，只有活动状态或子代理占用前缀
     let lead = (item.x + 11.0, cy);
-    match row.status {
-        ThreadStatusKind::Running => agent_icons::status_dot(frame, lead, 2.5, p.accent, item),
-        ThreadStatusKind::WaitingInput => {
-            agent_icons::status_dot(frame, lead, 2.5, p.warning, item)
+    let text_left = item.x + match row.status {
+        ThreadStatusKind::Running | ThreadStatusKind::WaitingInput => {
+            let ink = if row.status == ThreadStatusKind::Running { p.accent } else { p.warning };
+            agent_icons::status_dot(frame, lead, 2.5, ink, item);
+            19.0
         }
-        ThreadStatusKind::ActiveIdle => {
-            icons::sparkle(
-                frame,
-                lead,
-                if row.is_active { p.text } else { p.text_dim },
-                item,
-            );
+        _ if row.is_child() => {
+            agent_icons::subagent_nodes(frame, lead, p.text_muted, item);
+            22.0
         }
-        ThreadStatusKind::Inactive => icons::sparkle(frame, lead, p.text_dim.alpha(0.75), item),
-    }
+        _ => 9.0,
+    };
 
     // 先压入整行点击区域，再压入内嵌关闭按钮命中区，避免逆序命中测试遮蔽关闭键
     app.hits.agent.push(item.intersect(clip), select_hit);
@@ -666,8 +664,9 @@ fn draw_compact_thread_row(
         ui_text(frame, app, item.x+9.0, name, &title, if row.unread_activity {p.accent} else {p.text},item);
         let backend = winc_agent::backend_display_badge(&row.backend);
         let subtitle = if row.subtitle.is_empty() || row.subtitle == "未选择模型" {&backend} else {&row.subtitle};
-        let detail = truncate_end(frame, subtitle, app.fonts.ui_small, (right_edge-item.x-25.0).max(0.0));
-        ui_text_small(frame,app,item.x+23.0,Rect::new(item.x,cy-10.0,item.w,20.0),&detail,p.text_dim,item);
+        let detail = truncate_end(frame, subtitle, app.fonts.ui_small, (right_edge - text_left - 2.0).max(0.0));
+        let meta = Rect::new(item.x, cy - 10.0, item.w, 20.0);
+        ui_text_small(frame, app, text_left, meta, &detail, p.text_dim, item);
         return;
     }
     if !row.backend.is_empty() {
@@ -690,7 +689,7 @@ fn draw_compact_thread_row(
         }
     }
 
-    let tx = item.x + 22.0;
+    let tx = text_left;
     let max_tw = (right_edge - tx).max(12.0);
     let title = truncate_end(frame, &row.title, app.fonts.ui_small, max_tw);
     if row.status == ThreadStatusKind::Running {
