@@ -24,6 +24,8 @@ pub enum WorkspaceAction {
     SwitchMode,
     ToggleEditor,
     ToggleTools,
+    Git,
+    GitTab,
     Conversations,
     Inbox,
     Schedule,
@@ -49,6 +51,8 @@ impl WorkspaceAction {
             Self::ToggleEditor => "显示编辑区",
             Self::ToggleTools if app.panels.sidebar.visible => "收起右侧工具",
             Self::ToggleTools => "显示文件、搜索和版本管理",
+            Self::Git | Self::GitTab if !app.git_enabled() => "启用 Git 模块并打开版本管理",
+            Self::Git | Self::GitTab => "打开 Git 仓库和更改列表",
             Self::Conversations => "返回对话",
             Self::Inbox => "打开待处理的审批与提问",
             Self::Schedule => "查看自动化与计划",
@@ -326,6 +330,14 @@ impl App {
     pub(super) fn handle_workspace_action(&mut self, action: WorkspaceAction) {
         use WorkspaceAction as A;
         match action {
+            A::Git | A::GitTab => {
+                // 1. 【Winc Agent】【版本管理】仅在主动点击 Git 后启用模块，沿用原生扫描和仓库选择
+                if !self.git_enabled() {
+                    self.settings_toggle(crate::layout::Setting::GitModule);
+                }
+                self.set_agent_tools(true);
+                self.show_commit();
+            }
             A::ToggleTools => self.set_agent_tools(!self.panels.sidebar.visible),
             A::Conversations => self.set_workspace_editor(false),
             A::ToggleEditor => self.set_workspace_editor(!self.agent.workspace_ui.editor),

@@ -151,12 +151,44 @@ pub(super) fn draw_sides(app: &mut App, frame: &mut Frame<'_>) {
         };
         let left = (right - button.w - 10.0).max(button.right() + 6.0);
         draw_tools_toggle(app, frame, Rect::new(left, button.y, button.w, button.h));
+        draw_git_entry(app, frame, tools);
         frame.rect(Rect::new(tools.x, tools.y, 1.0, tools.h), p.separator);
         frame.rect(
             Rect::new(tools.x, app.layout.sidebar_header.y - 1.0, tools.w, 1.0),
             p.separator,
         );
     }
+}
+
+/// 【Winc Agent】【版本管理】当 app 的仓库尚未就绪时，在 frame 的 tools 标签行保留 Git 入口，无返回值。
+fn draw_git_entry(app: &mut App, frame: &mut Frame<'_>, tools: Rect) {
+    use crate::layout::SidebarView;
+    let tabs = app.sidebar_tabs();
+    if tabs.iter().any(|(_, tab)| *tab == SidebarView::Commit) {
+        return;
+    }
+    let Some((last, _)) = tabs.last() else { return };
+    let p = &*app.palette;
+    let hit = AgentHit::Workspace(Action::GitTab);
+    let label = if app.git_enabled() {
+        "Git"
+    } else {
+        "启用 Git"
+    };
+    let width = frame.measure(Font::ui(app.fonts.ui_small), label).ceil() + 32.0;
+    let r = Rect::new(last.right() + 6.0, last.y, width, last.h).intersect(tools);
+    let hovered = app.pointer.hover == Hover::Agent(hit);
+    if hovered || app.commit_shown() {
+        frame.rect_clipped(r, RADIUS_ROW, p.hover, tools);
+    }
+    let ink = if hovered || app.commit_shown() {
+        p.text
+    } else {
+        p.text_muted
+    };
+    icons::git(frame, (r.x + 12.0, center(r).1), 0.93, ink, r);
+    ui_text_small(frame, app, r.x + 23.0, r, label, ink, r);
+    app.hits.agent.push(r, hit);
 }
 
 /// 【Winc Agent】【对话空态】在 frame 的 area 中居中绘制 app 当前后端的引导，无返回值。

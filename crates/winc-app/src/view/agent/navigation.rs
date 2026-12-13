@@ -109,7 +109,8 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
         (Action::Inbox, top + 40.0),
         (Action::Schedule, top + 80.0),
         (Action::ManageBots, top + 120.0),
-        (Action::Filters, top + 160.0),
+        (Action::Git, top + 160.0),
+        (Action::Filters, top + 200.0),
         (Action::SwitchMode, rail.bottom() - 78.0),
         (Action::Settings, rail.bottom() - 38.0),
     ];
@@ -123,7 +124,8 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
         let hit = AgentHit::Workspace(action);
         let r = Rect::new(6.0, y, 28.0, 28.0);
         let active = match action {
-            Action::Conversations => !app.agent.workspace_ui.editor,
+            Action::Conversations => !app.agent.workspace_ui.editor && !app.commit_shown(),
+            Action::Git => app.commit_shown(),
             Action::Filters => {
                 app.agent.workspace_ui.filters || app.agent.sidebar_backend_filter.is_some()
             }
@@ -156,6 +158,7 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
                     agent_icons::status_dot(frame, (r.right() - 5.0, r.y + 5.0), 2.8, p.warning, r);
                 }
             }
+            Action::Git => icons::git(frame, at, 0.93, ink, r),
             Action::Schedule => icons::history(frame, at, ink, r),
             Action::ManageBots => icons::sparkle(frame, at, ink, r),
             Action::Filters => icons::list_view(frame, at, ink, r),

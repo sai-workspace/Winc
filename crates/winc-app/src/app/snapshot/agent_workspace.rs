@@ -381,3 +381,76 @@ fn both_sides_are_independent() {
     assert!(app.hits.agent.hit_rect(AgentHit::SidebarBot(0)).is_some());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// 【Winc Agent】【多仓库】无参数，从默认关闭的 Git 入口打开三个子仓库并切换，检查两侧导航互不替换，无返回值。
+#[test]
+fn git_entry_opens_clean_sibling_repositories() {
+    use crate::app::CommitTarget;
+    let dir = sample_folder("agent-parent");
+    for name in ["Winc", "sai", "sai-mobile"] {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.join("src")).unwrap();
+        std::fs::write(path.join("src/main.rs"), "fn main() { }\n").unwrap();
+        if !git::make_repo(&path) {
+            return;
+        }
+        git::git_in(&path, &["restore", "src/main.rs"]);
+        std::fs::remove_file(path.join("src/new.rs")).unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.agent.open = true;
+    app.set_agent_workspace_mode(true);
+    paint(&mut app);
+    assert!(!app.git_enabled());
+    activate(&mut app, Action::GitTab);
+    assert!(app.git_enabled());
+    if git::git_unusable(&app) {
+        return;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        app.poll_git();
+        paint(&mut app);
+        if app
+            .hits
+            .commit
+            .iter()
+            .filter(|(_, target)| {
+                matches!(
+                    target,
+                    CommitTarget::CurrentBranch | CommitTarget::OtherBranch(_)
+                )
+            })
+            .count()
+            == 3
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing repository rows: {:?}, hits: {:?}",
+            app.git.repositories,
+            app.hits.commit
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(app.commit_shown());
+    assert_eq!(app.quiet_repositories().0, 3);
+    shoot_if_asked(&mut app, "agent-sibling-repositories");
+    let (row, _) = *app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, target)| *target == CommitTarget::OtherRepository(1))
+        .unwrap();
+    let target = app.git.repositories[1].clone();
+    click(&mut app, (row.x + 36.0, row.y + row.h * 0.5));
+    paint(&mut app);
+    assert_eq!(app.git.root.as_ref(), Some(&target));
+    activate(&mut app, Action::ToggleTools);
+    assert!(!app.commit_shown());
+    activate(&mut app, Action::Git);
+    assert!(app.commit_shown());
+    assert!(app.layout.agent_navigation.w > 0.0 && app.hits.agent.composer_card.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
