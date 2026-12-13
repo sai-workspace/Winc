@@ -185,6 +185,7 @@ impl App {
             }
             SessionUpdate::ConfigOptions(opts) => {
                 if !opts.is_empty() {
+                    super::execution_mode::sync_current(&opts, &mut self.agent.current_mode);
                     self.agent.config_options = opts;
                     // 若模型配置浮层正处于打开状态，实时刷新列表中的当前模型与上下文容量标注
                     if let Some(super::AgentModal::Picker(pk)) = &mut self.agent.modal
@@ -500,7 +501,10 @@ impl App {
                     Self::mark_slot_async_turn_activity(slot);
                 }
             }
-            SessionUpdate::ConfigOptions(opts) if !opts.is_empty() => slot.config_options = opts,
+            SessionUpdate::ConfigOptions(opts) if !opts.is_empty() => {
+                super::execution_mode::sync_current(&opts, &mut slot.current_mode);
+                slot.config_options = opts;
+            }
             SessionUpdate::CurrentMode(m) => slot.current_mode = m,
             SessionUpdate::AvailableCommands(cmds) => slot.available_commands = cmds,
             SessionUpdate::ConfigOptions(_) => {}
@@ -568,7 +572,7 @@ impl App {
         true
     }
 
-    /// 为当前前台标签自动套用用户偏好的思考深度与兼容执行模式。
+    /// 为当前前台标签自动套用用户偏好的思考深度。
     pub(super) fn apply_agent_preferred_settings(&mut self) {
         let Some(sid) = self.agent.transcript.session_id.clone() else {
             return;
@@ -598,20 +602,6 @@ impl App {
                     );
                 }
             }
-        }
-        if let Some(desired) = self.agent.preferred_execution_mode.clone()
-            && let Some(compat) =
-                super::commands::resolve_compatible_mode(&self.agent.modes, &desired)
-            && self.agent.current_mode != compat
-            && let Some(host) = &self.agent.host
-        {
-            let _ = host.send_to(
-                &backend,
-                AcpCommand::SetMode {
-                    session_id: sid,
-                    mode_id: compat,
-                },
-            );
         }
     }
 

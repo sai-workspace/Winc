@@ -199,40 +199,12 @@ impl App {
             self.agent.prefs.save();
         }
         if let Some(host) = &self.agent.host {
-            host.send(AcpCommand::SetConfigOption {
+            host.send_to(&self.active_agent_backend_id(), AcpCommand::SetConfigOption {
                 session_id: sid,
                 config_id: config_id.to_string(),
                 value: value.to_string(),
             });
         }
-    }
-
-    /// 切换执行模式并按当前后端可用模式做兼容映射，防止跨 ACP 切换时发送未定义模式报错。
-    pub(crate) fn apply_agent_mode(&mut self, mode_id: &str) {
-        let resolved = if self.agent.modes.is_empty() {
-            mode_id.to_string()
-        } else if let Some(compat) = resolve_compatible_mode(&self.agent.modes, mode_id) {
-            compat
-        } else {
-            self.agent.push_toast(
-                format!("当前后端不支持模式 `{mode_id}`，已保留当前模式"),
-                false,
-            );
-            return;
-        };
-        self.agent.preferred_execution_mode = Some(resolved.clone());
-        self.agent.prefs.execution_mode = Some(resolved.clone());
-        self.agent.prefs.save();
-        if let Some(sid) = self.agent.transcript.session_id.clone()
-            && let Some(host) = &self.agent.host
-        {
-            host.send(AcpCommand::SetMode {
-                session_id: sid,
-                mode_id: resolved.clone(),
-            });
-        }
-        self.agent.current_mode = resolved;
-        self.request_redraw();
     }
 
     /// 请求内置内核返回当前会话的完整系统提示词快照；若会话尚在建连则登记就绪后自动拉起。

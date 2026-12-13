@@ -555,9 +555,6 @@ impl App {
         self.agent.workspace_override =
             (!trimmed_cwd.is_empty()).then(|| PathBuf::from(trimmed_cwd));
         self.agent.last_cwd = (!trimmed_cwd.is_empty()).then(|| trimmed_cwd.to_owned());
-        self.agent.modes.clear();
-        self.agent.current_mode.clear();
-        self.agent.config_options.clear();
         self.agent.fallback_model_name.clear();
         self.agent.tier = None;
         self.agent.available_commands.clear();
@@ -604,6 +601,9 @@ impl App {
         pending_resume_cwd: Option<String>,
     ) {
         self.agent.connecting = true;
+        self.agent.modes.clear();
+        self.agent.current_mode.clear();
+        self.agent.config_options.clear();
         self.park_child_view();
         self.agent.child_tabs.clear();
         self.agent.active_bot = None;

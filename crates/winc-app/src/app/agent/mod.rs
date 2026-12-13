@@ -11,6 +11,7 @@ mod child_history;
 mod child_tabs;
 pub mod codemode_panel;
 pub mod commands;
+mod execution_mode;
 pub mod completion;
 pub mod composer;
 pub mod composer_atoms;

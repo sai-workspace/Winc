@@ -284,7 +284,9 @@ impl App {
                 value,
             } => {
                 let canonical = winc_agent::canonical_backend_id(&backend);
-                if let Some(host) = &self.agent.host {
+                if config_id == "mode" || self.is_session_mode(&canonical, &session_id, &config_id) {
+                    self.send_session_mode(&canonical, &session_id, &value);
+                } else if let Some(host) = &self.agent.host {
                     let _ = host.send_to(
                         &canonical,
                         AcpCommand::SetConfigOption {
@@ -301,15 +303,7 @@ impl App {
                 mode_id,
             } => {
                 let canonical = winc_agent::canonical_backend_id(&backend);
-                if let Some(host) = &self.agent.host {
-                    let _ = host.send_to(
-                        &canonical,
-                        AcpCommand::SetMode {
-                            session_id,
-                            mode_id,
-                        },
-                    );
-                }
+                self.send_session_mode(&canonical, &session_id, &mode_id);
             }
         }
     }

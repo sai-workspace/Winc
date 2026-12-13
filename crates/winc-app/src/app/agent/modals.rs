@@ -156,9 +156,7 @@ impl App {
                 ("思考深度 (/effort)".into(), list)
             }
             AgentPickerKind::Mode => {
-                let list = self
-                    .agent
-                    .modes
+                let list = super::execution_mode::choices(&self.agent.config_options, &self.agent.modes)
                     .iter()
                     .map(|m| AgentPickerItem {
                         id: m.id.clone(),

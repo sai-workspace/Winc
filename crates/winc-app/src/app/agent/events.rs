@@ -222,15 +222,10 @@ impl App {
                         slot.async_turn_last_event = None;
                         slot.async_turn_saw_usage = false;
                         slot.transcript.session_id = Some(session_id.clone());
-                        if !config_options.is_empty() {
-                            slot.config_options = config_options;
-                        }
-                        if !modes.is_empty() {
-                            slot.modes = modes;
-                        }
-                        if let Some(m) = current_mode {
-                            slot.current_mode = m;
-                        }
+                        slot.current_mode = current_mode.unwrap_or_default();
+                        super::execution_mode::sync_current(&config_options, &mut slot.current_mode);
+                        slot.config_options = config_options;
+                        slot.modes = modes;
                         if let Some(name) = current_model_name {
                             slot.fallback_model_name = name;
                         }
@@ -303,15 +298,10 @@ impl App {
                 self.agent.async_turn_last_event = None;
                 self.agent.async_turn_saw_usage = false;
                 self.agent.transcript.session_id = Some(session_id.clone());
-                if !config_options.is_empty() {
-                    self.agent.config_options = config_options;
-                }
-                if !modes.is_empty() {
-                    self.agent.modes = modes;
-                }
-                if let Some(m) = current_mode {
-                    self.agent.current_mode = m;
-                }
+                self.agent.current_mode = current_mode.unwrap_or_default();
+                super::execution_mode::sync_current(&config_options, &mut self.agent.current_mode);
+                self.agent.config_options = config_options;
+                self.agent.modes = modes;
                 if let Some(name) = current_model_name {
                     self.agent.fallback_model_name = name;
                 }
@@ -341,6 +331,7 @@ impl App {
                         },
                     );
                 }
+                self.restore_builtin_mode(&backend, &session_id);
                 self.apply_agent_preferred_settings();
                 if backend == "builtin"
                     && let Some(bot_id) = self.agent.pending_bot_bind.take()
@@ -498,28 +489,15 @@ impl App {
                     return;
                 }
                 if is_active_backend {
+                    super::execution_mode::sync_current(&opts, &mut self.agent.current_mode);
                     self.agent.config_options = opts;
-                    if let Some(m) = self
-                        .agent
-                        .config_options
-                        .iter()
-                        .find(|c| c.id == "mode" || c.category == "mode")
-                    {
-                        self.agent.current_mode = m.current_value.clone();
-                    }
                     self.apply_agent_preferred_settings();
                 } else if let Some(slot_key) =
                     self.find_latest_parked_tab_key_for_backend(&backend)
                     && let Some(slot) = self.agent.parallel_sessions.get_mut(&slot_key)
                 {
+                    super::execution_mode::sync_current(&opts, &mut slot.current_mode);
                     slot.config_options = opts;
-                    if let Some(m) = slot
-                        .config_options
-                        .iter()
-                        .find(|c| c.id == "mode" || c.category == "mode")
-                    {
-                        slot.current_mode = m.current_value.clone();
-                    }
                 }
             }
             AcpEvent::HostConfigReloaded => {

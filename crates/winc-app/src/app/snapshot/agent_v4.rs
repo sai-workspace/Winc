@@ -625,3 +625,39 @@ fn multi_kernel_tabs_close_via_real_header_sidebar_picker_and_middle_click() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 【Winc Agent】【会话权限】无参数，验证外部会话不继承旧权限且按配置项刷新菜单，无返回值。
+#[test]
+fn session_mode_capabilities_are_replaced_on_ready() {
+    use crate::app::agent::{AgentModal, AgentPickerKind};
+    let mut app = blank_app(false);
+    app.agent.open = true;
+    app.agent.active_backend = "claude".into();
+    app.agent.connecting = true;
+    app.agent.preferred_execution_mode = Some("yolo".into());
+    app.agent.modes = vec![mode_info("yolo", "Full")];
+    app.agent.current_mode = "yolo".into();
+    app.handle_agent_acp_event(
+        "claude",
+        AcpEvent::SessionReady {
+            session_id: "external".into(),
+            config_options: Vec::new(),
+            modes: Vec::new(),
+            current_mode: None,
+            current_model_name: None,
+            tier: None,
+            is_load: false,
+        },
+    );
+    assert!(app.agent.modes.is_empty());
+    app.apply_agent_mode("yolo");
+    assert!(app.agent.current_mode.is_empty());
+    let mut option = model_option("plan", "Plan");
+    option.id = "permissionMode".into();
+    option.category = "mode".into();
+    app.handle_agent_acp_event("claude", AcpEvent::ConfigUpdated(vec![option]));
+    assert_eq!(app.agent.current_mode, "plan");
+    app.open_agent_picker(AgentPickerKind::Mode);
+    assert!(matches!(&app.agent.modal, Some(AgentModal::Picker(picker))
+        if picker.items.len() == 1 && picker.items[0].id == "plan" && picker.items[0].active));
+}
