@@ -552,6 +552,8 @@ pub(crate) struct AgentHits {
     pub(crate) sidebar_scrollbar_track: Rect,
     /// 本帧 Agent 左侧对话侧栏滚动条滑块矩形。
     pub(crate) sidebar_scrollbar_thumb: Rect,
+    /// 本帧可见历史会话中最早需要更新时间文字的时刻
+    pub(crate) sidebar_time_refresh: Option<std::time::Instant>,
     /// 本帧 Agent 局部浮层（分支树 / 审查窗 / 选择器 / 供应商列表）滚动条轨道矩形。
     pub(crate) modal_scrollbar_track: Rect,
     /// 本帧 Agent 局部浮层滚动条滑块矩形。
@@ -637,6 +639,7 @@ impl AgentHits {
         self.scrollbar_thumb = Rect::default();
         self.sidebar_scrollbar_track = Rect::default();
         self.sidebar_scrollbar_thumb = Rect::default();
+        self.sidebar_time_refresh = None;
         self.modal_scrollbar_track = Rect::default();
         self.modal_scrollbar_thumb = Rect::default();
         self.modal_scroll_content = 0.0;

@@ -463,6 +463,15 @@ impl App {
             earliest(&mut wake, Some(now + self.frame.frame_interval));
         }
         earliest(&mut wake, self.tick_agent_async_turns(now));
+        // 1. 【Winc Agent】【会话时间】到期后由新一帧根据可见行重新安排唤醒
+        if let Some(at) = self.hits.agent.sidebar_time_refresh {
+            if now >= at {
+                self.hits.agent.sidebar_time_refresh = None;
+                self.request_redraw();
+            } else {
+                earliest(&mut wake, Some(at));
+            }
+        }
         if let Some((_, _, at)) = self.agent.toast {
             earliest(&mut wake, Some(at + std::time::Duration::from_secs(4)));
         }

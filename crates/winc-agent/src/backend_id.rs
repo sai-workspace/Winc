@@ -227,7 +227,7 @@ pub(crate) fn sort_sessions_newest_first(list: &mut [SessionSummary]) {
     let mut order: Vec<(i64, usize)> = list
         .iter()
         .enumerate()
-        .map(|(idx, s)| (parse_sort_timestamp(&s.updated_at), idx))
+        .map(|(idx, s)| (session_timestamp_millis(&s.updated_at).unwrap_or(i64::MIN), idx))
         .collect();
     order.sort_by(|&(ta, ia), &(tb, ib)| {
         tb.cmp(&ta)
@@ -263,19 +263,17 @@ pub(crate) fn format_system_time_rfc3339(time: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-/// 解析会话更新时间为可用于跨后端比较的 Unix 毫秒时间戳。
-fn parse_sort_timestamp(raw: &str) -> i64 {
+/// 【Winc Agent】【会话时间】将后端传入的 RFC3339、Unix 秒或毫秒字符串转换为 Unix 毫秒，无法解析时返回 `None`
+pub fn session_timestamp_millis(raw: &str) -> Option<i64> {
     let t = raw.trim();
-    if t.is_empty() {
-        return i64::MIN;
+    if t.is_empty() || !t.is_ascii() {
+        return None;
     }
     if let Some(ms) = parse_rfc3339_millis(t) {
-        return ms;
+        return Some(ms);
     }
-    if let Ok(n) = t.parse::<i64>() {
-        return if n > 10_000_000_000 { n } else { n * 1000 };
-    }
-    i64::MIN
+    let n = t.parse::<i64>().ok()?;
+    if n > 10_000_000_000 { Some(n) } else { n.checked_mul(1000) }
 }
 
 /// 轻量解析 RFC3339 时间戳为 Unix 毫秒值（兼容小数秒与 `Z` / `±HH:MM` 时区偏移）。

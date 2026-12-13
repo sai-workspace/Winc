@@ -3,6 +3,8 @@
 //! - 主体采用 `项目 (Projects) -> 文件夹折叠组 -> 紧凑单行对话（默认前 5 条 + 展开更多）-> 其他对话 ›` 树状折叠结构；
 //! - 支持平滑滚轮滚动、滚动态顶部分隔线与极细原生滚动条。
 
+mod relative_time;
+
 use cpui_render::{Font, Frame, Rect};
 
 use super::icons as agent_icons;
@@ -662,9 +664,8 @@ fn draw_compact_thread_row(
         let title = truncate_end(frame, &row.title, app.fonts.ui, item.w - 18.0);
         let name = Rect::new(item.x, item.y+2.0, item.w, 22.0);
         ui_text(frame, app, item.x+9.0, name, &title, if row.unread_activity {p.accent} else {p.text},item);
-        let backend = winc_agent::backend_display_badge(&row.backend);
-        let subtitle = if row.subtitle.is_empty() || row.subtitle == "未选择模型" {&backend} else {&row.subtitle};
-        let detail = truncate_end(frame, subtitle, app.fonts.ui_small, (right_edge - text_left - 2.0).max(0.0));
+        let subtitle = relative_time::subtitle(row, &mut app.hits.agent.sidebar_time_refresh);
+        let detail = truncate_end(frame, &subtitle, app.fonts.ui_small, (right_edge - text_left - 2.0).max(0.0));
         let meta = Rect::new(item.x, cy - 10.0, item.w, 20.0);
         ui_text_small(frame, app, text_left, meta, &detail, p.text_dim, item);
         return;
