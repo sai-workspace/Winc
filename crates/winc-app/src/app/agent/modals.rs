@@ -462,7 +462,7 @@ impl App {
             Some(AgentModal::AcpConfig(st)) => st.focused_field_mut(),
             Some(AgentModal::PromptConfig(st)) => Some(st.focused_field_mut()),
             Some(AgentModal::CodeMode(st)) if st.yield_focused => Some(&mut st.yield_ms),
-            Some(AgentModal::PersonalHub(st)) if st.create_focused => Some(&mut st.create_id),
+            Some(AgentModal::PersonalHub(st)) => st.active_field_mut(),
             Some(AgentModal::Btw(st)) => Some(&mut st.input),
             _ => {
                 if let Some(el) = &mut self.agent.elicitation

@@ -16,6 +16,7 @@ impl App {
     /// 非阻塞排空来自 `AgentHost` 多后端池的异步事件并按所属后端分发更新 UI 状态。
     pub(in crate::app) fn poll_agent(&mut self) {
         self.receive_bot_overview();
+        self.receive_hub_runtime();
         let Some(host) = &self.agent.host else {
             return;
         };

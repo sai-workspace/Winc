@@ -20,6 +20,7 @@ use crate::layout::{
 
 mod agent;
 mod agent_composer;
+mod agent_pages;
 mod agent_workspace;
 mod agent_polish;
 mod agent_v2;

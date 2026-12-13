@@ -90,7 +90,7 @@ fn settings_embedded_personal_bots_needs_you_and_up_next_end_to_end() {
         assert_eq!(st.bots[0].config.role_mode, BotRoleMode::Direct);
     }
     app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::ToggleBotRoleMode(0)), 0.0, 0.0);
-    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::CycleBotMode(0)), 0.0, 0.0);
+    app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::SetBotMode(0, BotPermissionMode::AcceptEdits)), 0.0, 0.0);
     app.handle_agent_hit_click(AgentHit::Personal(PersonalHit::UndoBotMemory(0)), 0.0, 0.0);
     if let Some(AgentModal::PersonalHub(st)) = app.agent.modal.as_ref() {
         assert_eq!(st.bots[0].config.role_mode, BotRoleMode::Coordinator);

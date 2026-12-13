@@ -112,7 +112,6 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
     let top = filter_box.bottom() + 9.0;
     let list_top = if workspace
         && app.agent.sidebar_backend_filter.is_none()
-        && !app.agent.workspace_ui.filters
         && !focused
     {
         top

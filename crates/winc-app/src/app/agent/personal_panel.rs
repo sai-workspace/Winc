@@ -1,22 +1,28 @@
 //! 【Winc Agent】【Personal Agent 控制面状态机】承接 `Bots`、`Needs You` 与 `Up Next` 三标签视图，
 //! 同时支持在「设置 → AI」框架内嵌呈现以及通过 `/bots`、`/inbox`、`/schedule` 与顶栏入口快速调起。
 
+mod actions;
+mod runtime;
+mod schedules;
+pub(crate) use actions::{HubAction, HubField, HubLink, SessionFilter, SettingKey};
+pub(crate) use schedules::{PlanAction, PlanDraft};
+
 use std::collections::HashMap;
 #[cfg(test)]
 use std::path::PathBuf;
 
 use winc_agent::acp::AcpCommand;
-use winc_agent::{DaemonBotRuntimeDto, daemon_start_bot, daemon_stop_bot, probe_daemon_bots};
 #[cfg(test)]
 use winc_agent::kernel::personal::SecretsBroker;
 use winc_agent::kernel::personal::{
     BotConfig, BotPermissionMode, BotProfile, BotRoleMode, BotRuntimeScheduler, BotStore,
     InboxResolutionKind, InboxStore, NeedsYouItem, NeedsYouKind, UpNextItem, short_inbox_id,
 };
+use winc_agent::{DaemonBotRuntimeDto, daemon_start_bot, daemon_stop_bot, probe_daemon_bots};
 
+use super::App;
 use super::modals::AgentModal;
 use super::settings_embed::SettingsAgentSubpage;
-use super::App;
 use crate::app::Focus;
 use crate::field::TextField;
 
@@ -29,6 +35,8 @@ pub enum PersonalHubTab {
     Inbox,
     /// 全机 `Up Next` 自动化与巡检计划队列
     Schedule,
+    Sessions,
+    Settings,
 }
 
 impl PersonalHubTab {
@@ -38,6 +46,8 @@ impl PersonalHubTab {
             Self::Bots => 0,
             Self::Inbox => 1,
             Self::Schedule => 2,
+            Self::Sessions => 3,
+            Self::Settings => 4,
         }
     }
 
@@ -46,6 +56,8 @@ impl PersonalHubTab {
         match slot {
             1 => Self::Inbox,
             2 => Self::Schedule,
+            3 => Self::Sessions,
+            4 => Self::Settings,
             _ => Self::Bots,
         }
     }
@@ -54,6 +66,8 @@ impl PersonalHubTab {
 /// Personal Agent 面板内的交互点击动作枚举（挂接于单一 `AgentHit::Personal` 槽位）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PersonalHit {
+    Action(HubAction),
+    Plan(PlanAction),
     /// 切换顶部分段标签（`0=Bots`, `1=Needs You`, `2=Up Next`）。
     SelectTab(u8),
     /// 聚焦新建 Bot 的 ID 输入框。
@@ -68,8 +82,8 @@ pub enum PersonalHit {
     ToggleBotRoleMode(usize),
     /// 切换第 `idx` 个 Bot 的启用/停用状态。
     ToggleBotEnabled(usize),
-    /// 循环切换第 `idx` 个 Bot 的权限模式。
-    CycleBotMode(usize),
+    /// 选择指定 Bot 的权限模式。
+    SetBotMode(usize, BotPermissionMode),
     /// 一键回滚第 `idx` 个 Bot 的最近一次 `MEMORY.md` 改动。
     UndoBotMemory(usize),
     /// 批准或采纳第 `idx` 条 `Needs You` 条目。
@@ -86,11 +100,20 @@ pub enum PersonalHit {
 
 /// Personal Agent 控制中心桌面端弹窗与设置内嵌共享状态。
 pub(crate) struct PersonalHubModalState {
+    pub(crate) page: bool,
+    pub(crate) query: TextField,
+    pub(crate) field: Option<HubField>,
+    pub(crate) filter: SessionFilter,
+    pub(crate) session_rows: HashMap<usize, super::sessions::ThreadListRow>,
+    pub(crate) draft: PlanDraft,
+    pub(crate) confirm: Option<PersonalHit>,
+    pub(crate) expanded: Option<usize>,
     pub(crate) scheduler: BotRuntimeScheduler,
     pub(crate) active_tab: PersonalHubTab,
     pub(crate) bots: Vec<BotProfile>,
     pub(crate) runtime_by_bot: HashMap<String, DaemonBotRuntimeDto>,
     pub(crate) daemon_online: bool,
+    pending: Option<runtime::Pending>,
     pub(crate) probe_daemon: bool,
     pub(crate) inbox: Vec<NeedsYouItem>,
     pub(crate) up_next: Vec<UpNextItem>,
@@ -124,11 +147,20 @@ impl PersonalHubModalState {
         probe_daemon: bool,
     ) -> Self {
         let mut st = Self {
+            page: false,
+            query: TextField::default(),
+            field: None,
+            filter: SessionFilter::All,
+            session_rows: HashMap::new(),
+            draft: PlanDraft::default(),
+            confirm: None,
+            expanded: None,
             scheduler,
             active_tab: tab,
             bots: Vec::new(),
             runtime_by_bot: HashMap::new(),
             daemon_online: false,
+            pending: None,
             probe_daemon,
             inbox: Vec::new(),
             up_next: Vec::new(),
@@ -137,38 +169,47 @@ impl PersonalHubModalState {
             create_focused: false,
             status_note: None,
         };
-        st.refresh();
+        if !matches!(tab, PersonalHubTab::Sessions | PersonalHubTab::Settings) {
+            st.refresh();
+        }
         st
     }
 
-    /// 重新加载 `Bots`、`Needs You` 与 `Up Next` 磁盘数据，并按需同步本机 `sai daemon` 在线态。
+    /// 【Winc Agent】【刷新】读取档案、待处理项和调度队列，按标识保持展开项，无参数和返回值。
     pub(crate) fn refresh(&mut self) {
-        match self.scheduler.bots.list_bots() {
-            Ok(list) => self.bots = list,
-            Err(err) => self.status_note = Some((format!("读取 Bots 失败: {err}"), true)),
+        if self.active_tab == PersonalHubTab::Inbox {
+            self.expanded = None;
+            self.field = None;
+            self.draft = PlanDraft::default();
         }
-        if self.probe_daemon {
-            if let Some(list) = probe_daemon_bots() {
-                self.daemon_online = true;
-                self.runtime_by_bot = list.into_iter().map(|b| (b.bot_id.clone(), b)).collect();
-            } else {
-                self.daemon_online = false;
-                self.runtime_by_bot.clear();
+        self.confirm = None;
+        self.status_note = None;
+        let selected = self
+            .expanded
+            .and_then(|i| self.bots.get(i))
+            .map(|b| b.config.id.clone());
+        match self.scheduler.bots.list_bots() {
+            Ok(list) => {
+                self.bots = list;
+                self.expanded =
+                    selected.and_then(|id| self.bots.iter().position(|b| b.config.id == id));
             }
+            Err(err) => self.status_note = Some((format!("读取 Bots 失败: {err}"), true)),
         }
         match self.scheduler.inbox.list_pending_now(None) {
             Ok(list) => self.inbox = list,
-            Err(err) => self.status_note = Some((format!("读取 Needs You 失败: {err}"), true)),
+            Err(err) => self.status_note = Some((format!("读取待处理请求失败: {err}"), true)),
         }
         match self.scheduler.list_up_next_now() {
             Ok(list) => self.up_next = list,
-            Err(err) => self.status_note = Some((format!("计算 Up Next 失败: {err}"), true)),
+            Err(err) => self.status_note = Some((format!("计算下次执行时间失败: {err}"), true)),
         }
     }
 
     /// 判断屏幕坐标 `(x, y)` 是否命中新建 Bot 输入框。
     pub(crate) fn contains_field_point(&self, x: f32, y: f32) -> bool {
-        self.create_id.view.area.contains(x, y)
+        self.active_field()
+            .is_some_and(|f| f.view.area.contains(x, y))
     }
 
     /// 以安全默认 `Ask` 权限创建新 Bot。
@@ -212,37 +253,6 @@ impl PersonalHubModalState {
         }
     }
 
-    /// 上线或下线第 `idx` 个常驻 Bot（自动联动本机 `sai daemon` 并接入已登录 IM）。
-    pub(crate) fn toggle_bot_online(&mut self, idx: usize) {
-        let Some(bot_id) = self.bots.get(idx).map(|b| b.config.id.clone()) else {
-            return;
-        };
-        let currently_online = self
-            .runtime_by_bot
-            .get(&bot_id)
-            .is_some_and(|r| r.online);
-        if currently_online {
-            match daemon_stop_bot(&bot_id) {
-                Ok(_) => {
-                    self.refresh();
-                    self.status_note = Some((format!("常驻 Bot `{bot_id}` 已下线"), false));
-                }
-                Err(err) => self.status_note = Some((format!("下线失败: {err}"), true)),
-            }
-        } else {
-            match daemon_start_bot(&bot_id) {
-                Ok(sid) => {
-                    self.refresh();
-                    self.status_note = Some((
-                        format!("常驻 Bot `{bot_id}` 已上线（会话 {sid}，IM 自动保持连接）"),
-                        false,
-                    ));
-                }
-                Err(err) => self.status_note = Some((format!("上线失败: {err}"), true)),
-            }
-        }
-    }
-
     /// 切换第 `idx` 个 Bot 的启用/停用状态并持久化。
     pub(crate) fn toggle_bot_enabled(&mut self, idx: usize) {
         let Some(mut profile) = self.bots.get(idx).cloned() else {
@@ -252,7 +262,11 @@ impl PersonalHubModalState {
         match self.scheduler.bots.save_config(&mut profile.config) {
             Ok(()) => {
                 let id = profile.config.id.clone();
-                let state = if profile.config.enabled { "启用" } else { "停用" };
+                let state = if profile.config.enabled {
+                    "启用"
+                } else {
+                    "停用"
+                };
                 self.refresh();
                 self.status_note = Some((format!("Bot `{id}` 已{state}"), false));
             }
@@ -260,26 +274,22 @@ impl PersonalHubModalState {
         }
     }
 
-    /// 循环切换第 `idx` 个 Bot 的权限模式。
-    pub(crate) fn cycle_bot_mode(&mut self, idx: usize) {
-        let Some(mut profile) = self.bots.get(idx).cloned() else {
+    /// 【Winc Agent】【权限选择】将索引 idx 对应的 Bot 切到 mode，完全放行需明确确认，无返回值。
+    fn set_bot_mode(&mut self, idx: usize, mode: BotPermissionMode) {
+        let Some(mut config) = self.bots.get(idx).map(|b| b.config.clone()) else {
             return;
         };
-        profile.config.permission_mode = match profile.config.permission_mode {
-            BotPermissionMode::ReadOnly => BotPermissionMode::Ask,
-            BotPermissionMode::Ask => BotPermissionMode::AcceptEdits,
-            BotPermissionMode::AcceptEdits => BotPermissionMode::FullAccess,
-            BotPermissionMode::FullAccess => BotPermissionMode::ReadOnly,
-        };
-        let next = profile.config.permission_mode;
-        match self.scheduler.bots.save_config(&mut profile.config) {
-            Ok(()) => {
-                let id = profile.config.id.clone();
-                self.refresh();
-                self.status_note = Some((format!("Bot `{id}` 权限模式已切换为 {next:?}"), false));
-            }
-            Err(err) => self.status_note = Some((format!("切换权限失败: {err}"), true)),
+        let action = PersonalHit::SetBotMode(idx, mode);
+        if config.permission_mode == mode {
+            self.confirm = None;
+            return;
         }
+        if mode == BotPermissionMode::FullAccess && self.confirm != Some(action) {
+            self.confirm = Some(action);
+            return;
+        }
+        config.permission_mode = mode;
+        self.persist(config);
     }
 
     /// 一键回滚第 `idx` 个 Bot 的最近一次 `MEMORY.md` 快照。
@@ -308,10 +318,7 @@ impl PersonalHubModalState {
         match self.scheduler.inbox.resolve(&item.id, kind, "winc") {
             Ok(updated) => {
                 self.refresh();
-                self.status_note = Some((
-                    format!("已处理 #{short} ({:?}): {}", updated.status, updated.title),
-                    false,
-                ));
+                self.status_note = Some((format!("已处理 #{short}  {}", updated.title), false));
             }
             Err(err) => self.status_note = Some((format!("裁决失败: {err}"), true)),
         }
@@ -332,17 +339,21 @@ pub(crate) const fn bot_mode_label_zh(mode: BotPermissionMode) -> &'static str {
         BotPermissionMode::ReadOnly => "只读",
         BotPermissionMode::Ask => "询问 (Ask)",
         BotPermissionMode::AcceptEdits => "允许编辑",
-        BotPermissionMode::FullAccess => "工作区放行",
+        BotPermissionMode::FullAccess => "完全放行 (Full)",
     }
 }
 
 impl App {
     /// 打开独立居中的 Personal Agent 面板（`/bots`、`/inbox`、`/schedule` 或顶栏徽标入口）。
     pub(crate) fn open_agent_personal_hub(&mut self, tab: PersonalHubTab) {
-        let st = PersonalHubModalState::load_default(tab);
-        self.agent.personal_inbox_pending = st.inbox.len();
-        self.sync_agent_sidebar_bots_from_hub(&st.bots, &st.runtime_by_bot);
+        let mut st = PersonalHubModalState::load_default(tab);
+        st.page = self.agent_workspace_mode();
+        if !matches!(tab, PersonalHubTab::Sessions | PersonalHubTab::Settings) {
+            self.agent.personal_inbox_pending = st.inbox.len();
+            self.sync_agent_sidebar_bots_from_hub(&st.bots, &st.runtime_by_bot);
+        }
         self.agent.modal = Some(AgentModal::PersonalHub(Box::new(st)));
+        self.request_hub_runtime(None);
         self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.request_redraw();
     }
@@ -354,6 +365,7 @@ impl App {
         self.sync_agent_sidebar_bots_from_hub(&st.bots, &st.runtime_by_bot);
         self.enter_settings_agent_subpage(SettingsAgentSubpage::PersonalBots);
         self.agent.modal = Some(AgentModal::PersonalHub(Box::new(st)));
+        self.request_hub_runtime(None);
         self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.request_redraw();
     }
@@ -411,16 +423,18 @@ impl App {
             self.agent.active_bot = None;
             self.refresh_bot_overview(false);
             self.agent.pending_bot_bind = None;
-            if let (Some(host), Some(sid)) =
-                (&self.agent.host, self.agent.transcript.session_id.as_deref())
-            {
+            if let (Some(host), Some(sid)) = (
+                &self.agent.host,
+                self.agent.transcript.session_id.as_deref(),
+            ) {
                 host.send(AcpCommand::SetConfigOption {
                     session_id: sid.to_owned(),
                     config_id: "__bind_bot__".into(),
                     value: String::new(),
                 });
             }
-            self.agent.push_toast("已退出 Bot 绑定，恢复普通对话模式", false);
+            self.agent
+                .push_toast("已退出 Bot 绑定，恢复普通对话模式", false);
             self.request_redraw();
             return;
         };
@@ -428,8 +442,10 @@ impl App {
         let profile = match store.load_bot(id) {
             Ok(Some(p)) => p,
             Ok(None) => {
-                self.agent
-                    .push_toast(format!("未找到 Bot `{id}`，可先在 Personal Bots 中创建"), true);
+                self.agent.push_toast(
+                    format!("未找到 Bot `{id}`，可先在 Personal Bots 中创建"),
+                    true,
+                );
                 self.request_redraw();
                 return;
             }
@@ -457,9 +473,10 @@ impl App {
         // 2. 记录活跃 Bot 身份并向内置内核下发 __bind_bot__（会话尚未就绪时暂存待 SessionReady 补发）
         self.agent.active_bot = Some((profile.config.id.clone(), profile.config.name.clone()));
         self.refresh_bot_overview(false);
-        if let (Some(host), Some(sid)) =
-            (&self.agent.host, self.agent.transcript.session_id.as_deref())
-        {
+        if let (Some(host), Some(sid)) = (
+            &self.agent.host,
+            self.agent.transcript.session_id.as_deref(),
+        ) {
             host.send(AcpCommand::SetConfigOption {
                 session_id: sid.to_owned(),
                 config_id: "__bind_bot__".into(),
@@ -505,15 +522,33 @@ impl App {
     /// 分发 Personal Agent 面板内全部交互控件点击。
     pub(crate) fn handle_agent_personal_hit(&mut self, action: PersonalHit, x: f32, y: f32) {
         match action {
+            PersonalHit::Action(action) => self.handle_hub_action(action, x, y),
+            PersonalHit::Plan(action) => {
+                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    st.plan_action(action);
+                }
+                if matches!(
+                    action,
+                    PlanAction::Save
+                        | PlanAction::Toggle(..)
+                        | PlanAction::Remove(..)
+                        | PlanAction::LookAround(_)
+                        | PlanAction::Upkeep(_)
+                ) {
+                    self.refresh_bot_overview(true);
+                }
+            }
             PersonalHit::SelectTab(slot) => {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
                     st.active_tab = PersonalHubTab::from_slot(slot);
+                    st.reset_page();
                     st.scroll = 0.0;
                     st.create_focused = false;
                 }
             }
             PersonalHit::CreateBotField => {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                    st.field = None;
                     st.create_focused = true;
                     st.status_note = None;
                 }
@@ -531,10 +566,13 @@ impl App {
             }
             PersonalHit::ChatWithBot(idx) => {
                 let target = match self.agent.modal.as_ref() {
-                    Some(AgentModal::PersonalHub(st)) => st
-                        .bots
-                        .get(idx)
-                        .map(|b| (b.config.id.clone(), st.scheduler.bots.clone(), st.probe_daemon)),
+                    Some(AgentModal::PersonalHub(st)) => st.bots.get(idx).map(|b| {
+                        (
+                            b.config.id.clone(),
+                            st.scheduler.bots.clone(),
+                            st.probe_daemon,
+                        )
+                    }),
                     _ => None,
                 };
                 if let Some((bot_id, store, prefer_daemon)) = target {
@@ -542,14 +580,7 @@ impl App {
                     return;
                 }
             }
-            PersonalHit::ToggleBotOnline(idx) => {
-                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
-                    st.toggle_bot_online(idx);
-                    let bots = st.bots.clone();
-                    let rt = st.runtime_by_bot.clone();
-                    self.sync_agent_sidebar_bots_from_hub(&bots, &rt);
-                }
-            }
+            PersonalHit::ToggleBotOnline(idx) => self.request_hub_runtime(Some(idx)),
             PersonalHit::ToggleBotRoleMode(idx) => {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
                     st.toggle_bot_role_mode(idx);
@@ -560,9 +591,9 @@ impl App {
                     st.toggle_bot_enabled(idx);
                 }
             }
-            PersonalHit::CycleBotMode(idx) => {
+            PersonalHit::SetBotMode(idx, mode) => {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
-                    st.cycle_bot_mode(idx);
+                    st.set_bot_mode(idx, mode);
                 }
             }
             PersonalHit::UndoBotMemory(idx) => {
@@ -598,8 +629,11 @@ impl App {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
                     st.refresh();
                     self.agent.personal_inbox_pending = st.inbox.len();
-                    st.status_note = Some(("已刷新本地 Bots、Needs You 与 Up Next".to_owned(), false));
+                    if !matches!(st.status_note, Some((_, true))) {
+                        st.status_note = Some(("已更新".into(), false));
+                    }
                 }
+                self.request_hub_runtime(None);
             }
             PersonalHit::Close => {
                 if self.is_agent_modal_embedded_in_settings() {

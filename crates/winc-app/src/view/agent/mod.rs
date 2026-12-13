@@ -82,6 +82,13 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
     frame.surface(panel, background);
 
     frame.within(panel, |frame| {
+        if app.hub_page().is_some() {
+            app.hits.agent.main_area = panel;
+            app.hits.agent.modal_card = Some(panel);
+            app.hits.agent.composer_card = None;
+            modals::personal::draw(app, frame, panel);
+            return;
+        }
         // 2. 【Winc Agent】【工作区】先分配导航及当前 Bot 概览，再按剩余宽度排版对话
         let Some(main_area) = workspace::draw_columns(app, frame, panel) else {
             return;

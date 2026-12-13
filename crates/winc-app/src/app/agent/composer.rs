@@ -488,11 +488,10 @@ impl App {
                                 self.save_agent_codemode_modal();
                                 return;
                             }
-                            Some(AgentModal::PersonalHub(st)) if st.create_focused => {
-                                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
-                                    st.create_bot();
+                            Some(AgentModal::PersonalHub(st)) => {
+                                if let Some(action) = st.enter_action() {
+                                    self.handle_agent_personal_hit(action, 0.0, 0.0);
                                 }
-                                self.request_redraw();
                                 return;
                             }
                             Some(AgentModal::Btw(_)) => {
@@ -503,6 +502,11 @@ impl App {
                         }
                     }
                     Key::Named(NamedKey::Tab) => {
+                        if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
+                            st.step_field(shift);
+                            self.request_redraw();
+                            return;
+                        }
                         if let Some(AgentModal::Jev(st)) = &mut self.agent.modal {
                             st.focused = st.focused.step(shift);
                             self.reset_blink();

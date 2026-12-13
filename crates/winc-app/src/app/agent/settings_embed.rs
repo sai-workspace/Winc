@@ -36,7 +36,7 @@ impl SettingsAgentSubpage {
             Self::PromptConfig => "内置提示词配置",
             Self::CodeMode => "Code Mode 沙箱",
             Self::SystemPrompt => "系统提示词审查",
-            Self::PersonalBots => "Personal Bots 与 Needs You",
+            Self::PersonalBots => "Bot、待处理与自动化",
         }
     }
 

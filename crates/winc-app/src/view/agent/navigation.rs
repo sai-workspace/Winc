@@ -123,13 +123,15 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
         }
         let hit = AgentHit::Workspace(action);
         let r = Rect::new(6.0, y, 28.0, 28.0);
-        let active = match action {
-            Action::Conversations => !app.agent.workspace_ui.editor && !app.commit_shown(),
-            Action::Git => app.commit_shown(),
-            Action::Filters => {
-                app.agent.workspace_ui.filters || app.agent.sidebar_backend_filter.is_some()
-            }
-            _ => false,
+        use crate::app::agent::personal_panel::PersonalHubTab as Tab;
+        let active = match app.hub_page() {
+            Some(Tab::Inbox) => action == Action::Inbox,
+            Some(Tab::Bots) => action == Action::ManageBots,
+            Some(Tab::Schedule) => action == Action::Schedule,
+            Some(Tab::Settings) => action == Action::Settings,
+            Some(Tab::Sessions) => action == Action::Filters,
+            None if app.commit_shown() => action == Action::Git,
+            None => action == Action::Conversations && !app.agent.workspace_ui.editor,
         };
         let hover = app.pointer.hover == crate::app::Hover::Agent(hit);
         if active || hover {

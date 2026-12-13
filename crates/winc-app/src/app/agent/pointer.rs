@@ -27,6 +27,12 @@ impl App {
     /// 判断窗口坐标 `(x, y)` 是否命中 Agent 浮层、内联编辑条或右侧停靠面板内的交互元素。
     pub(in crate::app) fn agent_pointer_target_at(&self, x: f32, y: f32) -> Option<AgentPointerTarget> {
         // 1. 浮层（Connect / Picker / Tree / Goal / Inspector）置顶阻断全部底层区域
+        if self.hub_page().is_some() {
+            if let Some(hit) = self.hits.agent.hit_at(x, y) {
+                return Some(AgentPointerTarget::Hit(hit));
+            }
+            return self.layout.agent.contains(x, y).then_some(AgentPointerTarget::ModalBody);
+        }
         if self.agent.modal.is_some() {
             if let Some(hit) = self.hits.agent.hit_at(x, y)
                 && hit.is_modal_hit()
@@ -173,6 +179,9 @@ impl App {
 
     /// 派发并执行具体 [`AgentHit`] 控件点击。
     pub(in crate::app) fn handle_agent_hit_click(&mut self, hit: AgentHit, x: f32, y: f32) {
+        if self.hub_page().is_some() && !matches!(hit, AgentHit::Personal(_)) {
+            self.close_agent_modal();
+        }
         self.settle_workspace_navigation(hit);
         if self.agent.child_view.is_some() && self.handle_child_view_timeline_toggle(hit) {
             return;

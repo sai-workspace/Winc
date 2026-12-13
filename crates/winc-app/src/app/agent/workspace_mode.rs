@@ -16,7 +16,6 @@ pub(crate) struct WorkspaceUi {
     return_docked: bool,
     pub(crate) overview: BotOverview,
     pub(crate) bots_collapsed: bool,
-    pub(crate) filters: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +56,7 @@ impl WorkspaceAction {
             Self::Inbox => "打开待处理的审批与提问",
             Self::Schedule => "查看自动化与计划",
             Self::ManageBots => "创建和管理 Bot",
-            Self::Filters => "按后端筛选对话",
+            Self::Filters => "搜索和筛选历史对话",
             Self::BotChat(_) => "打开主聊天",
             Self::ToggleBots => "展开或收起 Bot",
             Self::ToggleOverview => "显示或隐藏当前 Bot 的事项",
@@ -329,6 +328,12 @@ impl App {
     /// 【Winc Agent】【工作区操作】根据 action 分发导航、模式和 Bot 操作，无返回值。
     pub(super) fn handle_workspace_action(&mut self, action: WorkspaceAction) {
         use WorkspaceAction as A;
+        if matches!(
+            action,
+            A::Inbox | A::Schedule | A::ManageBots | A::Filters | A::Settings
+        ) {
+            self.set_workspace_editor(false);
+        }
         match action {
             A::Git | A::GitTab => {
                 // 1. 【Winc Agent】【版本管理】仅在主动点击 Git 后启用模块，沿用原生扫描和仓库选择
@@ -345,15 +350,8 @@ impl App {
             A::ManageBots => self.open_agent_personal_hub(PersonalHubTab::Bots),
             A::Inbox => self.open_agent_personal_hub(PersonalHubTab::Inbox),
             A::Schedule => self.open_agent_personal_hub(PersonalHubTab::Schedule),
-            A::Settings => self.open_settings(),
-            A::Filters => {
-                if self.agent.sidebar_backend_filter.take().is_some() {
-                    self.agent.workspace_ui.filters = false;
-                } else {
-                    self.agent.workspace_ui.filters = !self.agent.workspace_ui.filters;
-                }
-                self.agent.thread_list_scroll = 0.0;
-            }
+            A::Settings => self.open_agent_personal_hub(PersonalHubTab::Settings),
+            A::Filters => self.open_agent_personal_hub(PersonalHubTab::Sessions),
             A::BotChat(idx) => {
                 self.click_agent_sidebar_bot(idx);
                 self.set_workspace_editor(false);

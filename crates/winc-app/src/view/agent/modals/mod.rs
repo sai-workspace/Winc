@@ -58,6 +58,9 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         return;
     };
 
+    if app.hub_page().is_some() {
+        return;
+    }
     // 1. 下拉选择器走触发锚定浮层
     if matches!(modal_kind, ModalKind::Picker) {
         picker::draw_anchored(app, frame);
