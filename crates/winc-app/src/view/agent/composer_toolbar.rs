@@ -10,7 +10,7 @@ use crate::app::App;
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::icons::{self, Direction};
 use crate::theme::RADIUS_ROW;
-use crate::view::{center, ui_text_small};
+use crate::view::{center, truncate_end, ui_text_small};
 
 const ACTION: f32 = 32.0;
 const TOOL: f32 = 28.0;
@@ -131,36 +131,72 @@ pub(super) fn draw_toolbar(
         left += TOOL + 4.0;
     }
 
-    // 2. 【Winc Agent】【模型选择】思考等级单独可点，窄窗口优先收起模型文字
-    if right - left >= TOOL * 2.0 + 4.0
-        && let Some(effort) = app.current_agent_effort_label()
+    // 2. 【Winc Agent】【模型选择】优先显示所选模型，窄屏保留思考等级按钮和上下文进度环
+    let font = Font::ui(app.fonts.ui_small);
+    let gap = 4.0;
+    let reserve_meter = if app.agent.transcript.context_window > 0 && right - left >= 132.0 {
+        TOOL + gap
+    } else {
+        0.0
+    };
+    if right - left >= TOOL * 2.0 + gap
+        && let Some(effort) = app.current_agent_effort_label().filter(|s| !s.is_empty())
     {
-        let effort_rect = slot(right - TOOL, TOOL);
-        tool(app, frame, effort_rect, AgentHit::ComposerPickEffort, hover);
+        let label = truncate_end(frame, &effort, font.size, 76.0);
+        let full = frame.measure(font, &label).ceil() + TOOL;
+        let show = right - left - reserve_meter >= full + 172.0;
+        let width = if show { full } else { TOOL };
+        let r = slot(right - width, width);
+        tool(app, frame, r, AgentHit::ComposerPickEffort, hover);
+        if show {
+            ui_text_small(frame, app, r.x + 5.0, r, &label, p.text_muted, r);
+        }
         agent_icons::effort_bars(
             frame,
-            center(effort_rect),
+            (r.right() - 12.0, cy),
             effort_signal_level(&effort),
             p.text_muted,
             ui::hairline(p),
-            effort_rect,
+            r,
         );
-        right = effort_rect.x - 4.0;
+        right = r.x - gap;
     }
-    let font = Font::ui(app.fonts.ui_small);
-    if right - left >= TOOL {
-        let full = (frame.measure(font, "模型") + 40.0).ceil().max(64.0);
-        let width = if right - left >= full { full } else { TOOL };
+    let available = right - left - reserve_meter;
+    if available >= TOOL {
+        let name = app.current_agent_composer_model_label();
+        let name = if available < 194.0 && !app.active_agent_is_builtin() {
+            name.rsplit_once(" · ")
+                .map_or(name.as_str(), |(_, model)| model)
+        } else {
+            &name
+        };
+        let show = available >= 64.0;
+        let arrow = available >= 118.0;
+        let padding = if arrow { 40.0 } else { 27.0 };
+        let text = truncate_end(
+            frame,
+            name,
+            font.size,
+            (available - padding).clamp(0.0, 286.0),
+        );
+        let width = if show {
+            (frame.measure(font, &text).ceil() + padding).clamp(64.0, available)
+        } else {
+            TOOL
+        };
         let model = slot(right - width, width);
         tool(app, frame, model, AgentHit::ComposerPickModel, hover);
-        let logo_x = if width == TOOL {
-            center(model).0
-        } else {
-            model.x + 12.0
-        };
-        draw_composer_model_logo(app, frame, (logo_x, cy), p.text_muted, model);
-        if width == full {
-            ui_text_small(frame, app, model.x + 22.0, model, "模型", p.text, model);
+        draw_composer_model_logo(
+            app,
+            frame,
+            (model.x + if show { 11.0 } else { TOOL / 2.0 }, cy),
+            p.text_muted,
+            model,
+        );
+        if show {
+            ui_text_small(frame, app, model.x + 22.0, model, &text, p.text, model);
+        }
+        if arrow {
             icons::chevron(
                 frame,
                 (model.right() - 9.0, cy),
@@ -170,7 +206,7 @@ pub(super) fn draw_toolbar(
                 model,
             );
         }
-        right = model.x - 4.0;
+        right = model.x - gap;
     }
 
     // 3. 【Winc Agent】【上下文用量】在剩余空间内按需展示百分比，避免挤压操作按钮

@@ -15,6 +15,7 @@ fn composer_keeps_workspace_below_card_and_actions_separate() {
             blank_app(dark)
         };
         app.agent.open = true;
+        app.agent.fallback_model_name = "workbuddy/hy4flash-free (opus)".into();
         app.agent.activated = true;
         app.agent.maximized = !dark;
         app.agent.width = 340.0;
@@ -57,6 +58,8 @@ fn composer_keeps_workspace_below_card_and_actions_separate() {
             assert!(hits.hit_rect(AgentHit::ComposerToggleAutoAttach).is_some());
         } else {
             assert!(card.w >= 700.0);
+            assert!(hits.hit_rect(AgentHit::ComposerPickModel).unwrap().w > 150.0);
+            assert!(hits.hit_rect(AgentHit::ComposerPickEffort).unwrap().w > 40.0);
         }
         assert!(workspace.y >= card.bottom());
         assert!(input.y > card.y && input.y - card.y <= 14.0);
