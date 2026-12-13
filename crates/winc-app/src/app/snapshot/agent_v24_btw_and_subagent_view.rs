@@ -39,6 +39,7 @@ fn rich_worker_snapshot(worker_id: &str, name: &str, busy: bool) -> WorkerDetail
     tr.append_assistant(&format!("### {name} 结论\n\n子代理已完成校验，未发现回归。"));
 
     WorkerDetailSnapshot {
+        config_options: vec![],
         summary: WorkerSummary {
             worker_id: worker_id.into(),
             name: name.into(),

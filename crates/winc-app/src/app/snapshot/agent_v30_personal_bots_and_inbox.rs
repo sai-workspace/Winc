@@ -220,6 +220,7 @@ fn worker_worktree_one_click_ide_handoff_opens_isolated_folder() {
         last_error: None,
     };
     app.agent.managed_workers.push(WorkerDetailSnapshot {
+        config_options: vec![],
         summary,
         busy: false,
         pending_permission: None,

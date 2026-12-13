@@ -16,6 +16,7 @@ use crate::app::agent::{AgentHit, AgentModal};
 
 fn sample_workers() -> Vec<WorkerDetailSnapshot> {
     let w1 = WorkerDetailSnapshot {
+        config_options: vec![],
         summary: WorkerSummary {
             worker_id: "w-1".into(),
             name: "audit-codex".into(),
@@ -85,6 +86,7 @@ fn sample_workers() -> Vec<WorkerDetailSnapshot> {
     };
 
     let w2 = WorkerDetailSnapshot {
+        config_options: vec![],
         summary: WorkerSummary {
             worker_id: "w-2".into(),
             name: "coder-fix".into(),
