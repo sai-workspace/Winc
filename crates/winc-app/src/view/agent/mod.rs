@@ -1,5 +1,8 @@
 //! 【Winc Agent】【桌面视图入口】同时承载右侧停靠分栏与宽屏双栏（左线程栏 + 右主对话区）两种桌面布局模式。
 
+mod workspace;
+mod navigation;
+mod bot_overview;
 pub(crate) mod activity;
 pub(crate) mod area_scrollbar;
 pub(crate) mod child_view_banner;
@@ -42,7 +45,6 @@ pub(crate) mod wrap_cache;
 use cpui_render::{Font, Frame, Rect};
 
 use crate::app::App;
-use crate::app::agent::AGENT_MAXIMIZED_RAIL_W;
 use crate::view::{truncate_end, ui_text_small};
 
 /// 绘制右侧 Agent 停靠分栏（含可拖动分隔条与双栏/单栏自适应内容区）。
@@ -76,23 +78,9 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
     frame.surface(panel, p.editor_bg);
 
     frame.within(panel, |frame| {
-        // 2. 宽屏双栏工作区模式：左侧线程栏采用静谧异色表面 + 1px 清晰边界缝线（参考 Synara 布局层次）
-        let dual_column = app.agent.maximized && panel.w >= 620.0;
-        let main_area = if dual_column {
-            let rail_w = AGENT_MAXIMIZED_RAIL_W.min((panel.w * 0.26).max(216.0));
-            let rail = Rect::new(panel.x, panel.y, rail_w, panel.h);
-            frame.surface(rail, ui::sidebar_surface(p));
-            sidebar::draw_thread_rail(app, frame, rail, false);
-            let sep = Rect::new(rail.right(), panel.y, 1.0, panel.h);
-            frame.rect(sep, p.border);
-            Rect::new(
-                sep.right(),
-                panel.y,
-                (panel.right() - sep.right()).max(140.0),
-                panel.h,
-            )
-        } else {
-            panel
+        // 2. 【Winc Agent】【工作区】先分配导航及当前 Bot 概览，再按剩余宽度排版对话
+        let Some(main_area) = workspace::draw_columns(app, frame, panel) else {
+            return;
         };
 
         app.hits.agent.main_area = main_area;

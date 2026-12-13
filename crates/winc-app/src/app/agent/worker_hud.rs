@@ -126,6 +126,7 @@ impl App {
     /// 【Winc Agent】【同步当前标签页的 Worker 数据源】切入 `daemon` 常驻 Bot 标签时开启守护进程
     /// Worker 增量快照同步，切回本地 `builtin` / ACP 标签时恢复进程内 `WorkerRuntime` 快照并对账状态。
     pub(in crate::app) fn sync_agent_worker_scope(&mut self) {
+        self.refresh_bot_overview(false);
         let daemon_bot_id = if self.active_agent_backend_id() == "daemon" {
             self.agent
                 .active_bot

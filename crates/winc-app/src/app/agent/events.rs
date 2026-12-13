@@ -15,6 +15,7 @@ use crate::app::Focus;
 impl App {
     /// 非阻塞排空来自 `AgentHost` 多后端池的异步事件并按所属后端分发更新 UI 状态。
     pub(in crate::app) fn poll_agent(&mut self) {
+        self.receive_bot_overview();
         let Some(host) = &self.agent.host else {
             return;
         };
@@ -462,6 +463,7 @@ impl App {
                     if std::mem::take(&mut self.agent.turn_touched_workspace) {
                         self.sync_agent_workspace_changes();
                     }
+                    self.refresh_bot_overview(true);
                     self.agent.markdown_cache.sweep_memo();
                     self.request_async_session_discovery(false);
                     self.drain_queued_agent_prompts_if_idle();

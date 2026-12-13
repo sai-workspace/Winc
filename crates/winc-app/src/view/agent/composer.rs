@@ -193,6 +193,8 @@ pub(super) fn draw_composer(
         "输入发给当前 Worker 的消息…"
     } else if app.agent.busy {
         "输入内容插话引导，或排队执行…"
+    } else if app.agent.active_bot.is_some() {
+        "发送消息，或交给 Bot 一件事…"
     } else {
         "有问题尽管问，@ 或 /"
     };

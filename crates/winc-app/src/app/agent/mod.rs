@@ -3,6 +3,8 @@
 //! 本模块不直接引用任何 `crate::view` 类型，与 Winc 的逻辑/绘制分层严格一致。
 
 pub mod acp_panel;
+pub(crate) mod workspace_mode;
+pub(crate) mod bot_overview;
 pub mod async_turn;
 pub mod btw_panel;
 mod child_history;
@@ -63,7 +65,7 @@ pub mod workspaces;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use winc_agent::acp::{
     ConfigOption, ImagePayload, ModeInfo, SessionSummary, SlashCommandInfo, SystemPromptSnapshot,
@@ -97,9 +99,6 @@ pub(crate) const MIN_AGENT_WIDTH: f32 = 300.0;
 pub(crate) const AGENT_EDITOR_MIN_WIDTH: f32 = 320.0;
 /// Agent 停靠栏最大化为 Codex 双栏布局时左侧线程导航宽度（逻辑像素）。
 pub(crate) const AGENT_MAXIMIZED_RAIL_W: f32 = 248.0;
-/// 停靠栏最大化动画时长（与终端一致的流畅过渡）。
-const GROW_DURATION: Duration = Duration::from_millis(240);
-
 /// 发送队列中的单条待发消息。
 #[derive(Debug, Clone)]
 pub(crate) struct QueuedPrompt {
@@ -123,6 +122,7 @@ pub struct AgentState {
     pub(crate) open: bool,
     /// Agent 是否占满编辑区一栏（Codex Desktop 双栏宽屏工作区模式）。
     pub(crate) maximized: bool,
+    pub(crate) workspace_ui: workspace_mode::WorkspaceUi,
     /// Agent 停靠栏是否位于编辑区左侧（`false` 为右侧停靠，`true` 为左侧停靠）。
     pub(crate) dock_left: bool,
     /// Agent 打开且编辑区无任何已打开文件标签时，是否隐藏空欢迎面板。
@@ -386,6 +386,7 @@ impl Default for AgentState {
         Self {
             open: false,
             maximized: false,
+            workspace_ui: Default::default(),
             dock_left: false,
             hide_welcome_editor: true,
             width: DEFAULT_AGENT_WIDTH,
@@ -617,7 +618,9 @@ impl App {
         let from = self.agent_shown();
         self.agent.open = true;
         self.agent.activated = true;
-        self.state.agent_open = true;
+        if !was_open {
+            self.update_state(|state| state.agent_open = true);
+        }
         if !was_open && self.editor.active.is_none() {
             self.agent.hide_welcome_editor = true;
             self.state.agent_hide_welcome = true;
@@ -650,6 +653,8 @@ impl App {
         }
         let from = self.agent_shown();
         self.cancel_agent_btw_request_only();
+        self.agent.maximized = false;
+        self.agent.workspace_ui = Default::default();
         self.agent.open = false;
         if !self.is_agent_modal_embedded_in_settings() {
             self.agent.modal = None;
@@ -658,7 +663,7 @@ impl App {
         self.agent.completion_menu = None;
         self.agent.timeline_scroll_target = None;
         self.agent.thread_list_scroll_target = None;
-        self.state.agent_open = false;
+        self.update_state(|state| { state.agent_open = false; state.agent_maximized = false; });
         self.agent.motion = self
             .clock(SIDEBAR_ANIMATION)
             .map(|clock| AgentPanelMotion { from, clock });
@@ -667,52 +672,6 @@ impl App {
         }
         self.relayout();
         self.request_redraw();
-    }
-
-    /// 在「右侧停靠分栏」与「Codex 宽屏两栏工作区最大化」模式之间切换。
-    pub(crate) fn toggle_agent_maximize(&mut self) {
-        if !self.agent.open {
-            self.open_agent();
-        }
-        self.agent.maximized = !self.agent.maximized;
-        self.state.agent_maximized = self.agent.maximized;
-        self.agent.grow = self.clock(GROW_DURATION);
-        self.relayout();
-        self.request_redraw();
-    }
-
-    /// 窗口建立后按上次状态恢复 Agent 停靠栏（直接到位，无开场动画）。
-    pub(in crate::app) fn restore_agent_for_window(&mut self) {
-        if self.frame.bench.silent() {
-            return;
-        }
-        if let Some(w) = self.state.agent_width
-            && w >= MIN_AGENT_WIDTH
-        {
-            self.agent.width = w;
-        }
-        self.agent.dock_left = self.state.agent_dock_left;
-        // 顶栏已移除手动放大按钮：单独存在（无打开文件）时默认铺满工作列，避免旧状态遗留卡在双栏最大化
-        self.agent.hide_welcome_editor = true;
-        self.agent.workspaces = self.state.agent_workspaces.clone();
-        if self.config.agent_enabled == Some(true) || self.state.agent_open {
-            self.agent.activated = true;
-        }
-        if self.state.agent_open {
-            self.agent.open = true;
-            self.agent.maximized = false;
-            self.state.agent_maximized = false;
-            self.agent.motion = None;
-            self.agent.grow = None;
-            self.ensure_agent_started();
-            if !self.agent.code_mode_loaded {
-                self.refresh_cached_agent_code_mode();
-            }
-            if self.agent.recent_sessions.is_empty() {
-                self.request_async_session_discovery(false);
-            }
-        }
-        self.relayout();
     }
 
     /// 切换 Agent 停靠方向（编辑区左侧 / 右侧）并持久化至状态。

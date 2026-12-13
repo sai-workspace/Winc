@@ -321,7 +321,9 @@ impl App {
         self.ensure_agent_host_only();
         let host_empty = self.agent.host.as_ref().is_none_or(|h| !h.is_started());
         let mut backend = self.active_agent_backend_id();
-        let need_start = host_empty
+        // 1. 【Winc Agent】【新建对话】常驻 Bot 只有一条历史，新标签交给普通内核
+        let from_bot = self.agent.active_bot.is_some() && backend == "daemon";
+        let need_start = from_bot || host_empty
             || self
                 .agent
                 .host
@@ -331,7 +333,7 @@ impl App {
         let mut started_resolved: Option<ResolvedAcpSpec> = None;
         if need_start {
             let launch = self.agent_launch_config();
-            let start_res = if host_empty {
+            let start_res = if host_empty || from_bot {
                 let acp_cfg = self.load_agent_acp_config();
                 let spec = self
                     .config
@@ -389,6 +391,7 @@ impl App {
             (!trimmed_cwd.is_empty()).then(|| PathBuf::from(trimmed_cwd));
         self.agent.last_cwd = (!trimmed_cwd.is_empty()).then(|| trimmed_cwd.to_owned());
         self.reset_foreground_transcript_for_new_session(None, None);
+        self.sync_agent_worker_scope();
 
         // 3. 若该后端已完成握手立即下发 NewSession，否则等待 Initialized 事件统一派发
         if !newly_started

@@ -34,6 +34,7 @@ pub(in crate::view) fn agent_tip(app: &App) -> Option<(Rect, String)> {
 /// - 提示文案；无需显示提示时返回 `None`
 fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
     let text = match hit {
+        AgentHit::Workspace(action) => action.tooltip(app),
         AgentHit::HeaderThreadSwitcher => "切换历史对话或并行线程 (/sessions)".to_owned(),
         AgentHit::AgentTab(idx) => {
             if let Some(tab) = app.agent_open_tabs().get(idx) {
@@ -264,14 +265,7 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             }
         }
         AgentHit::ComposerPickMode => {
-            let mode = app.agent.current_mode.as_str();
-            let label = match mode {
-                "" | "default" => "默认审批",
-                "yolo" | "full" | "bypassPermissions" | "full-auto" => "完全放行",
-                "plan" => "规划模式",
-                "accept-edits" | "acceptEdits" => "自动接受修改",
-                _ => mode,
-            };
+            let label = app.agent_mode_label();
             format!("切换执行权限模式（当前：{label}）")
         }
         AgentHit::ComposerPickModel => {

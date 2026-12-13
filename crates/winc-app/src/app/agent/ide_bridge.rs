@@ -283,10 +283,7 @@ impl App {
 
     /// 使用 Winc 原生并排差异视图打开 Agent 工具返回的 `ToolDiff`。
     pub(crate) fn open_agent_diff(&mut self, diff: &ToolDiff) {
-        if self.agent.open && self.agent.maximized {
-            self.agent.maximized = false;
-            self.state.agent_maximized = false;
-        }
+        self.reveal_agent_editor();
         let path_buf = PathBuf::from(&diff.path);
         let name = path_buf
             .file_name()
@@ -302,10 +299,7 @@ impl App {
 
     /// 在 Winc 主编辑器打开 Agent 引用路径并定位至指定行。
     pub(crate) fn open_agent_location(&mut self, raw_path: &str, line_1based: Option<usize>) {
-        if self.agent.open && self.agent.maximized {
-            self.agent.maximized = false;
-            self.state.agent_maximized = false;
-        }
+        self.reveal_agent_editor();
         let candidate = super::path_links::expand_tilde_path(raw_path);
         let path = if candidate.is_absolute() {
             candidate
@@ -370,11 +364,7 @@ impl App {
             self.agent.push_toast("请先在左侧编辑器打开目标文本文件", true);
             return;
         }
-        if self.agent.open && self.agent.maximized {
-            self.agent.maximized = false;
-            self.state.agent_maximized = false;
-            self.relayout();
-        }
+        self.reveal_agent_editor();
         self.focus = Focus::Editor;
         self.run(Command::Insert(code.to_string()));
         self.agent.push_toast("已插入当前编辑器光标处", false);

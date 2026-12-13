@@ -409,6 +409,7 @@ impl App {
         let target = bot_id.map(str::trim).filter(|s| !s.is_empty());
         let Some(id) = target else {
             self.agent.active_bot = None;
+            self.refresh_bot_overview(false);
             self.agent.pending_bot_bind = None;
             if let (Some(host), Some(sid)) =
                 (&self.agent.host, self.agent.transcript.session_id.as_deref())
@@ -455,6 +456,7 @@ impl App {
 
         // 2. 记录活跃 Bot 身份并向内置内核下发 __bind_bot__（会话尚未就绪时暂存待 SessionReady 补发）
         self.agent.active_bot = Some((profile.config.id.clone(), profile.config.name.clone()));
+        self.refresh_bot_overview(false);
         if let (Some(host), Some(sid)) =
             (&self.agent.host, self.agent.transcript.session_id.as_deref())
         {

@@ -173,6 +173,7 @@ impl App {
 
     /// 派发并执行具体 [`AgentHit`] 控件点击。
     pub(in crate::app) fn handle_agent_hit_click(&mut self, hit: AgentHit, x: f32, y: f32) {
+        self.settle_workspace_navigation(hit);
         if self.agent.child_view.is_some() && self.handle_child_view_timeline_toggle(hit) {
             return;
         }
@@ -189,6 +190,7 @@ impl App {
             AgentHit::HeaderNewThread => self.new_agent_thread(),
             AgentHit::HeaderTree => self.execute_agent_input_text("/tree".into()),
             AgentHit::HeaderGoal | AgentHit::GoalTurnBadge(_) => self.open_agent_goal_modal(),
+            AgentHit::Workspace(action) => self.handle_workspace_action(action),
             AgentHit::HeaderDockSide => self.toggle_agent_dock_side(),
             AgentHit::HideWelcomeEditor => self.set_agent_hide_welcome(true),
             AgentHit::HeaderShowWelcome => self.set_agent_hide_welcome(false),

@@ -5,7 +5,6 @@
 
 use cpui_render::{Font, Frame, Rect};
 
-use super::header::AGENT_HEADER_H;
 use super::icons as agent_icons;
 use super::ui;
 use crate::app::agent::AgentHit;
@@ -34,12 +33,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 /// 在给定矩形 `area` 中绘制 Synara 风格折叠项目对话树侧栏。
-pub(super) fn draw_thread_rail(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    area: Rect,
-    in_sidebar: bool,
-) {
+pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect, in_sidebar: bool) {
     if area.w <= 16.0 || area.h <= 32.0 {
         return;
     }
@@ -55,58 +49,16 @@ pub(super) fn draw_thread_rail(
         _ => None,
     };
 
-    // 1. 顶部静谧标题与「新建对话」专属动作行
-    let top_h = if in_sidebar {
-        app.layout.sidebar_header.h.max(28.0)
+    let workspace = !in_sidebar && app.agent_workspace_mode();
+    let filter_top = super::navigation::draw_top(app, frame, area, in_sidebar, hover);
+    let area = if workspace {
+        super::navigation::draw_bottom(app, frame, area, hover)
     } else {
-        AGENT_HEADER_H
+        area
     };
-    let head = Rect::new(area.x, area.y, area.w, top_h);
-    let mut head_left = head.x + 14.0;
-    if !in_sidebar
-        && app.layout.sidebar_button.w > 0.0
-        && app.layout.sidebar_button.y < head.bottom()
-        && app.layout.sidebar_button.right() > head.x
-    {
-        head_left = head_left.max(app.layout.sidebar_button.right() + 6.0);
-    }
-    ui_text(frame, app, head_left, head, "对话", p.text, head);
-
-    let new_row = Rect::new(
-        area.x + 8.0,
-        head.bottom() + 2.0,
-        (area.w - 16.0).max(20.0),
-        29.0,
-    );
-    let new_hov = hover == Some(AgentHit::HeaderNewThread);
-    if new_hov {
-        frame.rect_clipped(new_row, RADIUS_ROW + 2.0, p.hover, area);
-    }
-    let ncy = new_row.y + new_row.h / 2.0;
-    agent_icons::compose_square(
-        frame,
-        (new_row.x + 12.0, ncy),
-        if new_hov { p.text } else { p.text_muted },
-        new_row,
-    );
-    ui_text(
-        frame,
-        app,
-        new_row.x + 25.0,
-        new_row,
-        "新建对话",
-        if new_hov { p.text } else { p.text_muted },
-        new_row,
-    );
-    app.hits.agent.push(new_row, AgentHit::HeaderNewThread);
 
     // 2. 精炼圆角搜索框
-    let filter_box = Rect::new(
-        area.x + 10.0,
-        new_row.bottom() + 6.0,
-        (area.w - 20.0).max(20.0),
-        27.0,
-    );
+    let filter_box = Rect::new(area.x + 10.0, filter_top, (area.w - 20.0).max(20.0), 27.0);
     let focused = app.focus == Focus::Agent(crate::app::AgentFocus::SidebarFilter);
     field_box(app, frame, filter_box, surface, focused, false);
     icons::search(
@@ -129,19 +81,27 @@ pub(super) fn draw_thread_rail(
         filter_box.h,
     );
     let mut filter = std::mem::take(&mut app.agent.sidebar_filter);
-    let caret = draw_bar_field(app, frame, field_rect, &mut filter, "搜索对话…", focused);
+    let caret = draw_bar_field(
+        app,
+        frame,
+        field_rect,
+        &mut filter,
+        if workspace {
+            "搜索 Bot 和对话"
+        } else {
+            "搜索对话…"
+        },
+        focused,
+    );
     app.agent.sidebar_filter = filter;
     if focused {
         app.ime.cursor = caret;
     }
-    app.hits.agent.push(filter_box, AgentHit::SidebarFilterInput);
+    app.hits
+        .agent
+        .push(filter_box, AgentHit::SidebarFilterInput);
     if show_clear {
-        let clr = Rect::new(
-            filter_box.right() - 22.0,
-            filter_box.y + 3.5,
-            20.0,
-            20.0,
-        );
+        let clr = Rect::new(filter_box.right() - 22.0, filter_box.y + 3.5, 20.0, 20.0);
         draw_button(
             frame,
             p,
@@ -155,28 +115,61 @@ pub(super) fn draw_thread_rail(
     }
 
     // 2.5 多后端快捷筛选条（全部 / 内置 / AGY / Codex / Claude）
-    let list_top = draw_backend_filter_strip(
-        app,
-        frame,
-        Rect::new(
-            area.x + 10.0,
-            filter_box.bottom() + 6.0,
-            (area.w - 20.0).max(20.0),
-            21.0,
-        ),
-        surface,
-        hover,
-    );
+    let top = if workspace {
+        super::navigation::draw_shortcuts(app, frame, area, filter_box.bottom() + 5.0, hover)
+    } else {
+        filter_box.bottom() + 6.0
+    };
+    let list_top = if workspace
+        && app.agent.sidebar_backend_filter.is_none()
+        && !app.agent.workspace_ui.filters
+        && !focused
+    {
+        top
+    } else {
+        super::navigation::draw_backend_filter_strip(
+            app,
+            frame,
+            Rect::new(area.x + 10.0, top, (area.w - 20.0).max(20.0), 21.0),
+            surface,
+            hover,
+        )
+    };
 
+    let mut rows = app.agent_thread_rows();
+    let back = if workspace && app.agent.active_bot.is_some() {
+        rows.iter()
+            .position(|r| r.tab_key.as_ref() == Some(&app.agent.active_tab_key))
+    } else {
+        None
+    };
     // 2.6 常驻 Personal Bots 独立分区（有 Bot 配置时展示于项目树上方，单击直达常驻会话）
-    let list_top = super::sidebar_bots::draw_sidebar_bots_section(
-        app,
-        frame,
-        area,
-        list_top,
-        surface,
-        hover,
-    );
+    let mut list_top =
+        super::sidebar_bots::draw_sidebar_bots_section(app, frame, area, list_top, surface, hover);
+
+    // 【Winc Agent】【子任务】主聊天与当前 Bot 的子任务跟随 Bot 分区，保留原有行索引
+    let mut bot_rows = Vec::new();
+    if workspace && app.agent.active_bot.is_some() {
+        for (idx, row) in rows.iter_mut().enumerate() {
+            if Some(idx) != back && !row.is_child() {
+                continue;
+            }
+            if Some(idx) == back {
+                if app.agent.child_view.is_none() {
+                    bot_rows.push(idx);
+                    continue;
+                }
+                row.title = "返回主聊天".to_owned();
+            }
+            if list_top + COMPACT_ROW_H > area.bottom() - 72.0 {
+                continue;
+            }
+            let item = Rect::new(area.x + 16.0, list_top, area.w - 24.0, COMPACT_ROW_H);
+            draw_compact_thread_row(app, frame, idx, row, item, area, surface, hover);
+            bot_rows.push(idx);
+            list_top += COMPACT_ROW_H;
+        }
+    }
 
     // 3. 划分「当前项目 (Projects)」与「其他对话 (Chats)」两组，构建可折叠目录树
     let list_rect = Rect::new(
@@ -187,9 +180,8 @@ pub(super) fn draw_thread_rail(
     );
     app.hits.agent.thread_list_rect = list_rect;
 
-    let rows = app.agent_thread_rows();
     let filtering = !app.agent.sidebar_filter.text().trim().is_empty();
-    if rows.is_empty() {
+    if rows.is_empty() && (!workspace || filtering) {
         app.agent.thread_list_scroll = 0.0;
         app.agent.thread_list_max_scroll = 0.0;
         let empty_y = list_rect.y + 18.0;
@@ -202,7 +194,12 @@ pub(super) fn draw_thread_rail(
             frame,
             app,
             list_rect.x + 14.0,
-            Rect::new(list_rect.x + 14.0, empty_y, (list_rect.w - 28.0).max(20.0), 18.0),
+            Rect::new(
+                list_rect.x + 14.0,
+                empty_y,
+                (list_rect.w - 28.0).max(20.0),
+                18.0,
+            ),
             empty_title,
             p.text_muted,
             list_rect,
@@ -241,6 +238,9 @@ pub(super) fn draw_thread_rail(
     let active_ws_idx = workspaces.iter().position(|w| w.active).unwrap_or(0);
 
     for (idx, row) in rows.iter().enumerate() {
+        if bot_rows.contains(&idx) {
+            continue;
+        }
         let matched = if row.cwd.trim().is_empty() && row.status != ThreadStatusKind::Inactive {
             (!workspaces.is_empty()).then_some(active_ws_idx)
         } else {
@@ -284,7 +284,11 @@ pub(super) fn draw_thread_rail(
         total_h += 4.0;
     }
     let chats_expanded = filtering || app.agent.sidebar_chats_expanded;
-    let chats_visible = if chats_expanded { chat_indices.len() } else { 0 };
+    let chats_visible = if chats_expanded {
+        chat_indices.len()
+    } else {
+        0
+    };
     total_h += 8.0 + GROUP_ROW_H + chats_visible as f32 * COMPACT_ROW_H + 12.0;
 
     let max_scroll = (total_h - list_rect.h).max(0.0);
@@ -294,7 +298,12 @@ pub(super) fn draw_thread_rail(
     let right_gutter = if max_scroll > 1.0 { 8.0 } else { 0.0 };
     if scroll > 1.0 {
         frame.rect_clipped(
-            Rect::new(area.x + 10.0, list_rect.y - 3.0, (area.w - 20.0).max(0.0), 1.0),
+            Rect::new(
+                area.x + 10.0,
+                list_rect.y - 3.0,
+                (area.w - 20.0).max(0.0),
+                1.0,
+            ),
             0.0,
             ui::soft_divider(p),
             area,
@@ -313,12 +322,7 @@ pub(super) fn draw_thread_rail(
                 "项目",
                 list_rect,
             );
-            let add_r = Rect::new(
-                list_rect.right() - 28.0 - right_gutter,
-                y,
-                20.0,
-                20.0,
-            );
+            let add_r = Rect::new(list_rect.right() - 28.0 - right_gutter, y, 20.0, 20.0);
             let add_hov = hover == Some(AgentHit::SidebarAddWorkspace);
             draw_button(frame, p, add_r, list_rect, add_hov, false);
             icons::plus(
@@ -393,9 +397,7 @@ pub(super) fn draw_thread_rail(
                         if plus_hov { p.text } else { p.text_muted },
                         plus_r,
                     );
-                    app.hits
-                        .agent
-                        .push(plus_r.intersect(list_rect), new_ws_hit);
+                    app.hits.agent.push(plus_r.intersect(list_rect), new_ws_hit);
                     right_edge = plus_r.x - 4.0;
                 }
                 let name_txt = truncate_end(
@@ -468,7 +470,10 @@ pub(super) fn draw_thread_rail(
                     let lbl = if show_all {
                         "收起部分对话".to_owned()
                     } else {
-                        format!("展开更多（还有 {} 条）", bucket.len() - DEFAULT_VISIBLE_THREADS)
+                        format!(
+                            "展开更多（还有 {} 条）",
+                            bucket.len() - DEFAULT_VISIBLE_THREADS
+                        )
                     };
                     ui_text_small(
                         frame,
@@ -479,9 +484,7 @@ pub(super) fn draw_thread_rail(
                         if m_hov { p.text_muted } else { p.text_dim },
                         more_r,
                     );
-                    app.hits
-                        .agent
-                        .push(more_r.intersect(list_rect), more_hit);
+                    app.hits.agent.push(more_r.intersect(list_rect), more_hit);
                 }
                 y += 26.0;
             }
@@ -561,7 +564,11 @@ pub(super) fn draw_thread_rail(
                 let active = app.agent_sidebar_dragging()
                     || app.pointer.hover
                         == Hover::Scrollbar(crate::layout::Scrollbar::AgentSidebar);
-                let col = if active { p.scrollbar_active } else { p.scrollbar };
+                let col = if active {
+                    p.scrollbar_active
+                } else {
+                    p.scrollbar
+                };
                 frame.rect_clipped(thumb, SCROLLBAR_THUMB / 2.0, col, list_rect);
                 app.hits.agent.sidebar_scrollbar_thumb = thumb;
             }
@@ -593,7 +600,12 @@ fn draw_compact_thread_row(
     };
     let hovered = hover == Some(select_hit) || hover == Some(AgentHit::ThreadClose(idx));
     if row.is_active {
-        frame.rect_clipped(item, RADIUS_ROW + 2.0, ui::neutral_selected(p, surface), clip);
+        frame.rect_clipped(
+            item,
+            RADIUS_ROW + 2.0,
+            ui::neutral_selected(p, surface),
+            clip,
+        );
     } else if hovered {
         frame.rect_clipped(item, RADIUS_ROW + 2.0, p.hover, clip);
     }
@@ -602,9 +614,16 @@ fn draw_compact_thread_row(
     let lead = (item.x + 11.0, cy);
     match row.status {
         ThreadStatusKind::Running => agent_icons::status_dot(frame, lead, 2.5, p.accent, item),
-        ThreadStatusKind::WaitingInput => agent_icons::status_dot(frame, lead, 2.5, p.warning, item),
+        ThreadStatusKind::WaitingInput => {
+            agent_icons::status_dot(frame, lead, 2.5, p.warning, item)
+        }
         ThreadStatusKind::ActiveIdle => {
-            icons::sparkle(frame, lead, if row.is_active { p.text } else { p.text_dim }, item);
+            icons::sparkle(
+                frame,
+                lead,
+                if row.is_active { p.text } else { p.text_dim },
+                item,
+            );
         }
         ThreadStatusKind::Inactive => icons::sparkle(frame, lead, p.text_dim.alpha(0.75), item),
     }
@@ -655,7 +674,17 @@ fn draw_compact_thread_row(
         let bw = frame.measure(Font::ui(app.fonts.ui_small), &b_label) + 10.0;
         if right_edge - bw > item.x + 76.0 {
             let (bg, fg) = ui::backend_badge_colors(p, surface, &row.backend);
-            ui::draw_pill_badge(app, frame, right_edge - bw, cy, &b_label, bg, None, fg, item);
+            ui::draw_pill_badge(
+                app,
+                frame,
+                right_edge - bw,
+                cy,
+                &b_label,
+                bg,
+                None,
+                fg,
+                item,
+            );
             right_edge = right_edge - bw - 4.0;
         }
     }
@@ -675,50 +704,4 @@ fn draw_compact_thread_row(
         };
         ui_text_small(frame, app, tx, item, &title, col, item);
     }
-}
-
-/// 绘制侧栏搜索框下方的紧凑多后端筛选条（全部 / 内置 / AGY / Codex / Claude），返回下方起始纵坐标。
-fn draw_backend_filter_strip(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    strip: Rect,
-    surface: cpui_render::Color,
-    hover: Option<AgentHit>,
-) -> f32 {
-    let palette = std::sync::Arc::clone(&app.palette);
-    let p = &*palette;
-    let pills: [(u8, Option<&str>, &str); 5] = [
-        (0, None, "全部"),
-        (1, Some("builtin"), "内置"),
-        (2, Some("agy"), "AGY"),
-        (3, Some("codex"), "Codex"),
-        (4, Some("claude"), "Claude"),
-    ];
-    let mut cx = strip.x;
-    for (slot, id, label) in pills {
-        let w = (frame.measure(Font::ui(app.fonts.ui_small), label) + 10.0).max(28.0);
-        if cx + w > strip.right() + 1.0 {
-            break;
-        }
-        let r = Rect::new(cx, strip.y, w, strip.h);
-        let hit = AgentHit::SidebarBackendFilter(slot);
-        let active = app.agent.sidebar_backend_filter.as_deref() == id;
-        let hovered = hover == Some(hit);
-        if active {
-            frame.rect_clipped(r, r.h / 2.0, ui::neutral_selected(p, surface), strip);
-        } else if hovered {
-            frame.rect_clipped(r, r.h / 2.0, p.hover, strip);
-        }
-        let ink = if active {
-            p.text
-        } else if hovered {
-            p.text_muted
-        } else {
-            p.text_dim
-        };
-        ui_text_small(frame, app, r.x + 5.0, r, label, ink, r);
-        app.hits.agent.push(r, hit);
-        cx = r.right() + 3.0;
-    }
-    strip.bottom() + 8.0
 }

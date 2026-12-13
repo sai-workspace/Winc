@@ -36,6 +36,8 @@ pub enum AgentHit {
     HeaderGoal,
     /// 切换 Cursor 右侧/左侧分栏停靠方向。
     HeaderDockSide,
+    /// 【Winc Agent】【工作区】模式切换、导航和当前 Bot 的事项操作
+    Workspace(super::workspace_mode::WorkspaceAction),
     /// 在空欢迎页顶栏点击隐藏空欢迎面板（让 Agent 占满工作列）。
     HideWelcomeEditor,
     /// 在 Agent 顶栏点击恢复显示被隐藏的欢迎/编辑面板。
@@ -423,6 +425,7 @@ impl AgentHit {
                 | Self::HeaderTree
                 | Self::HeaderGoal
                 | Self::GoalTurnBadge(_)
+                | Self::Workspace(_)
                 | Self::HeaderDockSide
                 | Self::HideWelcomeEditor
                 | Self::HeaderShowWelcome
@@ -535,6 +538,8 @@ pub(crate) struct AgentHits {
     pub(crate) regions: Vec<(Rect, AgentHit)>,
     /// 本帧 Agent 面板主对话工作区外框（不含左侧并行线程栏）。
     pub(crate) main_area: Rect,
+    /// 当前 Bot 事项侧栏占用的宽度
+    pub(crate) overview_width: f32,
     /// 本帧底部悬浮输入台卡片矩形（供下拉浮层缺省锚定）。
     pub(crate) composer_card: Option<Rect>,
     /// 本帧 Agent 面板对话时间线主体内容区矩形。

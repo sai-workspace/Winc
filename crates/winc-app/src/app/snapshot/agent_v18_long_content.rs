@@ -544,7 +544,7 @@ fn composer_mention_highlight_persists_during_ime_preedit_and_soft_wrap() {
 
     // 5. 文本继续输入并软折行至多行且同时处于 IME 组字态：首行 @file 胶囊依然稳定可见
     let wrapped_text = format!(
-        "{mention} 了解这个patch并分析它在锁屏场景下的所有状态机分支与回归风险点"
+        "{mention} 分析这个补丁在锁屏场景下的所有状态机分支与回归风险点，覆盖重新登录、系统休眠、屏幕恢复以及输入法切换，并列出测试步骤和预期结果。"
     );
     app.agent.composer.set_text(&wrapped_text);
     app.agent.composer.set_caret(wrapped_text.len(), false);

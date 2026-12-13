@@ -59,7 +59,8 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     let tab_y = (bar.y + (h - TAB_HEIGHT) / 2.0).round();
     let btn_y = (cy - BUTTON_SMALL / 2.0).round();
     let step = BUTTON_SMALL + 4.0;
-    let mut cursor_right = right_edge;
+    let mut cursor_right = super::workspace::draw_switch(app, frame, bar, left_x, right_edge);
+    let workspace = app.agent_workspace_mode();
 
     // 2. 右侧工具按钮：仅保留停靠方向切换（并排态）、恢复欢迎页（空编辑区全宽态）与分支树入口；
     //    关闭按钮已按左侧编辑区标签规范迁入左侧标签胶囊内，移除放大按钮（单独存在时自动铺满）
@@ -91,7 +92,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         }
     }
 
-    if app.agent_hiding_welcome() {
+    if !workspace && app.agent_hiding_welcome() {
         let show_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
         if show_rect.x > left_x + 76.0 {
             let hovered = hover == Some(AgentHit::HeaderShowWelcome);
@@ -108,7 +109,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     }
 
     // 3. 剩余空间允许时展示分支树高阶入口（API 接入与系统提示词已迁入「设置 -> AI」；Goal 保留在右上角悬浮 HUD）
-    if cursor_right - left_x >= 196.0 {
+    if !workspace && cursor_right - left_x >= 196.0 {
         let has_right_tool = cursor_right < right_edge;
         if has_right_tool {
             cursor_right -= 4.0;
@@ -217,7 +218,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     }
 
     // 仅在对话内容已向上滚离顶部时绘制顶栏下细线，空态与页首状态与左侧编辑区无边线顶栏保持对称
-    if !app.agent.transcript.entries.is_empty() && app.agent.timeline_scroll > 1.0 {
+    if workspace || (!app.agent.transcript.entries.is_empty() && app.agent.timeline_scroll > 1.0) {
         let line = Rect::new(panel.x, bar.bottom() - 1.0, panel.w, 1.0);
         frame.rect(line, ui::soft_divider(p));
     }
@@ -488,10 +489,11 @@ fn draw_single_title_switcher(
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("新对话");
+    let title_raw = app.agent.active_bot.as_ref().map_or(title_raw, |(_, name)| name.as_str());
     let title_raw = child.as_ref().map_or(title_raw, |(_, tab)| tab.title.as_str());
     let waiting = app.agent.permission.is_some() || app.agent.elicitation.is_some();
     let active_backend = app.active_agent_backend_id();
-    let show_single_badge = active_backend != "builtin" && child.is_none();
+    let show_single_badge = active_backend != "builtin" && child.is_none() && app.agent.active_bot.is_none();
     let badge_label = if show_single_badge {
         winc_agent::backend_display_badge(&active_backend)
     } else {
@@ -511,7 +513,7 @@ fn draw_single_title_switcher(
         avail_w.max(0.0)
     };
     let show_close = safe_avail >= 56.0;
-    let trailing_chrome = if show_close { 38.0 } else { 18.0 };
+    let trailing_chrome = if show_close { 44.0 } else { 20.0 };
     let measured = frame.measure(Font::ui(app.fonts.ui), title_raw) + lead + badge_extra + trailing_chrome;
     let min_w = (if show_close { 68.0_f32 } else { 44.0_f32 }).min(safe_avail);
     let pill_w = measured.clamp(min_w, safe_avail);
@@ -535,7 +537,9 @@ fn draw_single_title_switcher(
 
     // 2. 左侧前置图标（运行/等待状态圆点或星芒图标）
     let lead_pos = (pill.x + 13.0, cy);
-    if waiting {
+    if let Some((id, name)) = app.agent.active_bot.as_ref().filter(|_| child.is_none()) {
+        super::bot_overview::avatar(app,frame,Rect::new(lead_pos.0-9.0,cy-9.0,18.0,18.0),id,name);
+    } else if waiting {
         agent_icons::status_dot(frame, lead_pos, 2.8, p.warning, pill);
     } else if app.agent.busy {
         agent_icons::status_dot(frame, lead_pos, 2.8, p.accent, pill);

@@ -1,0 +1,213 @@
+//! 【Winc Agent】【工作区测试】验证模式切换、会话保持和 Bot 事项隔离。
+
+use super::*;
+use crate::app::agent::{
+    AgentHit,
+    bot_overview::{BotDetails, BotOverview, BotSection},
+    daemon_bots::SidebarBotEntry,
+    workspace_mode::WorkspaceAction as Action,
+};
+use winc_agent::kernel::personal::{
+    BotConfig, BotRuntimeScheduler, BotStore, InboxStore, SecretsBroker, items,
+};
+
+/// 【Winc Agent】【点击操作】在 app 中点击 action 的实际位置并完成重绘，无返回值。
+fn activate(app: &mut App, action: Action) {
+    let rect = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::Workspace(action))
+        .unwrap_or_else(|| panic!("missing {action:?}"));
+    click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    paint(app);
+}
+
+/// 【Winc Agent】【模式切换】无参数，检查 IDE 文件、草稿、文件树及模式偏好可恢复，无返回值。
+#[test]
+fn ide_round_trip_preserves_draft_and_sidebar() {
+    let dir = sample_folder("workspace-layout");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.agent.open = true;
+    app.agent.activated = true;
+    app.agent.width = 410.0;
+    app.agent.composer.set_text("待发送的草稿");
+    app.agent.transcript.session_id = Some("session-abc".into());
+    app.agent.transcript.title = Some("检查构建结果".into());
+    app.agent
+        .transcript
+        .push_user("看看最近一次构建的结果".into(), Vec::new());
+    app.relayout();
+    paint(&mut app);
+    let original = app.layout.sidebar;
+    let editor = app.editor.active().unwrap().id;
+    activate(&mut app, Action::SwitchMode);
+    assert!(app.agent_workspace_mode() && app.state.agent_maximized && app.state.agent_open);
+    assert!(app.layout.sidebar.right() <= 0.0 && app.layout.editor.w == 0.0);
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Workspace(Action::Inbox))
+            .is_some()
+    );
+    shoot_if_asked(&mut app, "agent-workspace");
+    app.toggle_sidebar();
+    paint(&mut app);
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::SidebarFilterInput)
+            .is_none()
+    );
+    app.toggle_sidebar();
+    paint(&mut app);
+    let mut restored = blank_app(false);
+    restored.state = app.state.clone();
+    restored.restore_agent_for_window();
+    assert!(restored.agent_workspace_mode());
+    activate(&mut app, Action::SwitchMode);
+    assert!(!app.state.agent_maximized && !app.agent_workspace_mode());
+    assert_eq!(app.agent.composer.text(), "待发送的草稿");
+    assert_eq!(app.editor.active().unwrap().id, editor);
+    assert_eq!(app.layout.sidebar.w, original.w);
+    assert_eq!(app.layout.sidebar.x, original.x);
+    assert!(app.layout.editor.w > 0.0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 【Winc Agent】【Bot 切换】无参数，从隔离的 Bot 仓库读取事项并检查主页、收起与切换，无返回值。
+#[test]
+fn bot_has_one_chat_and_its_own_items() {
+    let dir = sample_folder("bot-layout");
+    let store = BotStore::new(dir.join("bots"));
+    let secrets = SecretsBroker::new(dir.join("vault.json"));
+    let mut app = blank_app(true);
+    app.agent.open = true;
+    app.agent.activated = true;
+    app.agent.active_backend = "daemon".into();
+    app.agent.transcript.title = Some("Bot: Scout".into());
+    app.agent.transcript.session_id = Some("bot_scout".into());
+    app.agent.active_bot = Some(("scout".into(), "Scout".into()));
+    for (id, name) in [("scout", "Scout"), ("review", "Review"), ("docs", "Docs")] {
+        store
+            .create_bot(BotConfig::new_workspace(id, name, "").unwrap(), "", "")
+            .unwrap();
+        app.agent.sidebar_bots.push(SidebarBotEntry {
+            bot_id: id.into(),
+            name: name.into(),
+            online: id != "docs",
+            active_workers: usize::from(id == "scout"),
+        });
+    }
+    for title in ["复查移动端布局", "整理本周构建记录", "跟进 Windows 测试"] {
+        items::save(
+            &store,
+            "scout",
+            items::Edit::Add {
+                title: title.into(),
+                description: "检查各窗口下的交互".into(),
+                done_means: String::new(),
+            },
+            None,
+            &secrets,
+        )
+        .unwrap();
+    }
+    app.set_agent_workspace_mode(true);
+    let mut data = BotOverview::read(&store, "scout").unwrap();
+    data[0].status = items::Status::InProgress;
+    data[2].status = items::Status::Done;
+    let id = data[0].id;
+    app.agent.workspace_ui.overview.items = data;
+    let scheduler = BotRuntimeScheduler::new(
+        store.clone(),
+        InboxStore::new(dir.join("inbox.json")),
+        secrets,
+    );
+    app.agent.workspace_ui.overview.details = BotDetails::read(&scheduler, "scout");
+    assert!(!app.agent.workspace_ui.overview.details.profile.is_empty());
+    app.agent
+        .transcript
+        .push_user("帮我复查一下移动端的布局。".into(), Vec::new());
+    shoot_if_asked(&mut app, "bot-workspace");
+    assert!(app.hits.agent.overview_width > 250.0);
+    assert!(
+        app.agent_thread_rows()
+            .iter()
+            .all(|r| r.session_id != "bot_scout")
+    );
+    for section in [BotSection::Schedule, BotSection::Inbox, BotSection::Items] {
+        activate(&mut app, Action::Section(section));
+        assert_eq!(app.agent.workspace_ui.overview.section, section);
+        assert_eq!(
+            app.hits
+                .agent
+                .hit_rect(AgentHit::Workspace(Action::Item(id)))
+                .is_some(),
+            section == BotSection::Items
+        );
+    }
+    activate(&mut app, Action::Item(id));
+    assert_eq!(app.agent.workspace_ui.overview.selected, Some(id));
+    activate(&mut app, Action::ToggleOverview);
+    assert_eq!(app.hits.agent.overview_width, 0.0);
+    activate(&mut app, Action::ToggleOverview);
+    assert!(app.hits.agent.overview_width > 0.0);
+    // 1. 【Winc Agent】【窄屏布局】导航和事项按需占满窗口，关闭后仍可继续原聊天
+    app.frame.renderer = Some(offscreen(&app, (500.0, 620.0), SCALE));
+    app.relayout();
+    paint(&mut app);
+    assert!(app.hits.agent.composer_card.is_none());
+    activate(&mut app, Action::ToggleOverview);
+    assert!(app.hits.agent.composer_card.is_some());
+    let button = app.layout.sidebar_button;
+    click(
+        &mut app,
+        (button.x + button.w / 2.0, button.y + button.h / 2.0),
+    );
+    paint(&mut app);
+    assert!(app.hits.agent.hit_rect(AgentHit::SidebarBot(0)).is_some());
+    app.agent.sidebar_filter.set_text("review");
+    paint(&mut app);
+    assert!(app.hits.agent.hit_rect(AgentHit::SidebarBot(0)).is_none());
+    assert!(app.hits.agent.hit_rect(AgentHit::SidebarBot(1)).is_some());
+    app.toggle_sidebar();
+    paint(&mut app);
+    assert!(app.hits.agent.composer_card.is_some());
+    // 2. 【Winc Agent】【数据隔离】切换 Bot 时立即移除旧事项
+    app.agent.active_bot = Some(("review".into(), "Review".into()));
+    app.sync_agent_worker_scope();
+    paint(&mut app);
+    assert_eq!(
+        app.agent.workspace_ui.overview.owner.as_deref(),
+        Some("review")
+    );
+    assert!(app.agent.workspace_ui.overview.items.is_empty());
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Workspace(Action::Item(id)))
+            .is_none()
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 【Winc Agent】【窄屏恢复】无参数，验证无停靠面板的 IDE 能直接进入工作区并完整恢复，无返回值。
+#[test]
+fn narrow_ide_opens_workspace_and_restores_editor() {
+    let dir = sample_folder("agent-mode-narrow-ide");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.frame.renderer = Some(offscreen(&app, (540.0, 620.0), SCALE));
+    app.config.agent_enabled = None;
+    app.relayout();
+    paint(&mut app);
+    let initial = app.layout.editor.w;
+    assert!(!app.agent.open);
+    activate(&mut app, Action::SwitchMode);
+    assert!(app.agent_workspace_mode());
+    assert!(app.hits.agent.composer_card.is_some());
+    activate(&mut app, Action::SwitchMode);
+    assert!(!app.agent.open);
+    assert_eq!(app.layout.editor.w, initial);
+    assert!(app.layout.editor.w > 0.0);
+    let _ = std::fs::remove_dir_all(dir);
+}

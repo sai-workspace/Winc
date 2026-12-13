@@ -4,8 +4,8 @@
 use cpui_render::{Color, Font, Frame, Rect};
 
 use super::ui;
-use crate::app::agent::AgentHit;
 use crate::app::App;
+use crate::app::agent::AgentHit;
 use crate::theme::RADIUS_ROW;
 use crate::view::{truncate_end, ui_text_small};
 
@@ -34,6 +34,9 @@ pub(super) fn draw_sidebar_bots_section(
     surface: Color,
     hover: Option<AgentHit>,
 ) -> f32 {
+    if app.agent_workspace_mode() {
+        return draw_workspace_bots(app, frame, area, top_y, surface, hover);
+    }
     if app.agent.sidebar_bots.is_empty() || area.bottom() - top_y < 52.0 {
         return top_y;
     }
@@ -148,4 +151,119 @@ pub(super) fn draw_sidebar_bots_section(
         ui::soft_divider(p),
     );
     div_y + 7.0
+}
+
+/// 【Winc Agent】【Bot 导航】从 top 在 area 上按 surface 与 hover 绘制 app 的常驻联系人到 frame，返回项目起点。
+fn draw_workspace_bots(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    top: f32,
+    surface: Color,
+    hover: Option<AgentHit>,
+) -> f32 {
+    use crate::app::agent::workspace_mode::WorkspaceAction as A;
+    use crate::icons::{self, Direction};
+    use crate::view::{center, ui_text};
+    let p = &*app.palette;
+    let query = app.agent.sidebar_filter.text().trim().to_lowercase();
+    let collapsed = app.agent.workspace_ui.bots_collapsed && query.is_empty();
+    let head = Rect::new(area.x + 9.0, top, area.w - 18.0, 25.0);
+    let manage = Rect::new(head.right() - 24.0, top, 24.0, 24.0);
+    let toggle = AgentHit::Workspace(A::ToggleBots);
+    let add = AgentHit::Workspace(A::ManageBots);
+    icons::chevron(
+        frame,
+        (head.x + 8.0, center(head).1),
+        5.5,
+        if collapsed {
+            Direction::Right
+        } else {
+            Direction::Down
+        },
+        p.text_dim,
+        head,
+    );
+    ui_text_small(frame, app, head.x + 19.0, head, "Bots", p.text_muted, head);
+    if hover == Some(add) {
+        frame.rect_clipped(manage, RADIUS_ROW, p.hover, head);
+    }
+    icons::plus(frame, center(manage), 9.0, p.text_muted, manage);
+    app.hits
+        .agent
+        .push(Rect::new(head.x, head.y, head.w - 24.0, head.h), toggle);
+    app.hits.agent.push(manage, add);
+    let mut y = head.bottom() + 2.0;
+    if !collapsed {
+        for (idx, bot) in app.agent.sidebar_bots.iter().enumerate() {
+            if !query.is_empty()
+                && !bot.name.to_lowercase().contains(&query)
+                && !bot.bot_id.to_lowercase().contains(&query)
+            {
+                continue;
+            }
+            if y + 45.0 > area.bottom() - 92.0 {
+                break;
+            }
+            let r = Rect::new(area.x + 7.0, y, area.w - 14.0, 44.0);
+            let hit = AgentHit::SidebarBot(idx);
+            let active = app
+                .agent
+                .active_bot
+                .as_ref()
+                .is_some_and(|(id, _)| id == &bot.bot_id);
+            if active || hover == Some(hit) {
+                frame.rect_clipped(
+                    r,
+                    RADIUS_ROW,
+                    if active {
+                        ui::neutral_selected(p, surface)
+                    } else {
+                        p.hover
+                    },
+                    area,
+                );
+            }
+            let avatar = Rect::new(r.x + 6.0, y + 6.0, 32.0, 32.0);
+            super::bot_overview::avatar(app, frame, avatar, &bot.bot_id, &bot.name);
+            let name = truncate_end(frame, &bot.name, app.fonts.ui, r.w - 56.0);
+            ui_text(
+                frame,
+                app,
+                r.x + 47.0,
+                Rect::new(r.x, y + 3.0, r.w, 19.0),
+                &name,
+                p.text,
+                r,
+            );
+            let (text, color) = if active && app.agent.busy {
+                ("工作中".to_owned(), p.warning)
+            } else if bot.active_workers > 0 {
+                (format!("{} 个子任务", bot.active_workers), p.warning)
+            } else if bot.online {
+                ("在线".into(), p.git_added)
+            } else {
+                ("常驻 Bot".into(), p.text_dim)
+            };
+            super::icons::status_dot(frame, (r.x + 51.0, y + 31.5), 2.5, color, r);
+            ui_text_small(
+                frame,
+                app,
+                r.x + 61.0,
+                Rect::new(r.x, y + 22.0, r.w, 18.0),
+                &text,
+                p.text_muted,
+                r,
+            );
+            app.hits.agent.push(r, hit);
+            y += 46.0;
+        }
+    }
+    frame.rect_clipped(
+        Rect::new(area.x + 12.0, y + 5.0, area.w - 24.0, 1.0),
+        0.0,
+        p.separator,
+        area,
+    );
+    y + 15.0
 }
