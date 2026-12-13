@@ -314,3 +314,32 @@ fn user_bubble_renders_attached_images_and_supports_click_to_view() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 【Winc Agent】【图片引用】无参数，验证多图折行、稳定编号和移除操作，无返回值。
+#[test]
+fn image_badges_and_refs_survive_middle_removal() {
+    let (mut app, dir) = build_v7_app("multi-image-references", false);
+    let path = dir.join("screen.png");
+    write_sample_png(&path, 88, 127, 0x0016A34A);
+    for _ in 0..3 {
+        app.on_picked(Pick::AgentAttachFile, Some(path.clone()));
+    }
+    app.agent.composer.insert(" 在正文输出相同的东西 [图片 #2]");
+    paint(&mut app);
+    let remove = app.hits.agent.hit_rect(AgentHit::ComposerRemoveImage(1)).unwrap();
+    click(&mut app,(remove.x+remove.w/2.0, remove.y+remove.h/2.0));
+    assert_eq!(app.agent.attached_images.len(),2);
+    assert_eq!(app.agent.attached_images[1].label, "[图片 #3]");
+    assert!(!app.agent.composer.text().contains("[图片 #2]"));
+    shoot_if_asked(&mut app,"image-references");
+    for _ in 0..6 {
+        app.on_picked(Pick::AgentAttachFile, Some(path.clone()));
+    }
+    app.frame.renderer=Some(offscreen(&app,(360.0,620.0),SCALE));
+    app.relayout();
+    paint(&mut app);
+    for i in 0..8 {
+        assert!(app.hits.agent.hit_rect(AgentHit::ComposerPreviewImage(i)).is_some());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

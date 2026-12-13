@@ -14,7 +14,7 @@ use crate::icons;
 use crate::layout::Scrollbar;
 use crate::theme::SCROLLBAR_THUMB;
 use crate::view::{
-    AREA_LINE, center, draw_area_field_highlighted, truncate_end, ui_text_small, wrap_area_field,
+    AREA_LINE, center, draw_area_field_highlighted, truncate_end, ui_text_small, wrap_with_images,
 };
 
 /// 历史消息就地编辑卡片内各垂直区域的共用尺寸常数（测量与绘制严格一致，消除折行首行滚动截断）。
@@ -23,7 +23,7 @@ const HISTORY_TOOLBAR_H: f32 = 38.0;
 const HISTORY_AREA_BOTTOM_GAP: f32 = 4.0;
 const HISTORY_MAX_LINES: usize = 6;
 
-/// 测量当前历史用户消息就地编辑卡片的逻辑高度（与绘制共用 `wrap_area_field` 与排版边距）。
+/// 测量当前历史用户消息就地编辑卡片的逻辑高度（与绘制共用 `wrap_with_images` 与排版边距）。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -42,10 +42,10 @@ pub(super) fn measure_history_edit_height(
     };
     let focused = app.focus == Focus::Agent(crate::app::AgentFocus::HistoryEdit);
     let full_text_w = (content_w - 28.0).max(40.0);
-    let mut wrap = wrap_area_field(app, frame, full_text_w, &mut edit.field, focused);
+    let mut wrap = wrap_with_images(app, frame, full_text_w, &mut edit.field, focused, &edit.images);
     if wrap.lines() > HISTORY_MAX_LINES {
         let sb_w = (full_text_w - HISTORY_SB_RESERVE).max(40.0);
-        wrap = wrap_area_field(app, frame, sb_w, &mut edit.field, focused);
+        wrap = wrap_with_images(app, frame, sb_w, &mut edit.field, focused, &edit.images);
     }
     let lines = wrap.lines().clamp(1, HISTORY_MAX_LINES);
     let img_h = if edit.images.is_empty() {
@@ -120,10 +120,10 @@ pub(super) fn draw_history_edit_card(
     );
     let visible_lines = ((area_h + 0.01) / AREA_LINE).floor().max(1.0) as usize;
     let mut area_w = full_text_w;
-    let mut wrap = wrap_area_field(app, frame, area_w, &mut edit.field, focused);
+    let mut wrap = wrap_with_images(app, frame, area_w, &mut edit.field, focused, &edit.images);
     if wrap.lines() > visible_lines {
         area_w = (full_text_w - HISTORY_SB_RESERVE).max(40.0);
-        wrap = wrap_area_field(app, frame, area_w, &mut edit.field, focused);
+        wrap = wrap_with_images(app, frame, area_w, &mut edit.field, focused, &edit.images);
     }
     let total_lines = wrap.lines();
     let area = Rect::new(rect.x + 14.0, y, area_w, area_h);

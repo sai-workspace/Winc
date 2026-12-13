@@ -418,14 +418,10 @@ impl App {
         // 2. 在光标处插入占位文本（贴近已有文字或前一个占位符时自动前补一个空格，末尾不留多余空格便于一键退格）
         self.insert_composer_atom_text(&label, false);
 
-        let toast = match (norm.resized, norm.orig_dims, norm.final_dims) {
-            (true, Some((ow, oh)), Some((fw, fh))) => {
-                format!("已附加 {source_desc} → {label}（{ow}×{oh} 自动缩放至 {fw}×{fh}）")
-            }
-            _ => format!("已附加 {source_desc} → {label}"),
-        };
         self.focus = Focus::Agent(super::AgentFocus::Composer);
-        self.agent.push_toast(toast, false);
+        if let (true, Some((ow,oh)), Some((fw,fh))) = (norm.resized, norm.orig_dims, norm.final_dims) {
+            self.agent.push_toast(format!("{source_desc} 已从 {ow}×{oh} 缩放至 {fw}×{fh}"), false);
+        }
         self.on_agent_composer_changed();
         true
     }
@@ -605,10 +601,11 @@ impl App {
             return;
         }
         let removed = self.agent.attached_images.remove(idx);
-        let text = self.agent.composer.text().to_owned();
-        if !removed.label.is_empty()
-            && let Some(pos) = text.find(&removed.label)
+        // 1. 【Winc Agent】【附件移除】从末尾删除同一图片的全部正文引用，保留其他图片原有编号
+        while !removed.label.is_empty()
+            && let Some(pos) = self.agent.composer.text().rfind(&removed.label)
         {
+            let text = self.agent.composer.text();
             let mut start = pos;
             let mut end = pos + removed.label.len();
             if text.as_bytes().get(end) == Some(&b' ') {

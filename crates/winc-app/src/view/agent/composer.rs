@@ -15,11 +15,11 @@ use crate::app::{App, Focus, Hover};
 use crate::icons;
 use crate::view::{
     AREA_LINE, AreaWrap, center, draw_area_field_highlighted, truncate_end, ui_text_small,
-    wrap_area_field,
+    wrap_with_images,
 };
 
 /// 粘贴图片缩略图卡片边长（逻辑像素）。
-pub(super) const THUMB_CARD_SIZE: f32 = 52.0;
+pub(super) const THUMB_CARD_SIZE: f32 = 56.0;
 const CARD_OUTER_V: f32 = 10.0;
 const TEXT_INSET: f32 = 14.0;
 const TEXT_TOP: f32 = 12.0;
@@ -64,10 +64,24 @@ pub(super) fn measure_composer_layout(
     } else {
         base_w
     };
-    let mut wrap = wrap_area_field(app, frame, area_w, &mut composer, focused);
+    let mut wrap = wrap_with_images(
+        app,
+        frame,
+        area_w,
+        &mut composer,
+        focused,
+        &app.agent.attached_images,
+    );
     if !app.agent.composer_expanded && wrap.lines() > default_cap {
         area_w = (base_w - COMPOSER_RAIL_W).max(40.0);
-        wrap = wrap_area_field(app, frame, area_w, &mut composer, focused);
+        wrap = wrap_with_images(
+            app,
+            frame,
+            area_w,
+            &mut composer,
+            focused,
+            &app.agent.attached_images,
+        );
     }
     let lines = wrap.lines().clamp(2, active_cap);
     app.agent.composer = composer;
@@ -279,12 +293,16 @@ pub(super) fn draw_image_thumbs_strip(
     let scale = frame.scale().max(1.0);
     let mut cx = card.x + 12.0;
     let max_x = card.right() - 12.0;
+    let count = images.len().max(1) as f32;
+    let size = ((max_x - cx + 10.0) / count - 10.0)
+        .floor()
+        .clamp(20.0, THUMB_CARD_SIZE);
 
     for (idx, img) in images.iter().enumerate() {
-        if cx + THUMB_CARD_SIZE > max_x {
+        if cx + size > max_x {
             break;
         }
-        let tile = Rect::new(cx, y, THUMB_CARD_SIZE, THUMB_CARD_SIZE);
+        let tile = Rect::new(cx, y, size, size);
         let p_hit = preview_hit(idx);
         let r_hit = remove_hit(idx);
         let preview_hov = hover == Some(p_hit);
@@ -339,31 +357,44 @@ pub(super) fn draw_image_thumbs_strip(
                     inner.intersect(outer_clip),
                 );
             }
-        } else {
-            let lbl = truncate_end(frame, &img.label, app.fonts.ui_small, tile.w - 8.0);
-            ui_text_small(
-                frame,
-                app,
-                tile.x + 4.0,
-                tile,
-                &lbl,
-                p.text_dim,
-                tile.intersect(outer_clip),
-            );
         }
+        // 2. 【Winc Agent】【图片序号】采用稳定引用编号，删除前一张时保持对应关系
+        let number = img
+            .label
+            .strip_prefix("[图片 ")
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or("#");
+        let label_w = frame
+            .measure(cpui_render::Font::ui(app.fonts.ui_small), number)
+            .ceil()
+            + 6.0;
+        let badge = Rect::new(
+            tile.x + 1.0,
+            tile.bottom() - 16.0,
+            label_w.min(tile.w - 2.0),
+            15.0,
+        );
+        frame.rect_clipped(badge, 4.0, p.popup_bg.alpha(0.94), tile);
+        ui_text_small(
+            frame,
+            app,
+            badge.x + 3.0,
+            badge,
+            number,
+            p.text,
+            badge.intersect(outer_clip),
+        );
 
         // 先登记缩略图本体热区（点击查看原图），再登记右上角关闭钮热区（后入栈优先命中）
         app.hits.agent.push(tile.intersect(outer_clip), p_hit);
 
-        let close_r = Rect::new(tile.right() - 16.0, tile.y + 2.0, 14.0, 14.0);
-        frame.rect_clipped(
+        let close_r = Rect::new(tile.right() - 10.0, tile.y - 6.0, 16.0, 16.0);
+        ui::draw_bordered_card(
+            frame,
             close_r,
-            7.0,
-            if remove_hov {
-                p.error
-            } else {
-                p.popup_bg.alpha(0.92)
-            },
+            8.0,
+            ui::hairline(p),
+            if remove_hov { p.error } else { p.popup_bg },
             card.intersect(outer_clip),
         );
         icons::close(
@@ -377,11 +408,11 @@ pub(super) fn draw_image_thumbs_strip(
             },
             card.intersect(outer_clip),
         );
-        let close_hit_r = Rect::new(tile.right() - 18.0, tile.y, 18.0, 18.0);
+        let close_hit_r = close_r.inset(-2.0, -2.0);
         app.hits
             .agent
             .push(close_hit_r.intersect(outer_clip), r_hit);
-        cx += THUMB_CARD_SIZE + 8.0;
+        cx += size + 10.0;
     }
 
     y + THUMB_CARD_SIZE + 8.0
