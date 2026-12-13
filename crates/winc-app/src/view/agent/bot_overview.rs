@@ -55,7 +55,7 @@ fn button(app: &mut App, frame: &mut Frame<'_>, r: Rect, action: Action) {
     let ink = p.text_muted;
     match action {
         Action::Refresh => icons::refresh(frame, center(r), ink, r),
-        Action::ManageBots => icons::gear(frame, center(r), ink, r),
+        Action::BotSettings(None) => icons::gear(frame, center(r), ink, r),
         Action::Page(next) => icons::chevron(
             frame,
             center(r),
@@ -154,9 +154,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect, single: boo
             p.text_muted,
             who,
         );
-        for (i, action) in [Action::ToggleOverview, Action::ManageBots, Action::Refresh]
-            .into_iter()
-            .enumerate()
+        for (i, action) in [
+            Action::ToggleOverview,
+            Action::BotSettings(None),
+            Action::Refresh,
+        ]
+        .into_iter()
+        .enumerate()
         {
             button(
                 app,
@@ -250,7 +254,12 @@ fn draw_items(app: &mut App, frame: &mut Frame<'_>, list: Rect, id: &str) {
         } else {
             super::icons::status_dot(frame, pos, 3.0, ink, r);
         }
-        let label = format!("#{}  {}", item.id, item.title);
+        let idle = if panel.details.preferences.inactive(item) {
+            "长期无活动 · "
+        } else {
+            ""
+        };
+        let label = format!("{idle}#{}  {}", item.id, item.title);
         let title = truncate_end(frame, &label, app.fonts.ui_small, r.w - 24.0);
         ui_text_small(frame, app, r.x + 21.0, r, &title, p.text, list);
         app.hits.agent.push(r.intersect(list), hit);

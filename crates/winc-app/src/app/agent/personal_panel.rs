@@ -2,6 +2,9 @@
 //! 同时支持在「设置 → AI」框架内嵌呈现以及通过 `/bots`、`/inbox`、`/schedule` 与顶栏入口快速调起。
 
 mod actions;
+mod editor;
+mod profile;
+pub(crate) use profile::{Preference, ProfilePage, Section, Switch};
 mod runtime;
 mod schedules;
 pub(crate) use actions::{HubAction, HubField, HubLink, SessionFilter, SettingKey};
@@ -68,6 +71,7 @@ impl PersonalHubTab {
 pub enum PersonalHit {
     Action(HubAction),
     Plan(PlanAction),
+    Profile(Preference),
     /// 切换顶部分段标签（`0=Bots`, `1=Needs You`, `2=Up Next`）。
     SelectTab(u8),
     /// 聚焦新建 Bot 的 ID 输入框。
@@ -101,6 +105,7 @@ pub enum PersonalHit {
 /// Personal Agent 控制中心桌面端弹窗与设置内嵌共享状态。
 pub(crate) struct PersonalHubModalState {
     pub(crate) page: bool,
+    pub(crate) profile: ProfilePage,
     pub(crate) query: TextField,
     pub(crate) field: Option<HubField>,
     pub(crate) filter: SessionFilter,
@@ -148,6 +153,7 @@ impl PersonalHubModalState {
     ) -> Self {
         let mut st = Self {
             page: false,
+            profile: ProfilePage::default(),
             query: TextField::default(),
             field: None,
             filter: SessionFilter::All,
@@ -284,7 +290,7 @@ impl PersonalHubModalState {
             self.confirm = None;
             return;
         }
-        if mode == BotPermissionMode::FullAccess && self.confirm != Some(action) {
+        if mode == BotPermissionMode::FullAccess {
             self.confirm = Some(action);
             return;
         }
@@ -300,6 +306,9 @@ impl PersonalHubModalState {
         match self.scheduler.bots.undo_memory(&bot_id) {
             Ok(Some(_)) => {
                 self.refresh();
+                if self.profile.id == bot_id && self.profile.section == Section::Memory {
+                    self.profile_back();
+                }
                 self.status_note = Some((format!("已将 `{bot_id}` 的记忆回滚至上一份快照"), false));
             }
             Ok(None) => {
@@ -522,6 +531,7 @@ impl App {
     /// 分发 Personal Agent 面板内全部交互控件点击。
     pub(crate) fn handle_agent_personal_hit(&mut self, action: PersonalHit, x: f32, y: f32) {
         match action {
+            PersonalHit::Profile(step) => self.profile_action(step, x, y),
             PersonalHit::Action(action) => self.handle_hub_action(action, x, y),
             PersonalHit::Plan(action) => {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
@@ -584,6 +594,9 @@ impl App {
             PersonalHit::ToggleBotRoleMode(idx) => {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
                     st.toggle_bot_role_mode(idx);
+                    if st.profile.section == Section::Tools {
+                        st.profile.focus = None;
+                    }
                 }
             }
             PersonalHit::ToggleBotEnabled(idx) => {
@@ -599,6 +612,7 @@ impl App {
             PersonalHit::UndoBotMemory(idx) => {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
                     st.undo_bot_memory(idx);
+                    st.refresh_profile();
                 }
             }
             PersonalHit::ApproveInbox(idx) => {
@@ -628,6 +642,7 @@ impl App {
             PersonalHit::Refresh => {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
                     st.refresh();
+                    st.refresh_profile();
                     self.agent.personal_inbox_pending = st.inbox.len();
                     if !matches!(st.status_note, Some((_, true))) {
                         st.status_note = Some(("已更新".into(), false));

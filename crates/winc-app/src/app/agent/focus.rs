@@ -157,6 +157,12 @@ impl App {
 
         // 2. 焦点在 Agent 各类输入框时：优先处理弹窗 Ctrl/Cmd+S 保存、图片粘贴与跨区文本复制
         if focus == AgentFocus::Modal && action == Save {
+            if matches!(&self.agent.modal, Some(AgentModal::PersonalHub(st)) if st.profile.focus.is_some() && st.profile.section!=super::personal_panel::Section::Archive)
+            {
+                use super::personal_panel::{PersonalHit, Preference};
+                self.handle_agent_personal_hit(PersonalHit::Profile(Preference::Save), 0.0, 0.0);
+                return true;
+            }
             if matches!(self.agent.modal, Some(AgentModal::PromptConfig(_))) {
                 self.save_agent_prompt_config_modal();
                 return true;

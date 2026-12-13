@@ -7,7 +7,6 @@ use crate::layout::Setting;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HubField {
     Query,
-    Name,
     Title,
     Prompt,
     Time,
@@ -26,6 +25,7 @@ pub enum SessionFilter {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HubLink {
+    Bots,
     Models,
     Prompt,
     Code,
@@ -46,8 +46,6 @@ pub enum HubAction {
     Expand(usize),
     Startup(usize),
     Connect(usize),
-    Rename(usize),
-    SaveName,
     Cancel,
     ConfirmMemory(usize),
     Answer(usize, Option<usize>),
@@ -56,6 +54,7 @@ pub enum HubAction {
 impl PersonalHubModalState {
     /// 【Winc Agent】【路由】切换子页后清空局部筛选和编辑状态，无参数和返回值。
     pub(super) fn reset_page(&mut self) {
+        self.profile = ProfilePage::default();
         self.query.set_text("");
         self.field = None;
         self.draft = PlanDraft::default();
@@ -67,12 +66,15 @@ impl PersonalHubModalState {
 
     /// 【Winc Agent】【表单】返回当前输入框的只读引用，无参数。
     pub(super) fn active_field(&self) -> Option<&TextField> {
+        if let Some(second) = self.profile.focus {
+            return Some(self.profile.field(second));
+        }
         if self.create_focused {
             return Some(&self.create_id);
         }
         match self.field? {
             HubField::Query => Some(&self.query),
-            HubField::Title | HubField::Name => Some(&self.draft.title),
+            HubField::Title => Some(&self.draft.title),
             HubField::Prompt | HubField::Reply => Some(&self.draft.prompt),
             HubField::Time => Some(&self.draft.time),
         }
@@ -80,12 +82,15 @@ impl PersonalHubModalState {
 
     /// 【Winc Agent】【表单】返回当前输入框的可变引用，无参数。
     pub(crate) fn active_field_mut(&mut self) -> Option<&mut TextField> {
+        if let Some(second) = self.profile.focus {
+            return Some(self.profile.field_mut(second));
+        }
         if self.create_focused {
             return Some(&mut self.create_id);
         }
         match self.field? {
             HubField::Query => Some(&mut self.query),
-            HubField::Title | HubField::Name => Some(&mut self.draft.title),
+            HubField::Title => Some(&mut self.draft.title),
             HubField::Prompt | HubField::Reply => Some(&mut self.draft.prompt),
             HubField::Time => Some(&mut self.draft.time),
         }
@@ -93,6 +98,17 @@ impl PersonalHubModalState {
 
     /// 【Winc Agent】【表单】根据 back 在任务表单内切换焦点，无返回值。
     pub(crate) fn step_field(&mut self, back: bool) {
+        if let Some(second) = self.profile.focus {
+            if matches!(
+                self.profile.section,
+                Section::Identity | Section::Computer | Section::Upkeep
+            ) || (self.profile.section == Section::Skill
+                && self.profile.selected_skill.is_none())
+            {
+                self.profile.focus = Some(!second);
+            }
+            return;
+        }
         if self.draft.open {
             let order = [HubField::Title, HubField::Prompt, HubField::Time];
             let i = order
@@ -105,11 +121,16 @@ impl PersonalHubModalState {
 
     /// 【Winc Agent】【表单】无参数，返回回车对应的当前表单操作。
     pub(crate) fn enter_action(&self) -> Option<PersonalHit> {
+        if self.profile.focus.is_some() {
+            if matches!(self.profile.section, Section::Archive | Section::Skill) {
+                return None;
+            }
+            return Some(PersonalHit::Profile(Preference::Save));
+        }
         if self.create_focused {
             return Some(PersonalHit::CreateBotSubmit);
         }
         match self.field? {
-            HubField::Name => Some(PersonalHit::Action(HubAction::SaveName)),
             HubField::Query => None,
             HubField::Reply => Some(PersonalHit::Action(HubAction::Answer(self.expanded?, None))),
             _ => Some(PersonalHit::Plan(PlanAction::Save)),
@@ -194,6 +215,11 @@ impl App {
                 st.query.set_text("");
                 st.scroll = 0.0;
             }
+            H::Expand(i) if st.active_tab == PersonalHubTab::Bots => {
+                if let Some(bot) = st.bots.get(i) {
+                    st.show_profile(bot.config.id.clone())
+                }
+            }
             H::Expand(i) => {
                 st.confirm = None;
                 st.field = None;
@@ -209,6 +235,7 @@ impl App {
             H::Link(link) => {
                 self.close_agent_modal();
                 match link {
+                    HubLink::Bots => self.open_agent_personal_hub(PersonalHubTab::Bots),
                     HubLink::Models => self.open_agent_connect_wizard(),
                     HubLink::Prompt => self.open_agent_prompt_config_modal(),
                     HubLink::Code => self.open_agent_codemode_modal(),
@@ -241,43 +268,6 @@ impl App {
                     cfg.auto_connect_im = !cfg.auto_connect_im;
                 }
                 st.persist(cfg);
-            }
-            H::Rename(i) => {
-                if let Some(bot) = st.bots.get(i) {
-                    st.expanded = Some(i);
-                    st.field = Some(HubField::Name);
-                    st.create_focused = false;
-                    st.draft.title.set_text(&bot.config.name);
-                    st.draft.owner = bot.config.id.clone();
-                }
-            }
-            H::SaveName => {
-                let name = st.draft.title.text().trim();
-                let Some(mut cfg) = st
-                    .bots
-                    .iter()
-                    .find(|b| b.config.id == st.draft.owner)
-                    .map(|b| b.config.clone())
-                else {
-                    return;
-                };
-                if name.is_empty() || name.chars().count() > 64 {
-                    st.status_note = Some(("名称需要 1 至 64 个字符".into(), true));
-                    return;
-                }
-                cfg.name = name.to_string();
-                if st.persist(cfg.clone()) {
-                    st.field = None;
-                    st.draft = PlanDraft::default();
-                    if let Some((id, label)) = &mut self.agent.active_bot
-                        && *id == cfg.id
-                    {
-                        label.clone_from(&cfg.name);
-                    }
-                    let bots = st.bots.clone();
-                    let rt = st.runtime_by_bot.clone();
-                    self.sync_agent_sidebar_bots_from_hub(&bots, &rt);
-                }
             }
             H::ConfirmMemory(i) => st.confirm = Some(PersonalHit::UndoBotMemory(i)),
             H::Answer(i, idx) => {

@@ -353,6 +353,12 @@ impl App {
                 }
                 match &event.logical_key {
                     Key::Named(NamedKey::Escape) => {
+                        if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal
+                            && st.profile_back()
+                        {
+                            self.request_redraw();
+                            return;
+                        }
                         if let Some(AgentModal::Picker(p)) = &mut self.agent.modal
                             && p.context_custom_open
                         {
@@ -489,7 +495,9 @@ impl App {
                                 return;
                             }
                             Some(AgentModal::PersonalHub(st)) => {
-                                if let Some(action) = st.enter_action() {
+                                if st.profile.multiline() && st.profile.focus == Some(false) && !cmd {
+                                    self.edit_field(|f| f.insert("\n"));
+                                } else if let Some(action) = st.enter_action() {
                                     self.handle_agent_personal_hit(action, 0.0, 0.0);
                                 }
                                 return;

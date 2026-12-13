@@ -17,6 +17,10 @@ pub(super) fn draw(pane: &mut Pane<'_, '_>) {
         ("代码沙箱", Hit::Action(A::Link(HubLink::Code)), false),
     ]);
     pane.end();
+    pane.title("Bot 设置");
+    pane.caption("选择 Bot，管理权限、项目、记忆、连接器与通知。");
+    pane.actions(&[("管理 Bot", Hit::Action(A::Link(HubLink::Bots)), false)]);
+    pane.end();
     pane.title("对话");
     switch(
         pane,

@@ -1,15 +1,18 @@
 //! 【Winc Agent】【工作区页面】统一正文宽度、滚动裁剪、表单与操作命中区。
 
 mod bots;
+mod controls;
+mod editor;
 mod inbox;
+mod profile;
 mod schedules;
 mod sessions;
 mod settings;
 
 use crate::app::agent::personal_panel::{
     HubAction as A, HubField as Field, HubLink, PersonalHit as Hit, PersonalHubModalState as State,
-    PersonalHubTab as Tab, PlanAction as Plan, SessionFilter, SettingKey, bot_mode_label_zh,
-    bot_role_label_zh,
+    PersonalHubTab as Tab, PlanAction as Plan, Preference as Pref, Section as S, SessionFilter,
+    SettingKey, Switch, bot_mode_label_zh, bot_role_label_zh,
 };
 use crate::app::agent::{AgentFocus, AgentHit, AgentModal};
 use crate::app::{App, Focus, Hover};
@@ -37,8 +40,15 @@ pub(in crate::view::agent) fn draw(app: &mut App, frame: &mut Frame<'_>, card: R
         Tab::Sessions => ("对话记录", "按项目、模型、后端或对话标题检索"),
         Tab::Settings => ("设置", "调整输入、编辑器和工作区行为"),
     };
+    let detail = st.active_tab == Tab::Bots && st.profile_index().is_some();
     let width = (card.w - if card.w < 520.0 { 22.0 } else { 52.0 }).clamp(1.0, 820.0);
-    let margin = if page { 44.0 } else { 10.0 };
+    let margin = if page && !detail {
+        44.0
+    } else if page {
+        34.0
+    } else {
+        10.0
+    };
     let body = Rect::new(
         (card.x + (card.w - width) / 2.0).round(),
         card.y + margin,
@@ -52,52 +62,56 @@ pub(in crate::view::agent) fn draw(app: &mut App, frame: &mut Frame<'_>, card: R
         clip: body,
         y: body.y,
     };
-    let head = pane.row(32.0);
-    let strong = Font::ui(pane.app.fonts.ui + 3.0);
-    pane.frame
-        .text(strong, (head.x, head.y + 22.0), title, p.text, head);
-    let close = if embedded {
-        "返回"
-    } else if page {
-        "返回对话"
+    if detail {
+        profile::header(&mut pane, &st);
     } else {
-        "关闭"
-    };
-    pane.button(
-        Rect::new(head.right() - 74.0, head.y + 3.0, 74.0, 26.0),
-        close,
-        Hit::Close,
-        false,
-    );
-    if matches!(st.active_tab, Tab::Bots | Tab::Inbox | Tab::Schedule) && head.w >= 242.0 {
+        let head = pane.row(32.0);
+        let strong = Font::ui(pane.app.fonts.ui + 3.0);
+        pane.frame
+            .text(strong, (head.x, head.y + 22.0), title, p.text, head);
+        let close = if embedded {
+            "返回"
+        } else if page {
+            "返回对话"
+        } else {
+            "关闭"
+        };
         pane.button(
-            Rect::new(head.right() - 134.0, head.y + 3.0, 52.0, 26.0),
-            "刷新",
-            Hit::Refresh,
+            Rect::new(head.right() - 74.0, head.y + 3.0, 74.0, 26.0),
+            close,
+            Hit::Close,
             false,
         );
-    }
-    pane.caption(hint);
-    pane.y += 10.0;
-    if matches!(st.active_tab, Tab::Bots | Tab::Inbox | Tab::Schedule) {
-        let tabs = [
-            (Tab::Bots, "Bot", st.bots.len()),
-            (Tab::Inbox, "待处理", st.inbox.len()),
-            (Tab::Schedule, "自动化", st.up_next.len()),
-        ];
-        let bar = pane.row(34.0);
-        for (i, (tab, name, count)) in tabs.into_iter().enumerate() {
-            let w = (bar.w / 3.0).min(126.0);
-            let r = Rect::new(bar.x + i as f32 * w, bar.y, w, 32.0);
-            let label = if w > 74.0 {
-                format!("{name}  {count}")
-            } else {
-                name.into()
-            };
-            pane.tab(r, &label, Hit::SelectTab(tab.slot()), tab == st.active_tab);
+        if matches!(st.active_tab, Tab::Bots | Tab::Inbox | Tab::Schedule) && head.w >= 242.0 {
+            pane.button(
+                Rect::new(head.right() - 134.0, head.y + 3.0, 52.0, 26.0),
+                "刷新",
+                Hit::Refresh,
+                false,
+            );
         }
-        pane.divider();
+        pane.caption(hint);
         pane.y += 10.0;
+        if matches!(st.active_tab, Tab::Bots | Tab::Inbox | Tab::Schedule) {
+            let tabs = [
+                (Tab::Bots, "Bot", st.bots.len()),
+                (Tab::Inbox, "待处理", st.inbox.len()),
+                (Tab::Schedule, "自动化", st.up_next.len()),
+            ];
+            let bar = pane.row(34.0);
+            for (i, (tab, name, count)) in tabs.into_iter().enumerate() {
+                let w = (bar.w / 3.0).min(126.0);
+                let r = Rect::new(bar.x + i as f32 * w, bar.y, w, 32.0);
+                let label = if w > 74.0 {
+                    format!("{name}  {count}")
+                } else {
+                    name.into()
+                };
+                pane.tab(r, &label, Hit::SelectTab(tab.slot()), tab == st.active_tab);
+            }
+            pane.divider();
+            pane.y += 10.0;
+        }
     }
     let footer = if st.status_note.is_some() { 32.0 } else { 0.0 };
     let viewport = Rect::new(
@@ -121,6 +135,7 @@ pub(in crate::view::agent) fn draw(app: &mut App, frame: &mut Frame<'_>, card: R
             y,
         };
         match st.active_tab {
+            Tab::Bots if detail => profile::draw(&mut list, &mut st),
             Tab::Bots => bots::draw(&mut list, &mut st),
             Tab::Schedule => schedules::draw(&mut list, &mut st),
             Tab::Inbox => inbox::draw(&mut list, &mut st),
@@ -129,7 +144,11 @@ pub(in crate::view::agent) fn draw(app: &mut App, frame: &mut Frame<'_>, card: R
         }
         list.y - y + 8.0
     });
-    st.scroll = st.scroll.clamp(0.0, (content - viewport.h).max(0.0));
+    let clamped = st.scroll.clamp(0.0, (content - viewport.h).max(0.0));
+    if clamped != st.scroll {
+        st.scroll = clamped;
+        pane.app.request_redraw();
+    }
     super::draw_modal_scrollbar(
         pane.app,
         pane.frame,

@@ -21,6 +21,7 @@ pub(crate) struct BotDetails {
     pub(crate) inbox: Vec<(String, String)>,
     pub(crate) schedule: Vec<(String, String)>,
     pub(crate) profile: String,
+    pub(crate) preferences: winc_agent::kernel::personal::preferences::BotPreferences,
 }
 
 impl BotDetails {
@@ -47,6 +48,7 @@ impl BotDetails {
                 .collect(),
             Err(_) => vec![("读取自动化列表失败".into(), "请刷新重试".into())],
         };
+        let mut preferences = Default::default();
         let profile = scheduler
             .bots
             .load_bot(id)
@@ -54,6 +56,7 @@ impl BotDetails {
             .flatten()
             .map(|bot| {
                 let config = bot.config;
+                preferences = config.preferences;
                 let backend = config
                     .model
                     .as_deref()
@@ -70,6 +73,7 @@ impl BotDetails {
             inbox,
             schedule,
             profile,
+            preferences,
         }
     }
 }

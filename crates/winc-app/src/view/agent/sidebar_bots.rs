@@ -227,7 +227,7 @@ fn draw_workspace_bots(
             }
             let avatar = Rect::new(r.x + 6.0, y + 6.0, 32.0, 32.0);
             super::bot_overview::avatar(app, frame, avatar, &bot.bot_id, &bot.name);
-            let name = truncate_end(frame, &bot.name, app.fonts.ui, r.w - 56.0);
+            let name = truncate_end(frame, &bot.name, app.fonts.ui, r.w - 84.0);
             ui_text(
                 frame,
                 app,
@@ -273,7 +273,7 @@ fn draw_workspace_bots(
                 frame,
                 preview.unwrap_or(&text),
                 app.fonts.ui_small,
-                (r.w - 66.0).max(0.0),
+                (r.w - 94.0).max(0.0),
             );
             super::icons::status_dot(frame, (r.x + 51.0, y + 31.5), 2.5, color, r);
             ui_text_small(
@@ -286,6 +286,22 @@ fn draw_workspace_bots(
                 r,
             );
             app.hits.agent.push(r, hit);
+            let gear = Rect::new(r.right() - 28.0, r.y + 10.0, 24.0, 24.0);
+            let open = AgentHit::Workspace(A::BotSettings(Some(idx)));
+            if hover == Some(open) {
+                frame.rect_clipped(gear, RADIUS_ROW, p.hover, r);
+            }
+            icons::gear(
+                frame,
+                center(gear),
+                if hover == Some(open) {
+                    p.text
+                } else {
+                    p.text_dim
+                },
+                gear,
+            );
+            app.hits.agent.push(gear, open);
             y += 46.0;
             if main_chat {
                 let chat = Rect::new(r.x + 19.0, y, r.w - 19.0, 25.0);

@@ -30,6 +30,7 @@ pub enum WorkspaceAction {
     Inbox,
     Schedule,
     ManageBots,
+    BotSettings(Option<usize>),
     ToggleBots,
     BotChat(usize),
     Filters,
@@ -58,6 +59,7 @@ impl WorkspaceAction {
             Self::Conversations => "返回对话",
             Self::Inbox => "打开待处理的审批与提问",
             Self::Schedule => "查看自动化与计划",
+            Self::BotSettings(_) => "打开此 Bot 的设置",
             Self::ManageBots => "创建和管理 Bot",
             Self::Filters => "搜索和筛选历史对话",
             Self::BotChat(_) => "打开主聊天",
@@ -355,6 +357,15 @@ impl App {
             A::Conversations => self.set_workspace_editor(false),
             A::ToggleEditor => self.set_workspace_editor(!self.agent.workspace_ui.editor),
             A::SwitchMode => self.toggle_agent_maximize(),
+            A::BotSettings(index) => {
+                let id = match index {
+                    Some(i) => self.agent.sidebar_bots.get(i).map(|b| b.bot_id.clone()),
+                    None => self.agent.active_bot.as_ref().map(|(id, _)| id.clone()),
+                };
+                if let Some(id) = id {
+                    self.open_bot_preferences(id)
+                }
+            }
             A::ManageBots => self.open_agent_personal_hub(PersonalHubTab::Bots),
             A::Inbox => self.open_agent_personal_hub(PersonalHubTab::Inbox),
             A::Schedule => self.open_agent_personal_hub(PersonalHubTab::Schedule),
