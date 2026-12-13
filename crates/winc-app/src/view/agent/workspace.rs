@@ -2,7 +2,7 @@
 
 use cpui_render::{Font, Frame, Rect};
 
-use super::{bot_overview, ui};
+use super::{bot_overview, navigation, sidebar, ui};
 use crate::app::agent::{AgentHit, workspace_mode::WorkspaceAction as Action};
 use crate::app::{App, Hover};
 use crate::icons;
@@ -56,6 +56,11 @@ pub(super) fn draw_switch(
     }
     app.hits.agent.push(r, hit);
     let mut edge = r.x - 6.0;
+    if active && app.layout.sidebar.right() <= 0.0 && edge - left >= BUTTON_SMALL + 18.0 {
+        let toggle = Rect::new(edge - BUTTON_SMALL, y, BUTTON_SMALL, BUTTON_SMALL);
+        draw_tools_toggle(app, frame, toggle);
+        edge = toggle.x - 4.0;
+    }
     if active && edge - left >= BUTTON_SMALL + 64.0 {
         let bot = app.agent.active_bot.is_some() && app.agent.child_view.is_none();
         let action = if bot {
@@ -68,7 +73,7 @@ pub(super) fn draw_switch(
             frame.rect_clipped(b, RADIUS_ROW, p.hover, bar);
         }
         if bot {
-            icons::panel(frame, center(b), true, p.text_muted, b);
+            icons::list_view(frame, center(b), p.text_muted, b);
         } else {
             super::icons::branch_tree(frame, center(b), p.text_muted, b);
         }
@@ -88,7 +93,7 @@ pub(super) fn draw_columns(app: &mut App, frame: &mut Frame<'_>, panel: Rect) ->
     let p = &*palette;
     let mut main = panel;
     let bot = app.agent.active_bot.is_some() && app.agent.child_view.is_none();
-    if bot && app.agent.workspace_ui.overview.shown(main.w) {
+    if bot && app.layout.sidebar.right() <= 0.0 && app.agent.workspace_ui.overview.shown(main.w) {
         let width = if main.w < 600.0 {
             main.w
         } else {
@@ -107,4 +112,120 @@ pub(super) fn draw_columns(app: &mut App, frame: &mut Frame<'_>, panel: Rect) ->
         bot_overview::draw(app, frame, side, false);
     }
     Some(main)
+}
+
+/// 【Winc Agent】【工具入口】在 frame 的 r 内绘制 app 的右侧工具开关，无返回值。
+fn draw_tools_toggle(app: &mut App, frame: &mut Frame<'_>, r: Rect) {
+    let p = &*app.palette;
+    let hit = AgentHit::Workspace(Action::ToggleTools);
+    if app.pointer.hover == Hover::Agent(hit) {
+        frame.rect_clipped(r, RADIUS_ROW, p.hover, r);
+    }
+    icons::panel(frame, center(r), true, p.text_muted, r);
+    app.hits.agent.push(r, hit);
+}
+
+/// 【Winc Agent】【独立侧栏】将 app 的导航和工具开关绘制到 frame，编辑器单独显示时仍可操作，无返回值。
+pub(super) fn draw_sides(app: &mut App, frame: &mut Frame<'_>) {
+    let rail = app.layout.agent_navigation;
+    let tools = app.layout.sidebar;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let button = app.layout.sidebar_button;
+    if rail.w > 0.0 {
+        frame.surface(rail, ui::sidebar_surface(p));
+        frame.within(rail, |frame| {
+            let area = navigation::draw_rail(app, frame, rail);
+            sidebar::draw_thread_rail(app, frame, area, false);
+        });
+        frame.rect(
+            Rect::new(rail.right() - 1.0, rail.y, 1.0, rail.h),
+            p.separator,
+        );
+    }
+    if tools.right() > 0.0 {
+        let right = if app.layout.controls.w > 0.0 {
+            app.layout.controls.x
+        } else {
+            tools.right()
+        };
+        let left = (right - button.w - 10.0).max(button.right() + 6.0);
+        draw_tools_toggle(app, frame, Rect::new(left, button.y, button.w, button.h));
+        frame.rect(Rect::new(tools.x, tools.y, 1.0, tools.h), p.separator);
+        frame.rect(
+            Rect::new(tools.x, app.layout.sidebar_header.y - 1.0, tools.w, 1.0),
+            p.separator,
+        );
+    }
+}
+
+/// 【Winc Agent】【对话空态】在 frame 的 area 中居中绘制 app 当前后端的引导，无返回值。
+pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
+    use cpui_render::Stroke;
+    if area.h < 106.0 || area.w < 170.0 {
+        return;
+    }
+    let p = &*app.palette;
+    let (x, mid) = center(area);
+    let y = mid - 30.0;
+    frame.rect_clipped(
+        Rect::new(x - 23.0, y - 23.0, 46.0, 46.0),
+        23.0,
+        ui::neutral_selected(p, p.editor_bg),
+        area,
+    );
+    let border = Rect::new(x - 10.0, y - 8.0, 20.0, 16.0);
+    frame.rect_clipped(border, 3.0, p.text, area);
+    frame.rect_clipped(
+        border.inset(1.5, 1.5),
+        1.8,
+        ui::neutral_selected(p, p.editor_bg),
+        area,
+    );
+    frame.stroke(
+        &[
+            Stroke::Line(x - 9.0, y + 6.0, x - 9.0, y + 11.0),
+            Stroke::Line(x - 9.0, y + 11.0, x - 4.0, y + 7.0),
+        ],
+        1.5,
+        p.text,
+        area,
+    );
+    let backend = if app.active_agent_is_builtin() {
+        "Agent".to_string()
+    } else {
+        winc_agent::backend_display_badge(&app.active_agent_backend_id())
+    };
+    let heading = format!("开始与 {backend} 聊天");
+    let connect = app.current_agent_model_label() == "未选择模型";
+    let hint = if connect {
+        "接入模型供应商 (/connect)"
+    } else {
+        "让它编写代码、解释输出或运行任务"
+    };
+    for (i, text) in [heading.as_str(), hint].into_iter().enumerate() {
+        let font = Font::ui(if i == 0 {
+            app.fonts.ui
+        } else {
+            app.fonts.ui_small
+        });
+        let text = crate::view::truncate_end(frame, text, font.size, area.w - 16.0);
+        let w = frame.measure(font, &text);
+        let r = Rect::new(x - w / 2.0, y + 32.0 + i as f32 * 26.0, w, 23.0);
+        let color = if i == 0 {
+            p.text
+        } else if connect {
+            app.hits.agent.push(r, AgentHit::EmptyConnectCta);
+            p.accent
+        } else {
+            p.text_muted
+        };
+        frame.text(
+            font,
+            (r.x.round(), (center(r).1 + font.size * 0.36).round()),
+            &text,
+            color,
+            area,
+        );
+    }
 }

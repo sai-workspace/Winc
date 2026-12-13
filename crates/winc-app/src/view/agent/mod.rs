@@ -53,6 +53,9 @@ use crate::view::{truncate_end, ui_text_small};
 /// - `app`: 应用状态
 /// - `frame`: 当前渲染帧
 pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
+    if app.agent_workspace_mode() {
+        workspace::draw_sides(app, frame);
+    }
     let panel = app.layout.agent;
     if panel.w <= 1.0 || panel.h <= 1.0 {
         return;
@@ -75,7 +78,8 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
         frame.rounded(grip, 1.5, p.accent);
     }
 
-    frame.surface(panel, p.editor_bg);
+    let background = if app.agent_workspace_mode() && !p.dark { p.popup_bg } else { p.editor_bg };
+    frame.surface(panel, background);
 
     frame.within(panel, |frame| {
         // 2. 【Winc Agent】【工作区】先分配导航及当前 Bot 概览，再按剩余宽度排版对话

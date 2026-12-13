@@ -17,7 +17,7 @@ impl App {
         if reveal {
             self.agent.workspace_ui.editor = true;
             if self.layout.window.w < 620.0 {
-                self.set_agent_navigation(false);
+                self.set_agent_tools(false);
             } else {
                 self.relayout();
             }

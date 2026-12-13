@@ -133,6 +133,11 @@ impl App {
             .agent_workspace_mode()
             .then(|| self.agent.active_bot.as_ref().map(|b| b.0.clone()))
             .flatten();
+        if self.agent_workspace_mode() && self.agent.workspace_ui.overview.owner != owner {
+            // 1. 【Winc Agent】【右侧工具】切换 Bot 时重新分配文件树和事项面板的空间
+            self.agent.workspace_ui.overview.visible = None;
+            self.relayout();
+        }
         let panel = &mut self.agent.workspace_ui.overview;
         if panel.owner != owner {
             *panel = BotOverview {

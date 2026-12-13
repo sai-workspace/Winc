@@ -51,12 +51,6 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
 
     let workspace = app.agent_workspace_mode();
     let filter_top = super::navigation::draw_top(app, frame, area, in_sidebar, hover);
-    let area = if workspace {
-        super::navigation::draw_bottom(app, frame, area, hover)
-    } else {
-        area
-    };
-
     // 2. 精炼圆角搜索框
     let filter_box = Rect::new(area.x + 10.0, filter_top, (area.w - 20.0).max(20.0), 27.0);
     let focused = app.focus == Focus::Agent(crate::app::AgentFocus::SidebarFilter);
@@ -87,7 +81,7 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
         field_rect,
         &mut filter,
         if workspace {
-            "搜索 Bot 和对话"
+            "搜索"
         } else {
             "搜索对话…"
         },
@@ -115,11 +109,7 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
     }
 
     // 2.5 多后端快捷筛选条（全部 / 内置 / AGY / Codex / Claude）
-    let top = if workspace {
-        super::navigation::draw_shortcuts(app, frame, area, filter_box.bottom() + 5.0, hover)
-    } else {
-        filter_box.bottom() + 6.0
-    };
+    let top = filter_box.bottom() + 9.0;
     let list_top = if workspace
         && app.agent.sidebar_backend_filter.is_none()
         && !app.agent.workspace_ui.filters
@@ -261,6 +251,7 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
     }
 
     // 4.1 计算全部工作区分组与「其他对话」的总逻辑高度（直接复用预归一化键）
+    let thread_h = if workspace { 51.0 } else { COMPACT_ROW_H };
     let mut total_h = 22.0;
     for (wi, ws_key) in ws_keys.iter().enumerate() {
         let expanded = filtering || !app.agent.collapsed_workspaces.contains(ws_key);
@@ -277,7 +268,7 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
         } else {
             0
         };
-        total_h += GROUP_ROW_H + visible as f32 * COMPACT_ROW_H;
+        total_h += GROUP_ROW_H + visible as f32 * thread_h;
         if !filtering && expanded && bucket.len() > DEFAULT_VISIBLE_THREADS {
             total_h += 26.0;
         }
@@ -289,7 +280,7 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
     } else {
         0
     };
-    total_h += 8.0 + GROUP_ROW_H + chats_visible as f32 * COMPACT_ROW_H + 12.0;
+    total_h += 8.0 + GROUP_ROW_H + chats_visible as f32 * thread_h + 12.0;
 
     let max_scroll = (total_h - list_rect.h).max(0.0);
     app.agent.thread_list_max_scroll = max_scroll;
@@ -441,13 +432,13 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
                         list_rect.x + 18.0,
                         y,
                         (list_rect.w - 26.0 - right_gutter).max(20.0),
-                        COMPACT_ROW_H - 2.0,
+                        thread_h - 2.0,
                     ),
                     list_rect,
                     surface,
                     hover,
                 );
-                y += COMPACT_ROW_H;
+                y += thread_h;
             }
 
             if has_more {
@@ -499,7 +490,7 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
             (list_rect.w - 16.0 - right_gutter).max(20.0),
             GROUP_ROW_H - 2.0,
         );
-        if chats_r.bottom() >= list_rect.y && chats_r.y <= list_rect.bottom() {
+        if (!workspace || !chat_indices.is_empty()) && chats_r.bottom() >= list_rect.y && chats_r.y <= list_rect.bottom() {
             let c_hov = hover == Some(AgentHit::SidebarChatsToggle);
             if c_hov {
                 frame.rect_clipped(chats_r, RADIUS_ROW + 2.0, p.hover, list_rect);
@@ -542,13 +533,13 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
                     list_rect.x + 16.0,
                     y,
                     (list_rect.w - 24.0 - right_gutter).max(20.0),
-                    COMPACT_ROW_H - 2.0,
+                    thread_h - 2.0,
                 ),
                 list_rect,
                 surface,
                 hover,
             );
-            y += COMPACT_ROW_H;
+            y += thread_h;
         }
 
         // 4.5 可点击与拖拽的原生圆角滚动条
@@ -610,7 +601,8 @@ fn draw_compact_thread_row(
         frame.rect_clipped(item, RADIUS_ROW + 2.0, p.hover, clip);
     }
 
-    let cy = item.y + item.h / 2.0;
+    let stacked = item.h > 40.0;
+    let cy = if stacked { item.bottom() - 13.0 } else { item.y + item.h / 2.0 };
     let lead = (item.x + 11.0, cy);
     match row.status {
         ThreadStatusKind::Running => agent_icons::status_dot(frame, lead, 2.5, p.accent, item),
@@ -668,6 +660,16 @@ fn draw_compact_thread_row(
             );
             right_edge = right_edge - bw - 4.0;
         }
+    }
+    if stacked {
+        let title = truncate_end(frame, &row.title, app.fonts.ui, item.w - 18.0);
+        let name = Rect::new(item.x, item.y+2.0, item.w, 22.0);
+        ui_text(frame, app, item.x+9.0, name, &title, if row.unread_activity {p.accent} else {p.text},item);
+        let backend = winc_agent::backend_display_badge(&row.backend);
+        let subtitle = if row.subtitle.is_empty() || row.subtitle == "未选择模型" {&backend} else {&row.subtitle};
+        let detail = truncate_end(frame, subtitle, app.fonts.ui_small, (right_edge-item.x-25.0).max(0.0));
+        ui_text_small(frame,app,item.x+23.0,Rect::new(item.x,cy-10.0,item.w,20.0),&detail,p.text_dim,item);
+        return;
     }
     if !row.backend.is_empty() {
         let b_label = winc_agent::backend_display_badge(&row.backend);

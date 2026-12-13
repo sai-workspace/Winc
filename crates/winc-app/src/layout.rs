@@ -115,6 +115,8 @@ pub struct Layout {
     pub git_divider: Rect,
     /// 右侧或最大化后的 Agent 工作区卡片；收起时尺寸为 0。由 `App::relayout` 计算。
     pub agent: Rect,
+    /// 【Winc Agent】【工作区】独立的左侧 Bot、项目与会话导航。
+    pub agent_navigation: Rect,
     /// 编辑区与右侧 Agent 停靠栏之间的分隔条；可左右拖动调整停靠栏宽度。
     pub agent_divider: Rect,
 }
@@ -257,6 +259,7 @@ impl Layout {
             git_panel: Rect::default(),
             git_divider: Rect::default(),
             agent: Rect::default(),
+            agent_navigation: Rect::default(),
             agent_divider: Rect::default(),
         }
     }

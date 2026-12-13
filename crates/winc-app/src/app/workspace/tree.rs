@@ -143,12 +143,19 @@ impl App {
 
     /// 把侧栏宽度记进状态文件：以后打开的窗口、下次启动都用这个宽度。
     pub(in crate::app) fn remember_panel_width(&mut self) {
+        if self.agent_workspace_mode() {
+            self.remember_agent_tool_width();
+            return;
+        }
         let width = self.panels.sidebar.width.round();
         self.update_state(move |state| state.panel_width = Some(width));
     }
 
     /// 侧栏是否处于显示状态（动画的目标状态）。
     pub(crate) fn sidebar_open(&self) -> bool {
+        if self.agent_workspace_mode() {
+            return self.layout.agent_navigation.w > 0.0;
+        }
         self.panels.sidebar.visible
     }
 
@@ -157,7 +164,7 @@ impl App {
     /// 动画中途反向时从当前位置继续。
     pub(in crate::app) fn set_sidebar(&mut self, visible: bool) {
         if self.agent_workspace_mode() {
-            self.set_agent_navigation(visible);
+            self.set_agent_tools(visible);
             return;
         }
         if visible == self.panels.sidebar.visible {

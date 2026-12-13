@@ -36,21 +36,20 @@ pub(super) fn draw_top(
         head_left = head_left.max(app.layout.sidebar_button.right() + 6.0);
     }
     if app.agent_workspace_mode() {
-        ui_text(frame, app, head_left, head, "Winc", p.text, head);
-        let edge = if app.layout.controls.w > 0.0 && app.layout.controls.x > head_left {
-            (app.layout.controls.x - 6.0).min(head.right() - 8.0)
+        let right = if app.layout.controls.w > 0.0 {
+            head.right().min(app.layout.controls.x)
         } else {
-            head.right() - 8.0
+            head.right()
         };
-        let r = Rect::new(edge - 26.0, head.y + (head.h - 26.0) / 2.0, 26.0, 26.0);
-        if r.x > head_left + 40.0 {
+        let r = Rect::new(right - 34.0, app.layout.sidebar_button.y, 26.0, 26.0);
+        if r.x > head_left + 24.0 {
             if hover == Some(AgentHit::HeaderNewThread) {
-                frame.rect_clipped(r, RADIUS_ROW, p.hover, head);
+                frame.rect_clipped(r, RADIUS_ROW, p.hover, area);
             }
             agent_icons::compose_square(frame, center(r), p.text_muted, r);
             app.hits.agent.push(r, AgentHit::HeaderNewThread);
         }
-        return head.bottom() + 3.0;
+        return app.layout.sidebar_button.bottom() + 9.0;
     }
     ui_text(frame, app, head_left, head, "对话", p.text, head);
 
@@ -85,93 +84,88 @@ pub(super) fn draw_top(
     new_row.bottom() + 6.0
 }
 
-/// 【Winc Agent】【导航操作】根据 app 在 frame 的 area 中从 y 开始绘制快捷入口，hover 为悬停项，返回下一区域起点。
-pub(super) fn draw_shortcuts(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    area: Rect,
-    mut y: f32,
-    hover: Option<AgentHit>,
-) -> f32 {
+/// 【Winc Agent】【快捷入口】在 frame 的 rail 中绘制 app 的纵向工具栏，返回会话列表可用区域。
+pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rect {
     let p = &*app.palette;
-    if area.bottom() - y < 144.0 {
-        return y;
+    let top = app.layout.sidebar_button.bottom() + 9.0;
+    let w = 40.0;
+    if app.layout.controls_left.w == 0.0 && app.layout.sidebar_button.x >= 56.0 {
+        ui_text(
+            frame,
+            app,
+            12.0,
+            app.layout.sidebar_button,
+            "Winc",
+            p.text,
+            rail,
+        );
     }
-    for (action, label) in [(Action::Inbox, "待处理"), (Action::Schedule, "自动化")] {
-        let r = Rect::new(area.x + 8.0, y, area.w - 16.0, 29.0);
-        let hit = AgentHit::Workspace(action);
-        if hover == Some(hit) {
-            frame.rect_clipped(r, RADIUS_ROW, p.hover, area);
+    frame.rect(
+        Rect::new(w, top, 1.0, (rail.h - top - 8.0).max(0.0)),
+        p.separator,
+    );
+    let buttons = [
+        (Action::Conversations, top),
+        (Action::Inbox, top + 40.0),
+        (Action::Schedule, top + 80.0),
+        (Action::ManageBots, top + 120.0),
+        (Action::Filters, top + 160.0),
+        (Action::SwitchMode, rail.bottom() - 78.0),
+        (Action::Settings, rail.bottom() - 38.0),
+    ];
+    for (action, y) in buttons {
+        if y < top
+            || (y + 30.0 > rail.bottom() - 78.0
+                && !matches!(action, Action::Settings | Action::SwitchMode))
+        {
+            continue;
         }
-        let pos = (r.x + 14.0, center(r).1);
-        if action == Action::Inbox {
-            icons::list_view(frame, pos, p.text_muted, r);
-            if app.agent.personal_inbox_pending > 0 {
-                ui_text_small(
-                    frame,
-                    app,
-                    r.right() - 30.0,
-                    r,
-                    &app.agent.personal_inbox_pending.to_string(),
-                    p.warning,
-                    r,
-                );
+        let hit = AgentHit::Workspace(action);
+        let r = Rect::new(6.0, y, 28.0, 28.0);
+        let active = match action {
+            Action::Conversations => !app.agent.workspace_ui.editor,
+            Action::Filters => {
+                app.agent.workspace_ui.filters || app.agent.sidebar_backend_filter.is_some()
             }
-        } else {
-            icons::history(frame, pos, p.text_muted, r);
-        }
-        ui_text(frame, app, r.x + 29.0, r, label, p.text, r);
-        app.hits.agent.push(r, hit);
-        y = r.bottom();
-    }
-    y + 9.0
-}
-
-/// 【Winc Agent】【导航底栏】根据 app 在 frame 的 area 底部绘制设置与模式入口，hover 为悬停项，返回列表可用范围。
-pub(super) fn draw_bottom(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    area: Rect,
-    hover: Option<AgentHit>,
-) -> Rect {
-    if area.h < 208.0 {
-        return area;
-    }
-    let p = &*app.palette;
-    let footer = Rect::new(area.x + 8.0, area.bottom() - 36.0, area.w - 16.0, 30.0);
-    frame.rect(Rect::new(area.x, footer.y - 4.0, area.w, 1.0), p.separator);
-    let right = if app.layout.agent.w < 620.0 {
-        (Action::SwitchMode, "IDE 模式", footer.right() - 88.0)
-    } else {
-        (Action::Filters, "筛选", footer.right() - 68.0)
-    };
-    for (action, label, x) in [(Action::Settings, "设置", footer.x), right] {
-        let r = Rect::new(x, footer.y, (footer.right() - x).min(82.0), footer.h);
-        let hit = AgentHit::Workspace(action);
-        if hover == Some(hit) {
-            frame.rect_clipped(r, RADIUS_ROW, p.hover, footer);
-        }
-        let pos = (r.x + 14.0, center(r).1);
-        if action == Action::Settings {
-            icons::gear(frame, pos, p.text_muted, r);
-        } else if action == Action::Filters {
-            icons::list_view(
-                frame,
-                pos,
-                if app.agent.workspace_ui.filters || app.agent.sidebar_backend_filter.is_some() {
-                    p.accent
-                } else {
-                    p.text_muted
-                },
+            _ => false,
+        };
+        let hover = app.pointer.hover == crate::app::Hover::Agent(hit);
+        if active || hover {
+            frame.rect_clipped(
                 r,
+                RADIUS_ROW + 2.0,
+                if active {
+                    ui::neutral_selected(p, p.sidebar_bg)
+                } else {
+                    p.hover
+                },
+                rail,
             );
-        } else {
-            agent_icons::editor_pane(frame, pos, p.text_muted, r);
         }
-        ui_text_small(frame, app, r.x + 27.0, r, label, p.text_muted, r);
+        let at = center(r);
+        let ink = if active || hover {
+            p.text
+        } else {
+            p.text_muted
+        };
+        match action {
+            Action::Conversations => icons::tree_view(frame, at, ink, r),
+            Action::Inbox => {
+                icons::bell(frame, at, ink, r);
+                if app.agent.personal_inbox_pending > 0 {
+                    agent_icons::status_dot(frame, (r.right() - 5.0, r.y + 5.0), 2.8, p.warning, r);
+                }
+            }
+            Action::Schedule => icons::history(frame, at, ink, r),
+            Action::ManageBots => icons::sparkle(frame, at, ink, r),
+            Action::Filters => icons::list_view(frame, at, ink, r),
+            Action::Settings => icons::gear(frame, at, ink, r),
+            Action::SwitchMode => agent_icons::editor_pane(frame, at, ink, r),
+            _ => continue,
+        }
         app.hits.agent.push(r, hit);
     }
-    Rect::new(area.x, area.y, area.w, area.h - 42.0)
+    Rect::new(w, rail.y, (rail.w - w).max(0.0), rail.h)
 }
 
 /// 绘制侧栏搜索框下方的紧凑多后端筛选条（全部 / 内置 / AGY / Codex / Claude），返回下方起始纵坐标。

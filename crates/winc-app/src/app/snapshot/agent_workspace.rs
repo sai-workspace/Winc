@@ -43,7 +43,10 @@ fn ide_round_trip_preserves_draft_and_sidebar() {
     activate(&mut app, Action::SwitchMode);
     assert!(app.agent_workspace_mode() && app.state.agent_maximized && app.state.agent_open);
     assert!(app.layout.sidebar.right() > 0.0 && app.layout.editor.w == 0.0);
-    assert_eq!(app.panels.sidebar.view, crate::layout::SidebarView::Agent);
+    assert_eq!(app.panels.sidebar.view, crate::layout::SidebarView::Files);
+    assert!(app.layout.agent_navigation.w > 0.0);
+    assert!(app.layout.agent_navigation.right() <= app.layout.agent.x);
+    assert!(app.layout.agent.right() <= app.layout.sidebar.x);
     assert!(
         app.hits
             .agent
@@ -239,6 +242,8 @@ fn workspace_tools_keep_chat_and_file_accessible() {
     paint(&mut app);
     select_tool(&mut app, SidebarView::Search);
     assert_eq!(app.focus, Focus::GlobalQuery);
+    assert!(app.panel_parts().query.y >= app.layout.sidebar_header.bottom());
+    shoot_if_asked(&mut app, "agent-search");
     select_tool(&mut app, SidebarView::Files);
     let row = tree_row_center(&app, row_of(&app, "short.rs"));
     click(&mut app, row);
@@ -258,7 +263,7 @@ fn workspace_tools_keep_chat_and_file_accessible() {
     click(&mut app, row);
     paint(&mut app);
     assert!(app.layout.editor.w > 0.0);
-    select_tool(&mut app, SidebarView::Agent);
+    activate(&mut app, Action::Conversations);
     let _term = terminal::show_terminal(&mut app, "winc $ cargo check");
     shoot_if_asked(&mut app, "agent-terminal");
     assert!(app.layout.terminal.h > 0.0 && app.layout.agent.bottom() <= app.layout.terminal.y);
@@ -278,7 +283,7 @@ fn workspace_tools_keep_chat_and_file_accessible() {
     assert!(app.layout.agent.w > 0.0 && app.hits.agent.composer_card.is_some());
     app.show_files();
     paint(&mut app);
-    assert!(app.sidebar_open());
+    assert!(app.panels.sidebar.visible);
     app.set_agent_workspace_mode(false);
     assert!(!app.sidebar_open());
     let _ = std::fs::remove_dir_all(dir);
@@ -315,5 +320,64 @@ fn git_commit_and_history_fit_agent_workspace() {
     assert!(app.layout.agent.bottom() <= app.layout.git_panel.y);
     assert!(app.layout.sidebar.bottom() <= app.layout.git_panel.y);
     assert!(app.hits.agent.composer_card.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 【Winc Agent】【三栏布局】无参数，验证参考尺寸下工具栏独立开关与输入框居中，无返回值。
+#[test]
+fn both_sides_are_independent() {
+    let dir = sample_folder("agent-columns");
+    let mut app = app_with(&dir, false);
+    app.frame.renderer = Some(offscreen(&app, (2000.0, 1228.0), SCALE));
+    app.agent.open = true;
+    app.agent.active_backend = "codex".into();
+    app.agent.transcript.session_id = Some("test-chat".into());
+    app.agent.transcript.title = Some("Project".into());
+    app.agent.fallback_model_name = "gpt-5.3-codex".into();
+    app.agent.sidebar_bots.push(SidebarBotEntry {
+        bot_id: "studio".into(),
+        name: "Studio".into(),
+        online: true,
+        active_workers: 0,
+    });
+    app.set_agent_workspace_mode(true);
+    shoot_if_asked(&mut app, "three-columns");
+    let rail = app.layout.agent_navigation;
+    let tool = app.layout.sidebar;
+    assert!(rail.w > 300.0 && tool.w > 300.0);
+    let card = app.hits.agent.composer_card.unwrap();
+    assert!((card.x + card.w / 2.0 - 1000.0).abs() < 5.0);
+    assert!(app.hits.agent.hit_rect(AgentHit::SidebarBot(0)).is_some());
+    activate(&mut app, Action::ToggleTools);
+    assert!(app.layout.sidebar.right() <= 0.0);
+    assert_eq!(app.layout.agent_navigation.w, rail.w);
+    activate(&mut app, Action::ToggleTools);
+    assert_eq!(app.layout.sidebar.x, tool.x);
+    // 1. 【Winc Agent】【工具宽度】左拖右栏时扩大工具区，导航位置保持不变
+    let edge = app.layout.splitter;
+    let start = edge.x + edge.w / 2.0;
+    app.on_mouse_move(start, 180.0);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(start - 64.0, 180.0);
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+    assert_eq!(app.layout.sidebar.w, tool.w + 64.0);
+    assert_eq!(app.layout.agent_navigation.w, rail.w);
+    app.toggle_sidebar();
+    paint(&mut app);
+    assert_eq!(app.layout.agent_navigation.w, 0.0);
+    assert_eq!(app.layout.sidebar.x, tool.x - 64.0);
+    app.frame.renderer = Some(offscreen(&app, (520.0, 700.0), SCALE));
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.sidebar.w, 520.0);
+    activate(&mut app, Action::ToggleTools);
+    assert!(app.hits.agent.composer_card.is_some());
+    activate(&mut app, Action::ToggleTools);
+    assert_eq!(app.layout.sidebar.w, 520.0);
+    activate(&mut app, Action::ToggleTools);
+    app.toggle_sidebar();
+    shoot_if_asked(&mut app, "navigation-narrow");
+    assert!(app.hits.agent.hit_rect(AgentHit::SidebarBot(0)).is_some());
     let _ = std::fs::remove_dir_all(dir);
 }

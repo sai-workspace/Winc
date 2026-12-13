@@ -60,14 +60,15 @@ impl App {
             true => self.bars.find.row_heights(),
             false => (0.0, 0.0),
         };
-        let panel = self.panels.sidebar.width;
-        let shown = if self.agent_workspace_mode() {
-            self.prepare_agent_tools(w)
+        let workspace = self.agent_workspace_mode();
+        let (panel, tools, shown) = if workspace {
+            let (nav, tools) = self.prepare_agent_tools(w);
+            (nav, tools, if nav > 0.0 { 1.0 } else { 0.0 })
         } else {
-            self.sidebar_shown()
+            (self.panels.sidebar.width, 0.0, self.sidebar_shown())
         };
         self.layout = Layout::compute(
-            w,
+            (w - tools).max(0.0),
             h,
             panel,
             shown,
@@ -76,15 +77,30 @@ impl App {
             status_height,
             self.left_controls_end(),
         );
+        if workspace {
+            self.layout.place_agent_columns(w, panel, tools);
+        }
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
 
         self.place_git_panel();
-        if self.agent_workspace_mode() {
+        if workspace {
+            if self.layout.git_panel.h > 0.0 {
+                self.layout.agent_navigation.h = self.layout.sidebar.h;
+            }
             // 1. 【Winc Agent】【工作区布局】先为工具留出空间，再用剩余区域排布对话和文件
             self.place_terminal();
             self.place_agent();
+            // 2. 【Winc Agent】【对话列】接合导航与右侧工具，保留并排编辑器和终端的分隔条
+            let l = &mut self.layout;
+            if l.agent.w > 0.0 && l.editor.w == 0.0 {
+                let end = if l.sidebar.right() > 0.0 { l.sidebar.x } else { w };
+                let right = if end - l.agent.right() <= ISLAND_MARGIN { end } else { l.agent.right() };
+                let left = l.agent_navigation.right();
+                l.agent = Rect::new(left, 0.0, (right - left).max(0.0), l.agent.bottom());
+                l.column = l.agent;
+            }
         } else {
             self.place_agent();
             self.place_terminal();

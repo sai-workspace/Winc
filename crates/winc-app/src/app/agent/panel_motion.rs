@@ -86,8 +86,8 @@ impl App {
     pub(crate) fn show_agent_sidebar(&mut self) {
         self.agent.activated = true;
         if self.agent_workspace_mode() {
-            self.set_sidebar_view(crate::layout::SidebarView::Agent);
             self.set_workspace_editor(false);
+            self.set_agent_navigation(true);
             return;
         }
         self.ensure_agent_started();

@@ -202,6 +202,7 @@ fn draw_workspace_bots(
             {
                 continue;
             }
+            let main_chat = y + 72.0 <= area.bottom() - 92.0;
             if y + 45.0 > area.bottom() - 92.0 {
                 break;
             }
@@ -245,6 +246,35 @@ fn draw_workspace_bots(
             } else {
                 ("常驻 Bot".into(), p.text_dim)
             };
+            // 1. 【Winc Agent】【Bot 摘要】仅读取已加载的消息，排除工具调用和思考内容
+            let transcript = if active {
+                Some(&app.agent.transcript)
+            } else {
+                app.agent
+                    .parallel_sessions
+                    .values()
+                    .find(|s| {
+                        s.active_bot
+                            .as_ref()
+                            .is_some_and(|(id, _)| id == &bot.bot_id)
+                    })
+                    .map(|s| &s.transcript)
+            };
+            let preview = transcript
+                .and_then(|t| {
+                    t.entries.iter().rev().find(|e| {
+                        use winc_agent::transcript::EntryKind;
+                        matches!(e.kind, EntryKind::Assistant { .. } | EntryKind::User { .. })
+                            && !e.text.trim().is_empty()
+                    })
+                })
+                .and_then(|e| e.text.trim().lines().next());
+            let text = truncate_end(
+                frame,
+                preview.unwrap_or(&text),
+                app.fonts.ui_small,
+                (r.w - 66.0).max(0.0),
+            );
             super::icons::status_dot(frame, (r.x + 51.0, y + 31.5), 2.5, color, r);
             ui_text_small(
                 frame,
@@ -257,6 +287,31 @@ fn draw_workspace_bots(
             );
             app.hits.agent.push(r, hit);
             y += 46.0;
+            if main_chat {
+                let chat = Rect::new(r.x + 19.0, y, r.w - 19.0, 25.0);
+                let action = AgentHit::Workspace(A::BotChat(idx));
+                if hover == Some(action) {
+                    frame.rect_clipped(chat, RADIUS_ROW, p.hover, area);
+                }
+                let ink = if active { p.text } else { p.text_muted };
+                let (x, cy) = (chat.x + 12.0, center(chat).1);
+                use cpui_render::Stroke;
+                frame.stroke(
+                    &[
+                        Stroke::Line(x - 5.0, cy, x, cy - 5.0),
+                        Stroke::Line(x, cy - 5.0, x + 5.0, cy),
+                        Stroke::Line(x - 4.0, cy - 1.0, x - 4.0, cy + 4.0),
+                        Stroke::Line(x - 4.0, cy + 4.0, x + 4.0, cy + 4.0),
+                        Stroke::Line(x + 4.0, cy - 1.0, x + 4.0, cy + 4.0),
+                    ],
+                    1.2,
+                    ink,
+                    chat,
+                );
+                ui_text_small(frame, app, chat.x + 24.0, chat, "主聊天", ink, chat);
+                app.hits.agent.push(chat, action);
+                y += 27.0;
+            }
         }
     }
     frame.rect_clipped(

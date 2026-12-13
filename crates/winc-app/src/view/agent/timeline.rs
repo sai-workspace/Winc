@@ -285,6 +285,10 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
 /// - `rect`: 时间线可视区域
 fn draw_empty_welcome(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     if super::bot_overview::welcome(app, frame, rect) { return; }
+    if app.agent_workspace_mode() {
+        super::workspace::draw_welcome(app, frame, rect);
+        return;
+    }
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let hover = match app.pointer.hover {

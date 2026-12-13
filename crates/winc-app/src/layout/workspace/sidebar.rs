@@ -225,6 +225,19 @@ pub fn view_tabs(
     sidebar: Rect,
     views: &[(SidebarView, f32)],
 ) -> Vec<(Rect, SidebarView)> {
+    // 1. 【Winc Agent】【工具标签】右侧文件工具与左侧会话相互独立，避开系统窗口按钮
+    if sidebar.y == 0.0 && sidebar.right() > 0.0 {
+        let mut x = sidebar.x + 10.0;
+        return views
+            .iter()
+            .filter(|(view, _)| *view != SidebarView::Agent)
+            .map(|&(view, share)| {
+                let rect = Rect::new(x, TOP_BAR_END + 3.0, SEGMENT_W * share, SEGMENT_H);
+                x += rect.w + SEGMENT_SPACING;
+                (rect, view)
+            })
+            .collect();
+    }
     // 每段前面的缝；第一段前面没有。
     let gap = |i: usize| if i == 0 { 0.0 } else { SEGMENT_SPACING };
     let widths = views
@@ -245,4 +258,52 @@ pub fn view_tabs(
             (rect, view)
         })
         .collect()
+}
+
+impl Layout {
+    /// 【Winc Agent】【三栏布局】将 width 窗口分为 nav 导航、中间工作区和 tools 工具栏，无返回值。
+    pub(crate) fn place_agent_columns(&mut self, width: f32, nav: f32, tools: f32) {
+        // 1. 复用主列已有的标签、编辑器和查找框坐标，左侧导航贯穿内容高度
+        self.window.w = width;
+        self.status.w = width;
+        let height = self.status.y.max(0.0);
+        if nav > 0.0 {
+            if self.sidebar_button.x < 40.0 {
+                self.sidebar_button.x = 61.0;
+            }
+            self.agent_navigation = Rect::new(0.0, 0.0, nav, height);
+        }
+        if nav >= width || tools >= width {
+            for r in [
+                &mut self.top_bar,
+                &mut self.tabs,
+                &mut self.editor,
+                &mut self.text,
+                &mut self.gutter,
+            ] {
+                r.w = 0.0;
+            }
+            self.search = Rect::default();
+        }
+        // 2. 原生工具移至右侧，顶行保留系统控件，下一行放置文件、搜索和 Git 切换
+        let x = if tools > 0.0 {
+            width - tools
+        } else {
+            -DEFAULT_PANEL_WIDTH - 1.0
+        };
+        let body = if tools > 0.0 {
+            tools
+        } else {
+            DEFAULT_PANEL_WIDTH
+        };
+        self.sidebar = Rect::new(x, 0.0, body, height);
+        self.sidebar_header = Rect::new(x, TOP_BAR_END + SEGMENT_H + 8.0, body, SIDEBAR_HEADER);
+        let y = self.sidebar_header.bottom();
+        self.tree = Rect::new(x, y, body, (height - y).max(0.0));
+        self.splitter = if tools > 0.0 && tools < width {
+            Rect::new(x - ISLAND_GAP / 2.0, 0.0, ISLAND_GAP, height)
+        } else {
+            Rect::default()
+        };
+    }
 }
