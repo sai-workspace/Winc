@@ -263,7 +263,7 @@ impl PersonalHubModalState {
         }
         page.second.set_text(&second);
         page.focus = match section {
-            Identity | Projects | Ask | Upkeep | Computer | Soul | Memory | Archive => Some(false),
+            Identity | Projects | Ask | Upkeep | Computer | Soul | Memory => Some(false),
             Skill => Some(page.selected_skill.is_none()),
             _ => None,
         };
@@ -460,6 +460,11 @@ impl App {
             return;
         };
         self.focus = Focus::Agent(super::super::AgentFocus::Modal);
+        if action == Preference::Open(Section::Archive) {
+            st.change_profile(action);
+            self.request_hub_runtime(None);
+            return;
+        }
         if st.change_profile(action) {
             let id = st.profile.id.clone();
             if let Some((active, name)) = &mut self.agent.active_bot

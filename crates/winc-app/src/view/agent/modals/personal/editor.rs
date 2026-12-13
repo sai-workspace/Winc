@@ -410,10 +410,26 @@ pub(super) fn draw(pane: &mut Pane<'_, '_>, st: &mut State, i: usize) {
             }
         }
         S::Archive => {
-            pane.title("从联系人中移除 Bot");
-            pane.caption("先停止运行并停用。档案、聊天记录和记忆将移入 bots/.archive。");
-            pane.caption("需要恢复时，将归档目录移回 bots 下的原 ID 目录。");
-            field(pane, page, false, "输入 Bot ID 确认归档", &c.id);
+            pane.title(&format!("归档 {} · {}", c.name, c.id));
+            pane.caption(
+                "归档将停用此 Bot 并从联系人中移除。档案、聊天记录和记忆保留在 bots/.archive。",
+            );
+            if st.runtime_pending() {
+                pane.caption("正在核对运行状态…");
+                return;
+            }
+            if st
+                .runtime_by_bot
+                .get(&c.id)
+                .is_some_and(|runtime| runtime.online)
+            {
+                pane.caption("此 Bot 正在运行，请先停止再归档。");
+                pane.actions(&[
+                    ("停止运行", Hit::ToggleBotOnline(i), false),
+                    ("取消", Hit::Profile(Pref::Back), false),
+                ]);
+                return;
+            }
             pane.actions(&[
                 ("确认归档", Hit::Profile(Pref::Archive), false),
                 ("取消", Hit::Profile(Pref::Back), false),

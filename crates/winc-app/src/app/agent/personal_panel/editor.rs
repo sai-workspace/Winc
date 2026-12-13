@@ -144,18 +144,28 @@ impl PersonalHubModalState {
         true
     }
 
-    /// 【Winc Agent】【归档确认】检查停用状态及手输标识，传入 cfg，返回是否已移出列表。
-    pub(super) fn archive_profile(&mut self, cfg: BotConfig) -> bool {
-        if self.profile.section != Section::Archive || self.profile.first.text().trim() != cfg.id {
-            self.status_note = Some(("请输入完整的 Bot ID".into(), true));
+    /// 【Winc Agent】【归档确认】接收待移出的档案 cfg，返回是否已从联系人移除
+    pub(super) fn archive_profile(&mut self, mut cfg: BotConfig) -> bool {
+        if self.profile.section != Section::Archive || self.profile.id != cfg.id {
             return false;
         }
-        if cfg.enabled
-            || self.runtime_pending()
-            || self.runtime_by_bot.get(&cfg.id).is_some_and(|r| r.online)
-        {
-            self.status_note = Some(("请先停止运行并停用 Bot".into(), true));
+        // 1. 区分守护进程运行状态与档案开关，保护仍在运行的任务
+        if self.runtime_pending() {
+            self.status_note = Some(("正在刷新运行状态，请稍后确认".into(), false));
             return false;
+        }
+        if self.runtime_by_bot.get(&cfg.id).is_some_and(|r| r.online) {
+            self.status_note = Some(("Bot 仍在运行，请先停止".into(), true));
+            return false;
+        }
+        // 2. 同一次确认完成停用和归档，两次落盘都核对档案版本
+        if cfg.enabled {
+            cfg.enabled = false;
+            if let Err(error) = self.scheduler.bots.save_config(&mut cfg) {
+                self.refresh();
+                self.status_note = Some((error.to_string(), true));
+                return false;
+            }
         }
         match self.scheduler.bots.archive_bot(&cfg) {
             Ok(path) => {
@@ -165,7 +175,8 @@ impl PersonalHubModalState {
                 true
             }
             Err(e) => {
-                self.status_note = Some((e.to_string(), true));
+                self.refresh();
+                self.status_note = Some((format!("归档未完成，请核对停用状态 · {e}"), true));
                 false
             }
         }

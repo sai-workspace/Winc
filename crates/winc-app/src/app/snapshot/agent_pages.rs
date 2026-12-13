@@ -289,13 +289,8 @@ fn profile_notes_projects_and_delivery_are_per_bot() {
     assert_eq!(other.memory, "记录");
     shoot_if_asked(&mut app, "bot-settings-filled");
     act(&mut app, R::Open(S::Archive));
-    state(&mut app).profile.first.set_text("daily");
-    act(&mut app, R::Archive);
-    assert!(store.load_bot("daily").unwrap().is_some());
-    act(&mut app, R::Back);
-    press(&mut app, AgentHit::Personal(H::ToggleBotEnabled(0)));
-    act(&mut app, R::Open(S::Archive));
-    state(&mut app).profile.first.set_text("daily");
+    assert!(read().config.enabled);
+    assert!(state(&mut app).profile.focus.is_none());
     act(&mut app, R::Archive);
     assert!(store.load_bot("daily").unwrap().is_none());
     assert!(store.load_bot("review").unwrap().is_some());
