@@ -369,6 +369,21 @@ impl App {
                 }
                 self.handle_foreground_agent_update(update);
             }
+            AcpEvent::PermissionResolved { session_id, rpc_id } => {
+                // 【Winc Agent】【关闭审批】仅移除对应会话中已经由其他入口处理的卡片
+                let matches = |card: &PermissionModalState| {
+                    card.req.session_id == session_id && card.req.rpc_id == rpc_id
+                };
+                if is_active_backend && self.agent.permission.as_ref().is_some_and(matches) {
+                    self.agent.permission = None;
+                }
+                if let Some(key) = self.find_parked_tab_key_by_session(&backend, &session_id)
+                    && let Some(slot) = self.agent.parallel_sessions.get_mut(&key)
+                    && slot.permission.as_ref().is_some_and(matches)
+                {
+                    slot.permission = None;
+                }
+            }
             AcpEvent::PermissionRequested(req) => {
                 let is_fg = is_active_backend
                     && (req.session_id.is_empty()

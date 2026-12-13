@@ -367,3 +367,35 @@ fn bot_and_worker_show_completed_tools_and_keep_independent_folds() {
     click_hit(&mut app, AgentHit::TurnWorkToggle(answer));
     click_hit(&mut app, AgentHit::ToolToggle(tool));
 }
+
+/// 【Winc Agent】【跨端审批】验证主聊天只关闭匹配的卡片，迟到回执不影响新请求
+#[test]
+fn bot_review_resolved_elsewhere_closes_only_matching_request() {
+    use winc_agent::acp::{AcpEvent, PermissionRequest};
+    let mut app = bot_with_worker("remote-approval");
+    let request = PermissionRequest {
+        rpc_id: "bot_review_ny-current".into(),
+        session_id: "bot_alpha".into(),
+        tool_call_id: "worker-call".into(),
+        title: "Worker".into(),
+        kind: "execute".into(),
+        raw_input: None,
+        options: vec![],
+        audit_escalation: None,
+    };
+    app.handle_agent_acp_event("daemon", AcpEvent::PermissionRequested(request));
+    for (session, key, open) in [
+        ("bot_beta", "bot_review_ny-current", true),
+        ("bot_alpha", "bot_review_ny-old", true),
+        ("bot_alpha", "bot_review_ny-current", false),
+    ] {
+        app.handle_agent_acp_event(
+            "daemon",
+            AcpEvent::PermissionResolved {
+                session_id: session.into(),
+                rpc_id: key.into(),
+            },
+        );
+        assert_eq!(app.agent.permission.is_some(), open);
+    }
+}
