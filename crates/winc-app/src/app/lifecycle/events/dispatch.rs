@@ -7,7 +7,21 @@ impl App {
     ///
     /// `App` 的焦点只在这里改写，不直接赋值给 `focus` 字段。
     pub(in crate::app) fn set_focus(&mut self, focus: Focus) {
+        // 1. 【Winc Agent】【文件定位】从侧栏再次打开活动文件时，文档标识不变，仍需恢复编辑区
+        let reveal = self.agent_workspace_mode()
+            && !self.agent.workspace_ui.editor
+            && focus == Focus::Editor
+            && self.focus_in_sidebar()
+            && self.editor.active.is_some();
         self.focus = focus;
+        if reveal {
+            self.agent.workspace_ui.editor = true;
+            if self.layout.window.w < 620.0 {
+                self.set_agent_navigation(false);
+            } else {
+                self.relayout();
+            }
+        }
         self.settle_focus();
     }
 

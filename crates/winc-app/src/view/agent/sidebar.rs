@@ -49,7 +49,7 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
         _ => None,
     };
 
-    let workspace = !in_sidebar && app.agent_workspace_mode();
+    let workspace = app.agent_workspace_mode();
     let filter_top = super::navigation::draw_top(app, frame, area, in_sidebar, hover);
     let area = if workspace {
         super::navigation::draw_bottom(app, frame, area, hover)

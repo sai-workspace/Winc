@@ -123,9 +123,6 @@ impl TreeMotion {
 impl App {
     /// 返回侧栏露出的比例：0 为隐藏，1 为完全展开，动画中介于两者之间。
     pub(in crate::app) fn sidebar_shown(&self) -> f32 {
-        if self.agent_workspace_mode() {
-            return 0.0;
-        }
         let target = if self.panels.sidebar.visible {
             1.0
         } else {
@@ -152,9 +149,6 @@ impl App {
 
     /// 侧栏是否处于显示状态（动画的目标状态）。
     pub(crate) fn sidebar_open(&self) -> bool {
-        if self.agent_workspace_mode() {
-            return self.agent_navigation_shown(self.layout.agent.w);
-        }
         self.panels.sidebar.visible
     }
 
@@ -162,6 +156,10 @@ impl App {
     ///
     /// 动画中途反向时从当前位置继续。
     pub(in crate::app) fn set_sidebar(&mut self, visible: bool) {
+        if self.agent_workspace_mode() {
+            self.set_agent_navigation(visible);
+            return;
+        }
         if visible == self.panels.sidebar.visible {
             return;
         }
@@ -408,7 +406,7 @@ impl App {
     /// 隐藏时焦点回到编辑区。
     pub(in crate::app) fn toggle_sidebar(&mut self) {
         if self.agent_workspace_mode() {
-            self.toggle_agent_navigation();
+            self.set_agent_navigation(!self.sidebar_open());
             return;
         }
         self.set_sidebar(!self.panels.sidebar.visible);

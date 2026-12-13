@@ -60,7 +60,12 @@ impl App {
             true => self.bars.find.row_heights(),
             false => (0.0, 0.0),
         };
-        let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
+        let panel = self.panels.sidebar.width;
+        let shown = if self.agent_workspace_mode() {
+            self.prepare_agent_tools(w)
+        } else {
+            self.sidebar_shown()
+        };
         self.layout = Layout::compute(
             w,
             h,
@@ -75,11 +80,15 @@ impl App {
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
 
-        if !self.agent_workspace_mode() {
-            self.place_git_panel();
+        self.place_git_panel();
+        if self.agent_workspace_mode() {
+            // 1. 【Winc Agent】【工作区布局】先为工具留出空间，再用剩余区域排布对话和文件
+            self.place_terminal();
+            self.place_agent();
+        } else {
+            self.place_agent();
+            self.place_terminal();
         }
-        self.place_agent();
-        self.place_terminal();
         self.place_docked_outline();
         self.place_window_controls();
         self.place_panes();
@@ -349,6 +358,9 @@ impl App {
         let l = &mut self.layout;
         let room = l.editor.w - agent::AGENT_EDITOR_MIN_WIDTH - ISLAND_GAP;
         if room < agent::MIN_AGENT_WIDTH {
+            if self.agent_workspace_mode() && self.agent.workspace_ui.editor {
+                return;
+            }
             // 窗口较窄无法与编辑区并排停靠时，自动以单栏覆盖编辑列，确保半屏平铺窗口点击打开立即可见
             if column.w >= agent::MIN_AGENT_WIDTH {
                 self.layout.column = column;
@@ -437,7 +449,7 @@ impl App {
     /// 位置相同：面板铺满编辑区一栏（连同顶栏那一行），编辑区和另一侧面板不占地方，见
     /// [`Self::place_full_terminal`]。
     fn place_terminal(&mut self) {
-        if self.agent_fullscreen() {
+        if self.agent_fullscreen() && !self.agent_workspace_mode() {
             self.layout.terminal = Rect::default();
             self.layout.terminal_divider = Rect::default();
             self.layout.other_terminal = Rect::default();

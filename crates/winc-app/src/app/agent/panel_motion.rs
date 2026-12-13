@@ -29,7 +29,7 @@ impl App {
     /// Agent 面板是否正在铺满编辑区一栏。
     pub(crate) fn agent_fullscreen(&self) -> bool {
         (self.agent.open || self.agent.motion.is_some())
-            && (self.agent.maximized
+            && ((self.agent.maximized && !self.agent.workspace_ui.editor)
                 || self.agent.grow.is_some()
                 || self.agent_hiding_welcome())
     }
@@ -85,6 +85,11 @@ impl App {
     /// 切换左侧边栏至 `Agent` 多线程与任务概览视图。
     pub(crate) fn show_agent_sidebar(&mut self) {
         self.agent.activated = true;
+        if self.agent_workspace_mode() {
+            self.set_sidebar_view(crate::layout::SidebarView::Agent);
+            self.set_workspace_editor(false);
+            return;
+        }
         self.ensure_agent_started();
         if self.agent.recent_sessions.is_empty() {
             self.request_async_session_discovery(false);

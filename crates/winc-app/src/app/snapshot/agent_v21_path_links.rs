@@ -186,7 +186,7 @@ fn assistant_clickable_paths_render_open_and_support_context_menu() {
         .hit_rect(AgentHit::ToolOpenFile(jump_idx))
         .unwrap();
     click(&mut app, (jump_r.x + 8.0, jump_r.y + jump_r.h / 2.0));
-    assert!(!app.agent.maximized, "点击路径打开文件后应展示左侧主编辑器");
+    assert!(app.agent_workspace_mode() && app.layout.editor.w > 0.0, "应在 Agent 模式打开编辑器");
     let opened = app.editor.active().expect("应在编辑器中打开 demo_jump.rs");
     assert!(
         opened

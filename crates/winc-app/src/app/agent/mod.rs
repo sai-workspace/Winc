@@ -98,8 +98,6 @@ pub(crate) const DEFAULT_AGENT_WIDTH: f32 = 440.0;
 pub(crate) const MIN_AGENT_WIDTH: f32 = 300.0;
 /// Agent 停靠栏打开时给编辑区至少保留的宽度（逻辑像素）。
 pub(crate) const AGENT_EDITOR_MIN_WIDTH: f32 = 320.0;
-/// Agent 停靠栏最大化为 Codex 双栏布局时左侧线程导航宽度（逻辑像素）。
-pub(crate) const AGENT_MAXIMIZED_RAIL_W: f32 = 248.0;
 /// 发送队列中的单条待发消息。
 #[derive(Debug, Clone)]
 pub(crate) struct QueuedPrompt {
@@ -552,7 +550,7 @@ impl App {
         match self.agent.grow {
             Some(clock) if self.agent.maximized => clock.progress(),
             Some(clock) => 1.0 - clock.progress(),
-            None if self.agent.maximized => 1.0,
+            None if self.agent.maximized && !self.agent.workspace_ui.editor => 1.0,
             None => 0.0,
         }
     }
@@ -655,6 +653,7 @@ impl App {
         let from = self.agent_shown();
         self.cancel_agent_btw_request_only();
         self.agent.maximized = false;
+        self.restore_ide_view();
         self.agent.workspace_ui = Default::default();
         self.agent.open = false;
         if !self.is_agent_modal_embedded_in_settings() {
@@ -699,6 +698,6 @@ impl App {
 
     /// 当前是否正处于「Agent 已打开且自动隐藏空欢迎面板」状态（打开任意文件后自动恢复编辑区）。
     pub(crate) fn agent_hiding_welcome(&self) -> bool {
-        self.agent.open && self.agent.hide_welcome_editor && self.editor.active.is_none()
+        self.agent.open && !self.agent.workspace_ui.editor && self.agent.hide_welcome_editor && self.editor.active.is_none()
     }
 }

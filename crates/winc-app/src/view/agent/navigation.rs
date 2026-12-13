@@ -35,7 +35,7 @@ pub(super) fn draw_top(
     {
         head_left = head_left.max(app.layout.sidebar_button.right() + 6.0);
     }
-    if !in_sidebar && app.agent_workspace_mode() {
+    if app.agent_workspace_mode() {
         ui_text(frame, app, head_left, head, "Winc", p.text, head);
         let edge = if app.layout.controls.w > 0.0 && app.layout.controls.x > head_left {
             (app.layout.controls.x - 6.0).min(head.right() - 8.0)

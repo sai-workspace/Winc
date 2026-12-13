@@ -18,10 +18,6 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     if !app.status_bar_shown() {
         return;
     }
-    if app.agent_workspace_mode() {
-        super::agent::draw(app, frame, bar);
-        return;
-    }
     // 绘制各组时同时读取 `app`，因此过渡状态先移出，绘制结束后恢复。
     let animate = app.animate_status();
     let mut motion = std::mem::take(&mut app.status.motion);
@@ -90,7 +86,9 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
     draw_other_terminal_toggle(app, frame, bar, &mut right, &mut status_hits);
     draw_git_panel_toggle(app, frame, bar, &mut right, &mut status_hits);
-    draw_agent_toggle(app, frame, bar, &mut right, &mut status_hits);
+    if !app.agent_workspace_mode() {
+        draw_agent_toggle(app, frame, bar, &mut right, &mut status_hits);
+    }
     if !app.agent.open && app.config.agent_enabled != Some(false) && right > 280.0 {
         let (entry,hit) = super::agent::entry(app, frame, bar, right);
         app.hits.agent.push(entry,hit);
@@ -131,6 +129,12 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     draw_notices_button(app, frame, bar, &mut right, &mut status_hits);
+    if app.agent_workspace_mode() {
+        app.status.motion = motion;
+        app.hits.status = status_hits;
+        super::agent::draw(app, frame, bar, right);
+        return;
+    }
     let plugin_hits = crate::view::plugin_buttons::draw_status_buttons(app, frame, bar, &mut right);
 
     // 只读开关位于远程按钮左侧；文档因自身的状态而只读时不显示。

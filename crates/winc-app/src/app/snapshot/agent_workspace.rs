@@ -42,7 +42,8 @@ fn ide_round_trip_preserves_draft_and_sidebar() {
     let editor = app.editor.active().unwrap().id;
     activate(&mut app, Action::SwitchMode);
     assert!(app.agent_workspace_mode() && app.state.agent_maximized && app.state.agent_open);
-    assert!(app.layout.sidebar.right() <= 0.0 && app.layout.editor.w == 0.0);
+    assert!(app.layout.sidebar.right() > 0.0 && app.layout.editor.w == 0.0);
+    assert_eq!(app.panels.sidebar.view, crate::layout::SidebarView::Agent);
     assert!(
         app.hits
             .agent
@@ -209,5 +210,110 @@ fn narrow_ide_opens_workspace_and_restores_editor() {
     assert!(!app.agent.open);
     assert_eq!(app.layout.editor.w, initial);
     assert!(app.layout.editor.w > 0.0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 【Winc Agent】【工具侧栏】在 app 中点击 view 对应的原生页签，检查实际视图，无返回值。
+fn select_tool(app: &mut App, view: crate::layout::SidebarView) {
+    let (r, _) = app
+        .sidebar_tabs()
+        .into_iter()
+        .find(|(_, tab)| *tab == view)
+        .unwrap();
+    click(app, (r.x + r.w / 2.0, r.y + r.h / 2.0));
+    paint(app);
+    assert_eq!(app.panels.sidebar.view, view);
+    assert!(app.agent_workspace_mode());
+}
+
+/// 【Winc Agent】【工作区工具】无参数，验证导航、编辑器、搜索和终端共用同一个工作区，无返回值。
+#[test]
+fn workspace_tools_keep_chat_and_file_accessible() {
+    use crate::layout::SidebarView;
+    let dir = sample_folder("agent-files");
+    let mut app = app_with(&dir, false);
+    app.agent.open = true;
+    app.set_sidebar(false);
+    app.agent.composer.set_text("检查当前文件");
+    app.set_agent_workspace_mode(true);
+    paint(&mut app);
+    select_tool(&mut app, SidebarView::Search);
+    assert_eq!(app.focus, Focus::GlobalQuery);
+    select_tool(&mut app, SidebarView::Files);
+    let row = tree_row_center(&app, row_of(&app, "short.rs"));
+    click(&mut app, row);
+    shoot_if_asked(&mut app, "agent-files");
+    assert!(app.layout.editor.w > 0.0 && app.layout.agent.w > 0.0);
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .path
+            .as_ref()
+            .unwrap()
+            .ends_with("short.rs")
+    );
+    activate(&mut app, Action::ToggleEditor);
+    assert_eq!(app.layout.editor.w, 0.0);
+    click(&mut app, row);
+    paint(&mut app);
+    assert!(app.layout.editor.w > 0.0);
+    select_tool(&mut app, SidebarView::Agent);
+    let _term = terminal::show_terminal(&mut app, "winc $ cargo check");
+    shoot_if_asked(&mut app, "agent-terminal");
+    assert!(app.layout.terminal.h > 0.0 && app.layout.agent.bottom() <= app.layout.terminal.y);
+    assert!(
+        app.hits
+            .status
+            .iter()
+            .any(|(_, item)| *item == crate::app::StatusItem::Terminal)
+    );
+    assert_eq!(app.agent.composer.text(), "检查当前文件");
+    app.frame.renderer = Some(offscreen(&app, (520.0, 720.0), SCALE));
+    app.relayout();
+    paint(&mut app);
+    activate(&mut app, Action::ToggleEditor);
+    assert!(app.layout.editor.w > 0.0 && app.layout.agent.w == 0.0);
+    activate(&mut app, Action::ToggleEditor);
+    assert!(app.layout.agent.w > 0.0 && app.hits.agent.composer_card.is_some());
+    app.show_files();
+    paint(&mut app);
+    assert!(app.sidebar_open());
+    app.set_agent_workspace_mode(false);
+    assert!(!app.sidebar_open());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 【Winc Agent】【版本管理】无参数，在测试仓库检查原生提交视图和日志面板不遮挡对话，无返回值。
+#[test]
+fn git_commit_and_history_fit_agent_workspace() {
+    let dir = search_folder("agent-git-tools");
+    if !git::make_repo(&dir) {
+        return;
+    }
+    let mut app = app_with(&dir, true);
+    app.settings_toggle(Setting::GitModule);
+    if git::git_unusable(&app) {
+        return;
+    }
+    app.config.git_log_placement = Some(winc_config::LogPlacement::Panel);
+    app.git.panel.docked = true;
+    app.git_refresh();
+    app.agent.open = true;
+    app.set_agent_workspace_mode(true);
+    paint(&mut app);
+    select_tool(&mut app, crate::layout::SidebarView::Commit);
+    let (pill, _) = *app
+        .hits
+        .status
+        .iter()
+        .find(|(_, item)| *item == crate::app::StatusItem::GitPanel)
+        .unwrap();
+    click(&mut app, (pill.x + 4.0, pill.y + pill.h / 2.0));
+    shoot_if_asked(&mut app, "agent-git");
+    assert!(app.layout.git_panel.h > 0.0);
+    assert!(app.layout.agent.bottom() <= app.layout.git_panel.y);
+    assert!(app.layout.sidebar.bottom() <= app.layout.git_panel.y);
+    assert!(app.hits.agent.composer_card.is_some());
     let _ = std::fs::remove_dir_all(dir);
 }

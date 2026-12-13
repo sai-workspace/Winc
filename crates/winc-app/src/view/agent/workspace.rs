@@ -2,10 +2,8 @@
 
 use cpui_render::{Font, Frame, Rect};
 
-use super::{bot_overview, sidebar, ui};
-use crate::app::agent::{
-    AGENT_MAXIMIZED_RAIL_W, AgentHit, workspace_mode::WorkspaceAction as Action,
-};
+use super::{bot_overview, ui};
+use crate::app::agent::{AgentHit, workspace_mode::WorkspaceAction as Action};
 use crate::app::{App, Hover};
 use crate::icons;
 use crate::theme::{BUTTON_SMALL, RADIUS_ROW};
@@ -90,32 +88,6 @@ pub(super) fn draw_columns(app: &mut App, frame: &mut Frame<'_>, panel: Rect) ->
     let p = &*palette;
     let mut main = panel;
     let bot = app.agent.active_bot.is_some() && app.agent.child_view.is_none();
-    let narrow_items =
-        bot && app.agent.workspace_ui.overview.visible == Some(true) && panel.w < 620.0;
-    if app.agent_navigation_shown(panel.w) && !narrow_items {
-        let only_nav = panel.w < 620.0;
-        let rail_w = if only_nav {
-            panel.w
-        } else {
-            AGENT_MAXIMIZED_RAIL_W
-                .min((panel.w * 0.24).max(214.0))
-                .round()
-        };
-        let rail = Rect::new(panel.x, panel.y, rail_w, panel.h);
-        frame.surface(rail, ui::sidebar_surface(p));
-        frame.within(rail, |frame| {
-            sidebar::draw_thread_rail(app, frame, rail, false)
-        });
-        if only_nav {
-            app.hits.agent.main_area = panel;
-            app.hits.agent.composer_card = None;
-            return None;
-        }
-        frame.rect(Rect::new(rail.right(), panel.y, 1.0, panel.h), p.separator);
-        main.x = rail.right() + 1.0;
-        main.w = panel.right() - main.x;
-    }
-
     if bot && app.agent.workspace_ui.overview.shown(main.w) {
         let width = if main.w < 600.0 {
             main.w

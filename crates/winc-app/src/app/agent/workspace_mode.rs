@@ -3,10 +3,14 @@
 use super::bot_overview::{BotOverview, BotSection};
 use super::personal_panel::PersonalHubTab;
 use super::{AgentFocus, App, Focus, MIN_AGENT_WIDTH};
+use crate::layout::SidebarView;
 
 #[derive(Default)]
 pub(crate) struct WorkspaceUi {
-    pub(crate) navigation: Option<bool>,
+    navigation: Option<bool>,
+    ide_view: Option<(SidebarView, bool)>,
+    last_doc: Option<winc_editor::DocumentId>,
+    pub(crate) editor: bool,
     return_docked: bool,
     pub(crate) overview: BotOverview,
     pub(crate) bots_collapsed: bool,
@@ -16,6 +20,7 @@ pub(crate) struct WorkspaceUi {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceAction {
     SwitchMode,
+    ToggleEditor,
     Inbox,
     Schedule,
     ManageBots,
@@ -35,6 +40,8 @@ impl WorkspaceAction {
         match self {
             Self::SwitchMode if app.agent_workspace_mode() => "切换到 IDE 模式",
             Self::SwitchMode => "切换到 Agent 模式",
+            Self::ToggleEditor if app.agent.workspace_ui.editor => "收起编辑区，返回对话",
+            Self::ToggleEditor => "显示编辑区",
             Self::Inbox => "打开待处理的审批与提问",
             Self::Schedule => "查看自动化与计划",
             Self::ManageBots => "创建和管理 Bot",
@@ -73,24 +80,76 @@ impl App {
         }
     }
 
-    /// 【Winc Agent】【导航】按 panel_w 返回导航可见性，窄窗口初始收起。
-    pub(crate) fn agent_navigation_shown(&self, panel_w: f32) -> bool {
-        self.agent
-            .workspace_ui
-            .navigation
-            .unwrap_or(panel_w >= 620.0)
+    /// 【Winc Agent】【工具侧栏】按窗口宽度 width 调整导航，返回侧栏应占用的比例。
+    pub(in crate::app) fn prepare_agent_tools(&mut self, width: f32) -> f32 {
+        let doc = self.editor.active().map(|d| d.id);
+        let ui = &mut self.agent.workspace_ui;
+        // 1. 临时借用原生视图，保留 IDE 的侧栏开关和宽度
+        if ui.ide_view.is_none() {
+            ui.ide_view = Some((self.panels.sidebar.view, self.panels.sidebar.visible));
+            self.panels.sidebar.view = SidebarView::Agent;
+            self.panels.sidebar.view_slide = None;
+            self.panels.sidebar.motion = None;
+        } else if doc != ui.last_doc {
+            // 2. 打开文件、搜索结果或差异时显示编辑器，最后一个标签关闭后回到对话
+            ui.editor = doc.is_some();
+            if ui.editor && width < 620.0 {
+                ui.navigation = Some(false);
+            }
+        }
+        ui.last_doc = doc;
+        let shown = ui.navigation.unwrap_or(width >= 620.0);
+        self.panels.sidebar.visible = shown;
+        if shown { 1.0 } else { 0.0 }
     }
 
-    /// 【Winc Agent】【导航】无参数，切换项目与 Bot 导航栏，保持 IDE 侧栏独立，无返回值。
-    pub(in crate::app) fn toggle_agent_navigation(&mut self) {
-        if self.layout.agent.w < 620.0 {
+    /// 【Winc Agent】【侧栏状态】无参数，返回保存工作区时使用的 IDE 侧栏可见性。
+    pub(in crate::app) fn ide_sidebar_visible(&self) -> bool {
+        self.agent
+            .workspace_ui
+            .ide_view
+            .map_or(self.panels.sidebar.visible, |(_, visible)| visible)
+    }
+
+    /// 【Winc Agent】【工具侧栏】退出工作区时恢复 IDE 的视图，无参数和返回值。
+    pub(super) fn restore_ide_view(&mut self) {
+        let ui = &mut self.agent.workspace_ui;
+        if let Some((view, visible)) = ui.ide_view.take() {
+            self.panels.sidebar.visible = visible;
+            self.panels.sidebar.view = view;
+            self.panels.sidebar.view_slide = None;
+        }
+        ui.editor = false;
+        ui.navigation = None;
+    }
+
+    /// 【Winc Agent】【导航】按 show 打开或收起原生工具侧栏，无返回值。
+    pub(in crate::app) fn set_agent_navigation(&mut self, show: bool) {
+        if self.layout.window.w < 620.0 && show {
             self.agent.workspace_ui.overview.visible = Some(false);
         }
-        let show = !self.agent_navigation_shown(self.layout.agent.w);
         self.agent.workspace_ui.navigation = Some(show);
-        if !show && self.focus == Focus::Agent(AgentFocus::SidebarFilter) {
+        if !show
+            && (self.focus_in_sidebar() || self.focus == Focus::Agent(AgentFocus::SidebarFilter))
+        {
             self.focus = Focus::Agent(AgentFocus::Composer);
         }
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 【Winc Agent】【编辑器】根据 show 显示文件或返回对话，保留当前标签和草稿，无返回值。
+    pub(in crate::app) fn set_workspace_editor(&mut self, show: bool) {
+        self.agent.workspace_ui.editor = show;
+        if self.layout.window.w < 620.0 {
+            self.agent.workspace_ui.navigation = Some(false);
+        }
+        self.set_focus(if show {
+            Focus::Editor
+        } else {
+            Focus::Agent(AgentFocus::Composer)
+        });
+        self.relayout();
         self.request_redraw();
     }
 
@@ -102,8 +161,7 @@ impl App {
     /// 【Winc Agent】【打开引用】无参数，宽屏下保留旁边的聊天以便继续核对文件，无返回值。
     pub(super) fn reveal_agent_editor(&mut self) {
         if self.agent_workspace_mode() {
-            self.agent.workspace_ui.return_docked = true;
-            self.set_agent_workspace_mode(false);
+            self.set_workspace_editor(true);
         }
     }
 
@@ -125,6 +183,7 @@ impl App {
         if enabled {
             self.focus = Focus::Agent(AgentFocus::Composer);
         } else {
+            self.restore_ide_view();
             self.agent.hide_welcome_editor = false;
             // 1. 【Winc Agent】【恢复编辑器】窗口过窄时不保留停靠面板，避免其再次占满编辑区
             let reserved = if self.panels.sidebar.visible {
@@ -195,7 +254,7 @@ impl App {
     pub(super) fn settle_workspace_navigation(&mut self, hit: super::AgentHit) {
         use super::AgentHit as H;
         if self.agent_workspace_mode()
-            && self.layout.agent.w < 620.0
+            && self.layout.window.w < 620.0
             && matches!(
                 hit,
                 H::SidebarBot(_)
@@ -205,7 +264,7 @@ impl App {
                     | H::SidebarWorkspaceNewThread(_)
             )
         {
-            self.agent.workspace_ui.navigation = Some(false);
+            self.set_agent_navigation(false);
         }
     }
 
@@ -213,6 +272,7 @@ impl App {
     pub(super) fn handle_workspace_action(&mut self, action: WorkspaceAction) {
         use WorkspaceAction as A;
         match action {
+            A::ToggleEditor => self.set_workspace_editor(!self.agent.workspace_ui.editor),
             A::SwitchMode => self.toggle_agent_maximize(),
             A::ManageBots => self.open_agent_personal_hub(PersonalHubTab::Bots),
             A::Inbox => self.open_agent_personal_hub(PersonalHubTab::Inbox),
