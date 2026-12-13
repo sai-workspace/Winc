@@ -395,6 +395,20 @@ fn git_entry_opens_clean_sibling_repositories() {
             return;
         }
         git::git_in(&path, &["restore", "src/main.rs"]);
+        git::git_in(
+            &path,
+            &[
+                "branch",
+                "-m",
+                "feat/interactive-worker-gui-with-long-branch-name",
+            ],
+        );
+        git::git_in(&path, &["branch", "baseline"]);
+        git::git_in(&path, &["branch", "--set-upstream-to=baseline"]);
+        git::git_in(
+            &path,
+            &["commit", "--allow-empty", "-qm", "test: advance branch"],
+        );
         std::fs::remove_file(path.join("src/new.rs")).unwrap();
     }
     let mut app = app_with(&dir, false);
@@ -437,6 +451,14 @@ fn git_entry_opens_clean_sibling_repositories() {
     assert!(app.commit_shown());
     assert_eq!(app.quiet_repositories().0, 3);
     shoot_if_asked(&mut app, "agent-sibling-repositories");
+    for (branch, target) in &app.hits.commit {
+        if matches!(
+            target,
+            CommitTarget::CurrentBranch | CommitTarget::OtherBranch(_)
+        ) {
+            assert!(branch.right() <= app.layout.sidebar.right() - 24.0);
+        }
+    }
     let (row, _) = *app
         .hits
         .commit

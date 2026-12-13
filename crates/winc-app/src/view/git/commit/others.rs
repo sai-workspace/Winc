@@ -267,7 +267,11 @@ fn draw_current_row(
     } else {
         total.to_string()
     };
-    let count_w = frame.measure(Font::ui(app.fonts.ui_small), &count) + 2.0 * END_CENTER;
+    let count_w = if quiet {
+        4.0
+    } else {
+        frame.measure(Font::ui(app.fonts.ui_small), &count) + 2.0 * END_CENTER
+    };
     let clip = Rect::new(list.x, band.y, band.right() - count_w - list.x, COMMIT_ROW);
     let clip = clip.intersect(list);
     icons::folder_small(frame, (icon + 6.0, cy), p.accent, clip);
@@ -368,7 +372,11 @@ fn draw_repository_row(
     } else {
         state.changes.to_string()
     };
-    let count_w = frame.measure(Font::ui(app.fonts.ui_small), &count) + 2.0 * END_CENTER;
+    let count_w = if quiet {
+        4.0
+    } else {
+        frame.measure(Font::ui(app.fonts.ui_small), &count) + 2.0 * END_CENTER
+    };
     let clip = Rect::new(list.x, band.y, band.right() - count_w - list.x, COMMIT_ROW);
     let clip = clip.intersect(list);
     let (arrow, check, icon, name_x) = header_columns(app, band, quiet);
@@ -417,20 +425,24 @@ fn draw_branch_sync(
 ) {
     let p = &*app.palette;
     let cy = band.y + COMMIT_ROW / 2.0;
-    if let Some(head) = &state.head {
+    // 1. 【Winc Git】【多仓库状态】先保留领先和落后数量的位置，再按剩余宽度缩短分支名
+    let counts = track::counts(state.ahead, state.behind);
+    let counts_width = track::width(frame, app.fonts.ui_small, &counts).ceil();
+    let label_width = clip.right() - x - BRANCH_LEAD - BRANCH_TEXT - counts_width - 9.0;
+    if let Some(head) = &state.head && label_width >= 10.0 {
+        let head = crate::view::truncate_end(frame, head, app.fonts.ui_small, label_width);
         let on = app.pointer.hover == Hover::Commit(target);
         let ink = if on { p.text } else { p.text_dim };
         let left = x + BRANCH_LEAD - 8.0;
         let size = app.fonts.ui_small;
-        let end = x + BRANCH_LEAD + BRANCH_TEXT + frame.measure(Font::ui(size), head);
+        let end = x + BRANCH_LEAD + BRANCH_TEXT + frame.measure(Font::ui(size), &head);
         let chip = Rect::new(left, band.y + 3.0, end + 6.0 - left, band.h - 6.0);
         draw_button(frame, p, chip, clip, on, false);
         x += BRANCH_LEAD;
         icons::branch_small(frame, (x, cy), ink, clip);
-        x = ui_text_small(frame, app, x + BRANCH_TEXT, band, head, ink, clip);
+        x = ui_text_small(frame, app, x + BRANCH_TEXT, band, &head, ink, clip);
         hits.push((chip.intersect(clip), target));
     }
-    let counts = track::counts(state.ahead, state.behind);
     track::draw(frame, app, (x + 8.0, band), &counts, clip, |side| {
         track::ink(p, side)
     });
