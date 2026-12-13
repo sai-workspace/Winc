@@ -25,6 +25,7 @@ pub enum WorkspaceAction {
     ToggleTools,
     Git,
     GitTab,
+    GitScope,
     Conversations,
     Inbox,
     Schedule,
@@ -52,6 +53,8 @@ impl WorkspaceAction {
             Self::ToggleTools => "显示文件、搜索和版本管理",
             Self::Git | Self::GitTab if !app.git_enabled() => "启用 Git 模块并打开版本管理",
             Self::Git | Self::GitTab => "打开 Git 仓库和更改列表",
+            Self::GitScope if app.commit_shows_others() => "仅显示当前仓库",
+            Self::GitScope => "显示所有仓库的更改",
             Self::Conversations => "返回对话",
             Self::Inbox => "打开待处理的审批与提问",
             Self::Schedule => "查看自动化与计划",
@@ -342,6 +345,11 @@ impl App {
                 }
                 self.set_agent_tools(true);
                 self.show_commit();
+            }
+            A::GitScope => {
+                if self.commit_shown() && self.git.repositories.len() > 1 {
+                    self.toggle_all_repositories();
+                }
             }
             A::ToggleTools => self.set_agent_tools(!self.panels.sidebar.visible),
             A::Conversations => self.set_workspace_editor(false),

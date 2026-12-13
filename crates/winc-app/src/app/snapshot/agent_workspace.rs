@@ -451,6 +451,16 @@ fn git_entry_opens_clean_sibling_repositories() {
     assert!(app.commit_shown());
     assert_eq!(app.quiet_repositories().0, 3);
     shoot_if_asked(&mut app, "agent-sibling-repositories");
+    activate(&mut app, Action::GitScope);
+    assert!(!app.commit_shows_others());
+    assert!(
+        app.hits
+            .commit
+            .iter()
+            .all(|(_, target)| !matches!(target, CommitTarget::OtherRepository(_)))
+    );
+    activate(&mut app, Action::GitScope);
+    assert!(app.commit_shows_others());
     for (branch, target) in &app.hits.commit {
         if matches!(
             target,

@@ -164,10 +164,13 @@ pub(super) fn draw_sides(app: &mut App, frame: &mut Frame<'_>) {
 fn draw_git_entry(app: &mut App, frame: &mut Frame<'_>, tools: Rect) {
     use crate::layout::SidebarView;
     let tabs = app.sidebar_tabs();
+    let Some((last, _)) = tabs.last() else { return };
     if tabs.iter().any(|(_, tab)| *tab == SidebarView::Commit) {
+        if app.commit_shown() {
+            draw_git_scope(app, frame, tools, *last);
+        }
         return;
     }
-    let Some((last, _)) = tabs.last() else { return };
     let p = &*app.palette;
     let hit = AgentHit::Workspace(Action::GitTab);
     let label = if app.git_enabled() {
@@ -189,6 +192,47 @@ fn draw_git_entry(app: &mut App, frame: &mut Frame<'_>, tools: Rect) {
     icons::git(frame, (r.x + 12.0, center(r).1), 0.93, ink, r);
     ui_text_small(frame, app, r.x + 23.0, r, label, ink, r);
     app.hits.agent.push(r, hit);
+}
+
+/// 【Winc Agent】【仓库范围】在 tools 的最后一枚标签 last 右侧绘制 app 的真实范围，在 frame 登记点击区域，无返回值。
+fn draw_git_scope(app: &mut App, frame: &mut Frame<'_>, tools: Rect, last: Rect) {
+    let count = app.git.repositories.len();
+    let multiple = count > 1;
+    let label = if app.commit_shows_others() {
+        format!("全部仓库  {count}")
+    } else if multiple {
+        "当前仓库".to_owned()
+    } else if let Some(status) = app.git.status.as_ref() {
+        format!("{} 项更改", status.entries.len())
+    } else {
+        return;
+    };
+    let width = frame.measure(Font::ui(app.fonts.ui_small), &label).ceil() + 18.0;
+    let r = Rect::new(tools.right() - width - 9.0, last.y, width, last.h);
+    if r.x < last.right() + 6.0 {
+        return;
+    }
+    let hit = AgentHit::Workspace(Action::GitScope);
+    let p = &*app.palette;
+    let hover = multiple && app.pointer.hover == Hover::Agent(hit);
+    if multiple {
+        let bg = if hover {
+            p.hover
+        } else {
+            ui::neutral_selected(p, p.sidebar_bg)
+        };
+        frame.rect_clipped(r, RADIUS_ROW, bg, tools);
+        app.hits.agent.push(r, hit);
+    }
+    ui_text_small(
+        frame,
+        app,
+        r.x + 9.0,
+        r,
+        &label,
+        if hover { p.text } else { p.text_muted },
+        r,
+    );
 }
 
 /// 【Winc Agent】【对话空态】在 frame 的 area 中居中绘制 app 当前后端的引导，无返回值。
