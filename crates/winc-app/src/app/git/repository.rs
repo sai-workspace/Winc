@@ -16,7 +16,7 @@ use crate::layout::DialogPart;
 impl App {
     /// 在当前目录中初始化仓库，完成后重新查找仓库。
     pub(in crate::app) fn git_init(&mut self) {
-        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+        let Some(root) = self.git_folder().map(Path::to_path_buf) else {
             return;
         };
         self.git_operate_in(root, t!("git-op-init").into(), |git, dir| {

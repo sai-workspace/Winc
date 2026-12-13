@@ -87,7 +87,10 @@ impl App {
 
     /// 读出窗口现场中用户对仓库列表的改动；换目录时调用。
     pub(super) fn load_repository_edits(&mut self) {
-        let edits = self.current_session().map(|s| s.repositories.clone());
+        let edits = self
+            .git_session_path()
+            .and_then(|key| self.state.session_for(key))
+            .map(|s| s.repositories.clone());
         self.git.edits = edits.unwrap_or_default();
     }
 
@@ -99,7 +102,7 @@ impl App {
         change: impl Fn(&mut winc_config::SessionRepositories) + Clone + Send + 'static,
     ) {
         change(&mut self.git.edits);
-        let Some(key) = self.session_key() else {
+        let Some(key) = self.git_session_path().map(Path::to_path_buf) else {
             return;
         };
         self.update_state(
@@ -120,7 +123,7 @@ impl App {
 
     /// 打开「添加仓库」对话框：输入仓库中任意一个目录的路径，绝对路径或相对于打开的目录。
     pub(in crate::app) fn open_add_repository_dialog(&mut self) {
-        if !self.git_enabled() || self.editor.root().is_none() {
+        if !self.git_enabled() || self.git_folder().is_none() {
             self.flash(t!("git-repository-add-needs-folder"));
             return;
         }
@@ -134,7 +137,7 @@ impl App {
     /// 把「添加仓库」对话框中输入的 `text` 换成路径：绝对路径照用，其余相对于打开的目录；远端的
     /// 目录按那台主机上的路径处理。没有打开目录时返回 `None`。
     pub(in crate::app) fn repository_input_path(&self, text: &str) -> Option<PathBuf> {
-        let root = self.editor.root()?;
+        let root = self.git_folder()?;
         let text = text.trim();
         if let Some(at) = winc_backend::locate(root) {
             let path = match text.starts_with('/') {
@@ -154,7 +157,7 @@ impl App {
 
     /// 在后台查找 `path` 所在的仓库，结果由 [`App::git_take_added`] 加入列表。
     pub(in crate::app) fn add_repository_at(&mut self, path: PathBuf) {
-        let Some(folder) = self.editor.root().map(Path::to_path_buf) else {
+        let Some(folder) = self.git_folder().map(Path::to_path_buf) else {
             return;
         };
         let slot = std::sync::Arc::clone(&self.git.added);
@@ -173,12 +176,12 @@ impl App {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         // 查找期间换了目录：结果属于原来的目录，不再加入。
-        let taken = taken.filter(|(folder, ..)| self.editor.root() == Some(folder.as_path()));
+        let taken = taken.filter(|(folder, ..)| self.git_folder() == Some(folder.as_path()));
         let Some((_, path, root)) = taken else {
             return;
         };
         let Some(root) = root else {
-            let name = winc_editor::display_path(&path, self.editor.root());
+            let name = winc_editor::display_path(&path, self.git_folder());
             self.notify(
                 NoticeKind::Error,
                 t!("git-repository-add-not-found", path = name),

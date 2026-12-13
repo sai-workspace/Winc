@@ -274,6 +274,8 @@ impl PushPreview {
 
 /// Git 模块的状态。
 pub(crate) struct GitState {
+    /// 【Winc Agent】【会话仓库】与 IDE 不同的会话目录及进入前选中的仓库
+    agent_workspace: workspace::AgentWorkspace,
     /// 当前仓库的根目录；模块关闭或目录中没有仓库时为 `None`。
     pub root: Option<PathBuf>,
     /// 打开的目录中可用的仓库（见 [`App::git_discover`]）；有多个时由位置选择器列出。
@@ -455,6 +457,7 @@ impl Default for GitState {
     fn default() -> Self {
         let (sender, receiver) = channel();
         GitState {
+            agent_workspace: Default::default(),
             root: None,
             repositories: Vec::new(),
             followed: None,

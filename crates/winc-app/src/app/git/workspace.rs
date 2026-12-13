@@ -2,17 +2,87 @@
 
 use super::*;
 
+/// 【Winc Agent】【会话仓库】只切换 Git 查找范围，保留 IDE 的文件树和仓库选择
+#[derive(Default)]
+pub(super) struct AgentWorkspace {
+    folder: Option<PathBuf>,
+    ide_root: Option<PathBuf>,
+}
+
 impl App {
+    /// 返回 Git 操作对应的工作目录，仓库根目录可能在其上级或子目录中
+    pub(crate) fn git_folder(&self) -> Option<&Path> {
+        self.git
+            .agent_workspace
+            .folder
+            .as_deref()
+            .or_else(|| self.editor.root())
+    }
+
+    /// 返回当前 Git 列表的持久化键，独立会话目录不读取 IDE 项目的增删记录
+    pub(super) fn git_session_path(&self) -> Option<&Path> {
+        self.git
+            .agent_workspace
+            .folder
+            .as_deref()
+            .or_else(|| self.session_path())
+    }
+
+    /// 返回属于当前 Git 工作区的附加目录
+    fn git_extra_folders(&self) -> Vec<PathBuf> {
+        if self.git.agent_workspace.folder.is_some() {
+            Vec::new()
+        } else {
+            self.extra_folders()
+        }
+    }
+
+    /// 【Winc Agent】【会话仓库】仅在会话目录发生变化时重新扫描，无参数和返回值
+    pub(in crate::app) fn sync_agent_git_workspace(&mut self) {
+        if !self.git_enabled() {
+            return;
+        }
+        let target = self.agent_git_folder();
+        if target.as_deref() != self.git.agent_workspace.folder.as_deref() {
+            self.git_folder_changed();
+        }
+    }
+
+    /// 返回 Agent 模式下独立于 IDE 的会话目录，普通停靠模式沿用 IDE
+    fn agent_git_folder(&self) -> Option<std::borrow::Cow<'_, Path>> {
+        if !self.agent_workspace_mode() || !self.git_enabled() {
+            return None;
+        }
+        let cwd = self.agent_cwd_cow();
+        (Some(cwd.as_ref()) != self.editor.root()).then_some(cwd)
+    }
+
     /// 在打开的目录或模块开关变化后重新确定仓库，并刷新一次。
     ///
     /// 目录本身不是仓库而第一层子目录中有仓库时使用第一个，其余仓库在位置选择器中切换；更深的
     /// 仓库由后台查找（[`App::git_scan_repositories`]）加入。
     pub(in crate::app) fn git_folder_changed(&mut self) {
+        // 1. 【Winc Agent】【会话仓库】切换多个会话时始终记住离开 IDE 时的仓库
+        let target = self.agent_git_folder().map(|dir| dir.into_owned());
+        let enabled = self.git_enabled();
+        let scope = &mut self.git.agent_workspace;
+        if !enabled || (scope.folder.is_none() && target.is_none()) {
+            scope.ide_root = None;
+        } else if scope.folder.is_none() && self.git.root.is_some() {
+            scope.ide_root.clone_from(&self.git.root);
+        }
+        scope.folder = target;
+        // 2. 旧目录的扫描和手动添加请求不得写入新目录的结果槽
+        self.git.scanned = Arc::default();
+        self.git.added = Arc::default();
+        self.git.scan_again = false;
         self.git.repositories.clear();
         self.load_repository_edits();
         self.git.followed = None;
         // 切换到同一仓库的另一个工作树时，已读取的状态仍然有效，切换后可立即显示。
-        let same_repository = (self.editor.root()).is_some_and(|r| self.git.shares_repository(r));
+        let same_repository = self
+            .git_folder()
+            .is_some_and(|r| self.git.shares_repository(r));
         if !same_repository {
             self.git
                 .summaries
@@ -28,9 +98,26 @@ impl App {
             self.git.kept.clear();
         }
         self.git_discover();
-        let root = self.git.repositories.first().cloned();
+        let root = self.initial_git_root(false);
         self.git_set_root(root);
         self.git_scan_repositories();
+    }
+
+    /// 【Winc Agent】【恢复仓库】根据扫描是否结束选择初始仓库，子仓库尚未返回时暂不选中其他仓库
+    fn initial_git_root(&mut self, scan_finished: bool) -> Option<PathBuf> {
+        let scope = &mut self.git.agent_workspace;
+        if scope.folder.is_none()
+            && let Some(root) = &scope.ide_root
+        {
+            if self.git.repositories.contains(root) {
+                return scope.ide_root.take();
+            }
+            if !scan_finished {
+                return None;
+            }
+            scope.ide_root = None;
+        }
+        self.git.repositories.first().cloned()
     }
 
     /// 在后台按配置的层数查找打开的目录下的仓库，结果由 [`App::git_take_scan`] 加入列表。
@@ -39,8 +126,7 @@ impl App {
             cancel.cancel();
         }
         let Some(dir) = self
-            .editor
-            .root()
+            .git_folder()
             .filter(|_| self.git_enabled())
             .map(Path::to_path_buf)
         else {
@@ -50,7 +136,7 @@ impl App {
         let cancel = Cancel::default();
         self.git.scan_running = Some(cancel.clone());
         let slot = Arc::clone(&self.git.scanned);
-        let extra = self.extra_folders();
+        let extra = self.git_extra_folders();
         let added = self.git.edits.added.clone();
         let has_window = self.window.handle.is_some();
         self.spawn_blocking_then(UserEvent::GitStatus, move || {
@@ -99,7 +185,7 @@ impl App {
         let Some((dir, found)) = scanned else {
             return;
         };
-        if self.editor.root() != Some(dir.as_path()) || !self.git_enabled() {
+        if self.git_folder() != Some(dir.as_path()) || !self.git_enabled() {
             return;
         }
         // 这个目录的查找结束了：一个仓库都没找到时提交视图从「正在读取」换成不是仓库的说明。
@@ -109,21 +195,22 @@ impl App {
             self.git_rediscover();
             self.git_scan_repositories();
         }
-        if !self.git_adopt_repositories(found) {
+        let added = self.git_adopt_repositories(found);
+        if self.git.root.is_none() {
+            let root = self.initial_git_root(true);
+            self.git_set_root(root);
+        }
+        if !added {
             return;
         }
         self.git_read_summaries();
-        if self.git.root.is_none() {
-            let root = self.git.repositories.first().cloned();
-            self.git_set_root(root);
-        }
         self.location_picker_refreshed();
         self.request_redraw();
     }
 
     /// 重新查找打开的目录中的仓库；已加入的仓库（打开过其中的文件）仍然存在时保留。
     pub(in crate::app) fn git_discover(&mut self) {
-        let Some(dir) = self.editor.root().filter(|_| self.git_enabled()) else {
+        let Some(dir) = self.git_folder().filter(|_| self.git_enabled()) else {
             self.git.repositories.clear();
             return;
         };
@@ -136,7 +223,7 @@ impl App {
         // 后台 `git_scan_repositories` 异步扫描，避免大目录（或刚 clone 完的仓库）阻塞渲染线程。
         let has_window = self.window.handle.is_some();
         let mut found = Vec::new();
-        for folder in std::iter::once(dir.to_path_buf()).chain(self.extra_folders()) {
+        for folder in std::iter::once(dir.to_path_buf()).chain(self.git_extra_folders()) {
             let repos: Vec<PathBuf> = if has_window {
                 git::find_root(&folder).into_iter().collect()
             } else {
@@ -225,13 +312,13 @@ impl App {
     /// 文档所在的目录 `dir` 在打开的目录（或附加的目录）中的仓库里时，把当前仓库换成它；提交
     /// 视图开着、正在提交或有没写完的提交信息时不换，只把仓库加入列表。
     pub(in crate::app) fn git_follow_dir(&mut self, dir: &Path) {
-        let Some(folder) = self.editor.root().filter(|_| self.git_enabled()) else {
+        let Some(folder) = self.git_folder().filter(|_| self.git_enabled()) else {
             return;
         };
         // 打开的目录和附加的目录之外的文件不改变当前仓库。
         let inside = dir.starts_with(folder)
             || self
-                .extra_folders()
+                .git_extra_folders()
                 .iter()
                 .any(|extra| dir.starts_with(extra));
         if !inside {
@@ -298,11 +385,18 @@ impl App {
         }
         // 未完成的提交信息按位置保存，切换回来时恢复。多仓库时列表里的各个仓库共用一条提交信息、
         // 各文件的勾选也仍然留着：在列表里点另一个仓库只换当前仓库，不换要提交的内容。
-        let carried = self
-            .commit_shows_others()
-            .then(|| self.git.commit.draft_text());
+        // 【Winc Agent】【提交草稿】只在同一仓库列表内共用草稿和勾选
+        let same_list = self
+            .git
+            .root
+            .as_ref()
+            .is_some_and(|old| self.git.repositories.contains(old));
+        let carried =
+            (same_list && self.commit_shows_others()).then(|| self.git.commit.draft_text());
         let carrying = carried.is_some() && self.git.root.is_some();
-        self.carry_checks_out();
+        if same_list {
+            self.carry_checks_out();
+        }
         if let Some(old) = self.git.root.clone().filter(|_| carried.is_none()) {
             self.git.commit.keep_draft(old);
         }
@@ -369,10 +463,9 @@ impl App {
             self.carry_checks_in();
         }
         self.retarget_logs();
-        // 不再位于仓库中时提交视图不可用，切换回文件树；焦点位于提交视图时同样移出，
-        // 否则键入的文字会进入不可见的输入框。
+        // 【Winc Agent】【空仓库】右栏继续展示扫描或空状态，并移走不可见的提交输入框焦点
         if self.git.root.is_none() {
-            if self.panels.sidebar.view == SidebarView::Commit {
+            if self.panels.sidebar.view == SidebarView::Commit && !self.agent_workspace_mode() {
                 self.set_sidebar_view(SidebarView::Files);
             }
             if matches!(self.focus, Focus::CommitMessage | Focus::CommitList) {

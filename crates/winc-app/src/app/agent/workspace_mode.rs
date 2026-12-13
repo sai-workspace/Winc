@@ -99,6 +99,7 @@ impl App {
 
     /// 【Winc Agent】【三栏布局】按窗口宽度 width 返回左侧导航和右侧工具的占用宽度。
     pub(in crate::app) fn prepare_agent_tools(&mut self, width: f32) -> (f32, f32) {
+        self.sync_agent_git_workspace();
         let doc = self.editor.active().map(|d| d.id);
         let bot = self.agent.active_bot.is_some() && self.agent.child_view.is_none();
         let ui = &mut self.agent.workspace_ui;
@@ -171,6 +172,7 @@ impl App {
 
     /// 【Winc Agent】【工具侧栏】退出工作区时恢复 IDE 的视图，无参数和返回值。
     pub(super) fn restore_ide_view(&mut self) {
+        self.sync_agent_git_workspace();
         let ui = &mut self.agent.workspace_ui;
         if let Some((view, visible, width)) = ui.ide_view.take() {
             self.panels.sidebar.width = width;

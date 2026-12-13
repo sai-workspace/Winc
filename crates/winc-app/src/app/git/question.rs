@@ -612,7 +612,7 @@ impl App {
 
     /// 打开的目录不是仓库：已经找过、没有找到，也没有读取失败。提交视图据此给出初始化和克隆。
     pub(crate) fn git_no_repository(&self) -> bool {
-        self.editor.root().is_some()
+        self.git_folder().is_some()
             && self.git.root.is_none()
             && self.git.problem.is_none()
             && !self.git_scanning()

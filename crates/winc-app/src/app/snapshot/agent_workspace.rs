@@ -382,6 +382,115 @@ fn both_sides_are_independent() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// 【Winc Agent】【会话仓库】验证历史会话、标签切换和返回 IDE 时右栏始终对应当前目录
+#[cfg(unix)]
+#[test]
+fn git_panel_follows_agent_session_directory() {
+    let ide = search_folder("agent-git-ide");
+    let project = search_folder("agent-git-project");
+    let empty = sample_folder("agent-git-empty");
+    if !git::make_repo(&ide) || !git::make_repo(&project) {
+        return;
+    }
+    std::fs::write(project.join("agent-only.txt"), "change").unwrap();
+    let mut app = app_with(&ide, false);
+    app.agent.open = true;
+    app.set_agent_workspace_mode(true);
+
+    // 1. 从历史会话的子目录打开右侧 Git，保留 IDE 的目录
+    app.switch_agent_backend_tab_offline(
+        "builtin",
+        Some("project".into()),
+        Some(project.join("src").to_string_lossy().into_owned()),
+    );
+    app.agent.transcript.session_id = Some("project".into());
+    let tab = app.agent.active_tab_key.clone();
+    paint(&mut app);
+    activate(&mut app, Action::GitTab);
+    assert_eq!(app.editor.root(), Some(ide.as_path()));
+    assert_eq!(app.git.root.as_ref(), Some(&project));
+    assert!(app.commit_shown());
+    assert!(app.git.status.as_ref().is_some_and(|status| {
+        status.entries.iter().any(|entry| entry.path.ends_with("agent-only.txt"))
+    }));
+
+    // 2. 面板保持打开，切换到非仓库目录，再切回原会话
+    app.switch_agent_backend_tab_offline(
+        "builtin",
+        Some("empty".into()),
+        Some(empty.to_string_lossy().into_owned()),
+    );
+    paint(&mut app);
+    app.poll_git();
+    assert!(app.git.root.is_none() && app.git.repositories.is_empty());
+    assert!(app.commit_shown());
+    assert_eq!(app.repository_input_path("."), Some(empty.clone()));
+    app.activate_agent_tab_by_key(&tab);
+    paint(&mut app);
+    assert_eq!(app.git.root.as_ref(), Some(&project));
+    assert!(app.commit_shown());
+
+    // 3. 返回 IDE 后只显示原来的仓库
+    app.set_agent_workspace_mode(false);
+    paint(&mut app);
+    assert_eq!(app.git.root.as_ref(), Some(&ide));
+    assert_eq!(app.git.repositories, [ide.clone()]);
+    for dir in [ide, project, empty] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// 【Winc Agent】【恢复仓库】验证后台发现的 IDE 子仓库和提交草稿随模式切换恢复
+#[cfg(unix)]
+#[test]
+fn agent_git_restores_nested_ide_repository_and_draft() {
+    let ide = sample_folder("agent-git-nested-ide");
+    let project = search_folder("agent-git-independent");
+    let selected = ide.join("projects/b");
+    for path in [ide.join("projects/a"), selected.clone(), project.clone()] {
+        std::fs::create_dir_all(path.join("src")).unwrap();
+        std::fs::write(path.join("src/main.rs"), "fn main() { }\n").unwrap();
+        if !git::make_repo(&path) {
+            return;
+        }
+    }
+    // 1. 第二层仓库仅由后台扫描发现，选择第二个仓库并写入草稿
+    let mut app = app_with(&ide, false);
+    app.config.repository_scan_depth = Some(2);
+    app.settings_toggle(Setting::GitModule);
+    app.poll_git();
+    assert_eq!(app.git.repositories.len(), 2);
+    app.git_switch_repository(1);
+    assert_eq!(app.git.root.as_ref(), Some(&selected));
+    app.git.commit.message.set_text("IDE 草稿");
+
+    // 2. 停靠模式沿用 IDE，进入 Agent 模式后切换到独立仓库
+    app.agent.open = true;
+    app.switch_agent_workspace(project.clone());
+    paint(&mut app);
+    assert_eq!(app.git.root.as_ref(), Some(&selected));
+    app.set_agent_workspace_mode(true);
+    paint(&mut app);
+    select_tool(&mut app, crate::layout::SidebarView::Commit);
+    assert_eq!(app.git.repositories, [project.clone()]);
+    assert_eq!(app.git.root.as_ref(), Some(&project));
+    assert!(app.git.commit.message.text().is_empty());
+    app.git.commit.message.set_text("Agent 草稿");
+
+    // 3. 后台扫描结束后恢复原仓库，两个项目的草稿各自保留
+    app.set_agent_workspace_mode(false);
+    app.poll_git();
+    assert_eq!(app.git.root.as_ref(), Some(&selected));
+    assert_eq!(app.git.commit.message.text(), "IDE 草稿");
+    app.set_agent_workspace_mode(true);
+    paint(&mut app);
+    assert_eq!(app.git.root.as_ref(), Some(&project));
+    assert_eq!(app.git.commit.message.text(), "Agent 草稿");
+    for dir in [ide, project] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// 【Winc Agent】【多仓库】无参数，从默认关闭的 Git 入口打开三个子仓库并切换，检查两侧导航互不替换，无返回值。
 #[test]
 fn git_entry_opens_clean_sibling_repositories() {
