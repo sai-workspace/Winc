@@ -173,12 +173,16 @@ pub(super) fn draw_toolbar(
         let show = available >= 64.0;
         let arrow = available >= 118.0;
         let padding = if arrow { 40.0 } else { 27.0 };
-        let text = truncate_end(
-            frame,
-            name,
-            font.size,
-            (available - padding).clamp(0.0, 286.0),
-        );
+        let text_width = (available - padding).clamp(0.0, 286.0);
+        // 3. 【Winc Agent】【模型选择】长路由放不下时优先保留模型名，避免只剩供应商前缀
+        let name = if frame.measure(font, name) > text_width {
+            name.rsplit('/')
+                .find(|part| !part.is_empty())
+                .unwrap_or(name)
+        } else {
+            name
+        };
+        let text = truncate_end(frame, name, font.size, text_width);
         let width = if show {
             (frame.measure(font, &text).ceil() + padding).clamp(64.0, available)
         } else {
