@@ -53,6 +53,40 @@ fn menu_commands(app: &App) -> Vec<(MenuCommand, bool)> {
         .unwrap_or_default()
 }
 
+/// 【Winc Agent】【回复链接】验证正文与表格内的网页链接能独立点击并复制原始地址
+#[test]
+fn assistant_markdown_web_links_in_paragraph_and_table() {
+    let (mut app, dir) = build_v21_app("agent-v21-web-links", false);
+    let repo = "https://github.com/DEEIX-AI/Winc";
+    let pr = "https://github.com/DEEIX-AI/Winc/pull/1674#discussion";
+    let reply = format!(
+        "官方上游 [DEEIX-AI/Winc]({repo}) 更新了。[忽略](custom:ignored)\n\n\
+         | PR | 改动内容 |\n| --- | --- |\n| [#1674]({pr}) | 全局搜索 |"
+    );
+    app.agent.transcript.begin_turn();
+    app.agent.transcript.append_assistant(&reply);
+    app.agent.transcript.finish_turn("test", "end_turn", None);
+    paint(&mut app);
+
+    // 1. 仅允许系统支持的外链进入点击目标列表
+    assert_eq!(app.hits.agent.url_targets, [repo, pr]);
+    for (index, url) in [repo, pr].into_iter().enumerate() {
+        // 2. 从实际排版坐标触发悬停、点击与右键复制
+        let hit = AgentHit::ToolOpenUrl(index);
+        let rect = app.hits.agent.hit_rect(hit).expect("链接应具有可点击区域");
+        let point = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        app.on_mouse_move(point.0, point.1);
+        assert_eq!(app.pointer.hover, Hover::Agent(hit));
+        assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+        click(&mut app, point);
+        right_click(&mut app, point);
+        assert!(menu_commands(&app).contains(&(MenuCommand::CopyLinkUrl, true)));
+        app.run_menu_command(MenuCommand::CopyLinkUrl);
+        assert_eq!(app.clipboard_text().as_deref(), Some(url));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn assistant_clickable_paths_render_open_and_support_context_menu() {
     use AgentMenuCommand as Cmd;

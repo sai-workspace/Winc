@@ -252,27 +252,36 @@ fn draw_laid_block(
     }
     let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
 
-    // 1. 收集当前块内全部本地路径链接热区（多行折行路径共享同一 file_idx 以便同步悬停与点击）
+    // 1. 【Winc Agent】【回复链接】折行片段共用同一点击目标，仅本地路径使用代码胶囊样式
     let mut path_spans: Vec<PathLinkSpan> = Vec::new();
-    let mut seen_urls: Vec<(&str, usize)> = Vec::new();
+    let mut seen_urls = std::collections::HashMap::<&str, AgentHit>::new();
     for item in &block.items {
-        if let Item::Link { rect, url, .. } = item
-            && let Some((path, line)) = decode_local_path_url(url)
-        {
-            let file_idx = match seen_urls.iter().find(|(u, _)| *u == url.as_ref()) {
-                Some(&(_, idx)) => idx,
-                None => {
+        let Item::Link { rect, url, .. } = item else {
+            continue;
+        };
+        let hit_r = at(rect).intersect(clip);
+        if hit_r.w <= 0.0 || hit_r.h <= 0.0 {
+            continue;
+        }
+        let hit = match seen_urls.entry(url.as_ref()) {
+            std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let target = if let Some(file) = decode_local_path_url(url) {
                     let idx = hits.file_targets.len();
-                    hits.file_targets.push((path, line));
-                    seen_urls.push((url.as_ref(), idx));
-                    idx
-                }
-            };
-            let hit = AgentHit::ToolOpenFile(file_idx);
-            let hit_r = at(rect).intersect(clip);
-            if hit_r.w > 0.0 && hit_r.h > 0.0 {
-                hits.push(hit_r, hit);
+                    hits.file_targets.push(file);
+                    AgentHit::ToolOpenFile(idx)
+                } else if crate::system::openable_url(url) {
+                    let idx = hits.url_targets.len();
+                    hits.url_targets.push(url.to_string());
+                    AgentHit::ToolOpenUrl(idx)
+                } else {
+                    continue;
+                };
+                *entry.insert(target)
             }
+        };
+        hits.push(hit_r, hit);
+        if matches!(hit, AgentHit::ToolOpenFile(_)) {
             path_spans.push(PathLinkSpan {
                 local_rect: *rect,
                 fill_idx: None,
