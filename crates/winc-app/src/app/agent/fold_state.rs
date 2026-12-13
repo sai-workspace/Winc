@@ -58,13 +58,19 @@ pub(crate) struct TimelineFoldState {
     full_files: HashSet<u64>,
     /// 用户主动收起的回合末尾改动汇总卡 ID 集合（默认展开）
     collapsed_turn_changes: HashSet<u64>,
-    /// 用户主动展开的已完成回合工作过程 ID 集合（默认收起到 `worked 22s` 中）
-    expanded_turn_works: HashSet<u64>,
+    /// Bot 和 Worker 默认展示过程，每个回合保留独立的手动选择
+    pub(crate) show_work: bool,
+    work_overrides: HashMap<u64, bool>,
     /// 用户主动展开查看全文的长用户消息气泡 ID 集合（默认超 8 行折叠展示前 6 行）
     expanded_user_bubbles: HashSet<u64>,
 }
 
 impl TimelineFoldState {
+    /// 【Winc Agent】【子会话】返回默认展示执行过程的独立折叠状态
+    pub(crate) fn for_worker() -> Self {
+        Self { show_work: true, ..Self::default() }
+    }
+
     /// 返回指定条目当前应展示的最大源码/结果行数。
     ///
     /// 参数:
@@ -136,15 +142,9 @@ impl TimelineFoldState {
         self.collapsed_turn_changes.insert(turn_id);
     }
 
-    /// 判断指定已完成回合最终答复前的工作过程是否已展开（默认收起至 `worked Xs`）。
-    ///
-    /// 参数:
-    /// - `turn_id`: 该回合最终助手正文的条目 ID
-    ///
-    /// 返回:
-    /// - 已由用户点击展开时返回 `true`，默认收起时返回 `false`
+    /// 【Winc Agent】【过程展示】按回合 turn_id 返回用户选择或当前会话默认值
     pub(crate) fn is_turn_work_expanded(&self, turn_id: u64) -> bool {
-        self.expanded_turn_works.contains(&turn_id)
+        self.work_overrides.get(&turn_id).copied().unwrap_or(self.show_work)
     }
 
     /// 切换指定已完成回合最终答复前工作过程的展开/收起状态。
@@ -152,14 +152,13 @@ impl TimelineFoldState {
     /// 参数:
     /// - `turn_id`: 该回合最终助手正文的条目 ID
     pub(crate) fn toggle_turn_work(&mut self, turn_id: u64) {
-        if !self.expanded_turn_works.remove(&turn_id) {
-            self.expanded_turn_works.insert(turn_id);
-        }
+        let expanded = !self.is_turn_work_expanded(turn_id);
+        self.work_overrides.insert(turn_id, expanded);
     }
 
     /// 幂等收起指定已完成回合的工作过程（`worked Xs`）。
     pub(crate) fn collapse_turn_work(&mut self, turn_id: u64) {
-        self.expanded_turn_works.remove(&turn_id);
+        self.work_overrides.insert(turn_id, false);
     }
 
     /// 判断指定长用户消息气泡当前是否处于展开态（默认 `false` 即超过阈值时折叠）。

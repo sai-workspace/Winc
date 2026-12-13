@@ -320,3 +320,50 @@ fn worker_wait_title_opens_child_tab() {
     assert!(app.agent.child_view.is_some());
     assert!(app.agent.modal.is_none());
 }
+
+/// 【Winc Agent】【工具回放】向 tr 追加完整回合，返回工具和回复的条目标识
+fn tool_turn(tr: &mut winc_agent::transcript::Transcript) -> (u64, u64) {
+    tr.push_user("检查分支".into(), Vec::new());
+    tr.begin_turn();
+    let tool = tr.upsert_tool(
+        "git-status".into(),
+        Some("Bash".into()),
+        Some("git status --short".into()),
+        Some("execute".into()),
+        Some("completed".into()),
+        Some(serde_json::json!({ "command": "git status --short" })),
+        Some(" M src/main.rs".into()),
+        Vec::new(),
+    );
+    tr.append_assistant("发现一项改动。");
+    let answer = tr.entries.last().unwrap().id;
+    tr.finish_turn("test", "end_turn", None);
+    (tool, answer)
+}
+
+/// 【Winc Agent】【工具交互】验证父子会话均保留工具入口，手动收起互不影响
+#[test]
+fn bot_and_worker_show_completed_tools_and_keep_independent_folds() {
+    let mut app = bot_with_worker("bot-tool-turn");
+    let (tool, answer) = tool_turn(&mut app.agent.transcript);
+    paint(&mut app);
+    click_hit(&mut app, AgentHit::ToolToggle(tool));
+    click_hit(&mut app, AgentHit::TurnWorkToggle(answer));
+    assert!(app.hits.agent.hit_rect(AgentHit::ToolToggle(tool)).is_none());
+
+    let worker = &mut app.agent.managed_workers[0];
+    worker.busy = false;
+    let (child_tool, child_answer) = tool_turn(std::sync::Arc::make_mut(&mut worker.transcript));
+    app.open_child_view_for_worker_idx(0);
+    paint(&mut app);
+    click_hit(&mut app, AgentHit::ToolToggle(child_tool));
+    if std::env::var_os("WINC_SNAPSHOT_DIR").is_some() {
+        shoot(&mut app, "worker-tool-detail");
+    }
+    click_hit(&mut app, AgentHit::TurnWorkToggle(child_answer));
+    assert!(app.hits.agent.hit_rect(AgentHit::ToolToggle(child_tool)).is_none());
+    click_hit(&mut app, AgentHit::ChildView(ChildViewHit::Back));
+    assert!(app.hits.agent.hit_rect(AgentHit::ToolToggle(tool)).is_none());
+    click_hit(&mut app, AgentHit::TurnWorkToggle(answer));
+    click_hit(&mut app, AgentHit::ToolToggle(tool));
+}

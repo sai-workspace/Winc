@@ -97,6 +97,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
         app.hits.agent.main_area = main_area;
 
         // 3. 右侧主工作区垂直排布：顶栏（含多标签）-> 子视图模式或主对话时间线
+        app.agent.fold_state.show_work = app.is_bot_thread();
         let header_bottom = header::draw_header(app, frame, main_area);
         if app.agent.child_view.is_some() {
             app.sync_active_child_view();

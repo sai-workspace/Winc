@@ -171,6 +171,7 @@ impl App {
             cwd,
             workspace_override,
             active_bot: self.agent.active_bot.take(),
+            fold_state: std::mem::take(&mut self.agent.fold_state),
             transcript: std::mem::take(&mut self.agent.transcript),
             busy: self.agent.busy,
             connecting: self.agent.connecting,
@@ -257,6 +258,7 @@ impl App {
         // 2. 恢复完整对话流、活跃 Bot 身份、模型/模式配置与审批状态
         self.agent.active_bot = slot.active_bot;
         self.agent.child_tabs = slot.child_tabs;
+        self.agent.fold_state = slot.fold_state;
         self.agent.transcript = slot.transcript;
         self.agent.busy = slot.busy;
         self.agent.connecting = slot.connecting;
@@ -628,6 +630,7 @@ impl App {
         self.agent.async_turn_last_event = None;
         self.agent.async_turn_saw_usage = false;
         self.agent.pinned_hud_tab = None;
+        self.agent.fold_state = Default::default();
         self.agent.transcript = Transcript::new();
         self.agent.transcript.default_thought_display = if self.agent.thought_compact {
             winc_agent::transcript::ThoughtDisplay::Collapsed

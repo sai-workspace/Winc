@@ -105,7 +105,7 @@ impl ChildAgentViewState {
             scroll: 0.0,
             max_scroll: 0.0,
             auto_follow: true,
-            fold_state: TimelineFoldState::default(),
+            fold_state: TimelineFoldState::for_worker(),
             expanded_thoughts: HashSet::new(),
             expanded_tools: HashSet::new(),
             expanded_full_outputs: HashSet::new(),
