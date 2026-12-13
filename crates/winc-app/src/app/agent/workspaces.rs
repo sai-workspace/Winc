@@ -136,13 +136,14 @@ impl App {
             .collect()
     }
 
-    /// 返回当前 Agent 激活工作区的简短展示名称（用于输入台外层顶条）。
+    /// 【Winc Agent】【工作区信息】无参数，返回当前目录短名，用户主目录显示为波浪号。
     pub(crate) fn agent_active_workspace_name(&self) -> Option<String> {
-        let cwd = self.agent_cwd();
-        if cwd.trim().is_empty() {
-            return None;
+        static HOME: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(std::env::home_dir);
+        let cwd = self.agent_cwd_cow();
+        if HOME.as_deref() == Some(cwd.as_ref()) {
+            return Some("~".to_owned());
         }
-        Some(workspace_basename(Path::new(&cwd)))
+        (!cwd.as_os_str().is_empty()).then(|| workspace_basename(&cwd))
     }
 
     /// 触发系统目录选择器以向 Agent 左侧「项目」分节加入新的工作区目录。

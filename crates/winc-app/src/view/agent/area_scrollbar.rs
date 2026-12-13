@@ -167,9 +167,9 @@ pub(super) fn draw_composer_overflow_rail(
         _ => None,
     };
 
-    // 2. 右侧轨道顶部 20×20 轻量展开/收起按钮（与下方 26×26 主发送键共享同一竖直中轴线）
+    // 2. 右侧轨道顶部 20×20 轻量展开/收起按钮（与下方主发送键共享同一竖直中轴线）
     let btn_size = 20.0;
-    let send_center_x = card.right() - 12.0 - 13.0;
+    let send_center_x = card.right() - super::composer_toolbar::SEND_CENTER_INSET;
     let btn_x = (send_center_x - btn_size / 2.0).round();
     let btn_r = Rect::new(btn_x, area.y.round(), btn_size, btn_size);
     let hit = AgentHit::ComposerExpandToggle;

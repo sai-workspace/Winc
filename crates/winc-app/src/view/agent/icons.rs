@@ -94,14 +94,7 @@ pub(super) fn compose_square(frame: &mut Frame<'_>, center: (f32, f32), color: C
     frame.stroke(&strokes, STROKE - 0.1, color, clip);
 }
 
-/// 绘制权限模式图标（输入台左下角权限/模式触发器）。
-///
-/// 参数:
-/// - `frame`: 当前渲染帧
-/// - `center`: 图标中心点
-/// - `elevated`: 是否为高权限放行模式（如 yolo，绘制闪电轮廓；常规审批绘制极简盾牌）
-/// - `color`: 线条颜色
-/// - `clip`: 裁剪区域
+/// 【Winc Agent】【权限图标】在 frame 的 center 处按 color 绘制盾牌，elevated 时添加感叹号，限制在 clip 内，无返回值。
 pub(super) fn shield_mode(
     frame: &mut Frame<'_>,
     center: (f32, f32),
@@ -109,29 +102,20 @@ pub(super) fn shield_mode(
     color: Color,
     clip: Rect,
 ) {
-    let (cx, cy) = center;
+    let (x, y) = center;
+    let shield = [
+        Stroke::Line(x, y - 5.5, x + 4.7, y - 3.6),
+        Stroke::Line(x + 4.7, y - 3.6, x + 4.3, y + 1.5),
+        Stroke::Line(x + 4.3, y + 1.5, x + 2.8, y + 3.8),
+        Stroke::Line(x + 2.8, y + 3.8, x, y + 5.6),
+        Stroke::Line(x, y + 5.6, x - 2.8, y + 3.8),
+        Stroke::Line(x - 2.8, y + 3.8, x - 4.3, y + 1.5),
+        Stroke::Line(x - 4.3, y + 1.5, x - 4.7, y - 3.6),
+        Stroke::Line(x - 4.7, y - 3.6, x, y - 5.5),
+    ];
+    frame.stroke(&shield, 1.15, color, clip);
     if elevated {
-        // 1. 高权限自动放行态绘制线性闪电轮廓（替代警示感叹号圆标）
-        let zap = [
-            Stroke::Line(cx + 0.5, cy - 4.8, cx - 4.1, cy + 0.9),
-            Stroke::Line(cx - 4.1, cy + 0.9, cx, cy + 0.9),
-            Stroke::Line(cx, cy + 0.9, cx - 0.5, cy + 4.8),
-            Stroke::Line(cx - 0.5, cy + 4.8, cx + 4.1, cy - 0.9),
-            Stroke::Line(cx + 4.1, cy - 0.9, cx, cy - 0.9),
-            Stroke::Line(cx, cy - 0.9, cx + 0.5, cy - 4.8),
-        ];
-        frame.stroke(&zap, STROKE - 0.1, color, clip);
-    } else {
-        // 2. 常规审批态绘制极简盾牌轮廓
-        let shield = [
-            Stroke::Line(cx, cy - 4.8, cx + 4.2, cy - 3.2),
-            Stroke::Line(cx + 4.2, cy - 3.2, cx + 3.6, cy + 1.2),
-            Stroke::Line(cx + 3.6, cy + 1.2, cx, cy + 4.8),
-            Stroke::Line(cx, cy + 4.8, cx - 3.6, cy + 1.2),
-            Stroke::Line(cx - 3.6, cy + 1.2, cx - 4.2, cy - 3.2),
-            Stroke::Line(cx - 4.2, cy - 3.2, cx, cy - 4.8),
-        ];
-        frame.stroke(&shield, STROKE - 0.1, color, clip);
+        frame.stroke(&[Stroke::Line(x, y - 2.5, x, y + 0.4), Stroke::Line(x, y + 2.1, x, y + 2.4)], STROKE, color, clip);
     }
 }
 

@@ -94,69 +94,19 @@ pub(super) fn draw_elevated_card(
     draw_bordered_card(frame, rect, radius, border, fill, clip);
 }
 
-/// 【Winc Agent】【一体化输入台壳体】绘制与 Winc 卡片语言统一的单层圆角输入卡：
-/// 1. 浅色采用极克制贴面微影（`blur=6, dy=1.5`），深色几乎无黑影，消除“漂浮灰晕”；
-/// 2. 统一采用中性 1px 细描边 `hairline(p)`，聚焦时不额外绘制蓝色聚焦线框。
-///
-/// 参数:
-/// - `frame`: 当前渲染帧
-/// - `rect`: 输入台单层卡片外框
-/// - `p`: 当前主题调色板
-/// - `clip`: 外部裁剪区域
-pub(super) fn draw_composer_card(
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    p: &Palette,
-    clip: Rect,
-) {
+/// 【Winc Agent】【输入框】在 frame 的 clip 内按主题 p 绘制 rect 的细边框和底部微影，无返回值。
+pub(super) fn draw_composer_card(frame: &mut Frame<'_>, rect: Rect, p: &Palette, clip: Rect) {
     if rect.w <= 4.0 || rect.h <= 4.0 {
         return;
     }
     let radius = RADIUS_COMPOSER;
     let fill = composer_surface(p);
     let covered = frame.covered(rect, radius);
-    let shadow_col = if p.dark {
-        p.shadow.alpha(0.16)
-    } else {
-        p.shadow.alpha(0.30)
-    };
+    let edge = over(fill, p.text.alpha(if p.dark { 0.19 } else { 0.14 }));
     frame.within(clip, |frame| {
-        frame.shadow(rect, radius, 6.0, 1.5, shadow_col, Some(covered));
+        frame.shadow(rect, radius, 2.5, 1.0, p.shadow.alpha(0.065), Some(covered));
     });
-    draw_bordered_card(frame, rect, radius, hairline(p), fill, clip);
-}
-
-/// 在一体化输入卡内部顶部绘制无缝衔接顶角的环境上下文微区分区与 1px 底部分割线。
-///
-/// 参数:
-/// - `frame`: 当前渲染帧
-/// - `card`: 输入台单层卡片外框
-/// - `header_h`: 顶部环境分区高度
-/// - `p`: 当前主题调色板
-pub(super) fn draw_composer_header_surface(
-    frame: &mut Frame<'_>,
-    card: Rect,
-    header_h: f32,
-    p: &Palette,
-) {
-    let inner = card.inset(1.0, 1.0);
-    if inner.w <= 2.0 || header_h <= 2.0 {
-        return;
-    }
-    let strip_clip = Rect::new(inner.x, inner.y, inner.w, header_h.min(inner.h));
-    let tint = if p.dark {
-        over(composer_surface(p), p.frame_bg.alpha(0.36))
-    } else {
-        over(composer_surface(p), p.frame_bg.alpha(0.45))
-    };
-    frame.rect_clipped(inner, (RADIUS_COMPOSER - 1.0).max(0.0), tint, strip_clip);
-    let sep_y = (inner.y + header_h - 1.0).round();
-    frame.rect_clipped(
-        Rect::new(inner.x, sep_y, inner.w, 1.0),
-        0.0,
-        soft_divider(p),
-        inner,
-    );
+    draw_bordered_card(frame, rect, radius, edge, fill, clip);
 }
 
 /// 生成左侧并行线程栏表面底色（浅色微冷灰、深色微沉炭灰，与主画布形成安静层次）。

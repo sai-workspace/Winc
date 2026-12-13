@@ -6,6 +6,7 @@ pub(crate) mod child_view_banner;
 pub(crate) mod composer;
 pub(crate) mod composer_popup;
 pub(crate) mod composer_rich;
+mod composer_toolbar;
 pub(crate) mod composer_tray;
 pub(crate) mod drawers;
 pub(crate) mod entry_rows;

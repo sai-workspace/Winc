@@ -1,0 +1,242 @@
+//! 【Winc Agent】【输入工具栏】左侧为附件与权限，右侧为模型、思考等级与发送操作。
+
+use cpui_render::{Font, Frame, Rect};
+
+use super::area_scrollbar::draw_composer_line_badge;
+use super::icons as agent_icons;
+use super::model_logo::draw_composer_model_logo;
+use super::ui;
+use crate::app::App;
+use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
+use crate::icons::{self, Direction};
+use crate::theme::RADIUS_ROW;
+use crate::view::{center, ui_text_small};
+
+const ACTION: f32 = 32.0;
+const TOOL: f32 = 28.0;
+const INSET: f32 = 7.0;
+pub(super) const SEND_CENTER_INSET: f32 = INSET + ACTION / 2.0;
+
+/// 【Winc Agent】【输入工具栏】按 app 和 hover 为 frame 中的按钮 r 绘制悬停或展开背景，登记 hit，不返回值。
+fn tool(app: &mut App, frame: &mut Frame<'_>, r: Rect, hit: AgentHit, hover: Option<AgentHit>) {
+    let picker = match &app.agent.modal {
+        Some(AgentModal::Picker(pk)) => Some(pk.kind),
+        _ => None,
+    };
+    let opened = matches!(
+        (picker, hit),
+        (Some(AgentPickerKind::Mode), AgentHit::ComposerPickMode)
+            | (Some(AgentPickerKind::Effort), AgentHit::ComposerPickEffort)
+            | (
+                Some(AgentPickerKind::Model | AgentPickerKind::Backend),
+                AgentHit::ComposerPickModel
+            )
+    );
+    let p = &*app.palette;
+    if opened || hover == Some(hit) {
+        let bg = if opened {
+            ui::neutral_selected(p, ui::composer_surface(p))
+        } else {
+            p.hover
+        };
+        frame.rect_clipped(r, RADIUS_ROW, bg, r);
+    }
+    app.hits.agent.push(r, hit);
+}
+
+/// 【Winc Agent】【发送操作】按 app 的输入和运行状态在 frame 的 bar 右侧绘制按钮，hover 为悬停项，返回剩余区域右边界。
+fn draw_actions(app: &mut App, frame: &mut Frame<'_>, bar: Rect, hover: Option<AgentHit>) -> f32 {
+    let p = &*app.palette;
+    let fill = ui::composer_surface(p);
+    let ready = !app.agent.composer.text().trim().is_empty()
+        || !app.agent.attached_images.is_empty()
+        || !app.agent.attached_contexts.is_empty();
+    let mut right = bar.right();
+    if !app.agent.busy || (ready && bar.w >= ACTION * 2.0 + 6.0) {
+        let r = Rect::new(right - ACTION, bar.y, ACTION, ACTION);
+        let hot = hover == Some(AgentHit::ComposerSubmit);
+        let (bg, ink) = if ready {
+            (if hot { p.text.alpha(0.82) } else { p.text }, fill)
+        } else {
+            (
+                ui::tinted_surface(fill, p.text, if p.dark { 0.19 } else { 0.14 }),
+                p.text_muted,
+            )
+        };
+        frame.rect_clipped(r, ACTION / 2.0, bg, r);
+        agent_icons::send_arrow(frame, center(r), ink, r);
+        app.hits.agent.push(r, AgentHit::ComposerSubmit);
+        right = r.x - 6.0;
+    }
+    if app.agent.busy {
+        let r = Rect::new(right - ACTION, bar.y, ACTION, ACTION);
+        let hot = hover == Some(AgentHit::ComposerStop);
+        let bg = ui::tinted_surface(fill, p.error, if hot { 0.22 } else { 0.12 });
+        frame.rect_clipped(r, ACTION / 2.0, bg, r);
+        agent_icons::stop_square(frame, center(r), p.error, r);
+        app.hits.agent.push(r, AgentHit::ComposerStop);
+        right = r.x - 6.0;
+    }
+    right
+}
+
+/// 【Winc Agent】【输入工具栏】在 frame 的 card 底部按 clip 和 hover 绘制 app 操作入口，total_lines 超过 default_cap 时提示行数，无返回值。
+pub(super) fn draw_toolbar(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    card: Rect,
+    clip: Rect,
+    total_lines: usize,
+    default_cap: usize,
+    hover: Option<AgentHit>,
+) {
+    let bar = Rect::new(
+        card.x + 9.0,
+        card.bottom() - ACTION - INSET,
+        card.w - 9.0 - INSET,
+        ACTION,
+    );
+    if bar.w < ACTION || bar.y < card.y {
+        return;
+    }
+    if app.agent.child_view.is_some() {
+        super::child_view_banner::draw_worker_send(app, frame, bar, clip);
+        return;
+    }
+
+    // 1. 【Winc Agent】【输入工具栏】先留出发送及停止区域，再从两侧分配点击区域
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let mut right = draw_actions(app, frame, bar, hover);
+    let mut left = bar.x;
+    let cy = bar.y + ACTION / 2.0;
+    let slot = |x, w| Rect::new(x, cy - TOOL / 2.0, w, TOOL);
+    if right - left >= TOOL {
+        let add = slot(left, TOOL);
+        tool(app, frame, add, AgentHit::ComposerAttachContext, hover);
+        icons::plus(frame, center(add), 10.5, p.text_muted, add);
+        left += TOOL + 4.0;
+    }
+    if right - left >= TOOL {
+        let mode = slot(left, TOOL);
+        tool(app, frame, mode, AgentHit::ComposerPickMode, hover);
+        let group = crate::app::agent::commands::canonical_mode_group(&app.agent.current_mode);
+        let elevated = group == Some("yolo");
+        let ink = match group {
+            Some("yolo") => p.warning,
+            Some("plan") => p.accent,
+            _ => p.text_muted,
+        };
+        agent_icons::shield_mode(frame, center(mode), elevated, ink, mode);
+        left += TOOL + 4.0;
+    }
+
+    // 2. 【Winc Agent】【模型选择】思考等级单独可点，窄窗口优先收起模型文字
+    if right - left >= TOOL * 2.0 + 4.0
+        && let Some(effort) = app.current_agent_effort_label()
+    {
+        let effort_rect = slot(right - TOOL, TOOL);
+        tool(app, frame, effort_rect, AgentHit::ComposerPickEffort, hover);
+        agent_icons::effort_bars(
+            frame,
+            center(effort_rect),
+            effort_signal_level(&effort),
+            p.text_muted,
+            ui::hairline(p),
+            effort_rect,
+        );
+        right = effort_rect.x - 4.0;
+    }
+    let font = Font::ui(app.fonts.ui_small);
+    if right - left >= TOOL {
+        let full = (frame.measure(font, "模型") + 40.0).ceil().max(64.0);
+        let width = if right - left >= full { full } else { TOOL };
+        let model = slot(right - width, width);
+        tool(app, frame, model, AgentHit::ComposerPickModel, hover);
+        let logo_x = if width == TOOL {
+            center(model).0
+        } else {
+            model.x + 12.0
+        };
+        draw_composer_model_logo(app, frame, (logo_x, cy), p.text_muted, model);
+        if width == full {
+            ui_text_small(frame, app, model.x + 22.0, model, "模型", p.text, model);
+            icons::chevron(
+                frame,
+                (model.right() - 9.0, cy),
+                5.0,
+                Direction::Down,
+                p.text_muted,
+                model,
+            );
+        }
+        right = model.x - 4.0;
+    }
+
+    // 3. 【Winc Agent】【上下文用量】在剩余空间内按需展示百分比，避免挤压操作按钮
+    if app.agent.transcript.context_window > 0 && right - left >= TOOL {
+        let fraction = (app.agent.transcript.context_used as f32
+            / app.agent.transcript.context_window as f32)
+            .clamp(0.0, 1.0);
+        let pct = (fraction * 100.0).round() as u32;
+        let ink = match pct {
+            95.. => p.error,
+            85.. => p.warning,
+            _ => p.text_muted,
+        };
+        let label = format!("{pct}%");
+        let full = (frame.measure(font, &label) + 26.0).ceil();
+        let width = if right - left >= full { full } else { TOOL };
+        let meter = slot(right - width, width);
+        tool(app, frame, meter, AgentHit::ComposerContextMeter, hover);
+        let ring_x = if width == TOOL {
+            center(meter).0
+        } else {
+            meter.x + 11.0
+        };
+        icons::progress_ring(
+            frame,
+            (ring_x, cy),
+            fraction.max(0.04),
+            ink,
+            p.text_dim.alpha(0.32),
+            meter,
+        );
+        if width == full {
+            ui_text_small(
+                frame,
+                app,
+                meter.x + 20.0,
+                meter,
+                &label,
+                p.text_muted,
+                meter,
+            );
+        }
+        right = meter.x - 4.0;
+    }
+    draw_composer_line_badge(
+        app,
+        frame,
+        left,
+        right,
+        slot(left, right - left),
+        total_lines,
+        default_cap,
+        card,
+    );
+}
+
+/// 将思考深度名称映射至 0..=3 级信号柱数。
+fn effort_signal_level(label: &str) -> u8 {
+    let low = label.trim().to_ascii_lowercase();
+    if matches!(low.as_str(), "off" | "none" | "关闭") {
+        0
+    } else if matches!(low.as_str(), "minimal" | "low" | "低") {
+        1
+    } else if matches!(low.as_str(), "medium" | "中") {
+        2
+    } else {
+        3
+    }
+}

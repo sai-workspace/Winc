@@ -347,7 +347,7 @@ pub(crate) fn resolve_compatible_mode(
 }
 
 /// 将各后端不同命名的执行模式归一化为四大语义分组。
-fn canonical_mode_group(mode_id: &str) -> Option<&'static str> {
+pub(crate) fn canonical_mode_group(mode_id: &str) -> Option<&'static str> {
     let norm: String = mode_id
         .trim()
         .chars()

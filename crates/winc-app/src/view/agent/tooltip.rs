@@ -263,28 +263,20 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 "已关闭：点击恢复自动附带当前编辑器上下文".to_owned()
             }
         }
-        AgentHit::ComposerPickMode => format!(
-            "切换执行权限模式（当前：{}）",
-            if app.agent.current_mode.is_empty() {
-                "default"
-            } else {
-                app.agent.current_mode.as_str()
-            }
-        ),
+        AgentHit::ComposerPickMode => {
+            let mode = app.agent.current_mode.as_str();
+            let label = match mode {
+                "" | "default" => "默认审批",
+                "yolo" | "full" | "bypassPermissions" | "full-auto" => "完全放行",
+                "plan" => "规划模式",
+                "accept-edits" | "acceptEdits" => "自动接受修改",
+                _ => mode,
+            };
+            format!("切换执行权限模式（当前：{label}）")
+        }
         AgentHit::ComposerPickModel => {
-            let backend = app.active_agent_backend_id();
-            if backend == "builtin" {
-                format!(
-                    "切换路由与模型（当前路由：本地供应商 · {}）",
-                    app.current_agent_model_label()
-                )
-            } else {
-                format!(
-                    "切换路由与模型（当前路由：ACP/{} · {}）",
-                    winc_agent::backend_display_badge(&backend),
-                    app.current_agent_model_label()
-                )
-            }
+            let route = if app.active_agent_backend_id() == "builtin" { "本地供应商 · " } else { "ACP/" };
+            format!("切换路由与模型（当前路由：{route}{}）", app.current_agent_composer_model_label())
         }
         AgentHit::ComposerPickEffort => match app.current_agent_effort_label() {
             Some(eff) => format!("调整推理思考深度（当前：{eff}）"),
