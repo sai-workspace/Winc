@@ -69,13 +69,39 @@ impl App {
         }
     }
 
+    /// 同步绘制是否要改为等合成器的帧回调：Wayland 上合成器还占着窗口的缓冲时，呈现会一直等到
+    /// 它释放，而所有窗口共用一个界面线程。收到帧回调后的重绘（`RedrawRequested`）不会遇到这种
+    /// 等待。
+    pub(in crate::app) fn waits_for_callback(&self) -> bool {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let Some(window) = &self.window.handle {
+            return crate::wayland::is_wayland(window);
+        }
+        false
+    }
+
+    /// 先画一帧再执行 `then`：做 `then` 需要这一帧留下的布局和命中区域。
+    ///
+    /// 需要等帧回调时（见 [`App::waits_for_callback`]）改为请求重绘，`then` 在下一帧画好后
+    /// 执行。
+    pub(in crate::app) fn paint_then(&mut self, then: impl FnOnce(&mut App) + 'static) {
+        if self.waits_for_callback() {
+            self.frame.after_paint = Some(Box::new(then));
+            self.request_redraw();
+        } else {
+            self.paint_now();
+            then(self);
+        }
+    }
+
     /// 绘制一帧并提交。
     ///
     /// 窗口看不见时跳过绘制；当前标签还在后台读取时保留上一帧；绘制后重新判断悬停目标，
     /// 并安排下一帧。
     pub(in crate::app::lifecycle) fn redraw(&mut self) {
-        // 看不见时不画（`dirty` 留着），又看得见时再画。
+        // 看不见时不画（`dirty` 留着），又看得见时再画；不再保留过期的帧后回调。
         if self.unseen() {
+            self.frame.after_paint = None;
             return;
         }
         // 切换标签的路径很多，个别没经过 `activate_tab` 的也在绘制之前开始读（见
@@ -130,6 +156,9 @@ impl App {
             (self.frame.frame_log).record(elapsed, refresh, size, reclaimed);
         }
         self.refresh_hover();
+        if let Some(then) = self.frame.after_paint.take() {
+            then(self);
+        }
         // 命中测试区域随本帧的布局更新；两帧之间的落指与抬手由 `on_touch` 另行同步。
         #[cfg(windows)]
         self.sync_window_input();
@@ -139,8 +168,12 @@ impl App {
         // 等反而常常错过一次刷新。
         let searching =
             self.bars.find.open || self.bars.find.pending_jump.is_some() || self.vim_highlights();
-        self.frame.dirty |=
-            self.caches.highlight_pending || (searching && !self.bars.search.is_complete());
+        // 表格中的查找不推进文本结果：此时不按文本搜索的完成状态要求下一帧。
+        let table = self.table_find_subject()
+            && (self.bars.find.open || self.preview.table_search.has_pending());
+        self.frame.dirty |= self.caches.highlight_pending
+            || (searching && !table && !self.bars.search.is_complete())
+            || self.table_find_scanning();
         // 终端查找同样按时间片进行：这一帧之后再找一个时间片，没找完就马上绘制下一帧。
         self.frame.dirty |= self.terminal_find_tick();
         // 动画帧按显示器的刷新率安排。winit 在 macOS 上请求重画后立即绘制，不等待屏幕刷新，

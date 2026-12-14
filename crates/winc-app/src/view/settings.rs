@@ -20,9 +20,9 @@ use crate::app::DialogCache;
 use crate::app::Focus;
 use crate::icons::Direction;
 use crate::layout::{
-    ActionButton, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl, SettingRow,
-    SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES, settings_thumb,
-    theme_segment, theme_thumb, theme_tile,
+    ActionButton, ICON_MARGIN, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl,
+    SettingRow, SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES,
+    icon_thumb, icon_tile, settings_thumb, theme_segment, theme_thumb, theme_tile,
 };
 use winc_config::ThemeChoice;
 use winc_i18n::t;
@@ -308,10 +308,8 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         icons::close(frame, center(close), 7.0, p.text_muted, close);
     }
     if app.is_settings_window() && app.settings.scroll > 0.5 {
-        frame.rect(
-            Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
-            p.separator,
-        );
+        let (x, y) = (header.x, header.bottom() - 1.0);
+        frame.rect(Rect::new(x, y, layout.card.right() - x, 1.0), p.separator);
     }
 }
 
@@ -405,7 +403,7 @@ fn draw_product(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Re
     let built;
     let pixels: &[u8] = match app.about_logo_build() {
         Some(build) if build < 1.0 => {
-            built = crate::app::setup::logo_frame(size, build);
+            built = crate::app::setup::logo_frame(app.app_icon(), size, build);
             &built
         }
         _ => app.product_logo(size),

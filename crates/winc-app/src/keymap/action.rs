@@ -21,6 +21,8 @@ pub enum Action {
     GoToDefinition,
     /// 转到光标处符号的实现，只由语言服务器查找。
     GoToImplementation,
+    /// 转到光标处符号的父级类型或接口，只由语言服务器查找。
+    GoToSupertypes,
     /// 转到光标处符号的声明。
     GoToDeclaration,
     /// 转到光标处符号的类型定义。
@@ -439,6 +441,8 @@ pub enum Action {
     GitFileHistory,
     /// 将当前文件与指定分支或标签中的版本比较。
     GitCompareWithBranch,
+    /// 将当前文件与上一版本比较。
+    GitCompareWithPrevious,
     /// 当前文件中选中的几行的历史。
     GitSelectionHistory,
     GitBlame,
@@ -605,8 +609,21 @@ impl Action {
             Self::CopyAsPrompt => super::When::Tree,
             Self::DiffCopyToLeft
             | Self::DiffCopyToRight
+            | Self::GoToSupertypes
             | Self::GoToDeclaration
-            | Self::GoToTypeDefinition => super::When::Editor,
+            | Self::GoToTypeDefinition
+            | Self::SendToTerminal => super::When::Editor,
+            Self::RenameTerminal
+            | Self::SplitTerminal
+            | Self::MoveTerminalToGroup
+            | Self::MoveTerminalToOtherDock
+            | Self::MoveTerminalToEditor
+            | Self::MoveTerminalToPanel
+            | Self::NextTerminalPane
+            | Self::PreviousTerminalPane
+            | Self::MaximizeTerminal
+            | Self::ToggleTerminalPosition => super::When::Terminal,
+            _ if self.group() == super::Group::Edit => super::When::Editor,
             _ => super::When::Global,
         }
     }

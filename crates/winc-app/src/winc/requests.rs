@@ -25,12 +25,12 @@ pub enum Request {
     NewWindowFile(PathBuf),
     /// 打开或聚焦全局单例的独立「设置」窗口。
     OpenSettings(SettingsTarget),
-    /// 从设置窗口在最近活跃的主编辑窗口中打开文件（没有主编辑窗口时新建一个）。
-    OpenInEditor(PathBuf),
+    /// 从独立设置窗口把语言服务器操作交给编辑窗口。
+    LspFromSettings(WindowKey, Option<WindowKey>, LspSettingsAction),
+    /// 从独立设置窗口把操作交给最近活跃的主编辑窗口。
+    InEditor(EditorRequest),
     /// 【Agent】【打开对话】独立设置窗口将 Bot 标识交给主编辑窗口。
     OpenBotChat(String),
-    /// 从设置窗口在最近活跃的主编辑窗口中打开插件只读文档标签。
-    OpenPluginDoc(PathBuf, crate::layout::PluginDoc),
     /// 「打开」面板选中了不在本窗口目录中的文件，按 [`Winc::window_for`] 另选窗口打开它。
     OpenOutside(PathBuf),
     /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
@@ -41,6 +41,8 @@ pub enum Request {
     Focus(WindowKey, Option<String>),
     /// 窗口 `.0` 修改了最近列表（见 `App::change_recent`）：其他窗口做同样的修改。
     Recent(Option<WindowKey>, crate::app::RecentChange),
+    /// 通知其他窗口更新语言服务器项目的自动启动例外。
+    LspProjectsExcluded(Option<WindowKey>, Vec<PathBuf>),
     /// 文件或目录从 `.0` 移到了 `.1`（在一个窗口剪切、到另一个窗口粘贴）：各窗口里打开的
     /// 文件、最近的文件、文件树跟着更新。
     Moved(PathBuf, PathBuf),

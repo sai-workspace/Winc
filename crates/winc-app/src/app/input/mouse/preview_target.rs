@@ -63,6 +63,9 @@ impl App {
         {
             return Some(Target::MarkdownLink(link));
         }
+        if self.hits.gif_toggle.contains(x, y) && self.gif_playing().is_some() {
+            return Some(Target::GifToggle);
+        }
         if let Some(tool) = hit(&self.hits.pdf_tools, x, y) {
             return Some(Target::PdfTool(tool));
         }

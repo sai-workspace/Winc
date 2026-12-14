@@ -1,0 +1,213 @@
+//! 【鼠标】【命中测试】识别可拖动的滚动条和滑块位置。
+
+use super::*;
+
+impl App {
+    /// 鼠标在结果列表 `bar` 的滚动条上时返回它，见 [`Self::list_scrollbar_grab`]。
+    pub(super) fn list_scrollbar_at(&self, bar: Scrollbar, x: f32, y: f32) -> Option<Target> {
+        (self.list_scrollbar_grab(bar, x, y)).map(|grab| Target::Scrollbar(bar, grab))
+    }
+
+    /// 返回鼠标所在的可点击滚动条，以及此时按下后抓住滑块的位置。
+    ///
+    /// 抓取位置为到滑块起点的距离（逻辑像素）；点在滑块之外时抓住滑块中点，滑块跳到鼠标处。
+    ///
+    /// 滚动条紧贴区域的右边和下边，可点击范围为从该边向内 `SCROLLBAR_HIT`，宽于绘制的滑块。
+    /// 只在区域内判断，区域外的标签和状态栏不受影响。内容无需滚动、没有滑块时返回 `None`。
+    pub(super) fn scrollbar_at(&self, x: f32, y: f32) -> Option<(Scrollbar, f32)> {
+        let grab = |pos: f32, start: f32, len: f32| {
+            if (start..start + len).contains(&pos) {
+                pos - start
+            } else {
+                len / 2.0
+            }
+        };
+        // 搜索视图的结果列表与文件树占用侧栏中的同一区域，先判断结果列表。
+        if self.panel_shown() {
+            let results = self.panel_parts().results;
+            if results.contains(x, y) && x >= results.right() - SCROLLBAR_HIT {
+                let content = (self.panels.global.rows().len() as f32 + 1.0) * TREE_ROW;
+                let thumb = scrollbar_thumb(results, self.panels.global.scroll, content)?;
+                return Some((Scrollbar::Panel, grab(y, thumb.y, thumb.h)));
+            }
+        }
+        // Git 面板中日志的提交列表。
+        if self.git_panel_shown() {
+            let list = self.log_parts().list;
+            if list.contains(x, y) && x >= list.right() - SCROLLBAR_HIT {
+                let (scroll, content) = self.panel_log_extent();
+                let thumb = scrollbar_thumb(list, scroll, content)?;
+                return Some((Scrollbar::GitPanel, grab(y, thumb.y, thumb.h)));
+            }
+        }
+        // 日志左侧的分支面板。
+        if self.log_active() {
+            let list = self.log_parts().branches;
+            if list.w > 0.0 && list.contains(x, y) && x >= list.right() - SCROLLBAR_HIT {
+                let content = self.git.log.branches_max + list.h;
+                let thumb = scrollbar_thumb(list, self.git.log.branches_scroll, content)?;
+                return Some((Scrollbar::LogBranches, grab(y, thumb.y, thumb.h)));
+            }
+        }
+        // 大纲的符号列表。
+        if self.outline_shown() {
+            let list = self.outline_list();
+            if list.contains(x, y) && x >= list.right() - SCROLLBAR_HIT {
+                let content = self.outline_max_scroll() + list.h;
+                let thumb = scrollbar_thumb(list, self.panels.outline.scroll, content)?;
+                return Some((Scrollbar::Outline, grab(y, thumb.y, thumb.h)));
+            }
+        }
+        // 提交视图中提交历史一组的各行。
+        if self.commit_shown()
+            && let Some(rows) = self.history_rows_area()
+            && rows.contains(x, y)
+            && x >= rows.right() - SCROLLBAR_HIT
+        {
+            let content = self.history_max_scroll() + rows.h;
+            let thumb = scrollbar_thumb(rows, self.git.commit.history.scroll, content)?;
+            return Some((Scrollbar::CommitHistory, grab(y, thumb.y, thumb.h)));
+        }
+        // Git 侧栏里正在显示的改动列表。
+        if self.commit_shown() {
+            let list = self.commit_parts().list;
+            if list.contains(x, y) && x >= list.right() - SCROLLBAR_HIT {
+                let content = self.commit_max_scroll() + list.h;
+                let thumb = scrollbar_thumb(list, self.git.commit.scroll, content)?;
+                return Some((Scrollbar::Commit, grab(y, thumb.y, thumb.h)));
+            }
+        }
+
+        let tree = self.layout.tree;
+        if self.panels.sidebar.visible && tree.contains(x, y) {
+            let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
+            let content = (rows as f32 + 1.0) * TREE_ROW;
+
+            if x >= tree.right() - SCROLLBAR_HIT
+                && let Some(thumb) = scrollbar_thumb(tree, self.panels.tree.scroll, content)
+            {
+                return Some((Scrollbar::Tree, grab(y, thumb.y, thumb.h)));
+            }
+            if y >= tree.bottom() - SCROLLBAR_HIT
+                && let Some(thumb) =
+                    hscrollbar_thumb(tree, self.panels.tree.scroll_x, self.panels.tree.content_w)
+            {
+                return Some((Scrollbar::TreeHorizontal, grab(x, thumb.x, thumb.w)));
+            }
+            return None;
+        }
+
+        if let Some((track, scroll, content)) = self.terminal_scrollbar()
+            && track.contains(x, y)
+            && self.terminal_shown_at(x, y)
+            && x >= track.right() - SCROLLBAR_HIT
+        {
+            let thumb = scrollbar_thumb(track, scroll, content)?;
+            return Some((Scrollbar::Terminal, grab(y, thumb.y, thumb.h)));
+        }
+
+        if let Some(sb) = self.agent_scrollbar_at(x, y, SCROLLBAR_HIT) {
+            return Some(sb);
+        }
+
+        // 预览先于编辑区判断，因为仅预览时两者重叠。
+        let preview = self.preview.markdown.area;
+        // 标题列表覆盖在预览之上，先于预览判断；图钉按钮所在的位置不属于滚动条。
+        let list = &self.preview.markdown.toc_list;
+        let pin = crate::app::preview::markdown::TocTarget::Pin;
+        if list.track.contains(x, y)
+            && x >= list.track.right() - SCROLLBAR_HIT
+            && hit(&self.hits.markdown_toc, x, y) != Some(pin)
+            && let Some((scroll, content)) = list.scrollbar()
+        {
+            let thumb = scrollbar_thumb(list.track, scroll, content)?;
+            return Some((Scrollbar::MarkdownToc, grab(y, thumb.y, thumb.h)));
+        }
+        if preview.contains(x, y) {
+            // 比正文宽的表格的水平滚动条：位于表格显示区域的底边。
+            if let Some(bar) = self.hits.markdown_table_bar
+                && bar.track.contains(x, y)
+                && y >= bar.track.bottom() - SCROLLBAR_HIT
+                && let Some(thumb) =
+                    hscrollbar_thumb(bar.track, self.markdown_table_scroll(bar.key), bar.content)
+            {
+                return Some((Scrollbar::MarkdownTable, grab(x, thumb.x, thumb.w)));
+            }
+            if x < preview.right() - SCROLLBAR_HIT {
+                return None;
+            }
+            let scroll = self.preview.markdown.scroll();
+            let thumb = scrollbar_thumb(preview, scroll, self.preview.markdown.height)?;
+            return Some((Scrollbar::Markdown, grab(y, thumb.y, thumb.h)));
+        }
+
+        // 表格预览的滚动条位于单元格区域的右边和下边。
+        if self.table_at(x, y) {
+            let layout = &self.preview.table_layout;
+            let (body, scroll) = (layout.body, self.table_scroll());
+            if !body.contains(x, y) {
+                return None;
+            }
+            let content = (
+                body.w + layout.max_scroll.0,
+                body.h + layout.max_scroll.1 as f32,
+            );
+            if x >= body.right() - SCROLLBAR_HIT {
+                let thumb = scrollbar_thumb(body, scroll.1 as f32, content.1)?;
+                return Some((Scrollbar::Table, grab(y, thumb.y, thumb.h)));
+            }
+            if y >= body.bottom() - SCROLLBAR_HIT {
+                let thumb = hscrollbar_thumb(body, scroll.0, content.0)?;
+                return Some((Scrollbar::TableHorizontal, grab(x, thumb.x, thumb.w)));
+            }
+            return None;
+        }
+
+        let strip = self.preview.pdf.strip;
+        if strip.contains(x, y) {
+            if x < strip.right() - SCROLLBAR_HIT {
+                return None;
+            }
+            let (scroll, content) = (self.preview.pdf.strip_scroll, self.preview.pdf.strip_height);
+            let thumb = scrollbar_thumb(strip, scroll, content)?;
+            return Some((Scrollbar::PdfStrip, grab(y, thumb.y, thumb.h)));
+        }
+        let pdf = self.preview.pdf.area;
+        if pdf.contains(x, y) {
+            if x < pdf.right() - SCROLLBAR_HIT {
+                return None;
+            }
+            let thumb = scrollbar_thumb(pdf, self.preview.pdf.scroll, self.preview.pdf.height)?;
+            return Some((Scrollbar::Pdf, grab(y, thumb.y, thumb.h)));
+        }
+
+        let editor = self.scroll_track();
+        let doc = self.editor.active()?;
+        if editor.contains(x, y) && x >= editor.right() - SCROLLBAR_HIT {
+            let scroll = (doc.scroll_line * f64::from(self.fonts.line_height)) as f32;
+            let thumb = scrollbar_thumb(editor, scroll, self.content_height())?;
+            return Some((Scrollbar::Editor, grab(y, thumb.y, thumb.h)));
+        }
+
+        if let Some(bars) = self.diff_hscroll() {
+            return DIFF_HSCROLL
+                .iter()
+                .enumerate()
+                .find_map(|(side, &(_, bar))| {
+                    let (track, thumb) = bars.thumb(side, doc.scroll_x)?;
+                    (track.contains(x, y) && y >= track.bottom() - SCROLLBAR_HIT)
+                        .then(|| (bar, grab(x, thumb.x, thumb.w)))
+                });
+        }
+
+        let track = self.text_hscroll_track();
+        if track.contains(x, y)
+            && y >= track.bottom() - SCROLLBAR_HIT
+            && let Some(thumb) = hscrollbar_thumb(track, doc.scroll_x, self.text_content_w)
+        {
+            return Some((Scrollbar::EditorHorizontal, grab(x, thumb.x, thumb.w)));
+        }
+
+        None
+    }
+}

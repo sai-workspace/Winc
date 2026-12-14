@@ -231,6 +231,7 @@ impl App {
             None => self.editor.open_folder(path),
         };
         if let Err(e) = opened {
+            self.prune_config_problems();
             let name = winc_editor::display_name(path);
             self.notify(
                 NoticeKind::Error,
@@ -387,6 +388,7 @@ impl App {
     /// 侧栏停在原来的视图上（在「搜索」里换目录还在「搜索」，查的内容不变、在新目录里重新搜），
     /// 不跳回文件树；新目录不是 Git 仓库时「提交」视图没有了，由 `git_folder_changed` 回到文件树。
     pub(super) fn folder_opened(&mut self) {
+        self.prune_config_problems();
         self.reset_folder_views();
         self.watch_folder();
         self.set_sidebar(true);
@@ -414,6 +416,7 @@ impl App {
             });
         }
         self.editor.workspace = None;
+        self.prune_config_problems();
         self.disk.restoring = None;
         // 标签都关了，没有要备份的：放开这个目录的备份锁（见 `release_folder_lock`）。
         self.release_folder_lock();
@@ -459,6 +462,10 @@ impl App {
         self.panels.tree.scroll_x = 0.0;
         self.history.closed.clear();
         self.jumps.navigation.clear();
+        // 旧目录的标签都已关闭时立即解除本窗口对旧目录语言服务器的占用，不再等到空闲超时。
+        if self.editor.documents.is_empty() {
+            self.leave_lsp();
+        }
     }
 
     /// 把当前项目（见 [`App::session_key`]）记为上次的目录，移到最近列表的最前面，并立即写入

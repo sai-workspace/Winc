@@ -30,16 +30,18 @@ impl ApplicationHandler<UserEvent> for App {
         self.request_wallpaper(((expected.0 as f32, expected.1 as f32), scale));
 
         let (title, saved, frame, width, height, min_w, min_h) = if self.is_settings_window() {
-            let w = f64::from(crate::theme::SETTINGS_W + 60.0);
-            let h = f64::from(crate::theme::SETTINGS_H + 60.0);
+            let zoom = self.zoom();
+            let (min_w, min_h) = super::appearance::settings_window_min(zoom);
+            let w = (f64::from(crate::theme::SETTINGS_W) * f64::from(zoom)).round();
+            let h = (f64::from(crate::theme::SETTINGS_H) * f64::from(zoom)).round();
             (
                 winc_i18n::t!("settings-title").to_owned(),
                 None,
                 None,
                 w,
                 h,
-                660.0_f64,
-                480.0_f64,
+                min_w,
+                min_h,
             )
         } else {
             let title =
@@ -50,7 +52,6 @@ impl ApplicationHandler<UserEvent> for App {
             let cascade = self.opening.cascade.take().map(|(at, scale)| WindowFrame {
                 position: Some(at),
                 scale,
-                maximized: false,
                 ..saved.unwrap_or(WindowFrame {
                     position: None,
                     width: DEFAULT_WIDTH,
@@ -224,6 +225,10 @@ impl ApplicationHandler<UserEvent> for App {
         let renderer = FrameRenderer::unpooled(renderer);
         self.frame.renderer = Some(renderer);
         self.window.handle = Some(window.clone());
+        // 默认的款式就是可执行文件和应用包自带的图标，不必再设置。
+        if self.app_icon() != winc_config::AppIcon::default() {
+            self.apply_window_icon();
+        }
         self.start_setup_intro();
         self.note_window_frame();
         window.set_ime_allowed(true);
@@ -407,7 +412,11 @@ impl App {
                 // Animation 事务提交。在此同步绘制，新画面在同一事务中提交；只标记待重绘则绘制推迟
                 // 到之后的事件循环，其间显示固定在左上角的上一帧画面。
                 self.request_redraw();
-                self.redraw();
+                // Wayland 上改由随后的 `RedrawRequested` 绘制：它在合成器发出帧回调之后才送达，
+                // 窗口被遮挡时不会在这里等合成器释放缓冲。
+                if !self.waits_for_callback() {
+                    self.redraw();
+                }
             }
             WindowEvent::ThemeChanged(theme) => self.system_theme_changed(theme),
             WindowEvent::Focused(focused) => {

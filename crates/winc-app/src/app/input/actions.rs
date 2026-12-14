@@ -5,7 +5,7 @@
 use winc_core::transform::{Case, JsonLayout};
 use winc_editor::panes::Axis;
 use winc_editor::{Command, EntryKind, FoldCommand};
-use winc_lsp::NavigationKind::{Declaration, Implementation, TypeDefinition};
+use winc_lsp::NavigationKind::{Declaration, Implementation, Supertypes, TypeDefinition};
 use winc_preview::markdown::paragraph::Kind;
 use winit::keyboard::NamedKey;
 
@@ -102,6 +102,7 @@ impl App {
             GoToLine => self.open_goto(),
             GoToDefinition => self.go_to_definition(),
             GoToImplementation => self.go_to_lsp_symbol(Implementation),
+            GoToSupertypes => self.go_to_lsp_symbol(Supertypes),
             GoToDeclaration => self.go_to_lsp_symbol(Declaration),
             GoToTypeDefinition => self.go_to_lsp_symbol(TypeDefinition),
             OpenLink => self.open_caret_link(),
@@ -702,6 +703,7 @@ impl App {
             }
             GitFileHistory => self.git_current_file_history(),
             GitCompareWithBranch => self.git_compare_active_with_branch(),
+            GitCompareWithPrevious => self.git_compare_active_with_previous(),
             GitSelectionHistory => self.git_selection_history(),
             GitBlame => self.toggle_blame(),
             GitRevertChange if self.combined_active() => {
@@ -924,6 +926,9 @@ impl App {
             Action::LspCodeActions if !self.lsp_code_actions_available() => return false,
             // 命令面板只列出当前文档的服务器支持的跳转。
             Action::GoToImplementation if !self.lsp_navigation_available(Implementation) => {
+                return false;
+            }
+            Action::GoToSupertypes if !self.lsp_navigation_available(Supertypes) => {
                 return false;
             }
             Action::GoToDeclaration if !self.lsp_navigation_available(Declaration) => {

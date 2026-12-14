@@ -457,6 +457,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let label = match tool {
                 PanelTool::Refresh => t!("workspace-search-tool-refresh"),
                 PanelTool::Clear => t!("workspace-search-tool-clear"),
+                PanelTool::OpenInEditor => t!("workspace-search-tool-open-in-editor"),
                 PanelTool::OpenDialog => {
                     let name = t!("workspace-search-tool-open-dialog");
                     return Some((rect, with_key(name, Some(Action::OpenSearchDialog))));

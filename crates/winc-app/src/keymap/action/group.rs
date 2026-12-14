@@ -13,6 +13,7 @@ impl Action {
             | GoToLine
             | GoToDefinition
             | GoToImplementation
+            | GoToSupertypes
             | GoToDeclaration
             | GoToTypeDefinition
             | OpenLink
@@ -293,6 +294,7 @@ impl Action {
             | GitStageFile
             | GitFileHistory
             | GitCompareWithBranch
+            | GitCompareWithPrevious
             | GitSelectionHistory
             | GitBlame
             | ShowCommit
@@ -401,6 +403,7 @@ impl Action {
             | Action::GitStageFile
             | Action::GitFileHistory
             | Action::GitCompareWithBranch
+            | Action::GitCompareWithPrevious
             | Action::GitSelectionHistory
             | Action::GitBlame
             | Action::ShowCommit
@@ -458,6 +461,7 @@ impl Action {
             | Action::EditSnippets
             | Action::EditProjectSnippets => Some(Module::Plugins),
             Action::GoToImplementation
+            | Action::GoToSupertypes
             | Action::GoToDeclaration
             | Action::GoToTypeDefinition
             | Action::LspStart

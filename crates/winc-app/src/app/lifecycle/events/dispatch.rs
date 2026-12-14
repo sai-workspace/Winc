@@ -69,6 +69,7 @@ impl App {
         if !focused {
             self.cancel_touch();
             self.set_recording(false);
+            self.frame.after_paint = None;
         }
 
         if focused {
@@ -125,6 +126,8 @@ impl App {
             }
             UserEvent::Lsp(wake) => self.poll_lsp(Some(wake)),
             UserEvent::LspTask(task) => self.lsp_task(*task),
+            UserEvent::LspInstallChecked(result) => self.lsp_installed(&result),
+            UserEvent::ConfigChecked(id, checked) => self.config_checked(id, checked, false),
             UserEvent::Agent => self.poll_agent(),
             UserEvent::FilesChanged => self.files_changed(),
             UserEvent::GitQuestion => self.poll_git_questions(),
@@ -220,7 +223,9 @@ impl App {
             },
             UserEvent::CloseConfirmed(ok) => self.close_confirmed(ok),
             UserEvent::ClearRecent => self.clear_recent(),
-            UserEvent::StateStored(request, state) => self.state_stored(request, *state),
+            UserEvent::StateStored(request, state, lsp_ticket) => {
+                self.state_stored(request, *state, lsp_ticket);
+            }
             UserEvent::LatexRc(approved) => {
                 let (doc, dir, text) = *approved;
                 self.latex_rc_approved(doc, &dir, &text);
@@ -307,7 +312,7 @@ impl App {
                 self.copy_finished(&copying);
                 self.copied_into_tree(copies, failures);
             }
-            UserEvent::Reopen => self.show_window(),
+            UserEvent::Reopen => self.reopen_window(),
             #[cfg(target_os = "macos")]
             UserEvent::OfferMoveToApplications => self.offer_move_to_applications(),
             #[cfg(target_os = "macos")]
@@ -380,6 +385,8 @@ impl App {
             UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),
             UserEvent::ShowHex(id) => self.show_hex_now(id),
             UserEvent::ImageReady => self.poll_images(),
+            // 帧由定时处理统一接收，暂停期间无需重绘。
+            UserEvent::GifReady => {}
             UserEvent::Terminal => self.poll_terminal(),
         }
     }
@@ -438,6 +445,7 @@ impl App {
         earliest(&mut wake, held);
         let mapping = self.vim_tick(now);
         earliest(&mut wake, mapping);
+        earliest(&mut wake, self.gif_tick(now));
         let pdf_tools = self.pdf_tools_tick(now);
         earliest(&mut wake, pdf_tools);
         let copied = self.markdown_copied_tick(now);
@@ -494,11 +502,8 @@ impl App {
             }
         }
 
-        let tooltip_at = self
-            .overlays
-            .tooltip
-            .since
-            .map(|since| since + TOOLTIP_DELAY);
+        let delay = self.tooltip_delay();
+        let tooltip_at = self.overlays.tooltip.since.map(|since| since + delay);
 
         if self.pointer.hover.has_tooltip() && !self.overlays.tooltip.shown {
             let show = tooltip_at.is_none_or(|at| now >= at);
@@ -605,6 +610,8 @@ impl App {
                 earliest(&mut wake, Some(at));
             }
         }
+
+        earliest(&mut wake, self.unseen_reclaim_tick(now));
 
         earliest(&mut wake, self.scrollbar_tick(now));
 

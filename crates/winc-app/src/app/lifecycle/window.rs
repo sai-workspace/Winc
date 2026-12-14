@@ -2,8 +2,16 @@
 
 mod geometry;
 mod paint;
+#[cfg(test)]
+mod reclaim_tests;
 
 use super::*;
+
+/// 窗口持续不可见（最小化或完全被遮挡）满该时长后，释放可重建的预览位图缓存。
+///
+/// 60 秒长于常规窗口切换（`Cmd+Tab`），避免切回时闪烁；长时间放后台时释放 PDF、Markdown 图片
+/// 与大图缩放等位图缓存。
+const UNSEEN_RECLAIM_DELAY: Duration = Duration::from_secs(60);
 
 impl App {
     /// 当前窗口是否是独立的设置窗口。
@@ -123,6 +131,9 @@ impl App {
     /// 打开 `targets` 里的文件（目录跳过：已经是本窗口的目录），`文件:行:列` 跳到该位置，再把
     /// 窗口切到前台。
     pub(crate) fn open_files(&mut self, targets: &[crate::cli::Target]) {
+        if self.window.hidden && !self.store.problems.is_empty() {
+            self.refresh_config_notice(true);
+        }
         for target in targets {
             if self.is_folder(&target.path) {
                 continue;
@@ -160,19 +171,66 @@ impl App {
         {
             link.set_running(false);
         }
+        self.sync_unseen_reclaim();
         self.window.minimized
     }
 
     /// 窗口变得完全看不见或又看得见（`WindowEvent::Occluded`）。
     pub(super) fn set_occluded(&mut self, occluded: bool) {
         self.window.occluded = occluded;
+        if occluded {
+            self.frame.after_paint = None;
+        }
         let unseen = self.unseen();
         if let Some(renderer) = &mut self.frame.renderer {
             renderer.set_occluded(unseen);
         }
+        self.sync_unseen_reclaim();
         if !occluded {
             self.request_redraw();
         }
+    }
+
+    /// 各窗格是否存在可释放的预览位图缓存。
+    fn has_reclaimable_preview_bitmaps(&self) -> bool {
+        self.preview.has_reclaimable_bitmaps()
+            || self
+                .parked_previews()
+                .any(crate::app::preview::PanePreview::has_reclaimable_bitmaps)
+    }
+
+    /// 根据当前可见性更新后台位图回收的计时状态：进入不可见且存在可回收位图时开始计时，恢复可见时取消。
+    fn sync_unseen_reclaim(&mut self) {
+        if self.unseen() {
+            if matches!(self.window.unseen_reclaim, UnseenReclaim::Visible)
+                && self.has_reclaimable_preview_bitmaps()
+            {
+                self.window.unseen_reclaim =
+                    UnseenReclaim::Pending(Instant::now() + UNSEEN_RECLAIM_DELAY);
+            }
+        } else {
+            self.window.unseen_reclaim = UnseenReclaim::Visible;
+        }
+    }
+
+    /// 窗口持续不可见满 [`UNSEEN_RECLAIM_DELAY`] 时释放各窗格的预览位图缓存，返回下一次唤醒时刻。
+    pub(super) fn unseen_reclaim_tick(&mut self, now: Instant) -> Option<Instant> {
+        let UnseenReclaim::Pending(at) = self.window.unseen_reclaim else {
+            return None;
+        };
+        if !self.unseen() {
+            self.window.unseen_reclaim = UnseenReclaim::Visible;
+            return None;
+        }
+        if now < at {
+            return Some(at);
+        }
+        self.window.unseen_reclaim = UnseenReclaim::Reclaimed;
+        self.preview.release_bitmaps();
+        for preview in self.parked_previews_mut() {
+            preview.release_bitmaps();
+        }
+        None
     }
 
     /// 本窗口的字体和字形缓存，给之后新开的窗口共用。
@@ -399,6 +457,18 @@ fn focus_window(window: &Window) {
     window.focus_window();
 }
 
+/// 窗口持续不可见时的预览位图回收状态。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum UnseenReclaim {
+    /// 窗口可见，不计时。
+    #[default]
+    Visible,
+    /// 已进入不可见状态，到达该时刻后释放预览位图缓存。
+    Pending(Instant),
+    /// 本次不可见期间已释放过，恢复可见前不再重复计时。
+    Reclaimed,
+}
+
 /// 系统窗口及其状态：窗口句柄、是否有焦点、是否隐藏、是否由应用绘制窗口按钮、保存的位置。
 pub struct WindowState {
     pub(in crate::app) handle: Option<Arc<Window>>,
@@ -428,6 +498,8 @@ pub struct WindowState {
     /// 窗口是否因最小化而尺寸为 0：Windows 上最小化时如此，且不发出 `WindowEvent::Occluded`。
     /// 为真时同样不绘制，也不按 0 尺寸重新排版：按 0 尺寸排版的一帧会改变各区域的滚动位置。
     pub(in crate::app) minimized: bool,
+    /// 窗口持续不可见时的预览位图回收状态（见 [`App::unseen_reclaim_tick`]）。
+    pub(in crate::app) unseen_reclaim: UnseenReclaim,
     /// 关闭时窗口处于全屏：退出全屏完成后再隐藏（见 `App::hide_window`）。
     #[cfg(target_os = "macos")]
     pub(in crate::app) hide_after_fullscreen: bool,
@@ -471,6 +543,7 @@ impl Default for WindowState {
             persisted_frame: None,
             occluded: false,
             minimized: false,
+            unseen_reclaim: UnseenReclaim::Visible,
             #[cfg(target_os = "macos")]
             hide_after_fullscreen: false,
             #[cfg(target_os = "macos")]

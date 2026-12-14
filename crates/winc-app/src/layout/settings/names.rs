@@ -13,6 +13,7 @@ impl Setting {
             S::Theme => "theme",
             S::LightTheme => "lightTheme",
             S::DarkTheme => "darkTheme",
+            S::AppIcon => "appIcon",
             S::Language => "language",
             S::EditorFont => "editor.font",
             S::EditorSize => "editor.size",
@@ -195,7 +196,9 @@ impl Setting {
             // 各键的归属合在 `vim.handleKeys` 一项中，逐键改写和恢复默认。
             S::VimKey(_) => return None,
             S::AddFixLanguage | S::Version | S::Updates | S::ReleaseNotes => return None,
-            S::Website | S::Repository | S::Community | S::Sponsor | S::License => return None,
+            S::Website | S::Repository | S::Community | S::Discord | S::Sponsor | S::License => {
+                return None;
+            }
             S::KeySearch => return None,
             S::Keymap
             | S::KeyMatches
@@ -245,6 +248,7 @@ impl Setting {
             Setting::Language => t!("settings-language"),
             Setting::LightTheme => t!("settings-light-theme"),
             Setting::DarkTheme => t!("settings-dark-theme"),
+            Setting::AppIcon => t!("settings-app-icon"),
             Setting::UiFont => t!("settings-ui-font"),
             Setting::UiSize => t!("settings-ui-size"),
             Setting::FontWeight => t!("settings-font-weight"),
@@ -353,6 +357,7 @@ impl Setting {
             Setting::Website => t!("settings-website"),
             Setting::Repository => "GitHub",
             Setting::Community => "Telegram",
+            Setting::Discord => "Discord",
             Setting::Sponsor => t!("settings-sponsor"),
             Setting::License => t!("settings-license"),
             Setting::Updates => t!("settings-updates"),

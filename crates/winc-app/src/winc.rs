@@ -11,6 +11,8 @@ mod plugin_runs;
 mod plugin_watch;
 mod quit;
 mod requests;
+mod settings;
+pub use settings::{EditorRequest, LspSettingsAction};
 mod theme_watch;
 
 use std::cell::{Cell, RefCell};
@@ -155,6 +157,8 @@ pub struct Shared {
     pub(crate) lsp_asked: RefCell<std::collections::HashSet<String>>,
     /// 各窗口共用的语言服务器进程：每个根目录和命令只启动一个进程。
     pub(crate) lsp: Rc<RefCell<crate::app::lsp::Hub>>,
+    /// 各窗口共同使用的语言服务器许可。
+    pub(crate) lsp_policy: crate::app::lsp::Policy,
     /// 各窗口共用的保存后命令运行记录。
     pub(crate) plugin_save_runs: RefCell<crate::app::plugins::save_commands::SaveRuns>,
     /// 各窗口打开的目录；每处理完一个事件刷新一次。
@@ -217,6 +221,11 @@ pub(crate) fn real_path(path: &Path) -> PathBuf {
 }
 
 impl Shared {
+    /// 首次从启动状态取得许可；之后所有窗口共用同一份内存状态。
+    pub(crate) fn lsp_policy(&self, state: &State) -> &RefCell<winc_config::LspState> {
+        self.lsp_policy.state(&state.lsp)
+    }
+
     /// 记下事件循环结束后进程以失败状态退出，例如 `--wait` 没有可等的标签。
     pub fn fail_on_exit(&self) {
         self.failed.set(true);
@@ -480,6 +489,9 @@ impl Winc {
 
     /// 加入编号为 `key` 的窗口，接上共用的状态；第一个窗口同时是当前窗口。
     pub fn add(&mut self, key: WindowKey, mut app: App) {
+        if let Some(source) = self.active_key().and_then(|key| self.by_key(key)) {
+            app.config_notice(source.user_config_problems());
+        }
         if app.plugins_enabled()
             && let Some(catalog) = &self.plugin_catalog
         {
@@ -487,6 +499,7 @@ impl Winc {
         }
         app.link.key = Some(key);
         app.link.shared = Rc::clone(&self.shared);
+        self.shared.lsp_policy(&app.state);
         app.ask_on_quit = Arc::clone(&self.shared.ask_on_quit);
         (app.clipboard).share_writes(Arc::clone(&self.shared.clipboard_writes));
         self.active.get_or_insert(key);
@@ -561,8 +574,10 @@ impl Winc {
 
     /// 各窗口下一次要醒来的时刻里最早的一个。
     fn next_wake(&mut self) -> Option<Instant> {
+        let lsp = self.shared.lsp.borrow_mut().stop_idle(Instant::now());
+        self.deliver_lsp();
         let wakes = self.windows.iter_mut().filter_map(|slot| slot.app.tick());
-        wakes.min()
+        wakes.chain(lsp).min()
     }
 }
 
@@ -610,6 +625,7 @@ impl ApplicationHandler<Envelope> for Winc {
             }
             // 语言服务器由各窗口共用：取出事件后在收尾时交给各窗口。
             UserEvent::Lsp(wake) => self.shared.lsp.borrow_mut().drain(Some(wake)),
+            UserEvent::LspInstallChecked(result) => self.lsp_install_checked(envelope.to, &result),
             UserEvent::PluginCommandFinished(done) => {
                 self.plugin_command_finished(event_loop, envelope.to, done);
             }

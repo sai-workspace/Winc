@@ -306,7 +306,9 @@ impl App {
         let g = completion_active
             .then(|| self.lsp_completion_doc_tick(now))
             .flatten();
-        let d = actions.then(|| self.lsp_action_tick(now)).flatten();
+        let d = (actions || self.lsp_enabled() && self.active_config_fix().is_some())
+            .then(|| self.lsp_action_tick(now))
+            .flatten();
         let e = semantic.then(|| self.lsp_semantic_tick(now)).flatten();
         let f = symbols.then(|| self.lsp_symbols_tick(now)).flatten();
         let h = (inlays && self.lsp_inlays_enabled())
@@ -754,7 +756,7 @@ impl App {
             if let Feature::Navigate { goal, name } = pending.feature {
                 self.in_active_diff(|app| {
                     app.in_diff_navigation(|app| {
-                        app.lsp_navigation_result(goal, name, wake, encoding, result)
+                        app.lsp_navigation_result(key, goal, name, wake, encoding, result)
                     })
                 });
             }
@@ -835,7 +837,7 @@ impl App {
             }
 
             Feature::Navigate { goal, name } => {
-                self.lsp_navigation_result(goal, name, wake, encoding, result);
+                self.lsp_navigation_result(key, goal, name, wake, encoding, result);
             }
         }
     }
@@ -852,8 +854,12 @@ fn unanswered(result: &Result<Response, RequestError>) -> bool {
         Ok(
             Response::Definition(places)
             | Response::Navigation(places)
-            | Response::References(places),
+            | Response::References(places)
+            | Response::Interactive(InteractiveResponse::Locations(places)),
         ) => places.is_empty(),
+        Ok(Response::Interactive(InteractiveResponse::TypeHierarchyItems(items))) => {
+            items.is_empty()
+        }
         Ok(Response::Interactive(InteractiveResponse::Signature(signature))) => signature.is_none(),
         Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) => symbols.is_empty(),
         Ok(_) => false,

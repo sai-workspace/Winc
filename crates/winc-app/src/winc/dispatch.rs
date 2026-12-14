@@ -32,6 +32,14 @@ impl Winc {
         // 变化。放下之后切到放下的窗口：移动前的确认、之后的操作都在那里进行。
         let mut dropped = None;
         requests.retain(|request| match request {
+            Request::LspProjectsExcluded(from, roots) => {
+                for slot in &mut self.windows {
+                    if Some(slot.key) != *from {
+                        slot.app.receive_lsp_project_exclusions(roots);
+                    }
+                }
+                false
+            }
             Request::Recent(from, change) => {
                 for slot in &mut self.windows {
                     if Some(slot.key) != *from {
@@ -263,24 +271,10 @@ impl Winc {
                             self.activate(key);
                         }
                     }
-                    Request::OpenInEditor(file) => {
-                        if let Some(key) = self.editor_window_for_settings(event_loop)
-                            && let Some(app) = self.by_key(key)
-                        {
-                            app.open_path(&file);
-                            app.raise();
-                            self.activate(key);
-                        }
+                    Request::LspFromSettings(settings, editor, action) => {
+                        self.lsp_from_settings(Some(event_loop), settings, editor, action);
                     }
-                    Request::OpenPluginDoc(folder, kind) => {
-                        if let Some(key) = self.editor_window_for_settings(event_loop)
-                            && let Some(app) = self.by_key(key)
-                        {
-                            app.open_plugin_doc(&folder, kind);
-                            app.raise();
-                            self.activate(key);
-                        }
-                    }
+                    Request::InEditor(request) => self.in_editor(event_loop, request),
                     Request::OpenOutside(file) => {
                         self.open_targets(event_loop, &[Target::path(file)], (&[], &[]), None);
                     }
@@ -305,6 +299,7 @@ impl Winc {
                     }
                     // 已在 `settle` 里处理。
                     Request::Recent(..)
+                    | Request::LspProjectsExcluded(..)
                     | Request::Moved(..)
                     | Request::DragOver(..)
                     | Request::DropOn(..) => {}

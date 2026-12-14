@@ -326,6 +326,7 @@ impl App {
                 g.due = None;
                 self.set_focus(Focus::GlobalQuery);
             }
+            PanelButton::Tool(PanelTool::OpenInEditor) => self.open_search_results_in_editor(),
             PanelButton::Tool(PanelTool::OpenDialog) => self.open_search_dialog_from_panel(),
             PanelButton::Tool(PanelTool::Layout) => self.toggle_search_tree(),
             PanelButton::Tool(PanelTool::CollapseAll) => self.toggle_all_results(),
