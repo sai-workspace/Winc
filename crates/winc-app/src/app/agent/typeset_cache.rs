@@ -339,7 +339,8 @@ impl AgentMarkdownCache {
                 cell: None,
                 preedit: false,
                 line_numbers: false,
-                tall: 0.0,
+                // 2. 【Winc Agent】【图表排版】会话按图表实际高度滚动，避免触发预览专用的折叠按钮
+                tall: f32::INFINITY,
                 repeat: 0,
                 toggles: HashMap::new(),
                 bleed: (0.0, 0.0),
