@@ -4,9 +4,6 @@
 //! 按图片像素和单元格大小推进光标、写回协议应答，并将事件转发给主程序解码与绘制。
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
 
 use crate::protocol::{Event, GraphicsEvent, ImageDelete, ImageFormat, ImagePlacement};
 
@@ -228,153 +225,8 @@ fn parse_params(control: &[u8]) -> Option<Params> {
     Some(p)
 }
 
-/// 从编码图片头读取像素宽高（支持 PNG / GIF / JPEG），避免在辅助进程引入图片解码库。
-fn image_dimensions(data: &[u8]) -> Option<(u32, u32)> {
-    png_dimensions(data)
-        .or_else(|| gif_dimensions(data))
-        .or_else(|| jpeg_dimensions(data))
-}
-
-fn png_dimensions(data: &[u8]) -> Option<(u32, u32)> {
-    const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-    if data.len() < 24 || &data[..8] != SIG || &data[12..16] != b"IHDR" {
-        return None;
-    }
-    let w = u32::from_be_bytes(data[16..20].try_into().ok()?);
-    let h = u32::from_be_bytes(data[20..24].try_into().ok()?);
-    (w > 0 && h > 0).then_some((w, h))
-}
-
-fn gif_dimensions(data: &[u8]) -> Option<(u32, u32)> {
-    if data.len() < 10 || (&data[..6] != b"GIF87a" && &data[..6] != b"GIF89a") {
-        return None;
-    }
-    let w = u32::from(u16::from_le_bytes(data[6..8].try_into().ok()?));
-    let h = u32::from(u16::from_le_bytes(data[8..10].try_into().ok()?));
-    (w > 0 && h > 0).then_some((w, h))
-}
-
-fn jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
-    if data.len() < 4 || data[0] != 0xff || data[1] != 0xd8 {
-        return None;
-    }
-    let mut i = 2;
-    while i + 3 < data.len() {
-        while i < data.len() && data[i] != 0xff {
-            i += 1;
-        }
-        while i < data.len() && data[i] == 0xff {
-            i += 1;
-        }
-        if i >= data.len() {
-            break;
-        }
-        let marker = data[i];
-        i += 1;
-        if matches!(marker, 0xd8 | 0xd9 | 0x01 | 0xd0..=0xd7) {
-            continue;
-        }
-        if i + 1 >= data.len() {
-            break;
-        }
-        let len = usize::from(u16::from_be_bytes([data[i], data[i + 1]]));
-        if len < 2 || i + len > data.len() {
-            break;
-        }
-        // SOF0 / SOF1 / SOF2 帧头含宽高（大端 u16，位于段内偏移 5..9）。
-        if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) && len >= 7 {
-            let h = u32::from(u16::from_be_bytes([data[i + 3], data[i + 4]]));
-            let w = u32::from(u16::from_be_bytes([data[i + 5], data[i + 6]]));
-            return (w > 0 && h > 0).then_some((w, h));
-        }
-        i += len;
-    }
-    None
-}
-
-/// 解析 iTerm2 `width`/`height` 尺寸规格：纯数字为格/行，`px` 为像素，`%` 为终端宽/高百分比。
-fn parse_iterm2_dim(value: &str, cells_total: usize, cell_px: f64) -> Option<u16> {
-    if value.is_empty() || value == "auto" {
-        return None;
-    }
-    if let Some(px) = value.strip_suffix("px") {
-        let px: f64 = px.parse().ok()?;
-        if px <= 0.0 {
-            return None;
-        }
-        return Some((px / cell_px).ceil().clamp(1.0, f64::from(u16::MAX)) as u16);
-    }
-    if let Some(pct) = value.strip_suffix('%') {
-        let pct: f64 = pct.parse().ok()?;
-        if pct <= 0.0 {
-            return None;
-        }
-        return Some(
-            ((cells_total as f64) * pct / 100.0)
-                .ceil()
-                .clamp(1.0, f64::from(u16::MAX)) as u16,
-        );
-    }
-    let n: u16 = value.parse().ok()?;
-    (n > 0).then_some(n)
-}
-
-/// 校验并读取 `t=f` / `t=t` 指定的本地文件；`t=t` 在满足 Kitty 规范路径条件时删除临时文件。
-fn read_medium_file(
-    path_bytes: &[u8],
-    offset: u64,
-    size: Option<usize>,
-    temp: bool,
-) -> Result<Vec<u8>, &'static str> {
-    let path_str = std::str::from_utf8(path_bytes).map_err(|_| "EINVAL:invalid path")?;
-    let path = Path::new(path_str);
-    let result = (|| -> Result<Vec<u8>, &'static str> {
-        let meta = std::fs::metadata(path).map_err(|_| "ENOENT:cannot stat file")?;
-        if !meta.is_file() {
-            return Err("EINVAL:not a regular file");
-        }
-        let mut file = File::open(path).map_err(|_| "EACCES:cannot open file")?;
-        if offset > 0 {
-            file.seek(SeekFrom::Start(offset))
-                .map_err(|_| "EINVAL:invalid offset")?;
-        }
-        let limit = size.unwrap_or(MAX_IMAGE_BYTES).min(MAX_IMAGE_BYTES);
-        let mut buf = Vec::new();
-        file.take((limit + 1) as u64)
-            .read_to_end(&mut buf)
-            .map_err(|_| "EIO:read failed")?;
-        if buf.len() > MAX_IMAGE_BYTES {
-            return Err("EFBIG:image too large");
-        }
-        if let Some(exact) = size {
-            buf.truncate(exact);
-        }
-        Ok(buf)
-    })();
-    if temp && is_safe_temp_file(path) {
-        let _ = std::fs::remove_file(path);
-    }
-    result
-}
-
-/// 仅删除位于系统临时目录且路径包含 `tty-graphics-protocol` 的临时文件（符合 Kitty 规范）。
-fn is_safe_temp_file(path: &Path) -> bool {
-    let Some(text) = path.to_str() else {
-        return false;
-    };
-    if !text.contains("tty-graphics-protocol") {
-        return false;
-    }
-    let temp_dir = std::env::temp_dir();
-    if path.starts_with(&temp_dir) {
-        return true;
-    }
-    #[cfg(unix)]
-    if path.starts_with("/tmp/") || path.starts_with("/dev/shm/") {
-        return true;
-    }
-    false
-}
+mod media;
+use media::{image_dimensions, parse_iterm2_dim, read_medium_file};
 
 impl Emulator {
     /// 处理一条完整的 iTerm2 内联图片协议 OSC 1337 载荷（不含 `ESC ] 1337;File=` 和结束符）。
@@ -574,7 +426,7 @@ impl Emulator {
         if format == ImageFormat::Png
             && !params.compressed
             && (width == 0 || height == 0)
-            && let Some((w, h)) = png_dimensions(&data)
+            && let Some((w, h)) = media::png_dimensions(&data)
         {
             width = w;
             height = h;
@@ -853,89 +705,4 @@ impl Emulator {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::Terminal;
-    use crate::protocol::Size;
-
-    #[test]
-    fn kitty_graphics_query_chunked_transmit_and_delete() {
-        let mut term = Terminal::new(40, 10, 100);
-        term.resize(Size {
-            cols: 40,
-            rows: 10,
-            width: 320,
-            height: 160,
-        });
-
-        // 1. Query: replies OK with image id and leaves cursor untouched.
-        term.feed(b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\");
-        assert_eq!(term.take_responses(), b"\x1b_Gi=31;OK\x1b\\");
-        assert!(term.take_events().is_empty());
-        assert_eq!(term.cursor(), (0, 0));
-
-        // 2. Chunked transmit+display (2x2 RGBA = 16 bytes -> base64 split across 2 chunks).
-        // Base64 of 16 zero bytes: "AAAAAAAAAAAAAAAAAAAAAA=="
-        term.feed(b"\x1b_Ga=T,f=32,s=2,v=2,i=5,c=4,r=2,m=1;AAAAAAAAAA\x1b\\");
-        assert!(term.take_events().is_empty());
-        term.feed(b"\x1b_Gm=0;AAAAAAAAAAAA==\x1b\\after");
-        assert_eq!(term.take_responses(), b"\x1b_Gi=5;OK\x1b\\");
-        let events = term.take_events();
-        assert_eq!(events.len(), 1);
-        match &events[0] {
-            Event::Graphics(GraphicsEvent::Transmit {
-                id,
-                format,
-                width,
-                height,
-                data,
-                placement: Some(p),
-                ..
-            }) => {
-                assert_eq!(
-                    (*id, *format, *width, *height),
-                    (5, ImageFormat::Rgba, 2, 2)
-                );
-                assert_eq!(data.len(), 16);
-                assert_eq!((p.line, p.col, p.cols, p.rows), (0, 0, 4, 2));
-            }
-            other => panic!("unexpected event: {other:?}"),
-        }
-        // Cursor advanced 1 row down (r=2 -> row 1) and 4 cols right, then printed "after".
-        assert_eq!(term.cursor(), (1, 9));
-        assert_eq!(term.line(1).trimmed(), "    after");
-
-        // 3. Delete by id with free.
-        term.feed(b"\x1b_Ga=d,d=I,i=5\x1b\\");
-        assert_eq!(
-            term.take_events(),
-            [Event::Graphics(GraphicsEvent::Delete(ImageDelete::ById {
-                id: 5,
-                placement_id: 0,
-                free: true,
-            }))]
-        );
-
-        // 4. iTerm2 OSC 1337 inline image (BEL terminated) + normal OSC 0 continuity.
-        term.feed(b"\x1b]1337;File=inline=0;width=4:AAAA\x07");
-        assert!(term.take_events().is_empty());
-        // Minimal 1x1 GIF89a header ("GIF89a\x01\x00\x01\x00" -> base64 "R0lGODlhAQABAA==")
-        term.feed(b"\x1b]1337;File=inline=1;width=6;height=2:R0lGODlhAQABAA==\x07\x1b]0;ok\x07");
-        let events = term.take_events();
-        assert_eq!(events.len(), 2);
-        match &events[0] {
-            Event::Graphics(GraphicsEvent::Transmit {
-                format: ImageFormat::Png,
-                width: 1,
-                height: 1,
-                placement: Some(p),
-                ..
-            }) => {
-                assert_eq!((p.cols, p.rows), (6, 2));
-                assert!(p.fit_cells);
-            }
-            other => panic!("unexpected event: {other:?}"),
-        }
-        assert_eq!(events[1], Event::Title("ok".into()));
-    }
-}
+mod tests;

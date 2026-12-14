@@ -652,62 +652,8 @@ fn document(out: &mut String, method: &str, uri: &str, id: Option<RequestId>) {
     out.push('}');
 }
 
-/// 将文档请求及其参数追加到输出缓冲区。补全详情请求保留候选的原始字段。
-fn encode_request(out: &mut String, id: RequestId, uri: &str, request: Request) {
-    let (method, pos) = match &request {
-        Request::Interactive(request) => {
-            interactive::encode(out, id, uri, request);
-            return;
-        }
-        Request::Hover(pos) => ("textDocument/hover", *pos),
-        Request::Definition(pos) => ("textDocument/definition", *pos),
-        Request::Navigate(kind, pos) => match kind.method() {
-            Some(method) => (method, *pos),
-            None => return,
-        },
-        Request::References { position, .. } => ("textDocument/references", *position),
-        Request::Completion { position, .. } => ("textDocument/completion", *position),
-        Request::Resolve(item) => {
-            if let Some(item) = &item.original {
-                let _ = write!(
-                    out,
-                    r#"{{"jsonrpc":"2.0","id":{id},"method":"completionItem/resolve","params":{}}}"#,
-                    &item.message[item.range.clone()]
-                );
-            }
-            return;
-        }
-    };
-    document(out, method, uri, Some(id));
-    out.push_str(r#","position":"#);
-    position(out, pos);
-    match request {
-        Request::References {
-            include_declaration,
-            ..
-        } => {
-            let _ = write!(
-                out,
-                r#","context":{{"includeDeclaration":{include_declaration}}}"#
-            );
-        }
-        Request::Completion { trigger, .. } => {
-            let kind = match &trigger {
-                CompletionTrigger::Invoked => 1,
-                CompletionTrigger::Character(_) => 2,
-                CompletionTrigger::Incomplete => 3,
-            };
-            let _ = write!(out, r#","context":{{"triggerKind":{kind}"#);
-            if let CompletionTrigger::Character(character) = trigger {
-                out.push_str(r#","triggerCharacter":"#);
-                json::string(out, &character);
-            }
-            out.push('}');
-        }
-        _ => {}
-    }
-    out.push_str("}}");
-}
+mod requests;
+use requests::encode_request;
 
 /// 向输出缓冲区追加一个协议行列位置。
 fn position(out: &mut String, pos: Position) {
