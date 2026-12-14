@@ -66,7 +66,8 @@ pub(super) fn column_span_for_timeline(app: &App, rect: Rect) -> (f32, f32) {
 /// - `app`: 应用状态
 /// - `frame`: 当前渲染帧
 /// - `rect`: 时间线可视区域
-pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
+/// - `can_edit`: 当前会话能否编辑历史消息，子会话禁止操作父会话的分支
+pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect, can_edit: bool) {
     if rect.w <= 20.0 || rect.h <= 20.0 {
         return;
     }
@@ -114,8 +115,12 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
                     content_top: content_y,
                     content_bottom: content_y + h,
                 });
+                // 1. 【Winc Agent】【用户操作】预留悬停操作栏，鼠标移入时不改变后续消息的位置
+                content_y += super::user_actions::ROW_HEIGHT + 4.0;
+            } else {
+                content_y += 14.0;
             }
-            content_y += h + 14.0;
+            content_y += h;
         }
     }
     let fold_spans =
@@ -136,19 +141,18 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     let scroll = app.agent.timeline_scroll;
 
     frame.within(rect, |frame| {
-        let mut y = rect.y + top_pad - scroll;
-        for (unit, h) in units.iter().zip(heights) {
+        let origin = rect.y - scroll;
+        for ((unit, h), top) in units.iter().zip(heights).zip(&unit_tops) {
             if h <= 0.5 {
                 continue;
             }
-            let card = Rect::new(col_x, y, content_w, h);
+            let card = Rect::new(col_x, origin + top, content_w, h);
             if card.bottom() >= rect.y - 24.0 && card.y <= rect.bottom() + 24.0 {
-                draw_unit(app, frame, unit, card, rect);
+                draw_unit(app, frame, unit, card, rect, can_edit);
             }
-            y += h + 14.0;
         }
         if let Some(ref activity) = live_activity {
-            let row = Rect::new(col_x, y, content_w, ACTIVITY_ROW_H);
+            let row = Rect::new(col_x, origin + content_y, content_w, ACTIVITY_ROW_H);
             draw_activity_row(app, frame, activity, row, rect);
         }
     });

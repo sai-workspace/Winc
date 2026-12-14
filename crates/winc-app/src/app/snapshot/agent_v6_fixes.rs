@@ -439,6 +439,7 @@ fn fix4_tree_visual_branches_and_navigation_replays_updates_without_blank() {
             target_leaf_id: Some("b1-asst".into()),
             updates: vec![
                 SessionUpdate::UserMessageChunk {
+                    sent_at_ms: None,
                     text: "请分别评估 Treemap 与 Waffle 网格方案".into(),
                     images: Vec::new(),
                 },

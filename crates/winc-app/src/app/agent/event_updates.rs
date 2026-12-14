@@ -17,8 +17,8 @@ impl App {
     /// - `update`: ACP 会话增量更新载荷
     pub(super) fn handle_foreground_agent_update(&mut self, update: SessionUpdate) {
         match update {
-            SessionUpdate::UserMessageChunk { text, images } => {
-                self.agent.transcript.append_user_chunk(&text, images);
+            SessionUpdate::UserMessageChunk { text, images, sent_at_ms } => {
+                self.agent.transcript.append_user_chunk_at(&text, images, sent_at_ms);
             }
             SessionUpdate::AgentThoughtChunk(text) => {
                 if !self.agent.connecting && !text.is_empty() {
@@ -290,8 +290,8 @@ impl App {
         };
         slot.last_activity = Instant::now();
         match update {
-            SessionUpdate::UserMessageChunk { text, images } => {
-                slot.transcript.append_user_chunk(&text, images);
+            SessionUpdate::UserMessageChunk { text, images, sent_at_ms } => {
+                slot.transcript.append_user_chunk_at(&text, images, sent_at_ms);
             }
             SessionUpdate::AgentThoughtChunk(text) => {
                 if !slot.connecting && !text.is_empty() {

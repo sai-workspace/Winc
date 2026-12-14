@@ -167,13 +167,13 @@ pub enum AgentHit {
     ComposerRemoveImage(usize),
     /// 点击用户消息气泡中 `entry_id` 的第 `idx` 张图片打开查看原图。
     UserImageOpen(u64, usize),
-    /// 悬停在历史用户消息气泡主体区域（用于点亮左侧编辑图标）。
+    /// 悬停在用户消息气泡或下方操作栏。
     UserBubble(u64),
     /// 点击历史用户消息旁的编辑图标，原地展开复用输入台样式的编辑卡片。
     UserEdit(u64),
     /// 展开或收起长用户消息气泡全文（默认超过 8 行时折叠展示前 6 行）。
     UserBubbleToggle(u64),
-    /// 复制长用户消息气泡完整原文（适用于展开态触发 400 行安全上限或长文复制）。
+    /// 复制用户消息的完整原文，包括折叠部分。
     UserBubbleCopy(u64),
     /// 点击历史用户消息就地编辑卡片的多行输入区。
     HistoryEditInput,
@@ -452,6 +452,7 @@ impl AgentHit {
                 | Self::ComposerPreviewImage(_)
                 | Self::ComposerRemoveImage(_)
                 | Self::UserImageOpen(_, _)
+                | Self::UserBubbleCopy(_)
                 | Self::UserEdit(_)
                 | Self::HistoryEditAttach
                 | Self::HistoryEditPreviewImage(_)

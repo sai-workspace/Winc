@@ -354,14 +354,14 @@ impl App {
     /// 复制 Agent 代码块文本或消息正文到系统剪贴板。
     pub(crate) fn copy_agent_text(&mut self, text: &str) {
         let _ = self.clipboard.set_text(text.to_string(), false);
-        self.agent.push_toast("已复制代码到剪贴板", false);
+        self.agent.push_toast("已复制到剪贴板", false);
         self.request_redraw();
     }
 
     /// 将 Agent 回复的代码片段直接插入（或替换选区）到当前活跃编辑器光标处。
     pub(crate) fn insert_code_into_active_editor(&mut self, code: &str) {
         if self.editor.active().is_none_or(|d| !d.shows_text()) {
-            self.agent.push_toast("请先在左侧编辑器打开目标文本文件", true);
+            self.agent.push_toast("请先在编辑器中打开目标文本文件", true);
             return;
         }
         self.reveal_agent_editor();

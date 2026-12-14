@@ -91,23 +91,47 @@ fn shoot_v11(app: &mut App, name: &str) {
     }
 }
 
+/// 【Winc Agent】【历史消息】传入 app 和消息 id，移动鼠标至气泡并返回编辑按钮矩形。
+fn hover_edit(app: &mut App, id: u64) -> Rect {
+    let bubble = app.hits.agent.hit_rect(AgentHit::UserBubble(id)).unwrap();
+    app.on_mouse_move(bubble.right() - 9.0, bubble.y + 8.0);
+    paint(app);
+    let edit = app.hits.agent.hit_rect(AgentHit::UserEdit(id)).unwrap();
+    assert!(edit.y >= bubble.bottom() && edit.right() <= bubble.right());
+    edit
+}
+
 #[test]
 fn history_user_message_inline_edit_reuses_composer_and_forks_branch_in_light_and_dark() {
     let (mut app, dir, [u0, u1, u2]) = build_v11_history_app("agent-v11-history-light", false);
     paint(&mut app);
 
-    // 1. 内置内核空闲态：所有可见历史用户气泡左侧均渲染编辑图标
-    let edit_u1 = app
-        .hits
-        .agent
-        .hit_rect(AgentHit::UserEdit(u1))
-        .expect("内置内核空闲态应在历史用户气泡旁显示编辑入口");
-    assert!(app.hits.agent.hit_rect(AgentHit::UserEdit(u0)).is_some());
-    assert!(app.hits.agent.hit_rect(AgentHit::UserEdit(u2)).is_some());
+    // 1. 【Winc Agent】【悬停操作】只在指向的气泡下方显示时间、复制与编辑
+    let bubble = app.hits.agent.hit_rect(AgentHit::UserBubble(u1)).unwrap();
+    assert!(app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).is_none());
+    assert!(app.hits.agent.hit_rect(AgentHit::UserBubbleCopy(u1)).is_none());
+    let edit_u1 = hover_edit(&mut app, u1);
+    let copy = app.hits.agent.hit_rect(AgentHit::UserBubbleCopy(u1)).unwrap();
+    assert!(copy.right() <= edit_u1.x);
+    assert!(app.hits.agent.hit_rect(AgentHit::UserEdit(u0)).is_none());
+    assert!(app.hits.agent.hit_rect(AgentHit::UserEdit(u2)).is_none());
+    assert_eq!(bubble, app.hits.agent.hit_rect(AgentHit::UserBubble(u1)).unwrap());
+    shoot_v11(&mut app, "agent-user-actions");
+    app.on_mouse_move(copy.x + 8.0, copy.y + 10.0);
+    paint(&mut app);
+    assert_eq!(app.hits.agent.hit_at(copy.x + 8.0, copy.y + 10.0), Some(AgentHit::UserBubbleCopy(u1)));
+    click(&mut app, (copy.x + 8.0, copy.y + 10.0));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("[图片 #1] 帮我检查这个布局有没有遮挡"));
+    app.on_mouse_move(copy.right() + 1.0, copy.y + 10.0);
+    paint(&mut app);
+    assert!(app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).is_some());
+    app.on_mouse_move(bubble.right() - 9.0, bubble.y + 8.0);
+    paint(&mut app);
 
     // 2. 忙碌态与外部 ACP 后端均应隐藏历史编辑入口
     app.agent.busy = true;
     paint(&mut app);
+    assert!(app.hits.agent.hit_rect(AgentHit::UserBubbleCopy(u1)).is_some());
     assert!(
         app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).is_none(),
         "执行忙碌态不应暴露历史消息编辑按钮"
@@ -211,7 +235,7 @@ fn history_user_message_inline_edit_reuses_composer_and_forks_branch_in_light_an
     assert_eq!(app.focus, Focus::Agent(crate::app::AgentFocus::Composer));
 
     // 5. 重新打开第 2 轮编辑，改写文案并点击发送，再喂入内核 `SessionTreeNavigated` 回放验证自动分支重发
-    let edit_u1_again = app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).unwrap();
+    let edit_u1_again = hover_edit(&mut app, u1);
     click(
         &mut app,
         (
@@ -250,6 +274,7 @@ fn history_user_message_inline_edit_reuses_composer_and_forks_branch_in_light_an
             target_leaf_id: Some("node-a0-parent".into()),
             updates: vec![
                 SessionUpdate::UserMessageChunk {
+                    sent_at_ms: None,
                     text: "先帮我梳理一下 Winc 的会话分支树结构".into(),
                     images: Vec::new(),
                 },
@@ -291,7 +316,8 @@ fn history_user_message_inline_edit_reuses_composer_and_forks_branch_in_light_an
     let (mut dark_app, dark_dir, [_du0, du1, _du2]) =
         build_v11_history_app("agent-v11-history-dark", true);
     paint(&mut dark_app);
-    let dark_edit = dark_app.hits.agent.hit_rect(AgentHit::UserEdit(du1)).unwrap();
+    let dark_edit = hover_edit(&mut dark_app, du1);
+    shoot_v11(&mut dark_app, "agent-user-actions-dark");
     click(
         &mut dark_app,
         (dark_edit.x + dark_edit.w / 2.0, dark_edit.y + dark_edit.h / 2.0),
@@ -309,7 +335,7 @@ fn history_edit_card_dismisses_on_outside_click_and_keeps_focus_inside() {
     paint(&mut app);
 
     // 1. 打开第 2 轮历史消息的就地编辑卡片
-    let edit_u1 = app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).unwrap();
+    let edit_u1 = hover_edit(&mut app, u1);
     click(
         &mut app,
         (edit_u1.x + edit_u1.w / 2.0, edit_u1.y + edit_u1.h / 2.0),
@@ -363,7 +389,7 @@ fn history_edit_card_dismisses_on_outside_click_and_keeps_focus_inside() {
     );
 
     // 5. 再次打开第 2 轮编辑，点击另一轮编辑图标可直接切换至该轮编辑
-    let edit_u1_again = app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).unwrap();
+    let edit_u1_again = hover_edit(&mut app, u1);
     click(
         &mut app,
         (
@@ -373,7 +399,7 @@ fn history_edit_card_dismisses_on_outside_click_and_keeps_focus_inside() {
     );
     paint(&mut app);
     assert_eq!(app.agent.history_edit.as_ref().map(|s| s.entry_id), Some(u1));
-    let edit_u0 = app.hits.agent.hit_rect(AgentHit::UserEdit(u0)).unwrap();
+    let edit_u0 = hover_edit(&mut app, u0);
     click(
         &mut app,
         (edit_u0.x + edit_u0.w / 2.0, edit_u0.y + edit_u0.h / 2.0),
@@ -415,7 +441,7 @@ fn history_edit_supports_slash_at_workspace_external_and_hash_skill_completion()
     std::fs::write(ext_dir.join("outside_note.md"), "# note\n").unwrap();
 
     paint(&mut app);
-    let edit_u1 = app.hits.agent.hit_rect(AgentHit::UserEdit(u1)).unwrap();
+    let edit_u1 = hover_edit(&mut app, u1);
     click(
         &mut app,
         (edit_u1.x + edit_u1.w / 2.0, edit_u1.y + edit_u1.h / 2.0),

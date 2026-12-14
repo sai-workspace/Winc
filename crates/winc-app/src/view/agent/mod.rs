@@ -36,6 +36,7 @@ pub(crate) mod tool_cards;
 pub(crate) mod tooltip;
 pub(crate) mod turn_work;
 pub(crate) mod ui;
+mod user_actions;
 pub(crate) mod user_rich;
 pub(crate) mod user_rich_cache;
 pub(crate) mod user_rich_chips;
@@ -133,7 +134,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
                 // 【子代理】【顶栏布局】使用子会话正文的列宽和导航留白
                 let (x, width) = timeline::column_span_for_timeline(app, child_timeline_rect);
                 banner_rect = Rect::new(x, header_bottom, width, b_h);
-                timeline::draw_timeline(app, frame, child_timeline_rect);
+                timeline::draw_timeline(app, frame, child_timeline_rect, false);
             });
             child_view_banner::draw_banner(app, frame, banner_rect);
             if let Some(layout) = composer {
@@ -188,7 +189,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
             (timeline_bottom - header_bottom).max(0.0),
         );
 
-        timeline::draw_timeline(app, frame, timeline_rect);
+        timeline::draw_timeline(app, frame, timeline_rect, app.can_edit_agent_history());
         pinned::draw_floating_hud(app, frame, timeline_rect);
         drawers::draw_drawer(app, frame, drawer_rect);
         timeline::draw_queue_strip(app, frame, queue_rect);

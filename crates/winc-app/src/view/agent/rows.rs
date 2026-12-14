@@ -607,12 +607,14 @@ pub(super) fn measure_unit_height(
 /// - `unit`: 渲染单元
 /// - `box_rect`: 单元边界矩形
 /// - `clip`: 裁剪区域
+/// - `can_edit`: 是否允许编辑当前会话的历史用户消息
 pub(super) fn draw_unit(
     app: &mut App,
     frame: &mut Frame<'_>,
     unit: &RenderUnit<'_>,
     box_rect: Rect,
     clip: Rect,
+    can_edit: bool,
 ) {
     match unit {
         RenderUnit::PlanUpdate { entry, prev_items } => {
@@ -644,7 +646,7 @@ pub(super) fn draw_unit(
         }
         RenderUnit::Single(entry) => match &entry.kind {
             EntryKind::User { images } => {
-                draw_user_entry(app, frame, entry, images, box_rect, clip);
+                draw_user_entry(app, frame, entry, images, box_rect, clip, can_edit);
             }
             EntryKind::Thought {
                 elapsed, display, ..
