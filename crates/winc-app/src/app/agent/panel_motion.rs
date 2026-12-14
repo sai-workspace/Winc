@@ -130,18 +130,41 @@ impl App {
         active
     }
 
+    /// 【Winc Agent】【编辑分栏】根据可用净宽 available 返回对话宽度，右侧文件保留用户调整的宽度。
+    pub(in crate::app) fn workspace_chat_width(&self, available: f32) -> f32 {
+        let editor = self.agent.workspace_ui.editor_width.unwrap_or((available * 0.44).round());
+        available - editor
+    }
+
+    /// 【Winc Agent】【分栏复位】双击分隔条时仅重置当前模式的宽度，无参数和返回值。
+    pub(super) fn reset_agent_divider(&mut self) {
+        if self.agent_workspace_mode() {
+            self.agent.workspace_ui.editor_width = None;
+        } else {
+            self.agent.width = super::DEFAULT_AGENT_WIDTH;
+            self.state.agent_width = Some(self.agent.width);
+        }
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 拖动 Agent 停靠栏与编辑区之间的分隔条调整宽度（兼容左侧与右侧停靠方向）。
     pub(in crate::app) fn drag_agent_divider(&mut self, x: f32, anchor: f32, start_width: f32) {
         let avail_w = self.layout.editor.w + self.layout.agent.w;
         let max_w = (avail_w - AGENT_EDITOR_MIN_WIDTH).max(MIN_AGENT_WIDTH);
-        let delta = if self.agent.dock_left {
+        let workspace = self.agent_workspace_mode();
+        let delta = if workspace || self.agent.dock_left {
             x - anchor
         } else {
             anchor - x
         };
         let new_w = (start_width + delta).clamp(MIN_AGENT_WIDTH, max_w);
-        self.agent.width = new_w;
-        self.state.agent_width = Some(new_w);
+        if workspace {
+            self.agent.workspace_ui.editor_width = Some(avail_w - new_w);
+        } else {
+            self.agent.width = new_w;
+            self.state.agent_width = Some(new_w);
+        }
         self.relayout();
         self.request_redraw();
     }

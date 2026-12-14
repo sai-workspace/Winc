@@ -139,10 +139,7 @@ impl App {
             }
             AgentPointerTarget::Divider => {
                 if self.click_count(x, y) == 2 {
-                    self.agent.width = super::DEFAULT_AGENT_WIDTH;
-                    self.state.agent_width = Some(super::DEFAULT_AGENT_WIDTH);
-                    self.relayout();
-                    self.request_redraw();
+                    self.reset_agent_divider();
                 } else {
                     self.pointer.drag = Drag::AgentDivider {
                         anchor: x,

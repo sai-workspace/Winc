@@ -109,8 +109,7 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
         (Action::Inbox, top + 40.0),
         (Action::Schedule, top + 80.0),
         (Action::ManageBots, top + 120.0),
-        (Action::Git, top + 160.0),
-        (Action::Filters, top + 200.0),
+        (Action::Filters, top + 160.0),
         (Action::SwitchMode, rail.bottom() - 78.0),
         (Action::Settings, rail.bottom() - 38.0),
     ];
@@ -130,7 +129,6 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
             Some(Tab::Schedule) => action == Action::Schedule,
             Some(Tab::Settings) => action == Action::Settings,
             Some(Tab::Sessions) => action == Action::Filters,
-            None if app.commit_shown() => action == Action::Git,
             None => action == Action::Conversations && !app.agent.workspace_ui.editor,
         };
         let hover = app.pointer.hover == crate::app::Hover::Agent(hit);
@@ -160,7 +158,6 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
                     agent_icons::status_dot(frame, (r.right() - 5.0, r.y + 5.0), 2.8, p.warning, r);
                 }
             }
-            Action::Git => icons::git(frame, at, 0.93, ink, r),
             Action::Schedule => icons::stroke(frame, icons::Icon::Calendar, at, ink, r),
             Action::ManageBots => agent_icons::bot(frame, at, ink, r),
             Action::Filters => icons::history(frame, at, ink, r),

@@ -64,7 +64,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
 
     // 2. 右侧工具按钮：仅保留停靠方向切换（并排态）、恢复欢迎页（空编辑区全宽态）与分支树入口；
     //    关闭按钮已按左侧编辑区标签规范迁入左侧标签胶囊内，移除放大按钮（单独存在时自动铺满）
-    if !app.agent_fullscreen() {
+    if !workspace && !app.agent_fullscreen() {
         let dock_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
         if dock_rect.x > left_x + 76.0 {
             let hovered = hover == Some(AgentHit::HeaderDockSide);

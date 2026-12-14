@@ -11,6 +11,7 @@ pub(crate) struct WorkspaceUi {
     tools: Option<bool>,
     ide_view: Option<(SidebarView, bool, f32)>,
     tool_width: Option<f32>,
+    pub(super) editor_width: Option<f32>,
     last_doc: Option<winc_editor::DocumentId>,
     pub(crate) editor: bool,
     return_docked: bool,
@@ -23,7 +24,6 @@ pub enum WorkspaceAction {
     SwitchMode,
     ToggleEditor,
     ToggleTools,
-    Git,
     GitTab,
     GitScope,
     Conversations,
@@ -52,8 +52,8 @@ impl WorkspaceAction {
             Self::ToggleEditor => "显示编辑区",
             Self::ToggleTools if app.panels.sidebar.visible => "收起右侧工具",
             Self::ToggleTools => "显示文件、搜索和版本管理",
-            Self::Git | Self::GitTab if !app.git_enabled() => "启用 Git 模块并打开版本管理",
-            Self::Git | Self::GitTab => "打开 Git 仓库和更改列表",
+            Self::GitTab if !app.git_enabled() => "启用 Git 模块并打开版本管理",
+            Self::GitTab => "打开 Git 仓库和更改列表",
             Self::GitScope if app.commit_shows_others() => "仅显示当前仓库",
             Self::GitScope => "显示所有仓库的更改",
             Self::Conversations => "返回对话",
@@ -123,7 +123,13 @@ impl App {
         let flank = (width * 0.16).round().clamp(252.0, 378.0);
         let tools =
             ui.tools.unwrap_or(width >= 1000.0) && !(bot && ui.overview.shown(width - flank));
-        let nav = ui.navigation.unwrap_or(!compact) && !(tools && width < 900.0);
+        // 3. 【Winc Agent】【并排阅读】空间不足时优先收起自动显示的侧栏，保留显式打开的工具
+        let split = super::MIN_AGENT_WIDTH + super::AGENT_EDITOR_MIN_WIDTH
+            + crate::theme::ISLAND_GAP + 2.0 * crate::theme::ISLAND_MARGIN;
+        let tools = tools && (!ui.editor || ui.tools == Some(true) || width >= flank + split);
+        let nav_room = width - if tools { flank } else { 0.0 };
+        let nav = ui.navigation.unwrap_or(!compact && (!ui.editor || nav_room >= flank + split))
+            && !(tools && width < 900.0);
         let left = if !nav {
             0.0
         } else if compact {
@@ -131,7 +137,12 @@ impl App {
         } else {
             flank
         };
-        let max = (width - left - 336.0).max(crate::theme::MIN_PANEL_WIDTH);
+        let reserve = if ui.editor && width - left >= split + crate::theme::MIN_PANEL_WIDTH {
+            split
+        } else {
+            336.0
+        };
+        let max = (width - left - reserve).max(crate::theme::MIN_PANEL_WIDTH);
         side.width = ui.tool_width.unwrap_or(flank).min(max);
         side.visible = tools;
         let right = if !tools {
@@ -342,7 +353,7 @@ impl App {
             self.set_workspace_editor(false);
         }
         match action {
-            A::Git | A::GitTab => {
+            A::GitTab => {
                 // 1. 【Winc Agent】【版本管理】仅在主动点击 Git 后启用模块，沿用原生扫描和仓库选择
                 if !self.git_enabled() {
                     self.settings_toggle(crate::layout::Setting::GitModule);

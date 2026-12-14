@@ -343,7 +343,8 @@ impl App {
         if shown <= 0.0 || column.w <= 0.0 || column.h <= 0.0 {
             return;
         }
-        let dock_left = self.agent.dock_left;
+        let workspace = self.agent_workspace_mode();
+        let dock_left = workspace || self.agent.dock_left;
         let hiding_welcome = self.agent_hiding_welcome();
         let full = self.agent_fill();
         if full >= 1.0 || hiding_welcome {
@@ -371,10 +372,9 @@ impl App {
             }
             return;
         }
-        let l = &mut self.layout;
-        let room = l.editor.w - agent::AGENT_EDITOR_MIN_WIDTH - ISLAND_GAP;
+        let room = self.layout.editor.w - agent::AGENT_EDITOR_MIN_WIDTH - ISLAND_GAP;
         if room < agent::MIN_AGENT_WIDTH {
-            if self.agent_workspace_mode() && self.agent.workspace_ui.editor {
+            if workspace && self.agent.workspace_ui.editor {
                 return;
             }
             // 窗口较窄无法与编辑区并排停靠时，自动以单栏覆盖编辑列，确保半屏平铺窗口点击打开立即可见
@@ -405,9 +405,11 @@ impl App {
             return;
         }
         let w = match self.agent.width {
+            _ if workspace => self.workspace_chat_width(column.w - ISLAND_GAP),
             w if w > 0.0 => w,
             _ => agent::DEFAULT_AGENT_WIDTH,
         };
+        let l = &mut self.layout;
         let w = w.clamp(agent::MIN_AGENT_WIDTH, room);
         let shrink = ((w + ISLAND_GAP) * shown).round();
         let top = l.top_bar.y;

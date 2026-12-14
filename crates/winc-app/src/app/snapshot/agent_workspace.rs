@@ -249,6 +249,16 @@ fn workspace_tools_keep_chat_and_file_accessible() {
     click(&mut app, row);
     shoot_if_asked(&mut app, "agent-files");
     assert!(app.layout.editor.w > 0.0 && app.layout.agent.w > 0.0);
+    assert!(app.layout.agent.right() <= app.layout.editor.x);
+    assert!(app.layout.editor.right() <= app.layout.sidebar.x);
+    assert!(app.hits.agent.hit_rect(AgentHit::HeaderDockSide).is_none());
+    let ide_width = app.state.agent_width;
+    let divider = app.layout.agent_divider;
+    let chat = app.layout.agent.w;
+    app.drag_agent_divider(divider.x - 26.0, divider.x, chat);
+    assert!(app.layout.agent.w < chat);
+    assert_eq!(app.state.agent_width, ide_width);
+    assert!(!app.agent.dock_left);
     assert!(
         app.editor
             .active()
@@ -590,7 +600,7 @@ fn git_entry_opens_clean_sibling_repositories() {
     assert_eq!(app.git.root.as_ref(), Some(&target));
     activate(&mut app, Action::ToggleTools);
     assert!(!app.commit_shown());
-    activate(&mut app, Action::Git);
+    activate(&mut app, Action::ToggleTools);
     assert!(app.commit_shown());
     assert!(app.layout.agent_navigation.w > 0.0 && app.hits.agent.composer_card.is_some());
     let _ = std::fs::remove_dir_all(dir);
