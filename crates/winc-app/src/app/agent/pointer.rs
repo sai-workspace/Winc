@@ -728,8 +728,6 @@ impl App {
                 self.request_redraw();
             }
             AgentHit::WorkerDetailOpen(_)
-            | AgentHit::WorkerPermAllow(_)
-            | AgentHit::WorkerPermDeny
             | AgentHit::WorkerMerge(_)
             | AgentHit::WorkerCancel
             | AgentHit::WorkerClose => {

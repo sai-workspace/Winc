@@ -314,7 +314,7 @@ impl AgentHost {
     }
 
     /// 返回进程内本地 `WorkerRuntime` 托管快照。
-    pub(crate) fn local_worker_snapshots(&self) -> Vec<WorkerDetailSnapshot> {
+    pub fn local_worker_snapshots(&self) -> Vec<WorkerDetailSnapshot> {
         self.worker_runtime
             .as_ref()
             .map(WorkerRuntimeHandle::snapshots)

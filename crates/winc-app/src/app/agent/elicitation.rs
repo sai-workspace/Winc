@@ -21,6 +21,7 @@ use crate::field::TextField;
 /// `ask_user` 提问抽屉状态。
 pub(crate) struct ElicitationModalState {
     pub(crate) req: ElicitationRequest,
+    pub(super) review: Option<super::worker_permission::ReviewTarget>,
     pub(crate) field_index: usize,
     /// 各题选中的预设选项索引集合。
     pub(crate) selections: Vec<HashSet<usize>>,
@@ -63,6 +64,7 @@ impl ElicitationModalState {
         let editing_custom = Self::field_prefers_text_input(req.fields.first());
         Self {
             req,
+            review: None,
             field_index: 0,
             selections,
             cursors,
@@ -198,6 +200,9 @@ impl App {
     /// 参数:
     /// - `call_id`: 传入 `Some(id)` 时仅匹配 `elicitation_id == id`；传入 `None` 时无条件清理
     pub(crate) fn clear_agent_elicitation_if_matches(&mut self, call_id: Option<&str>) {
+        if self.agent.elicitation.as_ref().is_some_and(|el| el.review.is_some()) {
+            return;
+        }
         let should_clear = match (self.agent.elicitation.as_ref(), call_id) {
             (Some(el), Some(cid)) => el.req.elicitation_id == cid,
             (Some(_), None) => true,
@@ -210,6 +215,7 @@ impl App {
         if self.agent.modal.is_none() && self.focus == Focus::Agent(super::AgentFocus::Modal) {
             self.focus = Focus::Agent(super::AgentFocus::Composer);
         }
+        self.sync_worker_questions();
     }
 
     /// 在 `ask_user` 提问表单多题之间前后翻题。
@@ -240,6 +246,9 @@ impl App {
             return;
         };
         let custom_idx = el.custom_option_index(fidx);
+        if el.review.is_some() && option_idx >= custom_idx {
+            return;
+        }
         if option_idx == custom_idx {
             el.editing_custom = true;
             if let Some(c) = el.cursors.get_mut(fidx) {
@@ -308,6 +317,7 @@ impl App {
             )
         };
 
+        let review = self.agent.elicitation.as_ref().is_some_and(|el| el.review.is_some());
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => {
                 if editing_custom && has_options {
@@ -323,7 +333,7 @@ impl App {
             Key::Named(NamedKey::Tab) => {
                 if total_fields > 1 {
                     self.step_agent_elicitation(if shift { -1 } else { 1 });
-                } else if has_options {
+                } else if has_options && !review {
                     if let Some(el) = &mut self.agent.elicitation {
                         el.editing_custom = !el.editing_custom;
                     }
@@ -352,7 +362,7 @@ impl App {
                 if let Some(el) = &mut self.agent.elicitation
                     && let Some(c) = el.cursors.get_mut(field_idx)
                 {
-                    let slots = opt_count + 1;
+                    let slots = opt_count + usize::from(!review);
                     *c = (*c + slots - 1) % slots;
                 }
                 self.request_redraw();
@@ -362,7 +372,7 @@ impl App {
                 if let Some(el) = &mut self.agent.elicitation
                     && let Some(c) = el.cursors.get_mut(field_idx)
                 {
-                    let slots = opt_count + 1;
+                    let slots = opt_count + usize::from(!review);
                     *c = (*c + 1) % slots;
                 }
                 self.request_redraw();
@@ -425,6 +435,10 @@ impl App {
         let Some(el) = self.agent.elicitation.take() else {
             return;
         };
+        if el.review.is_some() {
+            self.submit_worker_question(el, accept);
+            return;
+        }
         let top_message = if el.req.fields.is_empty()
             || !is_generic_elicitation_message(&el.req.message)
         {
@@ -461,6 +475,7 @@ impl App {
                 raw_output: None,
             });
             self.focus = Focus::Agent(super::AgentFocus::Composer);
+            self.sync_worker_questions();
             self.request_redraw();
             return;
         }
@@ -594,6 +609,7 @@ impl App {
             raw_output: None,
         });
         self.focus = Focus::Agent(super::AgentFocus::Composer);
+        self.sync_worker_questions();
         self.request_redraw();
     }
 }

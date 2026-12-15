@@ -1,5 +1,5 @@
 //! 【Winc Agent】【右上角 Worker HUD 与详情控制】管理统一 `WorkerRuntime` 同步到 GUI 的
-//! 托管 Worker 快照列表、详情查看浮卡状态，以及人工权限审批、Worktree 合并、停止与关闭动作。
+//! 托管 Worker 快照列表、详情查看浮卡状态，以及Worktree 合并、停止与关闭动作。
 
 use winc_agent::WorkerRuntimeEvent;
 
@@ -18,7 +18,7 @@ pub(crate) struct WorkerDetailModalState {
 }
 
 impl App {
-    /// 【Winc Agent】【消费 Worker 运行时事件】刷新托管 Worker 快照列表并在需要人工审批时温和提醒。
+    /// 【Winc Agent】【消费 Worker 运行时事件】刷新托管 Worker 快照列表并向派发会话同步待审批请求。
     ///
     /// 参数:
     /// - `ev`: 来自 `AgentHost` 的 `WorkerRuntimeEvent`
@@ -43,21 +43,11 @@ impl App {
                 }
                 self.sync_active_child_view();
             }
-            WorkerRuntimeEvent::PermissionRequested { worker_id, request } => {
-                // 刷新快照并在右上角给予温和轻提示，引导用户点击 HUD 审批
+            WorkerRuntimeEvent::PermissionRequested { .. } => {
+                // 1. 【子代理】【同步审批】只采信当前作用域快照，运行时随后会发布包含请求的新快照
                 if let Some(host) = &self.agent.host {
                     self.agent.managed_workers = host.worker_snapshots();
-                    self.agent
-                        .subagents
-                        .reconcile_managed_workers(&self.agent.managed_workers);
                 }
-                self.agent.push_toast(
-                    format!(
-                        "Worker `{worker_id}` 等待审批: {}（点击右上角 Worker 面板处理）",
-                        request.title
-                    ),
-                    false,
-                );
             }
             WorkerRuntimeEvent::TurnFinished {
                 worker_id,
@@ -82,6 +72,7 @@ impl App {
                 self.sync_active_child_view();
             }
         }
+        self.sync_worker_questions();
         if self.agent.open || matches!(self.agent.modal, Some(AgentModal::WorkerDetail(_))) {
             self.request_redraw();
         }
@@ -118,6 +109,7 @@ impl App {
             self.agent.push_toast(message, !ok);
         }
         self.sync_active_child_view();
+        self.sync_worker_questions();
         if self.agent.open || matches!(self.agent.modal, Some(AgentModal::WorkerDetail(_))) {
             self.request_redraw();
         }
@@ -152,6 +144,7 @@ impl App {
                 .subagents
                 .reconcile_managed_workers(&self.agent.managed_workers);
         }
+        self.sync_worker_questions();
     }
 
     /// 打开指定下标托管 Worker 的详情查看与控制浮卡。
@@ -181,41 +174,6 @@ impl App {
     pub(in crate::app) fn handle_agent_worker_hit(&mut self, hit: AgentHit) {
         match hit {
             AgentHit::WorkerDetailOpen(idx) => self.open_agent_worker_detail(idx),
-            AgentHit::WorkerPermAllow(opt_idx) => {
-                let Some(wid) = self.active_worker_detail_id() else {
-                    return;
-                };
-                let req_info = self
-                    .agent
-                    .managed_workers
-                    .iter()
-                    .find(|w| w.summary.worker_id == wid)
-                    .and_then(|w| w.pending_permission.as_ref())
-                    .map(|p| {
-                        let opt = p.options.get(opt_idx).map(|o| o.option_id.clone());
-                        (p.rpc_id.clone(), opt)
-                    });
-                if let (Some((rpc_id, opt_id)), Some(host)) = (req_info, &self.agent.host) {
-                    host.answer_worker_permission(wid, rpc_id, opt_id);
-                    self.request_redraw();
-                }
-            }
-            AgentHit::WorkerPermDeny => {
-                let Some(wid) = self.active_worker_detail_id() else {
-                    return;
-                };
-                let rpc_id = self
-                    .agent
-                    .managed_workers
-                    .iter()
-                    .find(|w| w.summary.worker_id == wid)
-                    .and_then(|w| w.pending_permission.as_ref())
-                    .map(|p| p.rpc_id.clone());
-                if let (Some(rpc_id), Some(host)) = (rpc_id, &self.agent.host) {
-                    host.answer_worker_permission(wid, rpc_id, None);
-                    self.request_redraw();
-                }
-            }
             AgentHit::WorkerMerge(squash) => {
                 if let (Some(wid), Some(host)) = (self.active_worker_detail_id(), &self.agent.host) {
                     host.merge_worker(wid, squash, false);

@@ -1,5 +1,5 @@
 //! 【Winc Agent】【子 Agent 工作视图横幅与底栏】在切入子 Agent / Worker 渲染视图时，
-//! 于时间线顶部绘制返回主会话按钮、状态与元信息胶囊、多子代理快速切换条以及内联人工审批条，
+//! 于时间线顶部绘制返回主会话按钮、状态与元信息胶囊、多子代理快速切换条，
 //! 并于底部绘制简洁状态底栏，避免误向父会话发消息。
 
 use cpui_render::{Color, Frame, Rect};
@@ -10,10 +10,10 @@ use crate::app::agent::subagent_view::{ChildAgentViewSource, ChildViewHit};
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::{Palette, RADIUS_ROW};
+use crate::theme::Palette;
 use crate::view::{ButtonRole, draw_action_button, truncate_end, ui_text_small};
 
-/// 估算子 Agent 视图顶部横幅（含可选多子代理切换行与挂起审批条）占据的总高度。
+/// 估算子 Agent 视图顶部横幅（含可选多子代理切换行）占据的总高度。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -21,21 +21,12 @@ use crate::view::{ButtonRole, draw_action_button, truncate_end, ui_text_small};
 /// 返回:
 /// - 处于子视图时返回所需逻辑像素高度，主会话视图下返回 `0.0`
 pub(super) fn measure_banner_height(app: &App) -> f32 {
-    let Some(cv) = app.agent.child_view.as_ref() else {
+    if app.agent.child_view.is_none() {
         return 0.0;
-    };
+    }
     let mut h = 38.0_f32;
     if app.collect_switchable_child_views().len() > 1 {
         h += 26.0;
-    }
-    if let ChildAgentViewSource::Worker { worker_id, .. } = &cv.source
-        && app
-            .agent
-            .managed_workers
-            .iter()
-            .any(|w| w.summary.worker_id == *worker_id && w.pending_permission.is_some())
-    {
-        h += 42.0;
     }
     h
 }
@@ -49,7 +40,7 @@ pub(super) fn measure_footer_height(app: &App) -> f32 {
     }
 }
 
-/// 绘制子 Agent 视图顶部返回/状态/切换/审批横幅。
+/// 绘制子 Agent 视图顶部返回/状态/切换横幅。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -87,15 +78,7 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
                     w.summary.acp.clone(),
                     w.busy,
                     w.summary.worktree_branch.is_some(),
-                    w.pending_permission.as_ref().map(|p| {
-                        (
-                            p.title.clone(),
-                            p.options
-                                .first()
-                                .map(|o| o.name.clone())
-                                .unwrap_or_else(|| "允许".to_owned()),
-                        )
-                    }),
+                    w.pending_permission.is_some(),
                 )
             })
     } else {
@@ -215,7 +198,7 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
 
     let (title, status_txt, status_col, extra_badge) =
         if let Some((w_name, w_status, w_acp, _, _, perm)) = &worker_meta {
-            let (st, col) = worker_status_badge(p, w_status, perm.is_some());
+            let (st, col) = worker_status_badge(p, w_status, *perm);
             let badge = winc_agent::backend_display_badge(w_acp);
             (
                 format!("Worker · {w_name}"),
@@ -278,7 +261,7 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         }
     }
 
-    let mut cur_y = rect.y + 38.0;
+    let cur_y = rect.y + 38.0;
 
     // 2. 多子 Agent 时展示紧凑横向切换胶囊条
     if switchers.len() > 1 && cur_y + 24.0 <= rect.bottom() {
@@ -309,59 +292,6 @@ pub(super) fn draw_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             app.hits.agent.push(chip_r, hit);
             sx += cw + 6.0;
         }
-        cur_y += 26.0;
-    }
-
-    // 3. 若当前托管 Worker 存在挂起人工权限审批，横幅底部内联呈现快捷审批条
-    if let Some((_, _, _, _, _, Some((perm_title, opt0_lbl)))) = &worker_meta
-        && cur_y + 36.0 <= rect.bottom()
-    {
-        let pr = Rect::new(rect.x + 12.0, cur_y + 2.0, (rect.w - 24.0).max(120.0), 34.0);
-        ui::draw_bordered_card(
-            frame,
-            pr,
-            RADIUS_ROW + 2.0,
-            p.warning.alpha(0.42),
-            ui::tinted_surface(p.popup_bg, p.warning, 0.08),
-            rect,
-        );
-        let deny_w = ui::action_button_w(app, frame, "拒绝", 48.0);
-        let allow_w = ui::action_button_w(app, frame, opt0_lbl, 56.0);
-        let deny_r = Rect::new(pr.right() - 8.0 - deny_w, pr.y + 5.0, deny_w, 24.0);
-        let allow_r = Rect::new(deny_r.x - 6.0 - allow_w, pr.y + 5.0, allow_w, 24.0);
-
-        let perm_txt = format!("待审批 · {perm_title}");
-        let shown = truncate_end(
-            frame,
-            &perm_txt,
-            app.fonts.ui_small,
-            (allow_r.x - pr.x - 16.0).max(40.0),
-        );
-        ui_text_small(frame, app, pr.x + 10.0, pr, &shown, p.warning, pr);
-
-        let allow_hit = AgentHit::ChildView(ChildViewHit::PermAllow(0));
-        draw_action_button(
-            app,
-            frame,
-            allow_r,
-            opt0_lbl,
-            ButtonRole::Primary,
-            true,
-            hover == Some(allow_hit),
-        );
-        app.hits.agent.push(allow_r, allow_hit);
-
-        let deny_hit = AgentHit::ChildView(ChildViewHit::PermDeny);
-        draw_action_button(
-            app,
-            frame,
-            deny_r,
-            "拒绝",
-            ButtonRole::Destructive,
-            true,
-            hover == Some(deny_hit),
-        );
-        app.hits.agent.push(deny_r, deny_hit);
     }
 }
 

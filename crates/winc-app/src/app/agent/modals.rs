@@ -76,7 +76,7 @@ pub(crate) enum AgentModal {
 impl App {
     /// 快速回复当前权限审批抽屉（支持索引点击或快捷键 Y/A/N）。
     pub(crate) fn answer_agent_permission(&mut self, option_index: Option<usize>) {
-        let Some(perm) = self.agent.permission.take() else {
+        let Some(perm) = self.agent.permission.take_if(|card| !card.is_bot_review()) else {
             return;
         };
         let option_id = option_index.and_then(|i| perm.req.options.get(i)).map(|o| o.option_id.clone());
@@ -86,6 +86,7 @@ impl App {
                 option_id,
             });
         }
+        self.sync_worker_questions();
         self.request_redraw();
     }
 

@@ -62,6 +62,7 @@ pub mod text_select;
 pub mod tree_view;
 pub mod typeset_cache;
 pub mod worker_hud;
+mod worker_permission;
 pub mod workspaces;
 
 use std::collections::{HashMap, HashSet, VecDeque};

@@ -317,10 +317,6 @@ pub enum AgentHit {
     InlineEditInput,
     /// 右上角 Worker HUD：点击第 `idx` 个托管 Worker 条目打开详情与控制浮卡。
     WorkerDetailOpen(usize),
-    /// Worker 详情浮卡：批准第 `opt_idx` 个权限选项。
-    WorkerPermAllow(usize),
-    /// Worker 详情浮卡：拒绝当前挂起权限请求。
-    WorkerPermDeny,
     /// Worker 详情浮卡：合并隔离 Worktree 变更（`true` 为 squash 合并）。
     WorkerMerge(bool),
     /// Worker 详情浮卡：取消运行中 Worker 当前回合。
@@ -393,8 +389,6 @@ impl AgentHit {
                 | Self::CodeMode(_)
                 | Self::Personal(_)
                 | Self::ImageViewer(_)
-                | Self::WorkerPermAllow(_)
-                | Self::WorkerPermDeny
                 | Self::WorkerMerge(_)
                 | Self::WorkerCancel
                 | Self::WorkerClose

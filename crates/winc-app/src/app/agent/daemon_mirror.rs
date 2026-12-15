@@ -219,7 +219,7 @@ impl App {
                     .agent
                     .permission
                     .as_ref()
-                    .is_some_and(|p| p.req.rpc_id == rpc_id)
+                    .is_some_and(|p| p.req.session_id == session_id && p.req.rpc_id == rpc_id)
                 {
                     self.agent.permission = None;
                 }
@@ -228,11 +228,12 @@ impl App {
                         && slot
                             .permission
                             .as_ref()
-                            .is_some_and(|p| p.req.rpc_id == rpc_id)
+                            .is_some_and(|p| p.req.session_id == session_id && p.req.rpc_id == rpc_id)
                     {
                         slot.permission = None;
                     }
                 }
+                self.sync_worker_questions();
                 if let Some(host) = &self.agent.host {
                     let _ = host.send_to(
                         &canonical,
@@ -252,7 +253,7 @@ impl App {
                     .agent
                     .elicitation
                     .as_ref()
-                    .is_some_and(|e| e.req.rpc_id == rpc_id)
+                    .is_some_and(|e| !e.is_review() && e.req.session_id == session_id && e.req.rpc_id == rpc_id)
                 {
                     self.agent.elicitation = None;
                 }
@@ -261,11 +262,12 @@ impl App {
                         && slot
                             .elicitation
                             .as_ref()
-                            .is_some_and(|e| e.req.rpc_id == rpc_id)
+                            .is_some_and(|e| !e.is_review() && e.req.session_id == session_id && e.req.rpc_id == rpc_id)
                     {
                         slot.elicitation = None;
                     }
                 }
+                self.sync_worker_questions();
                 if let Some(host) = &self.agent.host {
                     let _ = host.send_to(
                         &canonical,

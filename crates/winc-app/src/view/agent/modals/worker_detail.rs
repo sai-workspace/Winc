@@ -1,6 +1,6 @@
-//! 【Winc Agent】【Worker 详情与审批控制浮卡】点击右上角 Worker HUD 条目后弹出，
+//! 【Winc Agent】【Worker 详情控制浮卡】点击右上角 Worker HUD 条目后弹出，
 //! 集中呈现托管 Worker 的元信息、Worktree 分支与改动统计、实时对话/工具动态流，
-//! 以及内联人工权限审批与一键合并 Worktree / 停止 / 关闭控制。
+//! 以及一键合并 Worktree / 停止 / 关闭控制。
 
 use cpui_render::{Color, Frame, Rect};
 
@@ -13,7 +13,7 @@ use crate::view::agent::markdown::wrap_text_lines;
 use crate::view::agent::ui;
 use crate::view::{ButtonRole, draw_action_button, truncate_end, ui_text_small};
 
-/// 绘制托管 Worker 详情、实时动态流、人工权限审批与 Worktree 操作浮卡。
+/// 绘制托管 Worker 详情、实时动态流与 Worktree 操作浮卡。
 ///
 /// 参数:
 /// - `app`: 应用全局状态
@@ -106,84 +106,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             body,
         ) + 6.0;
     }
-    let mut y = row_y + 26.0;
+    let y = row_y + 26.0;
 
-    // 2. 若存在挂起的人工权限审批请求，顶部直接呈现紧凑审批卡
-    if let Some(perm) = &snap.pending_permission {
-        let perm_h = 74.0;
-        let perm_r = Rect::new(body.x, y, body.w, perm_h);
-        ui::draw_bordered_card(
-            frame,
-            perm_r,
-            RADIUS_ROW + 2.0,
-            p.warning.alpha(0.45),
-            ui::tinted_surface(p.popup_bg, p.warning, 0.08),
-            body,
-        );
-        let title_line = format!("等待人工审批 · {}", perm.title);
-        let t_shown = truncate_end(frame, &title_line, app.fonts.ui_small, perm_r.w - 20.0);
-        ui_text_small(
-            frame,
-            app,
-            perm_r.x + 10.0,
-            Rect::new(perm_r.x + 10.0, perm_r.y + 8.0, perm_r.w - 20.0, 18.0),
-            &t_shown,
-            p.warning,
-            perm_r,
-        );
-
-        // 2.2 按实际按钮字号自适应分配所有审批按钮与拒绝键，避免字体错配裁切或静默丢弃后置选项
-        let btn_y = perm_r.bottom() - 32.0;
-        let btn_gap = 6.0;
-        let opts: Vec<_> = perm.options.iter().take(3).collect();
-        let mut natural_ws: Vec<f32> = opts
-            .iter()
-            .map(|opt| ui::action_button_w(app, frame, &opt.name, 60.0))
-            .collect();
-        natural_ws.push(ui::action_button_w(app, frame, "拒绝", 56.0));
-        let fitted_ws = ui::fit_inline_button_widths(
-            &natural_ws,
-            (perm_r.w - 20.0).max(120.0),
-            btn_gap,
-            false,
-        );
-        let deny_w = fitted_ws.last().copied().unwrap_or(56.0);
-        let mut bx = perm_r.x + 10.0;
-        for (opt_idx, opt) in opts.iter().enumerate() {
-            let bw = fitted_ws.get(opt_idx).copied().unwrap_or(62.0);
-            let br = Rect::new(bx, btn_y, bw, 24.0);
-            let hit = AgentHit::WorkerPermAllow(opt_idx);
-            draw_action_button(
-                app,
-                frame,
-                br,
-                &opt.name,
-                if opt_idx == 0 {
-                    ButtonRole::Primary
-                } else {
-                    ButtonRole::Normal
-                },
-                true,
-                hover == Some(hit),
-            );
-            app.hits.agent.push(br, hit);
-            bx += bw + btn_gap;
-        }
-        let deny_r = Rect::new(perm_r.right() - 10.0 - deny_w, btn_y, deny_w, 24.0);
-        draw_action_button(
-            app,
-            frame,
-            deny_r,
-            "拒绝",
-            ButtonRole::Destructive,
-            true,
-            hover == Some(AgentHit::WorkerPermDeny),
-        );
-        app.hits.agent.push(deny_r, AgentHit::WorkerPermDeny);
-        y = perm_r.bottom() + 8.0;
-    }
-
-    // 3. 底部快捷控制栏预留高度（合并 Worktree / 停止 / 关闭 + 可选操作反馈）
+    // 2. 底部快捷控制栏预留高度
     let note_h = if status_note.is_some() { 20.0 } else { 0.0 };
     let footer_h = 34.0 + note_h;
     let stream_r = Rect::new(
@@ -201,7 +126,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         body,
     );
 
-    // 4. 组装并绘制可滚实时对话/工具动态流
+    // 3. 组装并绘制可滚实时对话/工具动态流
     let text_w = (stream_r.w - 24.0 - SCROLLBAR_THUMB).max(80.0);
     let mut rows: Vec<(String, Color)> = Vec::new();
     if let Some(stat) = snap.summary.diff_stat.as_deref().filter(|s| !s.is_empty()) {
@@ -288,7 +213,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         stream_r,
     );
 
-    // 5. 操作结果反馈条（若有）
+    // 4. 操作结果反馈条（若有）
     let mut foot_y = stream_r.bottom() + 8.0;
     if let Some((note, is_err)) = &status_note {
         let shown = truncate_end(frame, note, app.fonts.ui_small, body.w);
@@ -304,7 +229,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         foot_y += 20.0;
     }
 
-    // 6. 底部控制按钮：切换工作视图 / 合并 Worktree / Squash 合并 / 停止 / 关闭（按真实字号自适应宽度，窄宽下不重叠）
+    // 5. 底部控制按钮：切换工作视图 / 合并 Worktree / Squash 合并 / 停止 / 关闭（按真实字号自适应宽度，窄宽下不重叠）
     let btn_h = 26.0;
     let btn_gap = 6.0;
     let show_merge = snap.summary.worktree_branch.is_some() && !snap.busy;

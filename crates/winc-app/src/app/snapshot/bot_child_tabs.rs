@@ -397,5 +397,131 @@ fn bot_review_resolved_elsewhere_closes_only_matching_request() {
             },
         );
         assert_eq!(app.agent.permission.is_some(), open);
+        assert_eq!(app.agent.elicitation.as_ref().is_some_and(|e| e.is_review()), open);
     }
+}
+
+/// 【子代理】【审批回执】无参数，验证问答选择按原编号返回，未选中不能提交，取消不放行，无返回值
+#[test]
+fn daemon_review_uses_existing_question_controls() {
+    use winc_agent::acp::{AcpCommand, AcpEvent};
+    let mut app = bot_with_worker("worker-approval-reply");
+    let mut host = winc_agent::AgentHost::new(std::sync::Arc::new(|| {}));
+    let rx = host.inject_recording_backend("daemon");
+    app.agent.host = Some(host);
+    let mut req = sample_workers().remove(0).pending_permission.unwrap();
+    req.session_id = "bot_alpha".into();
+    req.title = "子会话 · audit (w-1)".into();
+    req.options[1] = PermissionOption {
+        option_id: "reject_once".into(),
+        kind: "reject_once".into(),
+        name: "拒绝".into(),
+    };
+    req.options.reverse();
+    for (i, choice) in [Some(1), Some(0), None].into_iter().enumerate() {
+        req.rpc_id = json!(format!("bot_review_ny-{i}"));
+        app.handle_agent_acp_event("daemon", AcpEvent::PermissionRequested(req.clone()));
+        paint(&mut app);
+        assert!(app.hits.agent.hit_rect(AgentHit::PermissionOption(0)).is_none());
+        let question = app.agent.elicitation.as_ref().unwrap();
+        assert!(question.current_field().unwrap().title.contains("cargo check"));
+        assert!(question.selections[0].is_empty());
+        app.submit_agent_elicitation(true);
+        assert!(rx.try_recv().is_err());
+        if let Some(index) = choice {
+            click_hit(&mut app, AgentHit::ElicitationOption(index));
+            click_hit(&mut app, AgentHit::ElicitationSubmit);
+        } else {
+            click_hit(&mut app, AgentHit::ElicitationCancel);
+        }
+        let AcpCommand::AnswerPermission { rpc_id, option_id } = rx.try_recv().unwrap() else {
+            panic!("审批必须使用原权限回执");
+        };
+        assert_eq!(rpc_id, req.rpc_id);
+        assert_eq!(option_id, choice.map(|i| req.options[i].option_id.clone()));
+        assert!(app.agent.elicitation.is_none() && app.agent.permission.is_none());
+    }
+}
+
+/// 【子代理】【会话隔离】无参数，验证后台派发、快照重排、并发审批与撤回不会串到其他会话，无返回值
+#[test]
+fn local_review_follows_parent_and_preserves_answers() {
+    use crate::app::agent::sessions::ThreadSlot;
+    let mut app = app_with(&sample_folder("worker-approval-parent"), false);
+    app.agent.open = true;
+    app.agent.activated = true;
+    app.agent.maximized = true;
+    app.agent.active_backend = "builtin".into();
+    app.agent.transcript.session_id = Some("other".into());
+    let mut transcript = winc_agent::Transcript::new();
+    transcript.session_id = Some("sess-main".into());
+    let slot = ThreadSlot::for_test("builtin", transcript, true);
+    app.agent.parallel_sessions.insert("parked".into(), slot);
+
+    // 1. 【子代理】【并行审批】两个子代理使用相同的请求编号
+    let mut workers = sample_workers();
+    let mut second = workers[0].pending_permission.clone().unwrap();
+    second.session_id = workers[1].summary.session_id.clone().unwrap();
+    workers[1].pending_permission = Some(second);
+    workers[1].summary.parent_session_id = "sess-main".into();
+    app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(workers.clone()));
+    assert!(app.agent.elicitation.is_none());
+    assert!(app.agent.parallel_sessions["parked"].elicitation.is_some());
+    app.activate_agent_tab_by_key("parked");
+    app.elicitation_toggle_option(1);
+    workers.reverse();
+    app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(workers.clone()));
+    let el = app.agent.elicitation.as_ref().unwrap();
+    assert!(el.current_field().unwrap().title.contains("w-1"));
+    assert!(el.selections[0].contains(&1));
+    app.clear_agent_elicitation_if_matches(None);
+    assert!(app.agent.elicitation.is_some());
+
+    // 2. 【子代理】【撤销请求】切换到下一项时不能复用前一项的同意选项
+    workers.pop();
+    app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(workers));
+    let el = app.agent.elicitation.as_ref().unwrap();
+    assert!(el.current_field().unwrap().title.contains("w-2"));
+    assert!(el.selections[0].is_empty());
+    app.open_child_view_for_worker_idx(0);
+    paint(&mut app);
+    assert!(app.hits.agent.hit_rect(AgentHit::ElicitationOption(1)).is_some());
+    app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(vec![]));
+    assert!(app.agent.elicitation.is_none());
+}
+
+/// 【子代理】【问答共存】无参数，检查审批不会覆盖普通提问和输入草稿，提交后恢复待审批操作，无返回值
+#[test]
+fn pending_review_waits_for_normal_question() {
+    use winc_agent::acp::{AcpEvent, ElicitationField, ElicitationFieldKind, ElicitationRequest};
+    let mut app = bot_with_worker("worker-approval-draft");
+    app.open_agent_elicitation(ElicitationRequest {
+        rpc_id: json!(23),
+        session_id: "bot_alpha".into(),
+        mode: "form".into(),
+        elicitation_id: "question".into(),
+        message: String::new(),
+        url: None,
+        fields: vec![ElicitationField {
+            key: "text".into(),
+            title: "选择目录".into(),
+            description: String::new(),
+            required: true,
+            kind: ElicitationFieldKind::Text { default: String::new() },
+            other_key: None,
+            other_title: String::new(),
+        }],
+    });
+    app.agent.elicitation.as_mut().unwrap().custom_inputs[0].set_text("已有草稿");
+    let mut req = sample_workers().remove(0).pending_permission.unwrap();
+    req.session_id = "bot_alpha".into();
+    req.rpc_id = json!("bot_review_ny-wait");
+    app.handle_agent_acp_event("daemon", AcpEvent::PermissionRequested(req));
+    let el = app.agent.elicitation.as_ref().unwrap();
+    assert!(!el.is_review());
+    assert_eq!(el.custom_inputs[0].text(), "已有草稿");
+    app.submit_agent_elicitation(true);
+    let el = app.agent.elicitation.as_ref().unwrap();
+    assert!(el.is_review());
+    assert_eq!(el.req.rpc_id, json!("bot_review_ny-wait"));
 }

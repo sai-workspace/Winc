@@ -1,4 +1,4 @@
-//! 【Winc Agent】【子 Agent 视图交互分发】承接子视图顶部横幅动作（返回、停止、合并、权限审批）
+//! 【Winc Agent】【子 Agent 视图交互分发】承接子视图顶部横幅动作（返回、停止、合并）
 //! 以及子视图独立时间线内的折叠/展开与复制路由，避免与 `subagent_view.rs` 耦合过长。
 
 use winc_agent::transcript::{EntryKind, ThoughtDisplay};
@@ -97,25 +97,6 @@ impl App {
                     self.request_redraw();
                 }
             }
-            ChildViewHit::PermAllow(opt_idx) => {
-                let req = self.active_child_worker_permission().map(|(wid, p)| {
-                    let opt = p.options.get(opt_idx).map(|o| o.option_id.clone());
-                    (wid, p.rpc_id.clone(), opt)
-                });
-                if let (Some((wid, rpc_id, opt_id)), Some(host)) = (req, &self.agent.host) {
-                    host.answer_worker_permission(wid, rpc_id, opt_id);
-                    self.request_redraw();
-                }
-            }
-            ChildViewHit::PermDeny => {
-                let req = self
-                    .active_child_worker_permission()
-                    .map(|(wid, p)| (wid, p.rpc_id.clone()));
-                if let (Some((wid, rpc_id)), Some(host)) = (req, &self.agent.host) {
-                    host.answer_worker_permission(wid, rpc_id, None);
-                    self.request_redraw();
-                }
-            }
         }
     }
 
@@ -161,24 +142,6 @@ impl App {
             Err(err) => self.agent.push_toast(err.to_string(), true),
         }
         self.request_redraw();
-    }
-
-    /// 查找当前正在查看的托管 Worker 挂起权限请求（用于顶部审批栏操作）。
-    fn active_child_worker_permission(
-        &self,
-    ) -> Option<(String, &winc_agent::acp::PermissionRequest)> {
-        let Some(ChildAgentViewSource::Worker { worker_id, .. }) =
-            self.agent.child_view.as_ref().map(|v| &v.source)
-        else {
-            return None;
-        };
-        let w = self
-            .agent
-            .managed_workers
-            .iter()
-            .find(|w| w.summary.worker_id == *worker_id)?;
-        let perm = w.pending_permission.as_ref()?;
-        Some((worker_id.clone(), perm))
     }
 
     /// 当处于子 Agent 工作视图时，将时间线内部折叠/展开与复制动作路由到子视图独立状态，避免污染主会话。

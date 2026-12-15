@@ -123,11 +123,18 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
                 main_area.w,
                 f_h,
             );
+            // 1. 【子代理】【审批问答】同一派发会话的子视图沿用底部问答抽屉
+            let review_h = if app.agent.elicitation.as_ref().is_some_and(|el| el.is_review()) {
+                drawers::measure_drawer_height(app, frame, main_area.w)
+                    .min((foot_rect.y - banner_rect.bottom()).max(0.0))
+            } else {
+                0.0
+            };
             let child_timeline_rect = Rect::new(
                 main_area.x,
                 banner_rect.bottom(),
                 main_area.w,
-                (foot_rect.y - banner_rect.bottom()).max(0.0),
+                (foot_rect.y - banner_rect.bottom() - review_h).max(0.0),
             );
             app.hits.agent.composer_card = None;
             app.with_child_view_timeline(|app| {
@@ -137,6 +144,10 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
                 timeline::draw_timeline(app, frame, child_timeline_rect, false);
             });
             child_view_banner::draw_banner(app, frame, banner_rect);
+            if review_h > 0.0 {
+                let drawer = Rect::new(main_area.x, foot_rect.y - review_h, main_area.w, review_h);
+                drawers::draw_drawer(app, frame, drawer);
+            }
             if let Some(layout) = composer {
                 composer::draw_composer(app, frame, foot_rect, layout);
             } else {

@@ -383,6 +383,7 @@ impl App {
                 {
                     slot.permission = None;
                 }
+                self.sync_worker_questions();
             }
             AcpEvent::PermissionRequested(req) => {
                 let is_fg = is_active_backend
@@ -398,6 +399,7 @@ impl App {
                     slot.permission = Some(PermissionModalState::new(req));
                     slot.last_activity = Instant::now();
                 }
+                self.sync_worker_questions();
             }
             AcpEvent::ElicitationRequested(req) => {
                 let is_fg = is_active_backend

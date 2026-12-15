@@ -294,6 +294,7 @@ impl App {
         self.agent.history_edit = None;
         self.agent.pending_branch_prompt = None;
         self.focus = Focus::Agent(super::AgentFocus::Composer);
+        self.sync_worker_questions();
         self.request_redraw();
     }
 

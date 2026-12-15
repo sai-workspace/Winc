@@ -95,18 +95,10 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             let opt = perm.req.options.get(idx)?;
             format!("{}（快捷键 {}）", opt.name, idx + 1)
         }
-        AgentHit::WorkerPermAllow(idx) => {
-            let crate::app::agent::AgentModal::WorkerDetail(st) = app.agent.modal.as_ref()? else {
-                return None;
-            };
-            let snap = app
-                .agent
-                .managed_workers
-                .iter()
-                .find(|w| w.summary.worker_id == st.worker_id)?;
-            let perm = snap.pending_permission.as_ref()?;
-            let opt = perm.options.get(idx)?;
-            opt.name.clone()
+        AgentHit::ElicitationOption(_) | AgentHit::ElicitationSubmit => {
+            let el = app.agent.elicitation.as_ref()?;
+            if !el.is_review() { return None; }
+            el.current_field()?.title.clone()
         }
         AgentHit::HeaderTree => "查看与分叉会话历史树 (/tree)".to_owned(),
         AgentHit::HeaderGoal | AgentHit::GoalTurnBadge(_) => {

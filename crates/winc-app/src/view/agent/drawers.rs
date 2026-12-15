@@ -71,7 +71,7 @@ fn permission_inline_widths(
 pub(super) fn measure_drawer_height(app: &App, frame: &mut Frame<'_>, panel_w: f32) -> f32 {
     let (_, col_w) = ui::column_span(Rect::new(0.0, 0.0, panel_w, 100.0), 14.0);
     let inner_w = (col_w - 28.0).max(60.0);
-    if let Some(perm) = &app.agent.permission {
+    if let Some(perm) = app.agent.permission.as_ref().filter(|p| !p.is_bot_review()) {
         let title_lines = wrap_text_lines(frame, &perm.req.title, app.fonts.ui_small, inner_w)
             .len()
             .min(3);
@@ -89,7 +89,7 @@ pub(super) fn measure_drawer_height(app: &App, frame: &mut Frame<'_>, panel_w: f
             .map(|f| {
                 wrap_text_lines(frame, &f.title, app.fonts.ui, inner_w)
                     .len()
-                    .clamp(1, 2)
+                    .clamp(1, if el.is_review() { 6 } else { 2 })
             })
             .unwrap_or(1);
         let opt_count = el.current_field().map_or(0, |f| match &f.kind {
@@ -98,7 +98,8 @@ pub(super) fn measure_drawer_height(app: &App, frame: &mut Frame<'_>, panel_w: f
             ElicitationFieldKind::Boolean { .. } => 2,
             _ => 0,
         });
-        return (94.0 + title_lines as f32 * 19.0 + opt_count as f32 * 28.0).min(344.0);
+        let height = 94.0 + title_lines as f32 * 19.0 + opt_count as f32 * 28.0;
+        return if el.is_review() { height } else { height.min(344.0) };
     }
     0.0
 }
@@ -113,7 +114,7 @@ pub(super) fn draw_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     if rect.h <= 4.0 {
         return;
     }
-    if app.agent.permission.is_some() {
+    if app.agent.permission.as_ref().is_some_and(|p| !p.is_bot_review()) {
         draw_permission_drawer(app, frame, rect);
     } else if app.agent.elicitation.is_some() {
         draw_elicitation_drawer(app, frame, rect);
@@ -335,9 +336,12 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         )
     };
 
+    let review = app.agent.elicitation.as_ref().is_some_and(|el| el.is_review());
     let mut y = card.y + 11.0;
     let top_row = Rect::new(card.x + 14.0, y, (card.w - 28.0).max(30.0), 20.0);
-    let step_badge = if total_fields > 1 {
+    let step_badge = if review {
+        "操作授权".to_owned()
+    } else if total_fields > 1 {
         format!("第 {} / {} 题", field_idx + 1, total_fields)
     } else {
         "代理提问".to_owned()
@@ -422,12 +426,18 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     let inner_w = (card.w - 28.0).max(30.0);
     let footer_y = (card.bottom() - 35.0).max(card.y + 44.0);
     let q_lines = wrap_text_lines(frame, &title_txt, app.fonts.ui, inner_w);
-    for line in q_lines.iter().take(2) {
+    let available_lines = ((footer_y - y - 9.0 - options_list.len() as f32 * 28.0) / 19.0).floor().max(1.0) as usize;
+    let max_lines = if review { available_lines.min(6) } else { 2 };
+    for (idx, line) in q_lines.iter().take(max_lines).enumerate() {
         if y + 18.0 > footer_y - 4.0 {
             break;
         }
         let q_row = Rect::new(card.x + 14.0, y, inner_w, 19.0);
-        ui_text(frame, app, q_row.x, q_row, line, p.text, card);
+        if review && idx + 1 == max_lines && q_lines.len() > max_lines {
+            ui_text(frame, app, q_row.x, q_row, "… 悬停选项查看完整操作", p.text_muted, card);
+        } else {
+            ui_text(frame, app, q_row.x, q_row, line, p.text, card);
+        }
         y += 19.0;
     }
     y += 5.0;
@@ -492,26 +502,28 @@ fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     let input_w = (card.w - 28.0 - submit_w - cancel_w - 14.0).max(60.0);
     let input_box = Rect::new(card.x + 14.0, footer_y, input_w, 26.0);
     let focused_input = app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && editing_custom;
-    field_box(app, frame, input_box, fill, focused_input, false);
-    if let Some(mut el) = app.agent.elicitation.take() {
-        if let Some(tf) = el.custom_inputs.get_mut(el.field_index) {
-            let caret = draw_bar_field(
-                app,
-                frame,
-                input_box.inset(8.0, 0.0),
-                tf,
-                placeholder,
-                focused_input,
-            );
-            if focused_input {
-                app.ime.cursor = caret;
+    if !review {
+        field_box(app, frame, input_box, fill, focused_input, false);
+        if let Some(mut el) = app.agent.elicitation.take() {
+            if let Some(tf) = el.custom_inputs.get_mut(el.field_index) {
+                let caret = draw_bar_field(
+                    app,
+                    frame,
+                    input_box.inset(8.0, 0.0),
+                    tf,
+                    placeholder,
+                    focused_input,
+                );
+                if focused_input {
+                    app.ime.cursor = caret;
+                }
             }
+            app.agent.elicitation = Some(el);
         }
-        app.agent.elicitation = Some(el);
+        app.hits
+            .agent
+            .push(input_box.intersect(rect), AgentHit::ElicitationCustomInput);
     }
-    app.hits
-        .agent
-        .push(input_box.intersect(rect), AgentHit::ElicitationCustomInput);
 
     let submit_r = Rect::new(input_box.right() + 7.0, footer_y, submit_w, 26.0);
     let cancel_r = Rect::new(submit_r.right() + 7.0, footer_y, cancel_w, 26.0);

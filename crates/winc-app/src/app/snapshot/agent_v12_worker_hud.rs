@@ -1,7 +1,7 @@
 //! 【Winc Agent】【右上角 Worker HUD 与详情/审批/合并浮卡回归测试】覆盖：
 //! 1. 统一 `WorkerRuntime` 托管的异构 Worker 收拢在右上角 Worker HUD，不污染顶部主标签栏；
 //! 2. 点击 HUD 胶囊展开浮窗，清晰列出各 Worker 后端徽标、状态与待审批高亮；
-//! 3. 点击条目弹出紧凑详情浮卡，待审批 Worker 直接渲染审批按钮与停止按钮，带 Worktree 已完成 Worker 渲染合并/Squash/关闭按钮；
+//! 3. 点击条目弹出紧凑详情浮卡，待审批 Worker 在派发会话中显示问答，在详情页显示停止按钮，带 Worktree 已完成 Worker 渲染合并/Squash/关闭按钮；
 //! 4. 亮/暗双主题离屏渲染验证。
 
 use serde_json::json;
@@ -152,6 +152,8 @@ fn worker_hud_and_detail_modal_cover_approval_and_worktree_merge() {
 
     // 1. 渲染主画面并点击右上角 Worker HUD 胶囊展开浮窗
     paint(&mut app);
+    assert!(app.hits.agent.hit_rect(AgentHit::ElicitationOption(0)).is_some());
+    assert!(app.hits.agent.hit_rect(AgentHit::ElicitationCustomInput).is_none());
     let hud_chip = app
         .hits
         .agent
@@ -173,12 +175,10 @@ fn worker_hud_and_detail_modal_cover_approval_and_worktree_merge() {
         "HUD 展开浮窗应列出第 1 个托管 Worker"
     );
 
-    // 2. 点击第 0 项打开待审批 Worker 详情卡，验证权限放行/拒绝与停止按钮均可见
+    // 2. 点击第 0 项打开待审批 Worker 详情卡，验证停止按钮可见
     click(&mut app, (row0.x + row0.w / 2.0, row0.y + row0.h / 2.0));
     paint(&mut app);
     assert!(matches!(app.agent.modal, Some(AgentModal::WorkerDetail(_))));
-    assert!(app.hits.agent.hit_rect(AgentHit::WorkerPermAllow(0)).is_some());
-    assert!(app.hits.agent.hit_rect(AgentHit::WorkerPermDeny).is_some());
     assert!(app.hits.agent.hit_rect(AgentHit::WorkerCancel).is_some());
     assert!(app.hits.agent.hit_rect(AgentHit::WorkerClose).is_some());
 
@@ -195,10 +195,10 @@ fn worker_hud_and_detail_modal_cover_approval_and_worktree_merge() {
     dark_app.agent.maximized = true;
     dark_app.agent.motion = None;
     dark_app.agent.grow = None;
+    dark_app.agent.transcript.session_id = Some("sess-main".into());
     dark_app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(sample_workers()));
-    dark_app.open_agent_worker_detail(0);
     paint(&mut dark_app);
-    assert!(dark_app.hits.agent.hit_rect(AgentHit::WorkerPermAllow(0)).is_some());
+    assert!(dark_app.hits.agent.hit_rect(AgentHit::ElicitationOption(0)).is_some());
 }
 
 #[test]
