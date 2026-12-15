@@ -232,7 +232,9 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                 let close_hit = AgentHit::PickerItemClose(pos);
                 let is_sel = pos == picker.selected;
                 let row_hov = hover == Some(hit) || hover == Some(close_hit);
-                if is_sel {
+                if is_model_hub && row_hov {
+                    picker_model::highlight(app, frame, row, row_clip, is_sel);
+                } else if is_sel {
                     frame.rect_clipped(
                         row,
                         radius,
@@ -396,6 +398,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
     app.agent.modal = Some(modal);
+    picker_model::draw_hover_tip(app, frame);
 }
 
 /// 根据选择器类型返回贴合内容密度的建议浮层宽度。

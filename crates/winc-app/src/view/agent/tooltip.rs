@@ -59,6 +59,29 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 "查看长程目标状态 (/goal)".to_owned()
             }
         }
+        AgentHit::PickerItem(_) | AgentHit::PickerModelCatalog => {
+            let Some(crate::app::agent::AgentModal::Picker(p)) = &app.agent.modal else { return None };
+            if p.kind != crate::app::agent::AgentPickerKind::Model {
+                return None;
+            }
+            if let AgentHit::PickerItem(pos) = hit {
+                let item = p.items.get(*p.filtered_indices().get(pos)?)?;
+                let label = item.label.trim();
+                let mut text = if label.is_empty() || label == item.id {
+                    item.id.clone()
+                } else {
+                    format!("{label}\n{}", item.id)
+                };
+                if item.active {
+                    text.insert_str(0, "当前模型 · ");
+                }
+                text
+            } else if p.compact_models() {
+                "显示全部模型".to_owned()
+            } else {
+                "返回快捷模型列表".to_owned()
+            }
+        }
         AgentHit::PickerProvider(i) | AgentHit::PickerBackendTab(i) => {
             let Some(crate::app::agent::AgentModal::Picker(p)) = &app.agent.modal else { return None };
             if matches!(hit, AgentHit::PickerProvider(_)) {

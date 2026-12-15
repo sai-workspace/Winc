@@ -124,6 +124,59 @@ fn model_catalog_preserves_active_and_searches_beyond_shortcuts() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// 【Winc Agent】【模型悬停】无参数，验证两种主题下的命中、延迟提示与移出行为，无返回值。
+#[test]
+fn model_hover_tracks_visible_rows_without_changing_selection() {
+    for theme in ["dark", "light"] {
+        let name = format!("model-hover-{theme}");
+        let (mut app, dir) = build_route_test_app(&name, theme == "dark");
+        app.agent.config_options = vec![ConfigOption {
+            id: "model".into(),
+            name: "Model".into(),
+            category: "model".into(),
+            current_value: "local/model-7".into(),
+            options: (0..8).map(|i| ConfigChoice {
+                value: format!("{}/model-{i}", if i == 7 { "local" } else { "cloud" }),
+                name: format!("Model {i}"),
+                description: String::new(),
+            }).collect(),
+        }];
+        app.open_agent_picker(AgentPickerKind::Model);
+        paint(&mut app);
+        // 1. 快捷列表把当前模型放在首行，第二行对应原始列表的第一项
+        for (hit, expected) in [
+            (AgentHit::PickerItem(0), "当前模型 · Model 7\nlocal/model-7"),
+            (AgentHit::PickerItem(1), "Model 0\ncloud/model-0"),
+            (AgentHit::PickerProvider(0), "筛选供应商 · cloud"),
+        ] {
+            let area = app.hits.agent.hit_rect(hit).unwrap();
+            let (x, y) = (area.x + 10.0, area.y + area.h / 2.0);
+            app.pointer.mouse = (x, y);
+            app.set_hover(app.hover_at(x, y));
+            assert_eq!(app.pointer.hover, crate::app::Hover::Agent(hit));
+            assert!(app.overlays.tooltip.since.is_some());
+            paint(&mut app);
+            assert!(app.overlays.tooltip.last.borrow().is_none());
+            // 2. 停留后显示完整引用，移动指针不改变键盘选中行
+            app.overlays.tooltip.since = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+            if hit == AgentHit::PickerItem(1) {
+                maybe_save_shot(&mut app, &name);
+            } else {
+                paint(&mut app);
+            }
+            let tip = app.overlays.tooltip.last.borrow();
+            assert_eq!(tip.as_ref().unwrap().1, expected);
+            let Some(AgentModal::Picker(p)) = &app.agent.modal else { unreachable!() };
+            assert_eq!(p.selected, 0);
+        }
+        app.pointer.mouse = (0.0, 0.0);
+        app.set_hover(app.hover_at(0.0, 0.0));
+        paint(&mut app);
+        assert!(app.overlays.tooltip.last.borrow().is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// 【Winc Agent】【模型命令】同名模型进入筛选，无结果按回车仍允许修正输入。
 #[test]
 fn ambiguous_model_query_opens_picker_and_empty_enter_keeps_it_open() {

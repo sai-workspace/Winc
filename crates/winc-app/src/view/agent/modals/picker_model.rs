@@ -1,8 +1,8 @@
 //! 【Winc Agent】【模型菜单】搜索、供应商与后端图标列、单行模型名称。
 
 use crate::app::agent::modals::{AgentPickerItem, AgentPickerState};
-use crate::app::agent::{AgentHit, AgentPickerKind};
-use crate::app::{App, Focus};
+use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
+use crate::app::{App, Focus, Hover};
 use crate::icons;
 use crate::view::agent::{model_logo, ui};
 use crate::view::{center, draw_bar_field, truncate_end, ui_text_small};
@@ -10,6 +10,51 @@ use cpui_render::{Frame, Rect};
 
 pub(super) const RAIL: f32 = 40.0;
 pub(super) const HEADER: f32 = 38.0;
+
+/// 【Winc Agent】【模型悬停】根据 app 主题在 frame 内高亮 row，按 clip 裁剪，selected 保留键盘选中底色。
+pub(super) fn highlight(app: &App, frame: &mut Frame<'_>, row: Rect, clip: Rect, selected: bool) {
+    let p = &app.palette;
+    let base = if selected {
+        ui::neutral_selected(p, p.popup_bg)
+    } else {
+        p.popup_bg
+    };
+    let fill = ui::tinted_surface(base, p.accent, if p.dark { 0.22 } else { 0.12 });
+    frame.rect_clipped(row, 0.0, fill, clip);
+}
+
+/// 【Winc Agent】【模型提示】根据 app 的悬停时间与命中区域在 frame 上绘制当前模型弹窗的提示。
+pub(super) fn draw_hover_tip(app: &App, frame: &mut Frame<'_>) {
+    // 1. 浮层打开时通用提示层暂停绘制，只接受当前弹窗自己的控件
+    let Some(AgentModal::Picker(picker)) = &app.agent.modal else {
+        return;
+    };
+    let Hover::Agent(hit) = app.pointer.hover else {
+        return;
+    };
+    if picker.kind != AgentPickerKind::Model
+        || !hit.is_modal_hit()
+        || !hit.has_tooltip()
+        || !app
+            .overlays
+            .tooltip
+            .since
+            .is_some_and(|since| since.elapsed() >= app.tooltip_delay())
+    {
+        return;
+    }
+    // 2. 使用当前帧的可见区域定位，沿用全局提示卡片的延迟、淡入和窗口边界限制
+    if let Some((anchor, label)) = crate::view::agent::tooltip::agent_tip(app) {
+        frame.with_opacity(app.tooltip_opacity(), |frame| {
+            crate::view::tooltip::draw_instant_tip(app, frame, anchor, &label);
+        });
+        app.overlays.tooltip.last.replace(Some((
+            anchor,
+            label,
+            crate::app::animation::TipPlace::Below,
+        )));
+    }
+}
 
 /// 【Winc Agent】【搜索模型】在 card 顶部绘制 picker 的搜索框与接入入口，按 hover 更新悬停状态。
 pub(super) fn search(

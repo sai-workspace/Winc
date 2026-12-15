@@ -419,6 +419,8 @@ impl AgentHit {
             Self::HeaderThreadSwitcher
                 | Self::AgentTab(_)
                 | Self::AgentTabClose(_)
+                | Self::PickerItem(_)
+                | Self::PickerModelCatalog
                 | Self::PickerItemClose(_)
                 | Self::PinnedHudTab(_)
                 | Self::PickerProvider(_)
