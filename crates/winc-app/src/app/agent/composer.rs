@@ -368,6 +368,14 @@ impl App {
                             self.request_redraw();
                             return;
                         }
+                        if let Some(AgentModal::Picker(p)) = &mut self.agent.modal
+                            && p.kind == super::AgentPickerKind::Model && !p.filter.text().is_empty()
+                        {
+                            p.filter.set_text("");
+                            p.sync_filter();
+                            self.request_redraw();
+                            return;
+                        }
                         if self.handle_agent_connect_escape() {
                             return;
                         }
@@ -425,6 +433,14 @@ impl App {
                             self.reset_blink();
                             self.request_redraw();
                         }
+                        return;
+                    }
+                    Key::Named(NamedKey::Enter) if cmd && matches!(&self.agent.modal, Some(AgentModal::Connect(st)) if st.editor.is_some()) => {
+                        self.connect_save_editor(true);
+                        return;
+                    }
+                    _ if cmd && base == "s" && matches!(&self.agent.modal, Some(AgentModal::Connect(st)) if st.editor.is_some()) => {
+                        self.connect_save_editor(false);
                         return;
                     }
                     Key::Named(NamedKey::Enter) if !shift => {
@@ -639,6 +655,7 @@ impl App {
     pub(in crate::app) fn step_agent_modal_cursor(&mut self, delta: isize) -> bool {
         match &mut self.agent.modal {
             Some(AgentModal::Picker(p)) => {
+                p.sync_filter();
                 let count = p.filtered_indices().len();
                 if count > 0 {
                     p.selected = (p.selected as isize + delta).rem_euclid(count as isize) as usize;
@@ -646,6 +663,13 @@ impl App {
                     self.request_redraw();
                 }
                 true
+            }
+            Some(AgentModal::Connect(st)) => {
+                let handled = st.step(delta);
+                if handled {
+                    self.request_redraw();
+                }
+                handled
             }
             Some(AgentModal::Tree(t)) => {
                 t.step_selection(delta);

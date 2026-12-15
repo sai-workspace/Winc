@@ -1,5 +1,4 @@
-//! 【Winc Agent】【本地供应商管理浮层入口】渲染统一路由顶条与 Magpie 风格本地供应商三态视图
-//!（已配置总览列表 / 分类预设网格 / 单页编辑器）及底部状态提示。
+//! 【Winc Agent】【本地供应商管理浮层入口】渲染统一路由顶条、供应商目录、编辑器和操作提示。
 
 use cpui_render::{Frame, Rect};
 
@@ -50,11 +49,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         );
 
         match st.view {
-            ProvidersView::List => {
+            ProvidersView::List | ProvidersView::AddPreset => {
                 connect_providers::draw_list(app, frame, content_rect, st);
-            }
-            ProvidersView::AddPreset => {
-                connect_providers::draw_add_preset(app, frame, content_rect, st);
             }
             ProvidersView::Editor => {
                 connect_editor::draw_editor(app, frame, content_rect, st);
@@ -74,7 +70,16 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             let col = if *is_err { p.error } else { p.git_added };
             ui_text_small(frame, app, note_r.x, note_r, &shown, col, body);
         } else {
-            let path_tip = format!("配置文件：{}", display_models_path(&st.models_path));
+            let keys = if st.editor.is_some() {
+                if cfg!(target_os = "macos") {
+                    "Tab 切换字段   ↑↓ 选择   Enter 勾选模型   Cmd+S 保存   Cmd+Enter 保存并切换"
+                } else {
+                    "Tab 切换字段   ↑↓ 选择   Enter 勾选模型   Ctrl+S 保存   Ctrl+Enter 保存并切换"
+                }
+            } else {
+                "↑↓ 选择   Enter 打开   Esc 清空或返回"
+            };
+            let path_tip = format!("{keys}     {}", display_models_path(&st.models_path));
             let shown = truncate_end(frame, &path_tip, app.fonts.ui_small, note_r.w);
             ui_text_small(frame, app, note_r.x, note_r, &shown, p.text_dim, body);
         }

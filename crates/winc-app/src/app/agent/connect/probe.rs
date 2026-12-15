@@ -218,6 +218,10 @@ impl App {
                             }
                         }
                         ed.enriched_count = res.catalog_enriched_count;
+                        if !ed.models.is_empty() && ed.manual_model.text().is_empty() {
+                            ed.focused = ConnectFormField::ModelFilter;
+                            ed.cursor.reveal = true;
+                        }
                         ed.error = None;
                         let sel_n = ed.selected_model_count();
                         let summary = if sel_n == 0 {

@@ -28,6 +28,7 @@ pub(super) mod personal;
 pub(super) mod picker;
 pub(super) mod picker_chrome;
 pub(super) mod picker_context;
+mod picker_model;
 mod placement;
 pub(super) mod prompt_config;
 pub(super) mod route_hub;

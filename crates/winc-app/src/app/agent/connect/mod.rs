@@ -1,10 +1,7 @@
-//! 【Winc Agent】【本地供应商与双路由中心状态机】参考 Magpie 的 Providers 架构：
-//! - 顶栏提供「本地供应商 (`sai-kernel`) | ACP 后端」双向路由分段切换与实时生效路由状态；
-//! - 本地供应商页签支持三态平滑切换：已配置供应商列表（检索、Key 状态胶囊、一键启用）、
-//!   分类预设添加网格（本机服务 / 模型厂商 / 聚合中转）与单页编辑器（协议分段、异步探测、
-//!   手填模型、保存/保存并切换/删除）。
+//! 【Winc Agent】【本地供应商与双路由中心状态机】管理已配置供应商、预设目录与编辑草稿。
 
 pub(crate) mod actions;
+mod navigation;
 pub(crate) mod presets;
 pub(crate) mod probe;
 pub(crate) mod store_path;
@@ -17,7 +14,7 @@ use winc_agent::provider_store::{
     LocalProviderRecord, LocalProvidersSnapshot, is_local_server_url, load_local_providers_snapshot,
 };
 
-use self::presets::{PROVIDER_PRESETS, ProviderPresetSpec, find_preset_by_id};
+use self::presets::{ProviderPresetSpec, find_preset_by_id};
 use crate::field::TextField;
 
 /// 统一「接入与路由」面板的顶级路由页签。
@@ -32,9 +29,9 @@ pub(crate) enum RouteHubTab {
 /// 本地供应商页签内的子视图状态（参考 Magpie 的 list / addSheet / editor）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProvidersView {
-    /// 已配置本地供应商总览列表（无配置时自动在下方铺展常用预设快捷入口）
+    /// 统一目录，已配置项排在可添加的预设前面
     List,
-    /// 分类预设添加网格（本机服务 / 模型厂商 / 聚合中转 + 自定义入口）
+    /// 仅浏览供应商预设（本机服务 / 模型厂商 / 聚合中转）
     AddPreset,
     /// 单页供应商编辑器（新建预设、新建自定义或编辑已有供应商）
     Editor,
@@ -64,11 +61,11 @@ pub(crate) enum ConnectHit {
     RouteToLocalKernel,
     /// 聚焦列表/预设页顶部的搜索筛选框
     SearchField,
-    /// 进入「+ 添加供应商（分类预设网格）」子视图
+    /// 进入预设目录
     OpenAddPreset,
     /// 进入「+ 自定义供应商」空白单页编辑器
     OpenCustomEditor,
-    /// 从预设页或编辑器返回已配置供应商列表
+    /// 返回上一级目录
     BackToList,
     /// 点击已配置供应商第 `idx` 行进入单页编辑器
     EditProvider(usize),
@@ -118,6 +115,7 @@ pub(crate) struct ProviderEditorState {
     pub(crate) protocol: ProtocolChoice,
     pub(crate) models: Vec<DiscoveredModel>,
     pub(crate) model_filter: TextField,
+    pub(crate) cursor: navigation::ListCursor,
     pub(crate) manual_model: TextField,
     pub(crate) set_default: bool,
     pub(crate) fetching: bool,
@@ -162,6 +160,7 @@ impl ProviderEditorState {
                 .map(ProtocolChoice::from_wire_api)
                 .unwrap_or(ProtocolChoice::Auto),
             models: rec.models.clone(),
+            cursor: Default::default(),
             model_filter: TextField::default(),
             manual_model: TextField::default(),
             set_default: rec.is_default_provider || sole_provider,
@@ -199,6 +198,7 @@ impl ProviderEditorState {
             api_key: field_with_text(initial_key, true),
             key_visible: false,
             protocol: preset.protocol,
+            cursor: Default::default(),
             models: Vec::new(),
             model_filter: TextField::default(),
             manual_model: TextField::default(),
@@ -229,6 +229,7 @@ impl ProviderEditorState {
             api_key: TextField::masked(),
             key_visible: false,
             protocol: ProtocolChoice::Auto,
+            cursor: Default::default(),
             models: Vec::new(),
             model_filter: TextField::default(),
             manual_model: TextField::default(),
@@ -252,17 +253,7 @@ impl ProviderEditorState {
 
     /// 返回按 `model_filter` 筛选后的模型在 `self.models` 中的下标列表。
     pub(crate) fn filtered_model_indices(&self) -> Vec<usize> {
-        let q = self.model_filter.text().trim().to_ascii_lowercase();
-        self.models
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| {
-                q.is_empty()
-                    || m.id.to_ascii_lowercase().contains(&q)
-                    || m.name.to_ascii_lowercase().contains(&q)
-            })
-            .map(|(i, _)| i)
-            .collect()
+        super::model_search::rank(self.model_filter.text(), self.models.iter().map(|m| [m.id.as_str(), m.name.as_str()]))
     }
 
     /// 统计当前已勾选的模型数量。
@@ -368,7 +359,7 @@ impl ProviderEditorState {
             ConnectFormField::BaseUrl,
             ConnectFormField::ApiKey,
         ];
-        if self.models.len() > 6 {
+        if !self.models.is_empty() {
             order.push(ConnectFormField::ModelFilter);
         }
         order.push(ConnectFormField::ManualModelId);
@@ -379,6 +370,7 @@ impl ProviderEditorState {
             (pos + 1) % order.len()
         };
         self.focused = order[next];
+        self.cursor.reveal = true;
     }
 
     /// 判断屏幕坐标 `(x, y)` 是否落在本编辑器的任一文本输入框内。
@@ -437,6 +429,8 @@ pub(crate) struct ConnectModalState {
     pub(crate) snapshot: LocalProvidersSnapshot,
     pub(crate) view: ProvidersView,
     pub(crate) search: TextField,
+    pub(crate) cursor: navigation::ListCursor,
+    editor_origin: ProvidersView,
     pub(crate) editor: Option<ProviderEditorState>,
     pub(crate) scroll: f32,
     pub(crate) request_id: u64,
@@ -464,6 +458,8 @@ impl ConnectModalState {
             snapshot,
             view: ProvidersView::List,
             search: TextField::default(),
+            cursor: Default::default(),
+            editor_origin: ProvidersView::List,
             editor: None,
             scroll: 0.0,
             request_id: 0,
@@ -479,51 +475,6 @@ impl ConnectModalState {
             winc_agent::kernel::config_store::load_acp_config(Some(&self.models_path))
                 .effective_backends()
                 .len();
-    }
-
-    /// 按搜索关键词返回匹配的已配置供应商在 `snapshot.providers` 中的下标列表。
-    pub(crate) fn filtered_provider_indices(&self) -> Vec<usize> {
-        let q = self.search.text().trim().to_ascii_lowercase();
-        self.snapshot
-            .providers
-            .iter()
-            .enumerate()
-            .filter(|(_, rec)| {
-                if q.is_empty() {
-                    return true;
-                }
-                let preset_name = find_preset_by_id(&rec.id)
-                    .map(|p| p.name.to_ascii_lowercase())
-                    .unwrap_or_default();
-                rec.id.to_ascii_lowercase().contains(&q)
-                    || preset_name.contains(&q)
-                    || rec.host.to_ascii_lowercase().contains(&q)
-                    || rec.base_url.to_ascii_lowercase().contains(&q)
-                    || rec
-                        .models
-                        .iter()
-                        .any(|m| m.id.to_ascii_lowercase().contains(&q))
-            })
-            .map(|(i, _)| i)
-            .collect()
-    }
-
-    /// 按搜索关键词返回匹配的预设目录索引（供 Magpie 分类预设网格过滤）。
-    pub(crate) fn filtered_preset_indices(&self, kind: presets::ProviderKind) -> Vec<usize> {
-        let q = self.search.text().trim().to_ascii_lowercase();
-        PROVIDER_PRESETS
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.kind == kind)
-            .filter(|(_, p)| {
-                q.is_empty()
-                    || p.id.to_ascii_lowercase().contains(&q)
-                    || p.name.to_ascii_lowercase().contains(&q)
-                    || p.base_url.to_ascii_lowercase().contains(&q)
-                    || p.note.to_ascii_lowercase().contains(&q)
-            })
-            .map(|(i, _)| i)
-            .collect()
     }
 
     /// 判断给定预设 ID 是否已存在于当前 `models.json` 已配置供应商中。

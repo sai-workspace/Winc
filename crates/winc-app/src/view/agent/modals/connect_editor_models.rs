@@ -1,6 +1,6 @@
 //! 【Winc Agent】【本地供应商模型清单卡片绘制】承载单页编辑器内的模型探测与勾选子视图：
 //! - 头部：已选/总数统计、`全选`、`全不选` 与异步 `探测模型` 紧凑按钮组；
-//! - 筛选与手填：模型超过 6 项时自动展开筛选框，并提供逗号分隔手填模型 ID 追加行；
+//! - 筛选与手填：有模型时显示筛选框，并提供逗号分隔手填模型 ID 追加行；
 //! - 多选行：复选框、模型 ID 与上下文/输出/思考/多模态元信息徽标。
 
 use cpui_render::{Font, Frame, Rect};
@@ -12,9 +12,6 @@ use crate::icons;
 use crate::theme::RADIUS_ROW;
 use crate::view::agent::ui;
 use crate::view::{ButtonRole, draw_action_button, draw_bar_field, truncate_end, ui_text_small};
-
-/// 列表卡片单次最多展开的模型行数（超出后引导通过上方筛选框精确过滤）。
-pub(super) const MAX_VISIBLE_MODEL_ROWS: usize = 48;
 
 /// 计算模型清单卡片的总高度（逻辑像素）。
 ///
@@ -30,18 +27,12 @@ pub(super) fn measure_models_panel_height(
     show_filter: bool,
     row_h: f32,
 ) -> f32 {
-    let shown_rows = filtered_count.min(MAX_VISIBLE_MODEL_ROWS);
-    let overflow_h = if filtered_count > MAX_VISIBLE_MODEL_ROWS {
-        20.0
-    } else {
-        0.0
-    };
     34.0 + if show_filter { 34.0 } else { 0.0 }
         + 36.0
-        + if shown_rows == 0 {
+        + if filtered_count == 0 {
             28.0
         } else {
-            shown_rows as f32 * row_h + 6.0 + overflow_h
+            filtered_count as f32 * row_h + 6.0
         }
 }
 
@@ -153,7 +144,7 @@ pub(super) fn draw_models_panel(
     }
     y += 30.0;
 
-    // 2. 可选模型筛选框（模型超过 6 个时展示）
+    // 2. 有模型时显示筛选框和键盘操作提示
     if show_filter {
         let fr = Rect::new(inner_x, y, inner_w, 26.0);
         if fr.bottom() >= clip.y && fr.y <= clip.bottom() {
@@ -166,7 +157,7 @@ pub(super) fn draw_models_panel(
                 frame,
                 fr.inset(8.0, 0.0),
                 &mut ed.model_filter,
-                "筛选已探测模型…",
+                "搜索模型，↑↓ 选择，Enter 勾选或取消…",
                 focused,
             );
             if focused {
@@ -235,15 +226,18 @@ pub(super) fn draw_models_panel(
         return;
     }
 
-    for (pos, &orig_idx) in filtered.iter().take(MAX_VISIBLE_MODEL_ROWS).enumerate() {
-        let rr = Rect::new(inner_x, y, inner_w, row_h - 2.0);
-        y += row_h;
+    let first = ((clip.y - y) / row_h).floor().max(0.0) as usize;
+    let end = ((clip.bottom() - y) / row_h).ceil().max(0.0) as usize;
+    for (pos, &orig_idx) in filtered.iter().enumerate().take(end).skip(first) {
+        let rr = Rect::new(inner_x, y + pos as f32 * row_h, inner_w, row_h - 2.0);
         if rr.bottom() < clip.y || rr.y > clip.bottom() {
             continue;
         }
         let m = &ed.models[orig_idx];
         let hit = AgentHit::Connect(ConnectHit::ToggleModel(pos));
-        if hover == Some(hit) {
+        if ed.focused == ConnectFormField::ModelFilter && pos == ed.cursor.index {
+            frame.rect_clipped(rr, RADIUS_ROW, ui::neutral_selected(&p, p.popup_bg), clip);
+        } else if hover == Some(hit) {
             frame.rect_clipped(rr, RADIUS_ROW, p.hover, clip);
         }
         let cb = Rect::new(rr.x + 4.0, rr.y + (rr.h - 14.0) / 2.0, 14.0, 14.0);
@@ -297,15 +291,4 @@ pub(super) fn draw_models_panel(
         app.hits.agent.push(rr.intersect(clip), hit);
     }
 
-    if filtered.len() > MAX_VISIBLE_MODEL_ROWS {
-        let more_r = Rect::new(inner_x, y, inner_w, 18.0);
-        if more_r.bottom() >= clip.y && more_r.y <= clip.bottom() {
-            let tip = format!(
-                "当前仅展示前 {MAX_VISIBLE_MODEL_ROWS} 项（共 {} 项），请在上方筛选框输入关键词定位或点击「全选」",
-                filtered.len()
-            );
-            let shown = truncate_end(frame, &tip, app.fonts.ui_small, more_r.w);
-            ui_text_small(frame, app, more_r.x, more_r, &shown, p.text_dim, clip);
-        }
-    }
 }

@@ -79,7 +79,7 @@ impl App {
                     if p.context_custom_open && p.context_focus {
                         p.context_error = None;
                     } else {
-                        p.selected = 0;
+                        p.sync_filter();
                     }
                 }
                 Some(AgentModal::Skills(st)) => st.scroll = 0.0,
@@ -157,6 +157,10 @@ impl App {
 
         // 2. 焦点在 Agent 各类输入框时：优先处理弹窗 Ctrl/Cmd+S 保存、图片粘贴与跨区文本复制
         if focus == AgentFocus::Modal && action == Save {
+            if matches!(&self.agent.modal, Some(AgentModal::Connect(st)) if st.editor.is_some()) {
+                self.connect_save_editor(false);
+                return true;
+            }
             if matches!(&self.agent.modal, Some(AgentModal::PersonalHub(st)) if st.profile.focus.is_some() && st.profile.section!=super::personal_panel::Section::Archive)
             {
                 use super::personal_panel::{PersonalHit, Preference};

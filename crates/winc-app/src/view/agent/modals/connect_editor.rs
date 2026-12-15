@@ -114,12 +114,23 @@ pub(super) fn draw_editor(
     );
     let sb_w = 8.0;
     let filtered_models = ed.filtered_model_indices();
-    let show_model_filter = ed.models.len() > 6;
+    let show_model_filter = !ed.models.is_empty();
     let model_row_h = 29.0;
     let models_box_h =
         measure_models_panel_height(filtered_models.len(), show_model_filter, model_row_h);
     let total_h = 54.0 + 56.0 + 56.0 + models_box_h + 32.0 + 8.0;
     let max_scroll = (total_h - view_r.h).max(0.0);
+    ed.cursor.sync(ed.model_filter.text(), filtered_models.len());
+    // 3. 长清单重新筛选时一并显示搜索框和首项，移动到后续行时只跟随游标
+    let (target_y, target_h) = match ed.focused {
+        ConnectFormField::ProviderId => (0.0, 48.0),
+        ConnectFormField::BaseUrl => (54.0, 48.0),
+        ConnectFormField::ApiKey => (110.0, 48.0),
+        ConnectFormField::ManualModelId => (if show_model_filter { 234.0 } else { 202.0 }, 26.0),
+        ConnectFormField::ModelFilter if ed.cursor.index == 0 => (202.0, 66.0 + model_row_h),
+        ConnectFormField::ModelFilter => (268.0 + ed.cursor.index as f32 * model_row_h, model_row_h),
+    };
+    ed.cursor.reveal_row(&mut st.scroll, target_y, target_h, view_r.h);
     st.scroll = st.scroll.clamp(0.0, max_scroll);
     let content_w = if max_scroll > 0.5 {
         (view_r.w - sb_w - 6.0).max(180.0)

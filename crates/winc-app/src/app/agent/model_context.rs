@@ -104,6 +104,9 @@ impl AgentPickerState {
 
     /// 按当前筛选词返回匹配条目在 `items` 中的下标列表。
     pub(crate) fn filtered_indices(&self) -> Vec<usize> {
+        if self.kind == AgentPickerKind::Model {
+            return super::model_search::matches(&self.items, self.filter.text());
+        }
         if !self.shows_search() {
             return (0..self.items.len()).collect();
         }
@@ -120,6 +123,32 @@ impl AgentPickerState {
             })
             .map(|(i, _)| i)
             .collect()
+    }
+
+    /// 在绘制、移动和确认前同步查询，避免连续输入时使用上一帧的行号。
+    pub(crate) fn sync_filter(&mut self) {
+        if self.shows_search() && self.last_filter != self.filter.text() {
+            self.last_filter = self.filter.text().to_owned();
+            self.scroll = 0.0;
+            self.selected = if self.kind == AgentPickerKind::Model && self.last_filter.is_empty() {
+                self.items.iter().position(|item| item.active).unwrap_or(0)
+            } else {
+                0
+            };
+            self.reveal_selected = true;
+        }
+    }
+
+    /// 用最新候选刷新当前浮层，保留选中模型的完整 ID，首次加载定位当前模型。
+    pub(super) fn refresh_models(&mut self, items: Vec<AgentPickerItem>) {
+        self.sync_filter();
+        let old = self.filtered_indices().get(self.selected).map(|&i| self.items[i].id.clone());
+        self.items = items;
+        let filtered = self.filtered_indices();
+        let next = filtered.iter().position(|&i| Some(&self.items[i].id) == old.as_ref())
+            .or_else(|| filtered.iter().position(|&i| self.items[i].active)).unwrap_or(0);
+        self.reveal_selected |= next != self.selected;
+        self.selected = next;
     }
 }
 

@@ -106,11 +106,7 @@ impl App {
             }
             ConnectHit::OpenAddPreset => {
                 if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
-                    st.view = ProvidersView::AddPreset;
-                    st.editor = None;
-                    st.search.set_text("");
-                    st.scroll = 0.0;
-                    st.status_note = None;
+                    st.show_directory(ProvidersView::AddPreset);
                 }
                 self.focus = Focus::Agent(crate::app::AgentFocus::Modal);
                 self.reset_blink();
@@ -118,10 +114,7 @@ impl App {
             }
             ConnectHit::OpenCustomEditor => {
                 if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
-                    st.view = ProvidersView::Editor;
-                    st.editor = Some(ProviderEditorState::new_custom());
-                    st.scroll = 0.0;
-                    st.status_note = None;
+                    st.open_editor(ProviderEditorState::new_custom(), hit);
                 }
                 self.focus = Focus::Agent(crate::app::AgentFocus::Modal);
                 self.reset_blink();
@@ -129,10 +122,7 @@ impl App {
             }
             ConnectHit::BackToList => {
                 if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
-                    st.view = ProvidersView::List;
-                    st.editor = None;
-                    st.scroll = 0.0;
-                    st.status_note = None;
+                    st.back();
                 }
                 self.focus = Focus::Agent(crate::app::AgentFocus::Modal);
                 self.request_redraw();
@@ -142,10 +132,7 @@ impl App {
                     && let Some(rec) = st.snapshot.providers.get(idx).cloned()
                 {
                     let sole = st.snapshot.providers.len() <= 1;
-                    st.editor = Some(ProviderEditorState::from_existing(&rec, sole));
-                    st.view = ProvidersView::Editor;
-                    st.scroll = 0.0;
-                    st.status_note = None;
+                    st.open_editor(ProviderEditorState::from_existing(&rec, sole), hit);
                 }
                 self.focus = Focus::Agent(crate::app::AgentFocus::Modal);
                 self.reset_blink();
@@ -226,10 +213,7 @@ impl App {
                 }
                 None => ProviderEditorState::from_preset(preset),
             };
-            st.editor = Some(editor);
-            st.view = ProvidersView::Editor;
-            st.scroll = 0.0;
-            st.status_note = None;
+            st.open_editor(editor, ConnectHit::PickPreset(preset_idx));
         }
         self.focus = Focus::Agent(crate::app::AgentFocus::Modal);
         self.reset_blink();
@@ -267,6 +251,10 @@ impl App {
             && let Some(m) = ed.models.get_mut(orig)
         {
             m.selected = !m.selected;
+            ed.cursor.index = filtered_pos;
+            ed.focused = ConnectFormField::ModelFilter;
+            ed.error = None;
+            st.status_note = None;
         }
         self.request_redraw();
     }
@@ -361,9 +349,7 @@ impl App {
                     self.notify_builtin_reload_models(set_def.then_some(target_spec));
                     if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
                         st.reload_snapshot();
-                        st.view = ProvidersView::List;
-                        st.editor = None;
-                        st.scroll = 0.0;
+                        st.show_directory(ProvidersView::List);
                         let msg = format!(
                             "已保存 `{eff_pid}`（{} 个模型）→ {shown_path}",
                             chosen.len()
@@ -405,9 +391,7 @@ impl App {
                 let msg = format!("已移除本地供应商 `{id}`");
                 if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
                     st.reload_snapshot();
-                    st.view = ProvidersView::List;
-                    st.editor = None;
-                    st.scroll = 0.0;
+                    st.show_directory(ProvidersView::List);
                     st.status_note = Some((msg.clone(), false));
                 }
                 self.agent.push_toast(msg, false);
@@ -528,24 +512,12 @@ impl App {
 
     /// 处理本地供应商面板中的 `Enter` 提交快捷键。
     pub(crate) fn handle_agent_connect_enter(&mut self) {
-        let action = match &self.agent.modal {
-            Some(AgentModal::Connect(st)) => match st.view {
-                ProvidersView::Editor => st.editor.as_ref().map(|ed| match ed.focused {
-                    ConnectFormField::ManualModelId if !ed.manual_model.text().trim().is_empty() => {
-                        ConnectHit::AddManualModel
-                    }
-                    _ if ed.models.is_empty() && ed.manual_model.text().trim().is_empty() => {
-                        ConnectHit::FetchModels
-                    }
-                    _ => ConnectHit::SaveAndActivate,
-                }),
-                ProvidersView::List | ProvidersView::AddPreset => None,
-            },
-            _ => None,
-        };
-        if let Some(hit) = action {
+        if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
+            && let Some(hit) = st.enter_action()
+        {
             self.handle_agent_connect_hit(hit, 0.0, 0.0);
         }
+        self.request_redraw();
     }
 
     /// 处理本地供应商面板中的 `Escape` 回退逻辑（优先从子页返回列表，顶层再关闭浮层）。
@@ -553,13 +525,18 @@ impl App {
     /// 返回:
     /// - 若已被子视图消费返回 `true`，调用方可不再关闭整个弹窗
     pub(crate) fn handle_agent_connect_escape(&mut self) -> bool {
-        if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
-            && st.view != ProvidersView::List
-        {
-            st.view = ProvidersView::List;
-            st.editor = None;
-            st.scroll = 0.0;
-            st.status_note = None;
+        if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
+            if let Some(ed) = &mut st.editor
+                && ed.focused == ConnectFormField::ModelFilter && !ed.model_filter.text().is_empty()
+            {
+                ed.model_filter.set_text("");
+            } else if st.editor.is_none() && !st.search.text().is_empty() {
+                st.search.set_text("");
+            } else if st.view != ProvidersView::List {
+                st.back();
+            } else {
+                return false;
+            }
             self.request_redraw();
             return true;
         }

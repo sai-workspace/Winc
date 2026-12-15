@@ -102,31 +102,7 @@ impl App {
                     .iter()
                     .find(|c| c.id == "model" || c.category == "model");
                 let list = opt
-                    .map(|c| {
-                        c.options
-                            .iter()
-                            .map(|o| {
-                                let is_cur = o.value == c.current_value;
-                                let prov_tag = is_builtin
-                                    .then(|| o.value.split_once('/').map(|(prov, _)| prov.trim()))
-                                    .flatten()
-                                    .filter(|s| !s.is_empty());
-                                let badge = match (is_cur, prov_tag) {
-                                    (true, Some(prov)) => format!("当前 · {prov}"),
-                                    (true, None) => "当前".into(),
-                                    (false, Some(prov)) => prov.to_owned(),
-                                    (false, None) => String::new(),
-                                };
-                                AgentPickerItem {
-                                    id: o.value.clone(),
-                                    label: o.name.clone(),
-                                    detail: o.description.clone(),
-                                    badge,
-                                    active: is_cur,
-                                }
-                            })
-                            .collect()
-                    })
+                    .map(|c| super::model_search::model_items(c, is_builtin))
                     .unwrap_or_default();
                 ("切换路由与模型 (/model · /connect)".into(), list)
             }
@@ -200,18 +176,24 @@ impl App {
 
     /// 确认并应用 Picker 中选中的项。
     pub(crate) fn commit_agent_picker_selection(&mut self, filtered_idx: Option<usize>) {
-        let Some(AgentModal::Picker(picker)) = self.agent.modal.take() else {
+        let Some(AgentModal::Picker(mut picker)) = self.agent.modal.take() else {
             return;
         };
+        picker.sync_filter();
         let target_idx = filtered_idx.unwrap_or(picker.selected);
         let chosen = picker
             .filtered_indices()
             .get(target_idx)
             .and_then(|&orig_idx| picker.items.get(orig_idx))
             .cloned();
+        if chosen.is_none() && picker.kind == AgentPickerKind::Model {
+            self.agent.modal = Some(AgentModal::Picker(picker));
+            self.request_redraw();
+            return;
+        }
         if let Some(item) = chosen {
             match picker.kind {
-                AgentPickerKind::Model => self.apply_agent_config_option("model", &item.id),
+                AgentPickerKind::Model => self.apply_model_value(&item.id),
                 AgentPickerKind::Effort => {
                     self.apply_agent_config_option("thought_level", &item.id);
                 }

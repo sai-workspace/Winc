@@ -19,6 +19,84 @@ use crate::app::agent::connect::presets::PROVIDER_PRESETS;
 use crate::app::agent::connect::{ConnectModalState, ProvidersView};
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind, ConnectHit, RouteHubTab};
 
+/// 【Winc Agent】【供应商导航】检验搜索、返回、长清单勾选与显式保存的完整流程。
+#[test]
+fn provider_search_and_model_checklist_are_keyboard_accessible() {
+    let (mut app, dir) = build_route_test_app("provider-navigation", false);
+    let path = dir.join("models.json");
+    app.open_agent_connect_modal_with_path(path.clone());
+    // 1. 连续按键不依赖绘制帧，列表末项也能滚入视口
+    assert!(app.step_agent_modal_cursor(100));
+    paint(&mut app);
+    let Some(AgentModal::Connect(st)) = &mut app.agent.modal else { unreachable!() };
+    assert!(st.scroll > 0.0);
+    st.search.set_text("ollama");
+    app.handle_agent_connect_enter();
+    assert!(app.handle_agent_connect_escape());
+    let Some(AgentModal::Connect(st)) = &app.agent.modal else { unreachable!() };
+    assert_eq!(st.search.text(), "ollama");
+    assert_eq!(st.view, ProvidersView::List);
+    app.handle_agent_connect_enter();
+    let Some(AgentModal::Connect(st)) = &mut app.agent.modal else { unreachable!() };
+    let ed = st.editor.as_mut().unwrap();
+    assert_eq!(ed.provider_id.text(), "ollama");
+    ed.models = (0..75).map(|i| DiscoveredModel {
+        id: format!("local-{i:02}"),
+        selected: false,
+        ..Default::default()
+    }).collect();
+    ed.focused = crate::app::agent::ConnectFormField::ModelFilter;
+    // 2. 末项可以通过键盘和鼠标访问，回车只改变草稿
+    assert!(app.step_agent_modal_cursor(74));
+    paint(&mut app);
+    assert!(app.hits.agent.hit_rect(AgentHit::Connect(ConnectHit::ToggleModel(74))).is_some());
+    app.handle_agent_connect_enter();
+    assert!(!path.exists());
+    let Some(AgentModal::Connect(st)) = &mut app.agent.modal else { unreachable!() };
+    let ed = st.editor.as_mut().unwrap();
+    assert!(ed.models[74].selected);
+    ed.model_filter.set_text("local-07");
+    app.handle_agent_connect_enter();
+    assert!(app.handle_agent_connect_escape());
+    assert!(!path.exists());
+    // 3. 全局保存只写入供应商配置，保存后可反查模型且预设不重复出现
+    assert!(app.try_run_agent_focus_action(crate::app::AgentFocus::Modal, crate::keymap::Action::Save));
+    let snapshot = load_local_providers_snapshot(Some(&path));
+    assert_eq!(snapshot.providers[0].models.len(), 2);
+    let Some(AgentModal::Connect(st)) = &mut app.agent.modal else { unreachable!() };
+    assert!(!st.rows().contains(&ConnectHit::PickPreset(0)));
+    st.search.set_text("local-74");
+    assert_eq!(st.rows(), [ConnectHit::EditProvider(0)]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 【Winc Agent】【模型命令】同名模型进入筛选，无结果按回车仍允许修正输入。
+#[test]
+fn ambiguous_model_query_opens_picker_and_empty_enter_keeps_it_open() {
+    let (mut app, dir) = build_route_test_app("ambiguous-model", true);
+    app.agent.config_options = vec![ConfigOption {
+        id: "model".into(),
+        name: "Model".into(),
+        category: "model".into(),
+        current_value: "beta/sonnet-4".into(),
+        options: ["alpha", "beta"].into_iter().map(|id| ConfigChoice {
+            value: format!("{id}/sonnet-4"),
+            name: "Sonnet 4".into(),
+            description: "200k".into(),
+        }).collect(),
+    }];
+    app.execute_agent_input_text("/model sonnet-4".into());
+    assert!(app.step_agent_modal_cursor(1));
+    paint(&mut app);
+    let Some(AgentModal::Picker(p)) = &mut app.agent.modal else { unreachable!() };
+    assert_eq!(p.filter.text(), "sonnet-4");
+    assert_eq!(p.selected, 1);
+    p.filter.set_text("missing-model");
+    app.commit_agent_picker_selection(None);
+    assert!(matches!(app.agent.modal, Some(AgentModal::Picker(_))));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 构建离线测试 App 并展开 Agent 宽屏视图，返回 `(App, 临时目录)`。
 fn build_route_test_app(name: &str, dark: bool) -> (App, PathBuf) {
     let dir = sample_folder(name);

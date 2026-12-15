@@ -61,22 +61,12 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
 
         // 1. 按候选数与扩展区计算自适应紧凑浮层高宽，并同步筛选词变化复位滚动
         let has_search = picker.shows_search();
-        let cur_filter = if has_search {
-            picker.filter.text().to_owned()
-        } else {
-            String::new()
-        };
-        if cur_filter != picker.last_filter {
-            picker.last_filter = cur_filter;
-            picker.scroll = 0.0;
-            picker.selected = 0;
-            picker.reveal_selected = true;
-        }
+        picker.sync_filter();
         let filtered = picker.filtered_indices();
         let has_detail = picker.items.iter().any(|it| !it.detail.trim().is_empty());
-        let row_h: f32 = if has_detail { 38.0 } else { 30.0 };
+        let row_h: f32 = if is_model_hub { 34.0 } else if has_detail { 38.0 } else { 30.0 };
         let max_rows = if is_model_hub {
-            if context_h > 0.0 && has_effort_bar { 5 } else { 6 }
+            if context_h > 0.0 && has_effort_bar { 6 } else { 8 }
         } else if has_search {
             7
         } else {
@@ -98,7 +88,8 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             visible_rows as f32 * row_h
         };
         let effort_h = if has_effort_bar { 56.0 } else { 0.0 };
-        let footer_h = context_h + effort_h;
+        let hint_h = if is_model_hub { 22.0 } else { 0.0 };
+        let footer_h = context_h + effort_h + hint_h;
 
         let win = app.layout.window;
         let target_w = preferred_popover_width(picker);
@@ -170,6 +161,9 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             (card.w - 12.0).max(40.0),
             (list_bottom - cursor_y).max(26.0),
         );
+        if is_model_hub {
+            super::picker_model::draw_hint(app, frame, card, list.bottom(), filtered.len(), picker);
+        }
         if filtered.is_empty() {
             picker.selected = 0;
             picker.scroll = 0.0;
@@ -180,7 +174,11 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                 app,
                 list.x + 8.0,
                 Rect::new(list.x, list.y + 4.0, list.w, 22.0),
-                "未找到匹配项",
+                if is_model_hub && picker.items.is_empty() {
+                    "暂无模型，可通过右上角的 + 管理接入"
+                } else {
+                    "未找到匹配项"
+                },
                 p.text_dim,
                 list,
             );
@@ -237,6 +235,11 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                 // 先压入裁剪后的整行命中区，再按需压入右侧关闭按钮，确保逆序命中测试优先命中关闭键
                 app.hits.agent.push(row_clip, hit);
 
+                if is_model_hub {
+                    super::picker_model::draw_row(app, frame, row, row_clip, item);
+                    continue;
+                }
+
                 let mut right_edge = row.right() - 10.0;
                 let can_close = picker.kind == AgentPickerKind::Session
                     && item.id.starts_with("tab|")
@@ -290,10 +293,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                     right_edge = right_edge - bw - 8.0;
                 }
 
-                let has_logo = matches!(
-                    picker.kind,
-                    AgentPickerKind::Model | AgentPickerKind::Backend
-                );
+                let has_logo = picker.kind == AgentPickerKind::Backend;
                 let text_x = if has_logo {
                     let logo_col = if item.active || is_sel || row_hov {
                         p.text
@@ -417,7 +417,7 @@ fn compact_picker_title(kind: AgentPickerKind, raw_title: &str) -> &str {
 /// 返回搜索框简短占位提示。
 fn search_placeholder(kind: AgentPickerKind) -> &'static str {
     match kind {
-        AgentPickerKind::Model => "搜索模型…",
+        AgentPickerKind::Model => "搜索模型或供应商，可用空格组合关键词…",
         AgentPickerKind::Session => "搜索历史对话…",
         AgentPickerKind::Workspace => "搜索工作区…",
         _ => "过滤选项…",

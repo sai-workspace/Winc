@@ -162,30 +162,34 @@ impl App {
         self.switch_agent_backend_tab(spec, resume_session_id, resume_cwd);
     }
 
-    /// 切换模型：精确或模糊匹配当前配置选项，并写入内核。
+    /// 根据命令参数切换唯一匹配的模型，有歧义时打开带查询词的列表。
     pub(crate) fn apply_agent_model_by_query(&mut self, query: &str) {
-        let q = query.trim().to_ascii_lowercase();
-        let found = self
-            .agent
-            .config_options
-            .iter()
+        let query = query.trim();
+        let items = self.agent.config_options.iter()
             .find(|c| c.id == "model" || c.category == "model")
-            .and_then(|opt| {
-                opt.options
-                    .iter()
-                    .find(|c| {
-                        c.value.eq_ignore_ascii_case(&q)
-                            || c.name.eq_ignore_ascii_case(&q)
-                            || c.value.to_ascii_lowercase().contains(&q)
-                            || c.name.to_ascii_lowercase().contains(&q)
-                    })
-                    .map(|c| (opt.id.clone(), c.value.clone()))
-            });
-        if let Some((config_id, val)) = found {
-            self.apply_agent_config_option(&config_id, &val);
+            .map(|opt| super::model_search::model_items(opt, self.active_agent_backend_id() == "builtin"))
+            .unwrap_or_default();
+        if items.is_empty() {
+            // 1. 兼容未公布模型清单的后端
+            self.apply_model_value(query);
+        } else if let Some(index) = super::model_search::unique(&items, query) {
+            self.apply_model_value(&items[index].id);
         } else {
-            self.apply_agent_config_option("model", query.trim());
+            self.open_agent_picker(AgentPickerKind::Model);
+            if let Some(super::AgentModal::Picker(picker)) = &mut self.agent.modal {
+                picker.filter.set_text(query);
+                picker.filter.set_caret(query.len(), false);
+                picker.sync_filter();
+            }
         }
+    }
+
+    /// 将完整模型 ID 下发至后端声明的模型配置项。
+    pub(super) fn apply_model_value(&mut self, value: &str) {
+        let key = self.agent.config_options.iter()
+            .find(|c| c.id == "model" || c.category == "model")
+            .map_or_else(|| "model".to_owned(), |c| c.id.clone());
+        self.apply_agent_config_option(&key, value);
     }
 
     /// 通用下发 `SetConfigOption` 并记录用户的思考等级偏好。
