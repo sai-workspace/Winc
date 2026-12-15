@@ -59,6 +59,19 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 "查看长程目标状态 (/goal)".to_owned()
             }
         }
+        AgentHit::PickerProvider(i) | AgentHit::PickerBackendTab(i) => {
+            let Some(crate::app::agent::AgentModal::Picker(p)) = &app.agent.modal else { return None };
+            if matches!(hit, AgentHit::PickerProvider(_)) {
+                format!("筛选供应商 · {}", p.items.get(i)?.provider())
+            } else {
+                format!("切换后端 · {}", p.route_tabs.get(i)?.label)
+            }
+        }
+        AgentHit::PickerContextToggle => app.agent_model_context_limit_view()?.summary_label,
+        AgentHit::PickerEffortOption(i) => {
+            let opt = app.agent.config_options.iter().find(|c| c.id == "thought_level" || c.category == "thought_level")?;
+            format!("思考强度 · {}", opt.options.get(i)?.name)
+        }
         AgentHit::PickerAddProvider => "管理本地供应商与 ACP 路由 (/connect · /acp config)".to_owned(),
         AgentHit::PickerAddWorkspace => "浏览本地文件夹并在该工作区新建对话".to_owned(),
         AgentHit::PickerContextOption(opt_idx) => {

@@ -1,7 +1,7 @@
 //! 【Winc Agent】【左侧消息跳转轨道视图】参考 Codex 桌面版与 `sai/web` 左侧消息概览细节点：
 //! - 在时间线左侧垂直居中排布极简水平刻度线，对应每一轮用户消息锚点；
 //! - 当前视口所处轮次以强调色加长高亮，悬停任意刻度即在右侧浮现柔和摘要卡片（状态、用户标题、助手摘要、关联文件标签）；
-//! - 点击刻度退出自动跟随并平滑缓动滚动至该轮用户消息，窄停靠栏与不可滚短会话自动隐藏。
+//! - 点击刻度退出自动跟随并平滑滚动至该轮用户消息，窄停靠栏自动隐藏。
 
 use cpui_render::{Color, Font, Frame, Rect};
 use winc_agent::transcript::{Entry, EntryKind};
@@ -22,8 +22,6 @@ use crate::view::{truncate_end, ui_text_small};
 pub(super) const MIN_RAIL_TIMELINE_W: f32 = 540.0;
 /// 展示左侧概览轨道所需的最小时间线高度。
 const MIN_RAIL_TIMELINE_H: f32 = 120.0;
-/// 时间线可滚动余量超过该阈值时才展示跳转轨道（避免单屏短对话出现无效刻度）。
-const MIN_SCROLL_OVERFLOW: f32 = 24.0;
 /// 轨道激活时在中等宽屏下预留的对称左右避让留白（宽屏 >= 814px 时与默认 14px 居中列完全重合）。
 pub(super) const RAIL_CLEARANCE_PAD: f32 = 34.0;
 /// 轨道距时间线左边界的水平留白。
@@ -44,17 +42,12 @@ const MAX_RAIL_H: f32 = 220.0;
 /// - `timeline_rect`: 时间线可视区域
 ///
 /// 返回:
-/// - 当可视区尺寸足够且存在至少 2 轮用户消息时返回 `true`
+/// - 当可视区尺寸足够且存在用户消息时返回 `true`
 pub(super) fn should_reserve_rail_clearance(entries: &[Entry], timeline_rect: Rect) -> bool {
     if timeline_rect.w < MIN_RAIL_TIMELINE_W || timeline_rect.h < MIN_RAIL_TIMELINE_H {
         return false;
     }
-    let user_turns = entries
-        .iter()
-        .filter(|e| matches!(e.kind, EntryKind::User { .. }))
-        .take(2)
-        .count();
-    user_turns >= 2
+    entries.iter().any(|e| matches!(e.kind, EntryKind::User { .. }))
 }
 
 /// 在时间线左侧垂直居中绘制用户消息跳转刻度轨道，并在悬停时展示柔和摘要卡片。
@@ -76,15 +69,12 @@ pub(super) fn draw_overview_rail(
     scroll: f32,
     max_scroll: f32,
 ) {
-    // 1. 窄面板、单轮对话或未超出单屏可滚阈值时自动隐藏轨道
-    if rect.w < MIN_RAIL_TIMELINE_W
-        || rect.h < MIN_RAIL_TIMELINE_H
-        || max_scroll <= MIN_SCROLL_OVERFLOW
-    {
+    // 1. 【Winc Agent】【消息速览】单轮和短会话也按实际提问数量绘制刻度
+    if rect.w < MIN_RAIL_TIMELINE_W || rect.h < MIN_RAIL_TIMELINE_H {
         return;
     }
     let ticks = collect_overview_ticks(entries, anchors, app.agent.busy);
-    if ticks.len() < 2 {
+    if ticks.is_empty() {
         return;
     }
 
@@ -95,7 +85,11 @@ pub(super) fn draw_overview_rail(
         .overview_targets
         .extend(ticks.iter().map(|it| it.content_top));
 
-    let active_idx = resolve_active_tick_index(&ticks, scroll, rect.h);
+    let active_idx = if app.agent.auto_follow || (max_scroll > 0.0 && scroll >= max_scroll - 0.5) {
+        ticks.len() - 1
+    } else {
+        resolve_active_tick_index(&ticks, scroll, rect.h)
+    };
     let hovered_idx = if app.agent.modal.is_none() {
         match app.pointer.hover {
             Hover::Agent(AgentHit::OverviewTick(i)) if i < ticks.len() => Some(i),
@@ -112,8 +106,8 @@ pub(super) fn draw_overview_rail(
     let rail_h = ideal_h.clamp(32.0, max_rail_h);
     let rail_y = (rect.y + (rect.h - rail_h) / 2.0).round();
     let track_h = (rail_h - TRACK_INSET * 2.0).max(0.0);
-    let gap = PREFERRED_GAP.min(track_h / (ticks.len() - 1) as f32);
-    let hit_h = gap.clamp(6.0, 14.0);
+    let gap = PREFERRED_GAP.min(track_h / (ticks.len() - 1).max(1) as f32);
+    let hit_h = gap.max(1.0);
 
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
@@ -136,15 +130,10 @@ pub(super) fn draw_overview_rail(
             hovered_tick_y = Some(tick_y);
         }
 
-        let (bar_w, bar_h, bar_col) = if is_hovered {
-            (16.0_f32, 2.4_f32, p.accent)
-        } else if is_active {
-            let col = if hovered_idx.is_some() {
-                p.accent.alpha(0.62)
-            } else {
-                p.accent
-            };
-            (13.5, 2.0, col)
+        let (bar_w, bar_h, bar_col) = if is_active {
+            (16.0_f32, 3.0_f32, p.accent)
+        } else if is_hovered {
+            (13.5, 2.0, p.text_muted)
         } else if tick.status == OverviewTurnStatus::Running {
             (10.0, 1.6, p.accent.alpha(0.55))
         } else {

@@ -119,6 +119,11 @@ impl App {
                 }
             }
             AgentModal::Picker(picker) => {
+                if picker.rail_area.contains(x, y) && picker.rail_max > 0.0 {
+                    picker.rail_scroll = (picker.rail_scroll - dy).clamp(0.0, picker.rail_max);
+                    self.request_redraw();
+                    return true;
+                }
                 let max = picker.max_scroll.max(
                     (self.hits.agent.modal_scroll_content - self.hits.agent.modal_scroll_viewport)
                         .max(0.0),

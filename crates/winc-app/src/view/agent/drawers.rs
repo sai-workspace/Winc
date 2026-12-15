@@ -69,7 +69,7 @@ fn permission_inline_widths(
 /// 返回:
 /// - 抽屉区域逻辑高度
 pub(super) fn measure_drawer_height(app: &App, frame: &mut Frame<'_>, panel_w: f32) -> f32 {
-    let (_, col_w) = ui::column_span(Rect::new(0.0, 0.0, panel_w, 100.0), 14.0);
+    let (_, col_w) = ui::column_span(app, Rect::new(0.0, 0.0, panel_w, 100.0), 14.0);
     let inner_w = (col_w - 28.0).max(60.0);
     if let Some(perm) = app.agent.permission.as_ref().filter(|p| !p.is_bot_review()) {
         let title_lines = wrap_text_lines(frame, &perm.req.title, app.fonts.ui_small, inner_w)
@@ -110,7 +110,7 @@ fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         Hover::Agent(h) => Some(h),
         _ => None,
     };
-    let (col_x, col_w) = ui::column_span(rect, 14.0);
+    let (col_x, col_w) = ui::column_span(app, rect, 14.0);
     let card = Rect::new(col_x, rect.y + 4.0, col_w, rect.h - 8.0);
     ui::draw_elevated_card(
         frame,

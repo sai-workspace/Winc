@@ -520,8 +520,7 @@ impl App {
             AgentHit::PickerItem(idx) => self.commit_agent_picker_selection(Some(idx)),
             AgentHit::PickerItemClose(idx) => self.close_agent_picker_session_tab(idx),
             AgentHit::PickerBackendTab(idx) => {
-                let tabs = self.agent_route_tabs();
-                if let Some(tab) = tabs.get(idx) {
+                if let Some(AgentModal::Picker(p)) = &self.agent.modal && let Some(tab) = p.route_tabs.get(idx) {
                     let spec = tab.spec_id.clone();
                     let active = tab.active;
                     let _ = self.close_agent_modal();
@@ -535,6 +534,8 @@ impl App {
                 self.open_agent_route_hub();
             }
             AgentHit::PickerSearchField
+            | AgentHit::PickerProvider(_)
+            | AgentHit::PickerContextToggle
             | AgentHit::PickerModelCatalog
             | AgentHit::PickerAddWorkspace
             | AgentHit::PickerEffortOption(_)

@@ -131,17 +131,33 @@ pub(super) fn draw_toolbar(
         left += TOOL + 4.0;
     }
     if right - left >= TOOL {
-        let mode = slot(left, TOOL);
-        tool(app, frame, mode, AgentHit::ComposerPickMode, hover);
         let group = crate::app::agent::commands::canonical_mode_group(&app.agent.current_mode);
+        let font = Font::ui(app.fonts.ui_small);
+        let label = app.agent_mode_label();
+        let reserve = if app.agent.transcript.context_window > 0 { 132.0 } else { 72.0 };
+        let room = (right - left - reserve - TOOL).clamp(0.0, 108.0);
+        let label = if frame.measure(font, label) <= room {
+            label
+        } else {
+            match group {
+                Some("yolo") => "放行",
+                Some("plan") => "规划",
+                Some("accept-edits") => "编辑",
+                _ => "审批",
+            }
+        };
+        let text = if frame.measure(font, label) <= room { label.to_owned() } else { String::new() };
+        let mode = slot(left, TOOL + frame.measure(font, &text).ceil());
+        tool(app, frame, mode, AgentHit::ComposerPickMode, hover);
         let elevated = group == Some("yolo");
         let ink = match group {
             Some("yolo") => p.warning,
             Some("plan") => p.accent,
             _ => p.text_muted,
         };
-        agent_icons::shield_mode(frame, center(mode), elevated, ink, mode);
-        left += TOOL + 4.0;
+        agent_icons::shield_mode(frame, (mode.x + 13.0, cy), elevated, ink, mode);
+        ui_text_small(frame, app, mode.x + 23.0, mode, &text, ink, mode);
+        left = mode.right() + 4.0;
     }
 
     // 2. 【Winc Agent】【模型选择】优先显示所选模型，窄屏保留思考等级按钮和上下文进度环

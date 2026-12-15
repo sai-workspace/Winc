@@ -225,6 +225,8 @@ pub enum AgentHit {
     PickerSearchField,
     /// 模型选择器顶部栏：切换第 `idx` 个 ACP / 内核后端。
     PickerBackendTab(usize),
+    PickerProvider(usize),
+    PickerContextToggle,
     /// 模型选择器顶部栏：打开 `/connect` 新增供应商。
     PickerAddProvider,
     /// 在快捷模型列表和按供应商分组的完整目录之间切换
@@ -352,6 +354,8 @@ impl AgentHit {
                 | Self::PickerItemClose(_)
                 | Self::PickerSearchField
                 | Self::PickerBackendTab(_)
+                | Self::PickerProvider(_)
+                | Self::PickerContextToggle
                 | Self::PickerModelCatalog
                 | Self::PickerAddProvider
                 | Self::PickerAddWorkspace
@@ -417,6 +421,10 @@ impl AgentHit {
                 | Self::AgentTabClose(_)
                 | Self::PickerItemClose(_)
                 | Self::PinnedHudTab(_)
+                | Self::PickerProvider(_)
+                | Self::PickerBackendTab(_)
+                | Self::PickerEffortOption(_)
+                | Self::PickerContextToggle
                 | Self::PickerAddProvider
                 | Self::PickerAddWorkspace
                 | Self::PickerContextOption(_)

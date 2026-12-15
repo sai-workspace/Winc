@@ -598,7 +598,8 @@ fn synara_adapted_tool_cards_and_anchored_popovers() {
     shoot_polish(&mut app, "agent-synara-popover-model-light");
     let model_card = app.hits.agent.modal_card.expect("anchored model popover");
     let composer_card = app.hits.agent.composer_card.expect("composer card rect");
-    assert!(model_card.w <= 340.0, "model popover too wide: {}", model_card.w);
+    assert!(model_card.w <= 416.0 && model_card.w < app.hits.agent.main_area.w);
+    assert!(model_card.x >= app.hits.agent.main_area.x && model_card.right() <= app.hits.agent.main_area.right());
     assert!(
         model_card.bottom() <= composer_card.bottom(),
         "model popover should float above toolbar"

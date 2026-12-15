@@ -40,7 +40,7 @@ pub(super) fn draw_completion_popup(
         _ => None,
     };
 
-    let (col_x, col_w) = ui::column_span(panel, 14.0);
+    let (col_x, col_w) = ui::column_span(app, panel, 14.0);
     let visible = menu.items.len().min(8);
     let row_h = 30.0;
     let header_h = 26.0;

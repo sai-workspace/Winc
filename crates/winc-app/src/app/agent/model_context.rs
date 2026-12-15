@@ -16,6 +16,7 @@ use crate::field::TextField;
 /// 统一 Agent 高级选择器分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AgentPickerKind {
+    Width,
     Model,
     Effort,
     Mode,
@@ -50,6 +51,11 @@ pub(crate) struct AgentPickerState {
     /// 上一帧绘制时的搜索筛选词快照，用于感知输入变化并复位滚动偏移。
     pub(crate) last_filter: String,
     pub(crate) model_catalog: bool,
+    pub(crate) provider_filter: Option<String>,
+    pub(crate) rail_scroll: f32,
+    pub(crate) rail_max: f32,
+    pub(crate) rail_area: cpui_render::Rect,
+    pub(crate) context_open: bool,
     /// 模型配置浮层：是否展开自定义上下文上限输入行。
     pub(crate) context_custom_open: bool,
     /// 模型配置浮层：当前键盘输入是否聚焦在自定义上下文输入框（`false` 时归属搜索框）。
@@ -90,6 +96,11 @@ impl AgentPickerState {
             reveal_selected: true,
             last_filter: String::new(),
             model_catalog: false,
+            provider_filter: None,
+            rail_scroll: 0.0,
+            rail_max: 0.0,
+            rail_area: cpui_render::Rect::new(0.0, 0.0, 0.0, 0.0),
+            context_open: false,
             context_custom_open: false,
             context_focus: false,
             context_input: TextField::default(),
@@ -105,12 +116,13 @@ impl AgentPickerState {
     /// 判断当前浮层是否只显示快捷模型，输入查询词时始终搜索完整列表。
     pub(crate) fn compact_models(&self) -> bool {
         self.kind == AgentPickerKind::Model && self.items.len() > 6
-            && !self.model_catalog && self.filter.text().is_empty()
+            && !self.model_catalog && self.provider_filter.is_none() && self.filter.text().is_empty()
     }
 
     /// 展开或收起完整模型目录，返回快捷列表时清空筛选，保持当前模型可见。
     pub(super) fn toggle_model_catalog(&mut self) {
         self.model_catalog = self.compact_models();
+        self.provider_filter = None;
         self.context_focus = false;
         self.filter.set_text("");
         self.last_filter.clear();
@@ -128,6 +140,11 @@ impl AgentPickerState {
     /// 按当前筛选词返回匹配条目在 `items` 中的下标列表。
     pub(crate) fn filtered_indices(&self) -> Vec<usize> {
         if self.kind == AgentPickerKind::Model {
+            if let Some(provider) = &self.provider_filter && self.filter.text().is_empty() {
+                return self.items.iter().enumerate().filter_map(|(i, item)| {
+                    (item.provider() == provider).then_some(i)
+                }).collect();
+            }
             if self.compact_models() {
                 return super::model_search::shortcuts(&self.items);
             }
@@ -175,6 +192,9 @@ impl AgentPickerState {
         self.sync_filter();
         let old = self.filtered_indices().get(self.selected).map(|&i| self.items[i].id.clone());
         self.items = items;
+        if let Some(provider) = &self.provider_filter && !self.items.iter().any(|i| i.provider() == provider) {
+            self.provider_filter = None;
+        }
         let filtered = self.filtered_indices();
         let next = filtered.iter().position(|&i| Some(&self.items[i].id) == old.as_ref())
             .or_else(|| filtered.iter().position(|&i| self.items[i].active)).unwrap_or(0);
@@ -219,7 +239,9 @@ impl App {
         if escape && !p.filter.text().is_empty() {
             p.filter.set_text("");
             p.sync_filter();
-        } else if p.model_catalog || (!escape && p.compact_models()) {
+        } else if p.context_open && escape {
+            p.context_open = false;
+        } else if p.provider_filter.is_some() || p.model_catalog || (!escape && p.compact_models()) {
             p.toggle_model_catalog();
         } else {
             return false;
@@ -248,6 +270,26 @@ impl App {
     /// - `y`: 点击窗口纵坐标
     pub(in crate::app) fn handle_agent_picker_control_hit(&mut self, hit: AgentHit, x: f32, y: f32) {
         match hit {
+            AgentHit::PickerProvider(idx) => {
+                if let Some(AgentModal::Picker(p)) = &mut self.agent.modal
+                    && let Some(item) = p.items.get(idx) {
+                    let provider = item.provider().to_owned();
+                    let select = p.provider_filter.as_ref() != Some(&provider);
+                    p.toggle_model_catalog();
+                    p.model_catalog = false;
+                    p.provider_filter = select.then_some(provider);
+                    p.selected = p.filtered_indices().iter().position(|&i| p.items[i].active).unwrap_or(0);
+                }
+                self.request_redraw();
+            }
+            AgentHit::PickerContextToggle => {
+                if let Some(AgentModal::Picker(p)) = &mut self.agent.modal {
+                    p.context_open = !p.context_open;
+                    p.context_focus = false;
+                    p.reveal_selected = true;
+                }
+                self.request_redraw();
+            }
             AgentHit::PickerModelCatalog => {
                 if let Some(AgentModal::Picker(p)) = &mut self.agent.modal {
                     p.toggle_model_catalog();

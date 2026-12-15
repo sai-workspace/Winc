@@ -4,6 +4,37 @@ use super::*;
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use winc_agent::acp::{ConfigChoice, ConfigOption};
 
+/// 【Winc Agent】【显示宽度】验证宽度选择器与直接命令，并检查短对话的逐轮刻度和权限名称空间。
+#[test]
+fn display_width_changes_column_and_keeps_one_tick_per_question() {
+    let mut app = blank_app(false);
+    app.agent.open = true;
+    app.agent.activated = true;
+    app.agent.maximized = true;
+    app.agent.motion = None;
+    app.agent.grow = None;
+    app.frame.renderer = Some(offscreen(&app, (1920.0, 820.0), SCALE));
+    app.relayout();
+    app.agent.transcript.push_user("第一问".into(), Vec::new());
+    app.execute_agent_input_text("/width".into());
+    paint(&mut app);
+    let r = app.hits.agent.hit_rect(AgentHit::PickerItem(0)).unwrap();
+    click(&mut app, (r.x + 12.0, r.y + 10.0));
+    paint(&mut app);
+    assert_eq!(app.hits.agent.composer_card.unwrap().w, 640.0);
+    assert_eq!(app.hits.agent.overview_targets.len(), 1);
+    assert!(app.hits.agent.hit_rect(AgentHit::ComposerPickMode).unwrap().w > 56.0);
+    app.agent.transcript.push_user("第二问".into(), Vec::new());
+    app.execute_agent_input_text("/width 稍宽".into());
+    paint(&mut app);
+    assert_eq!(app.hits.agent.composer_card.unwrap().w, 860.0);
+    assert_eq!(app.hits.agent.overview_targets.len(), 2);
+    app.execute_agent_input_text("/width full".into());
+    paint(&mut app);
+    let card = app.hits.agent.composer_card.unwrap();
+    assert!(card.w > 860.0 && card.w <= app.hits.agent.main_area.w);
+}
+
 /// 【Winc Agent】【输入框布局】无参数，检查两种主题下的卡片高度、工作区位置与插话操作，无返回值。
 #[test]
 fn composer_keeps_workspace_below_card_and_actions_separate() {

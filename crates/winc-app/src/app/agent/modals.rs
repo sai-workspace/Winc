@@ -104,6 +104,17 @@ impl App {
     pub(crate) fn open_agent_picker(&mut self, kind: AgentPickerKind) {
         self.ensure_agent_started();
         let (title, items): (String, Vec<AgentPickerItem>) = match kind {
+            AgentPickerKind::Width => {
+                use winc_agent::prefs::DisplayWidth::{Full, Narrow, Wide};
+                let items = [Narrow, Wide, Full].into_iter().map(|width| AgentPickerItem {
+                    id: width.label().into(),
+                    label: width.label().into(),
+                    detail: String::new(),
+                    badge: String::new(),
+                    active: width == self.agent.prefs.display_width,
+                }).collect();
+                ("显示宽度".into(), items)
+            }
             AgentPickerKind::Model => {
                 let is_builtin = self.active_agent_backend_id() == "builtin";
                 let opt = self
@@ -204,6 +215,7 @@ impl App {
         if let Some(item) = chosen {
             match picker.kind {
                 AgentPickerKind::Model => self.apply_model_value(&item.id),
+                AgentPickerKind::Width => self.set_agent_width(&item.id),
                 AgentPickerKind::Effort => {
                     self.apply_agent_config_option("thought_level", &item.id);
                 }

@@ -2,7 +2,7 @@
 //! 1. 均匀间距分布算法、视口上下防裁切平移、28% 视口锚点激活判定与 Markdown 纯文本摘要清理；
 //! 2. 多轮可滚动对话在宽屏左侧渲染极简水平刻度轨道，悬停任意刻度弹出带状态/标题/摘要/关联文件标签的浮起卡片；
 //! 3. 点击刻度退出自动跟随并平滑缓动滚动至目标用户消息精确位置；
-//! 4. 窄栏停靠模式（440px）与单轮对话自动隐藏刻度轨道；
+//! 4. 窄栏停靠模式（440px）自动隐藏刻度轨道，单轮对话保留刻度；
 //! 5. 亮/暗双主题离屏快照核验。
 
 use std::path::PathBuf;
@@ -436,6 +436,7 @@ fn sticky_top_user_prompt_floats_when_scrolled_past_and_jumps_back_cleanly() {
 
     // 切换至 1920px 宽屏桌面尺寸，模拟全宽阅读场景验证吸顶条同宽与 HUD 收拢正文右侧
     app.frame.renderer = Some(offscreen(&app, (1920.0, 820.0), SCALE));
+    app.agent.prefs.display_width = winc_agent::prefs::DisplayWidth::Narrow;
     app.relayout();
     paint(&mut app);
     let wide_tl = app.hits.agent.timeline_rect;
@@ -455,7 +456,7 @@ fn sticky_top_user_prompt_floats_when_scrolled_past_and_jumps_back_cleanly() {
         .hit_rect(AgentHit::TogglePlan)
         .expect("宽屏悬浮 HUD 计划胶囊应渲染");
     assert!(
-        wide_sticky.w <= 742.0 && wide_sticky.w < wide_tl.w - 300.0,
+        wide_sticky.w == app.hits.agent.composer_card.unwrap().w && wide_sticky.w < wide_tl.w - 300.0,
         "宽屏近期提问条应收拢为正文阅读列同宽（无左右空灰带）：sticky={wide_sticky:?}, tl={wide_tl:?}"
     );
     assert!(

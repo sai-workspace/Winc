@@ -133,7 +133,11 @@ fn model_hub_adjusts_builtin_context_limit_presets_and_custom_input_in_light_and
     app.open_agent_picker(AgentPickerKind::Model);
     paint(&mut app);
 
-    // 1. 确认模型配置浮层展示了 5 个预设档位与「自定义」入口
+    // 1. 【Winc Agent】【模型选择】底栏默认只展示容量，点击后展开预设与自定义入口
+    assert!(app.hits.agent.hit_rect(AgentHit::PickerContextOption(0)).is_none());
+    let capacity = app.hits.agent.hit_rect(AgentHit::PickerContextToggle).unwrap();
+    click(&mut app, (capacity.x + 5.0, capacity.y + 5.0));
+    paint(&mut app);
     for i in 0..5 {
         assert!(
             app.hits.agent.hit_rect(AgentHit::PickerContextOption(i)).is_some(),
@@ -224,6 +228,9 @@ fn model_hub_adjusts_builtin_context_limit_presets_and_custom_input_in_light_and
     // 5. 暗色主题下采集展开自定义输入框的视觉快照
     let (mut dark_app, dark_dir) = build_v10_app("agent-v10-model-ctx-dark", true);
     dark_app.open_agent_picker(AgentPickerKind::Model);
+    paint(&mut dark_app);
+    let capacity = dark_app.hits.agent.hit_rect(AgentHit::PickerContextToggle).unwrap();
+    click(&mut dark_app, (capacity.x + 5.0, capacity.y + 5.0));
     paint(&mut dark_app);
     let dp = dark_app
         .hits

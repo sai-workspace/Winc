@@ -108,6 +108,19 @@ fn model_catalog_preserves_active_and_searches_beyond_shortcuts() {
     p.filter.set_text("model-6");
     p.sync_filter();
     assert_eq!(p.filtered_indices(), [6]);
+    // 1. 【Winc Agent】【供应商筛选】点击图标显示同一供应商的所有模型，输入后可以跨供应商检索
+    paint(&mut app);
+    let provider = app.hits.agent.hit_rect(AgentHit::PickerProvider(1)).unwrap();
+    let row = app.hits.agent.hit_rect(AgentHit::PickerItem(0)).unwrap();
+    assert!(provider.right() < row.x);
+    click(&mut app, (provider.x + 8.0, provider.y + 8.0));
+    paint(&mut app);
+    let Some(AgentModal::Picker(p)) = &mut app.agent.modal else { unreachable!() };
+    assert_eq!(p.filtered_indices(), [1, 3, 5, 7]);
+    assert_eq!(p.selected, 3);
+    p.filter.set_text("cloud/model-6");
+    p.sync_filter();
+    assert_eq!(p.filtered_indices(), [6]);
     let _ = std::fs::remove_dir_all(dir);
 }
 

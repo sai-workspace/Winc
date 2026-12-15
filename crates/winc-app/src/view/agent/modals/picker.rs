@@ -1,12 +1,12 @@
 //! 【Winc Agent】【锚定下拉选择浮层】参考 Synara 模型/权限/会话 Popover 设计：
 //! - 无全屏暗色遮罩，紧贴对应触发控件弹出，宽度自动适配面板列宽不越过分隔线；
-//! - `Model` 浮层顶部集成内核与外部 ACP 后端一键切换标签条（内置 / AGY / Codex / Claude）及 `+` 接入入口，
-//!   底部集成推理思考强度分段滑块（与 Synara 参考图一致，一站式切换后端、模型与思考深度）。
+//! - 模型浮层按搜索、图标导航、候选和思考强度分区。
 
 use cpui_render::{Frame, Rect};
 
 use super::draw_modal_scrollbar;
-use super::picker_chrome::{draw_effort_slider_footer, draw_route_tab_bar, draw_workspace_header};
+use super::picker_chrome::{model_footer, draw_workspace_header};
+use super::picker_model;
 use super::picker_context::{draw_context_limit_section, measure_context_section_height};
 use crate::app::agent::modals::AgentPickerState;
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
@@ -57,7 +57,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         } else {
             None
         };
-        let context_h = measure_context_section_height(context_view.as_ref(), picker);
+        let context_h = if picker.context_open { measure_context_section_height(context_view.as_ref(), picker) } else { 0.0 };
 
         // 1. 按候选数与扩展区计算自适应紧凑浮层高宽，并同步筛选词变化复位滚动
         let has_search = picker.shows_search();
@@ -66,7 +66,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         let has_detail = picker.items.iter().any(|it| !it.detail.trim().is_empty());
         let row_h: f32 = if is_model_hub { 34.0 } else if has_detail { 38.0 } else { 30.0 };
         let max_rows = if is_model_hub {
-            if context_h > 0.0 && has_effort_bar { 6 } else { 8 }
+            6
         } else if has_search {
             7
         } else {
@@ -75,25 +75,32 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         let visible_rows = filtered.len().clamp(1, max_rows);
 
         let top_bar_h = if is_model_hub {
-            39.0
+            picker_model::HEADER
         } else if is_workspace {
             32.0
         } else {
             28.0
         };
-        let search_h = if has_search { 33.0 } else { 0.0 };
-        let list_h = if filtered.is_empty() {
+        let search_h = if has_search && !is_model_hub { 33.0 } else { 0.0 };
+        let list_h = if is_model_hub {
+            visible_rows.max(5) as f32 * row_h
+        } else if filtered.is_empty() {
             34.0
         } else {
             visible_rows as f32 * row_h
         };
-        let effort_h = if has_effort_bar { 56.0 } else { 0.0 };
-        let hint_h = if is_model_hub { 31.0 } else { 0.0 };
-        let footer_h = context_h + effort_h + hint_h;
+        let show_footer = is_model_hub && (has_effort_bar || context_view.is_some());
+        let effort_h = if show_footer { 38.0 } else { 0.0 };
+        let footer_h = context_h + effort_h;
 
         let win = app.layout.window;
         let target_w = preferred_popover_width(picker);
-        let card_w = target_w.min((win.w - 20.0).max(180.0));
+        let available = if is_model_hub && app.hits.agent.main_area.w >= 360.0 {
+            app.hits.agent.main_area.w.min(win.w)
+        } else {
+            win.w
+        };
+        let card_w = target_w.min((available - 20.0).max(180.0));
         let card_h =
             (top_bar_h + search_h + list_h + footer_h + 6.0).min((win.h - 24.0).max(120.0));
 
@@ -102,9 +109,10 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         draw_card(frame, p, card, ui::RADIUS_PANEL, p.popup_bg);
         app.hits.agent.modal_card = Some(card);
 
-        // 3. 顶部栏：模型浮层渲染路由标签条；工作区浮层固定展示「+ 加入工作区」按钮；其余渲染紧凑标题条
+        // 3. 【Winc Agent】【模型选择】搜索框占据首行，接入入口固定在右侧
         let mut cursor_y = if is_model_hub {
-            draw_route_tab_bar(app, frame, card, &picker.route_tabs, hover)
+            picker_model::search(app, frame, card, picker, hover);
+            card.y + top_bar_h
         } else if is_workspace {
             draw_workspace_header(app, frame, card, filtered.len(), visible_rows, hover)
         } else {
@@ -121,7 +129,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         };
 
         // 4. 内联搜索栏（模型 / 会话 / 超 6 项列表显示）
-        if has_search {
+        if has_search && !is_model_hub {
             let filter_r = Rect::new(card.x + 10.0, cursor_y, (card.w - 20.0).max(60.0), 27.0);
             let focused = app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && !picker.context_focus;
             field_box(app, frame, filter_r, p.popup_bg, focused, false);
@@ -154,15 +162,16 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         }
 
         // 5. 候选项列表（连续内容滚动 + 视口裁剪 + 极细滚动条，滚动内容不切换选中项）
-        let list_bottom = card.bottom() - footer_h - 6.0;
+        let list_bottom = card.bottom() - footer_h - if show_footer { 0.0 } else { 6.0 };
+        let inset = if is_model_hub { picker_model::RAIL + 1.0 } else { 6.0 };
         let list = Rect::new(
-            card.x + 6.0,
+            card.x + inset,
             cursor_y,
-            (card.w - 12.0).max(40.0),
+            (card.w - inset - if is_model_hub { 1.0 } else { 6.0 }).max(40.0),
             (list_bottom - cursor_y).max(26.0),
         );
         if is_model_hub {
-            super::picker_model::draw_actions(app, frame, card, list.bottom(), filtered.len(), picker, hover);
+            picker_model::rail(app, frame, list, picker, hover);
         }
         if filtered.is_empty() {
             picker.selected = 0;
@@ -200,6 +209,8 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             picker.scroll = picker.scroll.clamp(0.0, max_scroll);
             let has_bar = max_scroll > 0.5;
             let row_w = (list.w - if has_bar { 7.0 } else { 0.0 }).max(40.0);
+            let radius = if is_model_hub { 0.0 } else { RADIUS_ROW + 4.0 };
+            let multiple = is_model_hub && filtered.iter().any(|&i| picker.items[i].provider() != picker.items[filtered[0]].provider());
 
             let first_pos = (picker.scroll / row_h).floor().max(0.0) as usize;
             let end_pos = (((picker.scroll + list.h) / row_h).ceil().max(0.0) as usize)
@@ -212,7 +223,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             {
                 let item = &picker.items[orig_idx];
                 let row_y = list.y + pos as f32 * row_h - picker.scroll;
-                let row = Rect::new(list.x, row_y, row_w, row_h - 2.0);
+                let row = Rect::new(list.x, row_y, row_w, if is_model_hub { row_h } else { row_h - 2.0 });
                 let row_clip = row.intersect(list);
                 if row_clip.w <= 0.5 || row_clip.h <= 0.5 {
                     continue;
@@ -224,12 +235,12 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                 if is_sel {
                     frame.rect_clipped(
                         row,
-                        RADIUS_ROW + 4.0,
+                        radius,
                         ui::neutral_selected(p, p.popup_bg),
                         row_clip,
                     );
                 } else if row_hov {
-                    frame.rect_clipped(row, RADIUS_ROW + 4.0, p.hover, row_clip);
+                    frame.rect_clipped(row, radius, p.hover, row_clip);
                 }
 
                 // 先压入裁剪后的整行命中区，再按需压入右侧关闭按钮，确保逆序命中测试优先命中关闭键
@@ -241,7 +252,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                     {
                         frame.rect_clipped(Rect::new(row.x + 6.0, row.y - 1.0, row.w - 12.0, 1.0), 0.0, ui::soft_divider(p), list);
                     }
-                    super::picker_model::draw_row(app, frame, row, row_clip, item);
+                    picker_model::draw_row(app, frame, row, row_clip, item, multiple);
                     continue;
                 }
 
@@ -368,7 +379,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         }
 
         // 6. 模型浮层底部集成内置内核上下文上限快捷调节区（位于思考强度上方）
-        if let Some(ctx_view) = context_view.as_ref() {
+        if let Some(ctx_view) = context_view.as_ref().filter(|_| context_h > 0.0) {
             let ctx_rect = Rect::new(
                 card.x,
                 card.bottom() - effort_h - context_h,
@@ -379,9 +390,9 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         }
 
         // 7. 模型浮层底部集成推理思考深度滑块（参考 Synara 图 6 底部滑条）
-        if has_effort_bar {
+        if show_footer {
             let foot = Rect::new(card.x, card.bottom() - effort_h, card.w, effort_h);
-            draw_effort_slider_footer(app, frame, foot, &effort_choices, hover);
+            model_footer(app, frame, foot, picker, &effort_choices, context_view.as_ref(), hover);
         }
     }
     app.agent.modal = Some(modal);
@@ -391,10 +402,11 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
 fn preferred_popover_width(picker: &AgentPickerState) -> f32 {
     match picker.kind {
         AgentPickerKind::Effort => 216.0,
+        AgentPickerKind::Width => 190.0,
         AgentPickerKind::Mode => 272.0,
         AgentPickerKind::Backend => 316.0,
         AgentPickerKind::Workspace => 316.0,
-        AgentPickerKind::Model => 340.0,
+        AgentPickerKind::Model => 416.0,
         AgentPickerKind::Session => 340.0,
     }
 }
@@ -411,6 +423,7 @@ fn compact_picker_title(kind: AgentPickerKind, raw_title: &str) -> &str {
     }
     match kind {
         AgentPickerKind::Model => "模型",
+        AgentPickerKind::Width => "显示宽度",
         AgentPickerKind::Effort => "思考深度",
         AgentPickerKind::Mode => "权限模式",
         AgentPickerKind::Backend => "执行后端",
@@ -446,7 +459,7 @@ fn compute_popover_rect(app: &App, kind: AgentPickerKind, card_w: f32, card_h: f
                 (win.x + (win.w - card_w) / 2.0, win.y + 56.0)
             }
         }
-        AgentPickerKind::Mode => {
+        AgentPickerKind::Mode | AgentPickerKind::Width => {
             if let Some(anchor) = app.hits.agent.hit_rect(AgentHit::ComposerPickMode) {
                 (anchor.x, anchor.y - card_h - 8.0)
             } else if let Some(c) = composer {

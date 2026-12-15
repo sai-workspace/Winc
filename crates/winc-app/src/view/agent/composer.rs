@@ -54,7 +54,7 @@ pub(super) fn measure_composer_layout(
     panel_w: f32,
     panel_h: f32,
 ) -> ComposerMeasure {
-    let (_, col_w) = ui::column_span(Rect::new(0.0, 0.0, panel_w, 100.0), 14.0);
+    let (_, col_w) = ui::column_span(app, Rect::new(0.0, 0.0, panel_w, 100.0), 14.0);
     let (default_cap, active_cap) = composer_line_limits(panel_h, app.agent.composer_expanded);
     let base_w = (col_w - 2.0 * TEXT_INSET).max(40.0);
     let mut composer = std::mem::take(&mut app.agent.composer);
@@ -144,7 +144,7 @@ pub(super) fn draw_composer(
     };
 
     // 1. 【Winc Agent】【输入框】工作区独立排在卡片下方，弹层仍以输入框为锚点
-    let (col_x, col_w) = ui::column_span(rect, 14.0);
+    let (col_x, col_w) = ui::column_span(app, rect, 14.0);
     let height = rect.h - CARD_OUTER_V;
     let footer_h = if height >= measured.footer_h + TEXT_TOP + AREA_LINE + COMPOSER_TOOLBAR_H {
         measured.footer_h

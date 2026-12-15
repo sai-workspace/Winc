@@ -57,7 +57,7 @@ pub(super) fn column_span_for_timeline(app: &App, rect: Rect) -> (f32, f32) {
     } else {
         14.0
     };
-    ui::column_span(usable, min_pad)
+    ui::column_span(app, usable, min_pad)
 }
 
 /// 在给定矩形 `rect` 中绘制居中阅读列时间线（或极简空态工作区）与圆形回到底部按钮。
@@ -300,7 +300,7 @@ fn draw_empty_welcome(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         _ => None,
     };
 
-    let (_, col_w) = ui::column_span(rect, 18.0);
+    let (_, col_w) = ui::column_span(app, rect, 18.0);
     let content_w = col_w.clamp(160.0, 480.0);
     let left_x = (rect.x + (rect.w - content_w) / 2.0).round();
 
@@ -442,7 +442,7 @@ pub(super) fn draw_queue_strip(app: &mut App, frame: &mut Frame<'_>, rect: Rect)
         Hover::Agent(h) => Some(h),
         _ => None,
     };
-    let (col_x, col_w) = ui::column_span(rect, 14.0);
+    let (col_x, col_w) = ui::column_span(app, rect, 14.0);
 
     let mut y = rect.y + 2.0;
     for idx in 0..app.agent.prompt_queue.len().min(3) {

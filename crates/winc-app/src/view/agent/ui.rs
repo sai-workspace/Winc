@@ -17,8 +17,6 @@ use crate::theme::{Palette, RADIUS_ROW};
 use crate::view::workspace::panel::over;
 use crate::view::{truncate_end, ui_text_small};
 
-/// 宽屏工作区居中阅读列最大逻辑宽度（时间线、改动卡片、抽屉与悬浮输入台共享同一轴线）。
-pub(super) const COLUMN_MAX_W: f32 = 740.0;
 /// 悬浮输入台与用户气泡圆角半径（与 Winc 全局 `RADIUS_CARD = 12` 保持一致）。
 pub(super) const RADIUS_COMPOSER: f32 = crate::theme::RADIUS_CARD;
 /// 浮层、抽屉与补全卡片圆角半径（逻辑像素）。
@@ -29,14 +27,20 @@ pub(super) const RADIUS_SURFACE: f32 = crate::theme::RADIUS_CARD;
 /// 计算主工作区中居中对齐的内容列水平范围 `(left_x, content_w)`。
 ///
 /// 参数:
+/// - `app`: 提供当前对话显示宽度偏好
 /// - `area`: 面板可用区域
 /// - `min_pad`: 窄停靠模式下的最小左右留白
 ///
 /// 返回:
 /// - `(列左边界, 列宽)`
-pub(super) fn column_span(area: Rect, min_pad: f32) -> (f32, f32) {
-    let max_avail = (area.w - min_pad * 2.0).max(80.0);
-    let col_w = max_avail.min(COLUMN_MAX_W);
+pub(super) fn column_span(app: &App, area: Rect, min_pad: f32) -> (f32, f32) {
+    use winc_agent::prefs::DisplayWidth;
+    let max_avail = (area.w - min_pad * 2.0).max(80.0).min(area.w);
+    let col_w = match app.agent.prefs.display_width {
+        DisplayWidth::Narrow => max_avail.min(640.0),
+        DisplayWidth::Wide => max_avail.min(860.0),
+        DisplayWidth::Full => max_avail,
+    };
     let left_x = (area.x + (area.w - col_w) / 2.0).round();
     (left_x, col_w)
 }

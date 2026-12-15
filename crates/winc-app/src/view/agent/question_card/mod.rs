@@ -29,7 +29,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     };
     let palette = app.palette.clone();
     let p = &*palette;
-    let (x, width) = ui::column_span(rect, 14.0);
+    let (x, width) = ui::column_span(app, rect, 14.0);
     let card = Rect::new(x, rect.y + 4.0, width, rect.h - 8.0);
     let layout = layout::layout(app, frame, &el, width);
     ui::draw_elevated_card(

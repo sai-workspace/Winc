@@ -8,6 +8,7 @@ const LOCAL_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("clear", "清空当前会话记录与上下文"),
     ("connect", "接入 OpenAI / Anthropic / Gemini 或自定义模型供应商"),
     ("model", "切换当前对话使用的模型"),
+    ("width", "设置对话显示宽度（较窄 / 稍宽 / 铺满）"),
     ("effort", "调节模型思考深度（off / low / medium / high / max）"),
     ("perm", "切换执行权限模式（default / accept-edits / plan / yolo，兼容 /mode）"),
     ("tree", "查看树状对话历史并交互式跳转或分支分叉"),

@@ -29,6 +29,8 @@ impl App {
                 self.agent.push_toast("已开启新会话线程", false);
             }
             "/connect" => self.open_agent_connect_wizard(),
+            "/width" if rest.is_empty() => self.open_agent_picker(AgentPickerKind::Width),
+            "/width" => self.set_agent_width(rest),
             "/bg-tools" | "/bg" if rest.is_empty() => self.background_agent_tools(),
             "/bg-tools" | "/bg" => self.agent.push_toast("用法：/bg-tools，无需参数", true),
             "/model" => {
@@ -132,6 +134,22 @@ impl App {
             // `/compact` `/fork` `/tools` `/jev` `/codemode` `/skills` `/memory` `/reload` 及远端命令交由后端处理
             _ => self.send_raw_command_to_backend(trimmed),
         }
+        self.request_redraw();
+    }
+
+    /// 【Winc Agent】【显示宽度】解析档位 raw 并更新共享偏好，保留其他终端最近写入的配置。
+    pub(super) fn set_agent_width(&mut self, raw: &str) {
+        let Some(width) = winc_agent::prefs::DisplayWidth::parse(raw) else {
+            self.agent.push_toast("用法：/width 较窄、稍宽或铺满", true);
+            return;
+        };
+        self.agent.prefs.display_width = width;
+        if !cfg!(test) {
+            let mut stored = winc_agent::AgentPrefs::load();
+            stored.display_width = width;
+            stored.save();
+        }
+        self.agent.push_toast(format!("显示宽度 · {}", width.label()), false);
         self.request_redraw();
     }
 
