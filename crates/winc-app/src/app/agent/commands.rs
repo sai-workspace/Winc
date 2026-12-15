@@ -29,6 +29,8 @@ impl App {
                 self.agent.push_toast("已开启新会话线程", false);
             }
             "/connect" => self.open_agent_connect_wizard(),
+            "/bg-tools" | "/bg" if rest.is_empty() => self.background_agent_tools(),
+            "/bg-tools" | "/bg" => self.agent.push_toast("用法：/bg-tools，无需参数", true),
             "/model" => {
                 if rest.is_empty() {
                     self.open_agent_picker(AgentPickerKind::Model);
@@ -123,12 +125,41 @@ impl App {
             }
             "/help" => {
                 self.agent.transcript.push_notice(
-                    "快捷键：Ctrl/Cmd+L 开关面板 · Ctrl/Cmd+K 内联编辑 · Shift+Enter 插话引导 · /connect 接入模型 · /tree 分支历史 · /goal 长程目标",
+                    "快捷键：Ctrl/Cmd+L 开关面板 · Ctrl/Cmd+K 内联编辑 · Shift+Enter 插话引导 · /bg-tools 转后台 · /connect 接入模型 · /tree 分支历史 · /goal 长程目标",
                     false,
                 );
             }
             // `/compact` `/fork` `/tools` `/jev` `/codemode` `/skills` `/memory` `/reload` 及远端命令交由后端处理
             _ => self.send_raw_command_to_backend(trimmed),
+        }
+        self.request_redraw();
+    }
+
+    /// 【Winc Agent】【工具移交】检查当前会话是否有可转后台的前台调用，供工具栏和命令共用。
+    pub(crate) fn can_background_agent_tools(&self) -> bool {
+        self.agent.background.has_backgroundable_tool()
+            && self.active_agent_is_builtin()
+            && self.agent.child_view.is_none()
+            && self.agent.active_bot.is_none()
+            && !self.agent.connecting
+            && self.agent.transcript.session_id.is_some()
+    }
+
+    /// 【Winc Agent】【工具移交】向当前内置会话发送移交请求，保留草稿和消息队列，等待内核确认后更新工具状态。
+    pub(crate) fn background_agent_tools(&mut self) {
+        if !self.can_background_agent_tools() {
+            self.agent.push_toast("当前会话没有可转后台的搜索或命令", false);
+        } else if let Some(session_id) = self.agent.transcript.session_id.clone() {
+            let command = AcpCommand::SetConfigOption {
+                session_id,
+                config_id: "__background_tool__".into(),
+                value: String::new(),
+            };
+            if self.agent.host.as_ref().is_some_and(|host| host.send_to("builtin", command)) {
+                self.agent.push_toast("已请求将当前搜索和命令转到后台", false);
+            } else {
+                self.agent.push_toast("内置会话未连接，无法转到后台", true);
+            }
         }
         self.request_redraw();
     }

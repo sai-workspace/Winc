@@ -205,6 +205,8 @@ pub enum AgentHit {
     ComposerSubmit,
     /// 停止当前正在执行的回合。
     ComposerStop,
+    /// 将当前会话中可移交的工具转到后台。
+    ComposerBackground,
     /// 选中补全弹窗中的第 `idx` 项。
     CompletionItem(usize),
     /// 点击模态框半透明遮罩（可关闭类模态）。
@@ -473,6 +475,7 @@ impl AgentHit {
                 )
                 | Self::ComposerSubmit
                 | Self::ComposerStop
+                | Self::ComposerBackground
                 | Self::ImageViewer(
                     ImageViewerHit::RotateLeft
                         | ImageViewerHit::RotateRight

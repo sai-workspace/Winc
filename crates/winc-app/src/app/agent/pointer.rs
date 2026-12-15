@@ -514,6 +514,7 @@ impl App {
                 }
             }
             AgentHit::ComposerStop => self.cancel_agent_turn(),
+            AgentHit::ComposerBackground => self.background_agent_tools(),
             AgentHit::CompletionItem(idx) => self.activate_agent_completion_item(idx),
             AgentHit::ModalBackdrop | AgentHit::ModalClose => {
                 let _ = self.close_agent_modal();

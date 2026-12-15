@@ -77,6 +77,19 @@ fn draw_actions(app: &mut App, frame: &mut Frame<'_>, bar: Rect, hover: Option<A
         app.hits.agent.push(r, AgentHit::ComposerStop);
         right = r.x - 6.0;
     }
+    if app.can_background_agent_tools() {
+        let label = "转后台";
+        let width = frame.measure(Font::ui(app.fonts.ui_small), label).ceil() + 16.0;
+        if right - bar.x >= width + TOOL + 4.0 {
+            let hit = AgentHit::ComposerBackground;
+            let r = Rect::new(right - width, bar.y + 3.0, width, ACTION - 6.0);
+            let bg = if hover == Some(hit) { p.hover } else { ui::soft_surface(p) };
+            frame.rect_clipped(r, RADIUS_ROW, bg, r);
+            ui_text_small(frame, app, r.x + 8.0, r, label, p.text_muted, r);
+            app.hits.agent.push(r, hit);
+            right = r.x - 6.0;
+        }
+    }
     right
 }
 

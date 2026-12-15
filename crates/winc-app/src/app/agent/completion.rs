@@ -13,6 +13,7 @@ const LOCAL_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("tree", "查看树状对话历史并交互式跳转或分支分叉"),
     ("fork", "从当前位置分叉创建独立子会话"),
     ("compact", "智能压缩早期对话上下文并生成检查点"),
+    ("bg-tools", "将当前会话正在执行的搜索和命令转到后台（/bg）"),
     ("btw", "发起不写入主上下文、不打断运行中回合的旁路追问 (/btw [问题])"),
     ("goal", "设置或管理长程自治目标（Budget / Auto-Continue）"),
     ("context", "查看上下文窗口占用、提示词缓存与分布详情"),
@@ -51,7 +52,7 @@ pub(super) fn is_local_slash_input(trimmed: &str) -> bool {
     LOCAL_SLASH_COMMANDS.iter().any(|(cmd, _)| *cmd == name)
         || matches!(
             name.as_str(),
-            "mode" | "thinking" | "prompt" | "code-mode" | "memories" | "session" | "rename"
+            "mode" | "thinking" | "prompt" | "code-mode" | "memories" | "session" | "rename" | "bg"
         )
 }
 

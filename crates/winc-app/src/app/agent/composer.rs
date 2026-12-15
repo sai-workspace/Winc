@@ -160,11 +160,9 @@ impl App {
         let trimmed = raw_text.trim();
         if self.agent.attached_images.is_empty()
             && self.agent.attached_contexts.is_empty()
-            && (trimmed.eq_ignore_ascii_case("/btw")
-                || trimmed
-                    .get(..4)
-                    .is_some_and(|p| p.eq_ignore_ascii_case("/btw"))
-                    && trimmed.as_bytes().get(4).is_some_and(u8::is_ascii_whitespace))
+            && trimmed.split_whitespace().next().is_some_and(|cmd| {
+                ["/bg-tools", "/bg", "/btw"].iter().any(|s| cmd.eq_ignore_ascii_case(s))
+            })
         {
             let cmd = trimmed.to_owned();
             self.agent.composer.set_text("");

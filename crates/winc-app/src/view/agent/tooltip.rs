@@ -340,6 +340,7 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             }
         }
         AgentHit::ComposerStop => "中断当前模型执行 (Esc)".to_owned(),
+        AgentHit::ComposerBackground => "将当前会话运行中的搜索和命令转到后台，完成后通知 (/bg-tools)".to_owned(),
         AgentHit::UserEdit(_) => "编辑此历史消息并切换分支重发".to_owned(),
         AgentHit::HistoryEditAttach => "上传文件或图片到本条消息".to_owned(),
         AgentHit::HistoryEditPreviewImage(_) => "点击查看原图".to_owned(),
