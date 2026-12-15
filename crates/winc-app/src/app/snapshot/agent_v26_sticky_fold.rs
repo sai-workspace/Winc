@@ -223,7 +223,7 @@ fn sticky_fold_stacks_under_prompt_for_long_tool_and_hud_avoids_both() {
     // 2. 滚入展开的 Code Mode 工具中部，确认三者（提问条、工具吸顶条、HUD）垂直依次错开零重叠
     app.agent.auto_follow = false;
     app.agent.timeline_scroll = 320.0;
-    paint(&mut app);
+    shoot_if_asked(&mut app, "tool-sticky-code");
 
     let prompt_r = app
         .hits

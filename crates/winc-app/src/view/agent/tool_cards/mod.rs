@@ -9,6 +9,8 @@ mod command;
 mod diff_card;
 mod explore;
 mod explore_bar;
+mod jev;
+mod jev_parse;
 mod question;
 mod read_cache;
 mod read_group;
@@ -231,6 +233,7 @@ pub(in crate::view::agent) fn measure_tool_height(
         ToolCardKind::Question => question::measure_height(app, frame, args, content_w),
         ToolCardKind::WebSearch => web_search::measure_height(app, frame, args, content_w),
         ToolCardKind::ReadSearch => explore::measure_height(app, frame, args, content_w),
+        ToolCardKind::Jev if jev::is_route(args) => jev::measure_height(app, frame, args, content_w),
         other => specialty::measure_height(app, frame, args, other, content_w),
     }
 }
@@ -257,6 +260,7 @@ pub(in crate::view::agent) fn draw_tool(
         ToolCardKind::Question => question::draw(app, frame, args, rect, clip),
         ToolCardKind::WebSearch => web_search::draw(app, frame, args, rect, clip),
         ToolCardKind::ReadSearch => explore::draw(app, frame, args, rect, clip),
+        ToolCardKind::Jev if jev::is_route(args) => jev::draw(app, frame, args, rect, clip),
         other => specialty::draw(app, frame, args, other, rect, clip),
     }
 }

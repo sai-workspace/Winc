@@ -406,11 +406,8 @@ pub(super) fn draw_sticky_fold_header(
 
     // 3. 克制圆角表面与 1px 细描边（无左侧异色尖角描边，悬停时轻微提亮并点染边框）
     let base_surface = ui::elevated_surface(p);
-    let bar_bg = if hovered {
-        ui::tinted_surface(base_surface, p.accent, if p.dark { 0.09 } else { 0.045 })
-    } else {
-        base_surface
-    };
+    let tone = if meta.is_failed { p.error } else { p.accent };
+    let bar_bg = ui::tinted_surface(base_surface, tone, if hovered { 0.10 } else { 0.035 });
     let bar_border = if hovered {
         ui::tinted_surface(bar_bg, p.accent, if p.dark { 0.40 } else { 0.32 })
     } else if meta.is_failed {
@@ -431,98 +428,57 @@ pub(super) fn draw_sticky_fold_header(
 
     let inner_clip = bar.intersect(fold_clip);
     let cy = bar.y + bar.h / 2.0;
-    let col_left = bar.x + 10.0;
-    let col_right = bar.right() - 8.0;
-    let col_w = (col_right - col_left).max(60.0);
+    let font = Font::ui(app.fonts.ui_small);
+    // 4. 图标、标题与规模信息并排，图标底色沿用当前状态色
+    let icon_box = Rect::new(bar.x + 4.0, cy - 10.0, 20.0, 20.0);
+    frame.rect_clipped(icon_box, 6.0, tone.alpha(if p.dark { 0.16 } else { 0.10 }), inner_clip);
+    draw_sticky_icon(frame, p, meta.icon, (icon_box.x + 10.0, cy), meta.is_failed, meta.is_running, hovered, inner_clip);
 
-    // 4. 左侧语义矢量图标
-    let icon_pos = (col_left + 5.0, cy);
-    draw_sticky_icon(frame, p, meta.icon, icon_pos, meta.is_failed, meta.is_running, hovered, inner_clip);
+    // 5. 整行都可收起，右端分隔线与箭头固定，窄栏省略文字
+    let ink = if hovered { p.accent } else { p.text_muted };
+    let mut right = bar.right() - 24.0;
+    icons::chevron(frame, (bar.right() - 13.0, cy + 0.5), 5.0, Direction::Up, ink, inner_clip);
+    if bar.w >= 220.0 {
+        right -= frame.measure(font, "收起");
+        ui_text_small(frame, app, right, bar, "收起", ink, inner_clip);
+    }
+    right -= 10.0;
+    frame.rect_clipped(Rect::new(right, cy - 6.0, 1.0, 12.0), 0.5, ui::hairline(p), inner_clip);
+    right -= 10.0;
 
-    // 5. 右侧「收起 ⌃」紧凑胶囊按钮（极窄列宽下自动收敛为 20×20 纯上箭头图标键）
-    let act_font = Font::ui(11.0);
-    let am = frame.metrics(act_font);
-    let act_h = 20.0;
-    let show_act_label = col_w >= 210.0;
-    let act_lbl = "收起";
-    let act_w = if show_act_label {
-        frame.measure(act_font, act_lbl) + 23.0
-    } else {
-        20.0
-    };
-    let act_r = Rect::new(
-        (col_right - act_w).round(),
-        (cy - act_h / 2.0).round(),
-        act_w,
-        act_h,
-    );
-    let (act_bg, act_border, act_ink) = if hovered {
-        (
-            ui::tinted_surface(bar_bg, p.accent, if p.dark { 0.16 } else { 0.10 }),
-            ui::tinted_surface(bar_bg, p.accent, if p.dark { 0.38 } else { 0.28 }),
-            p.accent,
-        )
-    } else {
-        (ui::soft_surface(p), ui::soft_divider(p), p.text_muted)
-    };
-    ui::draw_bordered_card(frame, act_r, 5.5, act_border, act_bg, inner_clip);
-    if show_act_label {
-        let a_base = act_r.y + (act_r.h - am.ascent - am.descent) / 2.0 + am.ascent;
-        frame.text(act_font, (act_r.x + 7.5, a_base), act_lbl, act_ink, act_r.intersect(inner_clip));
-        icons::chevron(
-            frame,
-            (act_r.right() - 8.5, cy + 0.5),
-            4.4,
-            Direction::Up,
-            act_ink,
-            act_r.intersect(inner_clip),
-        );
-    } else {
-        icons::chevron(
-            frame,
-            (act_r.x + act_r.w / 2.0, cy + 0.5),
-            4.6,
-            Direction::Up,
-            act_ink,
-            act_r.intersect(inner_clip),
-        );
+    // 6. 【时间线】【阅读进度】按当前吸顶块的可滚距离计算，嵌套时只显示最内层进度
+    if bar.w >= 400.0 {
+        let span = resolved.span;
+        let range = span.content_bottom - span.content_top - bar.h - 6.0;
+        let progress = ((resolved.pinned_content_y - span.content_top) / range).clamp(0.0, 1.0);
+        let label = format!("{:.0}%", progress * 100.0);
+        let width = frame.measure(font, &label);
+        ui_text_small(frame, app, right - width, bar, &label, p.text_muted, inner_clip);
+        right -= frame.measure(font, "100%") + 6.0;
+        let track = Rect::new(right - 52.0, cy - 1.5, 52.0, 3.0);
+        frame.rect_clipped(track, 1.5, p.text_dim.alpha(0.20), inner_clip);
+        frame.rect_clipped(Rect { w: track.w * progress, ..track }, 1.5, tone, inner_clip);
+        right = track.x - 14.0;
     }
 
-    // 6. 可选轻量规模/状态徽标（位于主标题与「收起」按钮之间，空间紧张时自动隐藏）
-    let mut text_right = act_r.x - 8.0;
-    let text_x = col_left + 18.0;
-    if let Some(badge) = meta.badge.as_deref()
-        && !badge.is_empty()
-    {
-        let bw = ui::measure_pill_w(app, frame, badge);
-        if text_right - bw > text_x + 48.0 {
-            let (bg, fg) = if meta.is_failed {
-                (
-                    ui::tinted_surface(bar_bg, p.error, if p.dark { 0.22 } else { 0.12 }),
-                    p.error,
-                )
-            } else if meta.is_running {
-                (
-                    ui::tinted_surface(bar_bg, p.accent, if p.dark { 0.20 } else { 0.11 }),
-                    p.accent,
-                )
-            } else {
-                (ui::soft_surface(p), p.text_dim)
-            };
-            ui::draw_pill_badge(app, frame, text_right - bw, cy, badge, bg, None, fg, inner_clip);
-            text_right = text_right - bw - 8.0;
-        }
-    }
-
-    // 7. 中间单行主标题（流式运行态带微弱流光，常规态清晰高可读）
-    let text_avail = (text_right - text_x).max(24.0);
-    let shown = truncate_end(frame, &meta.title, app.fonts.ui_small, text_avail);
-    let text_box = Rect::new(text_x, bar.y, text_avail, bar.h - 1.0);
+    // 7. 优先保障主标题，只有剩余空间足够时才显示紧随标题的规模信息
+    let text_x = icon_box.right() + 7.0;
+    let avail = (right - text_x).max(0.0);
+    let badge = meta.badge.as_deref().filter(|s| !s.is_empty())
+        .map(|s| (s, frame.measure(font, s)))
+        .filter(|(_, w)| w + 96.0 <= avail);
+    let title_w = avail - badge.map_or(0.0, |(_, w)| w + 12.0);
+    let shown = truncate_end(frame, &meta.title, app.fonts.ui_small, title_w);
+    let text_box = Rect::new(text_x, bar.y, title_w, bar.h);
+    let text_clip = text_box.intersect(inner_clip);
     if meta.is_running {
-        ui::draw_shimmer_text(app, frame, text_x, text_box, &shown, p.text_dim, p.text, inner_clip);
+        ui::draw_shimmer_text(app, frame, text_x, text_box, &shown, p.text_dim, p.text, text_clip);
     } else {
-        let title_col = if hovered { p.text } else { p.text.alpha(0.90) };
-        ui_text_small(frame, app, text_x, text_box, &shown, title_col, inner_clip);
+        ui_text_small(frame, app, text_x, text_box, &shown, p.text, text_clip);
+    }
+    if let Some((badge, w)) = badge {
+        let x = (text_x + frame.measure(font, &shown) + 12.0).min(right - w);
+        ui_text_small(frame, app, x, bar, badge, if meta.is_failed { tone } else { p.text_muted }, inner_clip);
     }
 
     // 8. 登记本帧收起动作锚点与交互热区（裁剪于 `fold_clip` 绝不与上方近期提问条抢热区）
