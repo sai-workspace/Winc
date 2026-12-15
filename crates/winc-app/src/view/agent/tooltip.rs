@@ -87,7 +87,12 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             if matches!(hit, AgentHit::PickerProvider(_)) {
                 format!("筛选供应商 · {}", p.items.get(i)?.provider())
             } else {
-                format!("切换后端 · {}", p.route_tabs.get(i)?.label)
+                let tab = p.route_tabs.get(i)?;
+                if tab.is_local_provider {
+                    "切换到本地供应商".to_owned()
+                } else {
+                    format!("切换后端 · {}", tab.label)
+                }
             }
         }
         AgentHit::PickerContextToggle => app.agent_model_context_limit_view()?.summary_label,

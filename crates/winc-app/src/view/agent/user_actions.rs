@@ -11,7 +11,7 @@ use crate::view::{center, ui_text_small};
 
 pub(super) const ROW_HEIGHT: f32 = 24.0;
 
-/// 【Winc Agent】【消息操作】按 app 悬停状态和 can_edit 权限，在 frame 的 bubble 下方绘制 entry 操作并按 clip 裁剪，无返回值。
+/// 【Winc Agent】【消息操作】按 app 悬停状态和 `can_edit` 权限，在 frame 的 bubble 下方绘制 entry 操作并按 clip 裁剪，无返回值。
 pub(super) fn draw(
     app: &mut App,
     frame: &mut Frame<'_>,

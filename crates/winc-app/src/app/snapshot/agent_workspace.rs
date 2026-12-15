@@ -444,7 +444,7 @@ fn git_panel_follows_agent_session_directory() {
     app.set_agent_workspace_mode(false);
     paint(&mut app);
     assert_eq!(app.git.root.as_ref(), Some(&ide));
-    assert_eq!(app.git.repositories, [ide.clone()]);
+    assert_eq!(app.git.repositories, std::slice::from_ref(&ide));
     for dir in [ide, project, empty] {
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -482,7 +482,7 @@ fn agent_git_restores_nested_ide_repository_and_draft() {
     app.set_agent_workspace_mode(true);
     paint(&mut app);
     select_tool(&mut app, crate::layout::SidebarView::Commit);
-    assert_eq!(app.git.repositories, [project.clone()]);
+    assert_eq!(app.git.repositories, std::slice::from_ref(&project));
     assert_eq!(app.git.root.as_ref(), Some(&project));
     assert!(app.git.commit.message.text().is_empty());
     app.git.commit.message.set_text("Agent 草稿");

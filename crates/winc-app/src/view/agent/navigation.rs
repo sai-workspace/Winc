@@ -10,7 +10,7 @@ use crate::theme::RADIUS_ROW;
 use crate::view::{center, ui_text, ui_text_small};
 use cpui_render::{Font, Frame, Rect};
 
-/// 【Winc Agent】【导航顶栏】按所在区域 area、IDE 侧栏标记 in_sidebar 和悬停项 hover 绘制 app 的顶栏到 frame，返回搜索框纵坐标。
+/// 【Winc Agent】【导航顶栏】按所在区域 area、IDE 侧栏标记 `in_sidebar` 和悬停项 hover 绘制 app 的顶栏到 frame，返回搜索框纵坐标。
 pub(super) fn draw_top(
     app: &mut App,
     frame: &mut Frame<'_>,

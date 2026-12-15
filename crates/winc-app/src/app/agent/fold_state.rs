@@ -142,7 +142,7 @@ impl TimelineFoldState {
         self.collapsed_turn_changes.insert(turn_id);
     }
 
-    /// 【Winc Agent】【过程展示】按回合 turn_id 返回用户选择或当前会话默认值
+    /// 【Winc Agent】【过程展示】按回合 `turn_id` 返回用户选择或当前会话默认值
     pub(crate) fn is_turn_work_expanded(&self, turn_id: u64) -> bool {
         self.work_overrides.get(&turn_id).copied().unwrap_or(self.show_work)
     }

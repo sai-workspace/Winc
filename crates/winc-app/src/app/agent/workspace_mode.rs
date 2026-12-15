@@ -336,10 +336,9 @@ impl App {
                     | H::HeaderNewThread
                     | H::SidebarWorkspaceNewThread(_)
             )
+            && (self.layout.window.w < 620.0 || self.layout.agent.w == 0.0)
         {
-            if self.layout.window.w < 620.0 || self.layout.agent.w == 0.0 {
-                self.set_workspace_editor(false);
-            }
+            self.set_workspace_editor(false);
         }
     }
 

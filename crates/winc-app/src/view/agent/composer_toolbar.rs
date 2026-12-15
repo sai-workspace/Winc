@@ -93,7 +93,7 @@ fn draw_actions(app: &mut App, frame: &mut Frame<'_>, bar: Rect, hover: Option<A
     right
 }
 
-/// 【Winc Agent】【输入工具栏】在 frame 的 card 底部按 clip 和 hover 绘制 app 操作入口，total_lines 超过 default_cap 时提示行数，无返回值。
+/// 【Winc Agent】【输入工具栏】在 frame 的 card 底部按 clip 和 hover 绘制 app 操作入口，`total_lines` 超过 `default_cap` 时提示行数，无返回值。
 pub(super) fn draw_toolbar(
     app: &mut App,
     frame: &mut Frame<'_>,

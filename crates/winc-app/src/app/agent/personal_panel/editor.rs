@@ -32,10 +32,10 @@ impl PersonalHubModalState {
                 let mut folders = Vec::new();
                 for line in first.lines().map(str::trim).filter(|s| !s.is_empty()) {
                     let path = PathBuf::from(line);
-                    if !path.is_absolute() || !path.is_dir() {
+                    if !path.is_absolute() || !winc_backend::fs::is_dir(&path) {
                         return Err(format!("需要已存在的绝对目录路径  {line}"));
                     }
-                    let path = path.canonicalize().map_err(|e| e.to_string())?;
+                    let path = winc_config::files::canonicalize(path).map_err(|e| e.to_string())?;
                     if !folders.contains(&path) {
                         folders.push(path)
                     }

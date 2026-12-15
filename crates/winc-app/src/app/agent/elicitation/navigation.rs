@@ -140,7 +140,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 【Winc Agent】【选择答案】按 option_idx 切换预设选项，普通多题单选完成后自动前进。
+    /// 【Winc Agent】【选择答案】按 `option_idx` 切换预设选项，普通多题单选完成后自动前进。
     pub(crate) fn elicitation_toggle_option(&mut self, option_idx: usize) {
         let Some(el) = &mut self.agent.elicitation else {
             return;

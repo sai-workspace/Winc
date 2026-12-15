@@ -74,7 +74,7 @@ impl App {
         Some((&slot.config_options, &slot.modes))
     }
 
-    /// 【Winc Agent】【权限路由】返回 config_id 是否属于 backend 上 sid 会话的权限配置。
+    /// 【Winc Agent】【权限路由】返回 `config_id` 是否属于 backend 上 sid 会话的权限配置。
     pub(super) fn is_session_mode(&self, backend: &str, sid: &str, config_id: &str) -> bool {
         self.session_modes(backend, sid)
             .and_then(|(options, _)| mode_option(options))
@@ -117,7 +117,7 @@ impl App {
         }
     }
 
-    /// 【Winc Agent】【权限切换】按 mode_id 更新前台会话，等待后端回报实际状态，无返回值。
+    /// 【Winc Agent】【权限切换】按 `mode_id` 更新前台会话，等待后端回报实际状态，无返回值。
     pub(crate) fn apply_agent_mode(&mut self, mode_id: &str) {
         let backend = self.active_agent_backend_id();
         let Some(id) = self

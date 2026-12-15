@@ -9,7 +9,7 @@ use crate::view::agent::ui;
 use crate::view::{truncate_end, ui_text_small};
 use cpui_render::{Font, Frame, Rect};
 
-/// 【Winc Agent】【工作区选择】按候选总数 total_count 和可见数 visible_rows 在 card 顶部绘制标题与按钮，返回列表起点。
+/// 【Winc Agent】【工作区选择】按候选总数 `total_count` 和可见数 `visible_rows` 在 card 顶部绘制标题与按钮，返回列表起点。
 pub(super) fn draw_workspace_header(
     app: &mut App,
     frame: &mut Frame<'_>,
