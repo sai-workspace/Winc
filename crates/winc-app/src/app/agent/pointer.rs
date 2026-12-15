@@ -464,6 +464,7 @@ impl App {
                 self.on_agent_composer_changed();
             }
             AgentHit::PermissionOption(idx) => self.answer_agent_permission(Some(idx)),
+            AgentHit::PermissionPage(page) => self.show_permission_page(page),
             AgentHit::ElicitationOption(idx) => self.elicitation_toggle_option(idx),
             AgentHit::ElicitationCustomInput => {
                 if let Some(el) = &mut self.agent.elicitation {

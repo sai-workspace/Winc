@@ -144,6 +144,76 @@ fn composer_model_logo_renders_models_dev_svg_and_activity_row_renders_cleanly()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 【Winc Agent】【审批分页】验证窄栏下可查看全部外部路径，翻页不会提交审批或移动决策按钮。
+#[test]
+fn permission_drawer_pages_keep_decision_buttons_in_place() {
+    use winc_agent::acp::{PermissionOption, PermissionRequest};
+
+    // 1. 在窄停靠栏模拟包含多个外部文件的审批请求
+    let (mut app, dir) = build_v17_app("agent-permission-pages", false);
+    app.open_path(&dir.join("short.rs"));
+    app.agent.maximized = false;
+    app.agent.width = 340.0;
+    app.relayout();
+    let paths = (0..9)
+        .map(|i| format!("/project/sibling/crates/example/src/file_{i}.rs"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let req = PermissionRequest {
+        rpc_id: serde_json::json!(8),
+        session_id: "sess-v17-ui".into(),
+        tool_call_id: "patch".into(),
+        title: format!("工作区外写入 · apply_patch · {paths}"),
+        kind: "edit".into(),
+        raw_input: None,
+        audit_escalation: None,
+        options: [("allow_once", "本次允许"), ("reject_once", "拒绝")]
+            .into_iter()
+            .map(|(id, name)| PermissionOption {
+                option_id: id.into(),
+                name: name.into(),
+                kind: id.into(),
+            })
+            .collect(),
+    };
+    app.agent.permission = Some(crate::app::agent::PermissionModalState::new(req));
+    shoot_v17(&mut app, "agent-permission-pages-first");
+    let allow = app.hits.agent.hit_rect(AgentHit::PermissionOption(0)).unwrap();
+    let reject = app.hits.agent.hit_rect(AgentHit::PermissionOption(1)).unwrap();
+
+    // 2. 逐页查看至末页，确认两个决策按钮均未移动
+    let mut page = 0;
+    while let Some(btn) = app.hits.agent.hit_rect(AgentHit::PermissionPage(page + 1)) {
+        assert!(btn.bottom() < allow.y);
+        page += 1;
+        assert!(page < 30);
+        app.handle_agent_hit_click(AgentHit::PermissionPage(page), btn.x, btn.y);
+        paint(&mut app);
+        let perm = app.agent.permission.as_ref().unwrap();
+        assert_eq!(perm.detail_page, page);
+        assert_eq!(perm.selected_idx, 0);
+        for (idx, original) in [allow, reject].into_iter().enumerate() {
+            let current = app.hits.agent.hit_rect(AgentHit::PermissionOption(idx)).unwrap();
+            assert_eq!((current.x, current.y), (original.x, original.y));
+        }
+    }
+    assert!(page > 1);
+    shoot_v17(&mut app, "agent-permission-pages-last");
+    let prev = AgentHit::PermissionPage(page - 1);
+    let btn = app.hits.agent.hit_rect(prev).unwrap();
+    app.handle_agent_hit_click(prev, btn.x, btn.y);
+    assert_eq!(app.agent.permission.as_ref().unwrap().detail_page, page - 1);
+
+    // 3. 新审批从首页开始，短标题不显示翻页按钮
+    let mut req = app.agent.permission.take().unwrap().req;
+    req.title = "edit: local.rs".into();
+    app.agent.permission = Some(crate::app::agent::PermissionModalState::new(req));
+    paint(&mut app);
+    assert_eq!(app.agent.permission.as_ref().unwrap().detail_page, 0);
+    assert!(app.hits.agent.hit_rect(AgentHit::PermissionPage(1)).is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn permission_drawer_buttons_adapt_to_long_labels_inline_and_stacked_without_clipping() {
     use winc_agent::acp::{PermissionOption, PermissionRequest};

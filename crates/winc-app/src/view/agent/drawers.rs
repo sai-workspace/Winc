@@ -18,6 +18,7 @@ use crate::view::{
 
 /// 权限按钮组单行内联时的水平间距（逻辑像素）。
 const PERMISSION_BTN_GAP: f32 = 8.0;
+const PERMISSION_PAGE_LINES: usize = 3;
 
 /// 按各选项真实文本宽度判断是否适合单行排布权限按钮；若能完整容纳则返回按内容加权分配后的宽度列表，
 /// 否则返回 `None` 以切换为全宽纵向堆叠，避免长文案被左右硬裁切。
@@ -74,7 +75,7 @@ pub(super) fn measure_drawer_height(app: &App, frame: &mut Frame<'_>, panel_w: f
     if let Some(perm) = app.agent.permission.as_ref().filter(|p| !p.is_bot_review()) {
         let title_lines = wrap_text_lines(frame, &perm.req.title, app.fonts.ui_small, inner_w)
             .len()
-            .min(3);
+            .min(PERMISSION_PAGE_LINES);
         let btn_rows = if permission_inline_widths(app, frame, &perm.req.options, inner_w).is_some()
         {
             1
@@ -140,11 +141,23 @@ fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         rect,
     );
 
-    let Some(perm) = app.agent.permission.as_ref() else {
+    let Some(perm) = app.agent.permission.as_mut() else {
         return;
     };
+    // 1. 【Winc Agent】【审批分页】窗口改变宽度后按实际折行数修正当前页
+    let inner_w = (card.w - 28.0).max(60.0);
+    let title_lines = wrap_text_lines(frame, &perm.req.title, app.fonts.ui_small, inner_w);
+    let pages = title_lines.len().div_ceil(PERMISSION_PAGE_LINES).max(1);
+    let page = perm.detail_page.min(pages - 1);
+    perm.detail_page = page;
     let mut y = card.y + 11.0;
-    let head = Rect::new(card.x + 14.0, y, (card.w - 28.0).max(20.0), 20.0);
+    let mut head = Rect::new(card.x + 14.0, y, (card.w - 28.0).max(20.0), 20.0);
+    if pages > 1 {
+        let pager = Rect::new(head.right() - 144.0, y, 144.0, head.h);
+        head.w = (head.w - pager.w - 4.0).max(0.0);
+        draw_permission_pager(app, frame, pager, page, pages, rect);
+    }
+    let Some(perm) = app.agent.permission.as_ref() else { return };
     let hcy = head.y + head.h / 2.0;
     icons::warning(frame, (head.x + 6.0, hcy), p.warning, card);
     let badge = perm
@@ -153,8 +166,8 @@ fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         .as_ref()
         .map(|e| e.kind.drawer_badge())
         .unwrap_or("需要授权确认");
-    let hx = ui_text(frame, app, head.x + 18.0, head, badge, p.text, card);
-    if !perm.req.kind.is_empty() {
+    let hx = ui_text(frame, app, head.x + 18.0, head, badge, p.text, head);
+    if !perm.req.kind.is_empty() && hx + 64.0 <= head.right() {
         ui::draw_pill_badge(
             app,
             frame,
@@ -164,26 +177,25 @@ fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             ui::soft_surface(p),
             Some(ui::soft_divider(p)),
             p.text_muted,
-            card,
+            head,
         );
     }
     y += 24.0;
 
-    let inner_w = (card.w - 28.0).max(40.0);
-    let title_lines = wrap_text_lines(frame, &perm.req.title, app.fonts.ui_small, inner_w);
-    for line in title_lines.iter().take(3) {
+    // 2. 【Winc Agent】【固定操作区】末页不足三行时保留空位，避免审批按钮在翻页时移动
+    let first = page * PERMISSION_PAGE_LINES;
+    for (row, line) in title_lines.iter().skip(first).take(PERMISSION_PAGE_LINES).enumerate() {
         ui_text_small(
             frame,
             app,
             card.x + 14.0,
-            Rect::new(card.x + 14.0, y, inner_w, 18.0),
+            Rect::new(card.x + 14.0, y + row as f32 * 18.0, inner_w, 18.0),
             line,
             p.text_muted,
             card,
         );
-        y += 18.0;
     }
-    y += 8.0;
+    y += title_lines.len().min(PERMISSION_PAGE_LINES) as f32 * 18.0 + 8.0;
 
     let opt_count = perm.req.options.len().min(4);
     if let Some(widths) = permission_inline_widths(app, frame, &perm.req.options, inner_w) {
@@ -238,6 +250,37 @@ fn draw_permission_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             }
             app.hits.agent.push(btn.intersect(rect), hit);
             y += 30.0;
+        }
+    }
+}
+
+/// 【Winc Agent】【审批导航】在 frame 的 area 内绘制第 page 页和总页数 pages，按 clip 限制 app 的点击范围。
+fn draw_permission_pager(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    page: usize,
+    pages: usize,
+    clip: Rect,
+) {
+    let p = &*app.palette;
+    let font = cpui_render::Font::ui(app.fonts.ui_small);
+    let count = format!("{}/{}", page + 1, pages);
+    let mid = Rect::new(area.x + 44.0, area.y, area.w - 88.0, area.h);
+    let x = mid.x + (mid.w - frame.measure(font, &count)) * 0.5;
+    ui_text_small(frame, app, x, mid, &count, p.text_muted, mid.intersect(clip));
+    for (label, x, target) in [
+        ("上页", area.x, page.checked_sub(1)),
+        ("下页", area.right() - 44.0, (page + 1 < pages).then_some(page + 1)),
+    ] {
+        let btn = Rect::new(x, area.y, 44.0, area.h);
+        let hovered = target.is_some_and(|index| app.pointer.hover == Hover::Agent(AgentHit::PermissionPage(index)));
+        draw_button(frame, p, btn, clip, hovered, false);
+        let left = x + (btn.w - frame.measure(font, label)) * 0.5;
+        let color = if target.is_some() { p.text } else { p.text_muted };
+        ui_text_small(frame, app, left, btn, label, color, btn.intersect(clip));
+        if let Some(index) = target {
+            app.hits.agent.push(btn.intersect(clip), AgentHit::PermissionPage(index));
         }
     }
 }

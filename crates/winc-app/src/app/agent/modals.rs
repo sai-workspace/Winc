@@ -22,6 +22,7 @@ use crate::field::TextField;
 pub(crate) struct PermissionModalState {
     pub(crate) req: PermissionRequest,
     pub(crate) selected_idx: usize,
+    pub(crate) detail_page: usize,
 }
 
 impl PermissionModalState {
@@ -29,6 +30,7 @@ impl PermissionModalState {
         Self {
             req,
             selected_idx: 0,
+            detail_page: 0,
         }
     }
 }
@@ -74,6 +76,14 @@ pub(crate) enum AgentModal {
 }
 
 impl App {
+    /// 【Winc Agent】【审批翻页】只更新当前审批的详情页码 page，不提交选项或修改选中项。
+    pub(crate) fn show_permission_page(&mut self, page: usize) {
+        if let Some(perm) = self.agent.permission.as_mut().filter(|p| !p.is_bot_review()) {
+            perm.detail_page = page;
+            self.request_redraw();
+        }
+    }
+
     /// 快速回复当前权限审批抽屉（支持索引点击或快捷键 Y/A/N）。
     pub(crate) fn answer_agent_permission(&mut self, option_index: Option<usize>) {
         let Some(perm) = self.agent.permission.take_if(|card| !card.is_bot_review()) else {

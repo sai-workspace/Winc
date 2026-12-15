@@ -135,6 +135,8 @@ pub enum AgentHit {
     EmptyStarter(usize),
     /// 权限审批抽屉第 `idx` 个决策选项。
     PermissionOption(usize),
+    /// 切换权限审批详情到指定页，页码从零开始。
+    PermissionPage(usize),
     /// `ask_user` 提问表单中选中第 `idx` 个选项。
     ElicitationOption(usize),
     /// 聚焦 `ask_user` 自定义输入文本框。
