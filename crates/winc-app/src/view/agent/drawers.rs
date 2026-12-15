@@ -1,18 +1,17 @@
 //! 【Winc Agent】【粘性交互抽屉】位于居中时间线与悬浮输入台之间，宽度与输入台严格对齐：
 //! 1. 权限审批抽屉：14px 浮起卡片 + 细描边 + 警示标识与清晰语义动作按钮；
-//! 2. `ask_user` 多题 Elicitation 交互表单：中性圆角选中态、题号步进器与补充输入框。
+//! 2. `ask_user` 表单交由问答卡处理选项、自填和多题核对。
 
 use cpui_render::{Frame, Rect};
-use winc_agent::acp::ElicitationFieldKind;
 
 use super::markdown::wrap_text_lines;
 use super::ui;
 use crate::app::agent::AgentHit;
-use crate::app::{App, Focus, Hover};
+use crate::app::{App, Hover};
 use crate::icons;
 use crate::theme::RADIUS_ROW;
 use crate::view::{
-    ButtonRole, draw_action_button, draw_bar_field, draw_button, field_box, truncate_end,
+    ButtonRole, draw_action_button, draw_button,
     ui_text, ui_text_small,
 };
 
@@ -84,25 +83,7 @@ pub(super) fn measure_drawer_height(app: &App, frame: &mut Frame<'_>, panel_w: f
         };
         return (68.0 + title_lines as f32 * 18.0 + btn_rows as f32 * 30.0).min(244.0);
     }
-    if let Some(el) = &app.agent.elicitation {
-        let title_lines = el
-            .current_field()
-            .map(|f| {
-                wrap_text_lines(frame, &f.title, app.fonts.ui, inner_w)
-                    .len()
-                    .clamp(1, if el.is_review() { 6 } else { 2 })
-            })
-            .unwrap_or(1);
-        let opt_count = el.current_field().map_or(0, |f| match &f.kind {
-            ElicitationFieldKind::SingleSelect(opts)
-            | ElicitationFieldKind::MultiSelect { options: opts, .. } => opts.len().min(6),
-            ElicitationFieldKind::Boolean { .. } => 2,
-            _ => 0,
-        });
-        let height = 94.0 + title_lines as f32 * 19.0 + opt_count as f32 * 28.0;
-        return if el.is_review() { height } else { height.min(344.0) };
-    }
-    0.0
+    super::question_card::measure(app, frame, col_w)
 }
 
 /// 在给定矩形 `rect` 中绘制当前激活的粘性抽屉。
@@ -118,7 +99,7 @@ pub(super) fn draw_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     if app.agent.permission.as_ref().is_some_and(|p| !p.is_bot_review()) {
         draw_permission_drawer(app, frame, rect);
     } else if app.agent.elicitation.is_some() {
-        draw_elicitation_drawer(app, frame, rect);
+        super::question_card::draw(app, frame, rect);
     }
 }
 
@@ -283,315 +264,4 @@ fn draw_permission_pager(
             app.hits.agent.push(btn.intersect(clip), AgentHit::PermissionPage(index));
         }
     }
-}
-
-fn draw_elicitation_drawer(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
-    let palette = std::sync::Arc::clone(&app.palette);
-    let p = &*palette;
-    let hover = match app.pointer.hover {
-        Hover::Agent(h) => Some(h),
-        _ => None,
-    };
-    let (col_x, col_w) = ui::column_span(rect, 14.0);
-    let card = Rect::new(col_x, rect.y + 4.0, col_w, rect.h - 8.0);
-    let fill = ui::elevated_surface(p);
-    ui::draw_elevated_card(
-        frame,
-        card,
-        ui::RADIUS_PANEL,
-        ui::hairline(p),
-        fill,
-        p.shadow,
-        rect,
-    );
-
-    let (
-        field_idx,
-        total_fields,
-        title_txt,
-        options_list,
-        is_multi,
-        placeholder,
-        kind_badge,
-        selections,
-        cursor_idx,
-        editing_custom,
-    ) = {
-        let Some(el) = app.agent.elicitation.as_ref() else {
-            return;
-        };
-        let total = el.req.fields.len().max(1);
-        let Some(field) = el.current_field() else {
-            return;
-        };
-        let (opts, multi, ph, badge): (Vec<String>, bool, &'static str, &'static str) =
-            match &field.kind {
-                ElicitationFieldKind::SingleSelect(list) => (
-                    list.iter().take(6).map(|o| o.label.clone()).collect(),
-                    false,
-                    if list.is_empty() {
-                        "请输入回答…"
-                    } else {
-                        "其他补充说明…"
-                    },
-                    "单选",
-                ),
-                ElicitationFieldKind::MultiSelect { options: list, .. } => (
-                    list.iter().take(6).map(|o| o.label.clone()).collect(),
-                    true,
-                    if list.is_empty() {
-                        "请输入回答…"
-                    } else {
-                        "其他补充说明…"
-                    },
-                    "多选",
-                ),
-                ElicitationFieldKind::Boolean { .. } => (
-                    vec!["是 (True)".into(), "否 (False)".into()],
-                    false,
-                    "可选补充说明…",
-                    "确认",
-                ),
-                ElicitationFieldKind::Number { .. } => {
-                    (Vec::new(), false, "请输入数字…", "数字")
-                }
-                ElicitationFieldKind::Text { .. } => {
-                    (Vec::new(), false, "请输入回答…", "输入")
-                }
-            };
-        let selected = el
-            .selections
-            .get(el.field_index)
-            .cloned()
-            .unwrap_or_default();
-        let cursor = el.cursors.get(el.field_index).copied().unwrap_or(0);
-        (
-            el.field_index,
-            total,
-            field.title.clone(),
-            opts,
-            multi,
-            ph,
-            badge,
-            selected,
-            cursor,
-            el.editing_custom,
-        )
-    };
-
-    let review = app.agent.elicitation.as_ref().is_some_and(|el| el.is_review());
-    let mut y = card.y + 11.0;
-    let top_row = Rect::new(card.x + 14.0, y, (card.w - 28.0).max(30.0), 20.0);
-    let step_badge = if review {
-        "操作授权".to_owned()
-    } else if total_fields > 1 {
-        format!("第 {} / {} 题", field_idx + 1, total_fields)
-    } else {
-        "代理提问".to_owned()
-    };
-    let step_w = ui::measure_pill_w(app, frame, &step_badge);
-    ui::draw_pill_badge(
-        app,
-        frame,
-        top_row.x,
-        top_row.y + 10.0,
-        &step_badge,
-        ui::soft_surface(p),
-        Some(ui::soft_divider(p)),
-        p.text_muted,
-        card,
-    );
-    ui::draw_pill_badge(
-        app,
-        frame,
-        top_row.x + step_w + 6.0,
-        top_row.y + 10.0,
-        kind_badge,
-        ui::tinted_surface(fill, p.accent, 0.12),
-        None,
-        p.accent,
-        card,
-    );
-    if total_fields > 1 {
-        let small_font = cpui_render::Font::ui(app.fonts.ui_small);
-        let prev_lbl = "上题";
-        let next_lbl = "下题";
-        let prev_tw = frame.measure(small_font, prev_lbl);
-        let next_tw = frame.measure(small_font, next_lbl);
-        let prev_w = (prev_tw + 14.0).ceil().max(38.0);
-        let next_w = (next_tw + 14.0).ceil().max(38.0);
-        let next = Rect::new(top_row.right() - next_w, top_row.y, next_w, 20.0);
-        let prev = Rect::new(next.x - 4.0 - prev_w, top_row.y, prev_w, 20.0);
-        draw_button(
-            frame,
-            p,
-            prev,
-            card,
-            hover == Some(AgentHit::ElicitationPrev),
-            false,
-        );
-        ui_text_small(
-            frame,
-            app,
-            prev.x + (prev.w - prev_tw) / 2.0,
-            prev,
-            prev_lbl,
-            p.text_muted,
-            prev.intersect(card),
-        );
-        app.hits
-            .agent
-            .push(prev.intersect(rect), AgentHit::ElicitationPrev);
-
-        draw_button(
-            frame,
-            p,
-            next,
-            card,
-            hover == Some(AgentHit::ElicitationNext),
-            false,
-        );
-        ui_text_small(
-            frame,
-            app,
-            next.x + (next.w - next_tw) / 2.0,
-            next,
-            next_lbl,
-            p.text_muted,
-            next.intersect(card),
-        );
-        app.hits
-            .agent
-            .push(next.intersect(rect), AgentHit::ElicitationNext);
-    }
-    y += 24.0;
-
-    let inner_w = (card.w - 28.0).max(30.0);
-    let footer_y = (card.bottom() - 35.0).max(card.y + 44.0);
-    let q_lines = wrap_text_lines(frame, &title_txt, app.fonts.ui, inner_w);
-    let available_lines = ((footer_y - y - 9.0 - options_list.len() as f32 * 28.0) / 19.0).floor().max(1.0) as usize;
-    let max_lines = if review { available_lines.min(6) } else { 2 };
-    for (idx, line) in q_lines.iter().take(max_lines).enumerate() {
-        if y + 18.0 > footer_y - 4.0 {
-            break;
-        }
-        let q_row = Rect::new(card.x + 14.0, y, inner_w, 19.0);
-        if review && idx + 1 == max_lines && q_lines.len() > max_lines {
-            ui_text(frame, app, q_row.x, q_row, "… 悬停选项查看完整操作", p.text_muted, card);
-        } else {
-            ui_text(frame, app, q_row.x, q_row, line, p.text, card);
-        }
-        y += 19.0;
-    }
-    y += 5.0;
-
-    let drawer_key_focused =
-        app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && !editing_custom;
-    for (idx, opt_label) in options_list.iter().enumerate() {
-        if y + 25.0 > footer_y - 4.0 {
-            break;
-        }
-        let row = Rect::new(card.x + 14.0, y, inner_w, 25.0);
-        let hit = AgentHit::ElicitationOption(idx);
-        let chosen = selections.contains(&idx);
-        let row_hov = hover == Some(hit) || (drawer_key_focused && cursor_idx == idx);
-        if chosen {
-            frame.rect_clipped(row, RADIUS_ROW + 2.0, ui::neutral_selected(p, fill), card);
-            if row_hov {
-                frame.rect_clipped(row, RADIUS_ROW + 2.0, p.hover, card);
-            }
-        } else {
-            draw_button(frame, p, row, card, row_hov, false);
-        }
-        let icon_center = (row.x + 12.0, row.y + row.h / 2.0);
-        if is_multi {
-            icons::checkbox(
-                frame,
-                icon_center,
-                chosen.then_some(true),
-                p.accent,
-                p.text_dim.alpha(0.65),
-                p.text_on_accent,
-                card,
-            );
-        } else {
-            // 单选/布尔使用圆形单选指示点，与多选复选框清晰区分
-            let outer = Rect::new(icon_center.0 - 5.5, icon_center.1 - 5.5, 11.0, 11.0);
-            ui::draw_bordered_card(
-                frame,
-                outer,
-                5.5,
-                if chosen {
-                    p.accent
-                } else {
-                    p.text_dim.alpha(0.65)
-                },
-                fill,
-                card,
-            );
-            if chosen {
-                let dot = Rect::new(icon_center.0 - 2.8, icon_center.1 - 2.8, 5.6, 5.6);
-                frame.rect_clipped(dot, 2.8, p.accent, card);
-            }
-        }
-        let line = truncate_end(frame, opt_label, app.fonts.ui_small, row.w - 30.0);
-        ui_text_small(frame, app, row.x + 24.0, row, &line, p.text, card);
-        app.hits.agent.push(row.intersect(rect), hit);
-        y += 28.0;
-    }
-
-    let submit_w = ui::action_button_w(app, frame, "提交", 56.0);
-    let cancel_w = ui::action_button_w(app, frame, "取消", 52.0);
-    let input_w = (card.w - 28.0 - submit_w - cancel_w - 14.0).max(60.0);
-    let input_box = Rect::new(card.x + 14.0, footer_y, input_w, 26.0);
-    let focused_input = app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && editing_custom;
-    if !review {
-        field_box(app, frame, input_box, fill, focused_input, false);
-        if let Some(mut el) = app.agent.elicitation.take() {
-            if let Some(tf) = el.custom_inputs.get_mut(el.field_index) {
-                let caret = draw_bar_field(
-                    app,
-                    frame,
-                    input_box.inset(8.0, 0.0),
-                    tf,
-                    placeholder,
-                    focused_input,
-                );
-                if focused_input {
-                    app.ime.cursor = caret;
-                }
-            }
-            app.agent.elicitation = Some(el);
-        }
-        app.hits
-            .agent
-            .push(input_box.intersect(rect), AgentHit::ElicitationCustomInput);
-    }
-
-    let submit_r = Rect::new(input_box.right() + 7.0, footer_y, submit_w, 26.0);
-    let cancel_r = Rect::new(submit_r.right() + 7.0, footer_y, cancel_w, 26.0);
-    draw_action_button(
-        app,
-        frame,
-        submit_r,
-        "提交",
-        ButtonRole::Primary,
-        true,
-        hover == Some(AgentHit::ElicitationSubmit),
-    );
-    app.hits
-        .agent
-        .push(submit_r.intersect(rect), AgentHit::ElicitationSubmit);
-    draw_action_button(
-        app,
-        frame,
-        cancel_r,
-        "取消",
-        ButtonRole::Normal,
-        true,
-        hover == Some(AgentHit::ElicitationCancel),
-    );
-    app.hits
-        .agent
-        .push(cancel_r.intersect(rect), AgentHit::ElicitationCancel);
 }

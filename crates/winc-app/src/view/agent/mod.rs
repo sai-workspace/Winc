@@ -12,6 +12,7 @@ pub(crate) mod composer_rich;
 mod composer_toolbar;
 pub(crate) mod composer_tray;
 pub(crate) mod drawers;
+mod question_card;
 pub(crate) mod entry_rows;
 pub(crate) mod goal_turn_row;
 pub(crate) mod header;

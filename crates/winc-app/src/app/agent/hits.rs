@@ -141,10 +141,10 @@ pub enum AgentHit {
     ElicitationOption(usize),
     /// 聚焦 `ask_user` 自定义输入文本框。
     ElicitationCustomInput,
-    /// `ask_user` 上一题。
-    ElicitationPrev,
-    /// `ask_user` 下一题。
-    ElicitationNext,
+    /// `ask_user` 按题号切换，末位为核对页。
+    QuestionStep(usize),
+    /// 跳过当前可选题。
+    QuestionSkip,
     /// 提交 `ask_user` 表单。
     ElicitationSubmit,
     /// 取消 `ask_user` 表单。
@@ -545,6 +545,7 @@ pub(crate) struct AgentHits {
     pub(crate) overview_width: f32,
     /// 本帧底部悬浮输入台卡片矩形（供下拉浮层缺省锚定）。
     pub(crate) composer_card: Option<Rect>,
+    pub(crate) question_scroll: Option<(Rect, f32)>,
     /// 本帧 Agent 面板对话时间线主体内容区矩形。
     pub(crate) timeline_rect: Rect,
     /// 本帧 Agent 面板时间线滚动条轨道矩形。
@@ -637,6 +638,7 @@ impl AgentHits {
         self.regions.clear();
         self.main_area = Rect::default();
         self.composer_card = None;
+        self.question_scroll = None;
         self.timeline_rect = Rect::default();
         self.scrollbar_track = Rect::default();
         self.scrollbar_thumb = Rect::default();

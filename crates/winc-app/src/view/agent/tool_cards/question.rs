@@ -17,8 +17,6 @@ use crate::view::{truncate_end, ui_text_small};
 
 /// 问答卡片顶栏高度（逻辑像素）。
 const QUESTION_HEADER_H: f32 = 34.0;
-/// 卡片内最多直接展示的题目条数。
-const MAX_QUESTION_ITEMS: usize = 6;
 
 /// 解析当前工具条目对应的结构化问答记录（优先实时记录，其次历史回放兜底）。
 fn resolve_record(app: &App, args: &ToolViewArgs<'_>) -> Option<QuestionRecord> {
@@ -52,8 +50,8 @@ fn classify_question_status(
     if is_pending {
         return QuestionCardStatus::Pending;
     }
-    let is_cancelled = record.is_some_and(|r| r.cancelled)
-        || matches!(low.as_str(), "cancelled" | "canceled");
+    let is_cancelled =
+        record.is_some_and(|r| r.cancelled) || matches!(low.as_str(), "cancelled" | "canceled");
     if is_cancelled {
         return QuestionCardStatus::Cancelled;
     }
@@ -61,20 +59,30 @@ fn classify_question_status(
         return QuestionCardStatus::Failed;
     }
     if let Some(r) = record {
-        let has_raw = r.raw_output.as_deref().is_some_and(|s| !s.trim().is_empty());
-        let has_any_answer = r.items.iter().any(|it| match &it.answer {
-            QuestionAnswer::Selected(v) => !v.is_empty(),
-            QuestionAnswer::Text(t) => !t.trim().is_empty(),
-            QuestionAnswer::Boolean(_) => true,
-            QuestionAnswer::Pending | QuestionAnswer::Cancelled | QuestionAnswer::Unanswered => {
-                false
-            }
-        });
+        let has_raw = r
+            .raw_output
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+        let has_any_answer = answered_count(r) > 0;
         if !r.items.is_empty() && !has_any_answer && !has_raw {
             return QuestionCardStatus::Unanswered;
         }
     }
     QuestionCardStatus::Answered
+}
+
+/// 【Winc Agent】【问答记录】统计 record 中已填写的题目数量，忽略空白和跳过的回答。
+fn answered_count(record: &QuestionRecord) -> usize {
+    record
+        .items
+        .iter()
+        .filter(|item| match &item.answer {
+            QuestionAnswer::Selected(values) => !values.is_empty(),
+            QuestionAnswer::Text(text) => !text.trim().is_empty(),
+            QuestionAnswer::Boolean(_) => true,
+            _ => false,
+        })
+        .count()
 }
 
 /// 计算单题回答状态点着色（已回答绿、等待黄、取消/未答中性灰）。
@@ -145,7 +153,7 @@ fn format_answer(p: &Palette, ans: &QuestionAnswer) -> (String, Color) {
             if vals.is_empty() {
                 ("未作答".to_owned(), p.text_dim)
             } else {
-                (vals.join(" / "), p.text)
+                (vals.join("、"), p.text)
             }
         }
         QuestionAnswer::Text(t) => {
@@ -189,23 +197,17 @@ pub(super) fn measure_height(
     let inner_w = (content_w - 28.0).max(60.0);
     let mut h = QUESTION_HEADER_H;
     if !rec.items.is_empty() {
-        for (idx, item) in rec.items.iter().take(MAX_QUESTION_ITEMS).enumerate() {
+        for (idx, item) in rec.items.iter().enumerate() {
             let q_prefix = if rec.items.len() > 1 {
                 format!("{}. {}", idx + 1, item.question)
             } else {
                 item.question.clone()
             };
-            let q_lines = wrap_text_lines(frame, &q_prefix, app.fonts.ui_small, inner_w)
-                .len()
-                .clamp(1, 2);
+            let q_lines = wrap_text_lines(frame, &q_prefix, app.fonts.ui_small, inner_w).len();
             let (ans_txt, _) = format_answer(&app.palette, &item.answer);
-            let a_lines = wrap_text_lines(frame, &ans_txt, app.fonts.ui_small, inner_w - 10.0)
-                .len()
-                .clamp(1, 2);
+            let a_lines =
+                wrap_text_lines(frame, &ans_txt, app.fonts.ui_small, inner_w - 10.0).len();
             h += 12.0 + q_lines as f32 * 16.5 + a_lines as f32 * 16.5;
-        }
-        if rec.items.len() > MAX_QUESTION_ITEMS {
-            h += 22.0;
         }
     } else if let Some(raw) = rec.raw_output.as_deref()
         && !raw.trim().is_empty()
@@ -218,7 +220,7 @@ pub(super) fn measure_height(
     h + 6.0
 }
 
-/// 绘制 Synara 风格结构化代理提问与回答卡片。
+/// 【Winc Agent】【问答记录】按 args 中的工具状态在 rect 内绘制问题及回答，用 clip 限制可见区域。
 pub(super) fn draw(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -306,18 +308,19 @@ pub(super) fn draw(
             p.git_added,
         ),
     };
+    let progress;
+    let status_lbl = if card_status == QuestionCardStatus::Answered
+        && let Some(rec) = record.as_ref().filter(|r| r.items.len() > 1)
+    {
+        progress = format!("已回答 {} / {}", answered_count(rec), rec.items.len());
+        &progress
+    } else {
+        status_lbl
+    };
     let bw = ui::measure_pill_w(app, frame, status_lbl);
     let badge_x = chevron_x - 10.0 - bw;
     ui::draw_pill_badge(
-        app,
-        frame,
-        badge_x,
-        hcy,
-        status_lbl,
-        status_bg,
-        None,
-        status_fg,
-        clip,
+        app, frame, badge_x, hcy, status_lbl, status_bg, None, status_fg, clip,
     );
 
     let title_str = header_title_for_card(record.as_ref(), args.title, is_open);
@@ -342,7 +345,7 @@ pub(super) fn draw(
     let inner_w = (rect.w - 28.0).max(60.0);
     let mut y = rect.y + QUESTION_HEADER_H;
     if !rec.items.is_empty() {
-        for (idx, item) in rec.items.iter().take(MAX_QUESTION_ITEMS).enumerate() {
+        for (idx, item) in rec.items.iter().enumerate() {
             frame.rect_clipped(
                 Rect::new(rect.x + 1.0, y, (rect.w - 2.0).max(0.0), 1.0),
                 0.0,
@@ -356,7 +359,7 @@ pub(super) fn draw(
                 item.question.clone()
             };
             let q_lines = wrap_text_lines(frame, &q_prefix, app.fonts.ui_small, inner_w);
-            for line in q_lines.iter().take(2) {
+            for line in q_lines.iter() {
                 let row = Rect::new(rect.x + 14.0, y, inner_w, 16.5);
                 if row.bottom() >= clip.y && row.y <= clip.bottom() {
                     ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
@@ -365,7 +368,7 @@ pub(super) fn draw(
             }
             let (ans_txt, ans_col) = format_answer(p, &item.answer);
             let a_lines = wrap_text_lines(frame, &ans_txt, app.fonts.ui_small, inner_w - 10.0);
-            for (li, line) in a_lines.iter().take(2).enumerate() {
+            for (li, line) in a_lines.iter().enumerate() {
                 let row = Rect::new(rect.x + 24.0, y, (inner_w - 10.0).max(20.0), 16.5);
                 if row.bottom() >= clip.y && row.y <= clip.bottom() {
                     if li == 0 {
@@ -382,17 +385,6 @@ pub(super) fn draw(
                 y += 16.5;
             }
             y += 6.0;
-        }
-        if rec.items.len() > MAX_QUESTION_ITEMS {
-            frame.rect_clipped(
-                Rect::new(rect.x + 1.0, y, (rect.w - 2.0).max(0.0), 1.0),
-                0.0,
-                ui::soft_divider(p),
-                clip,
-            );
-            let more = format!("还有 {} 项提问细则", rec.items.len() - MAX_QUESTION_ITEMS);
-            let row = Rect::new(rect.x + 14.0, y + 2.0, inner_w, 19.0);
-            ui_text_small(frame, app, row.x, row, &more, p.text_dim, clip);
         }
     } else if let Some(raw) = rec.raw_output.as_deref()
         && !raw.trim().is_empty()
@@ -434,7 +426,10 @@ mod tests {
             }],
             raw_output: None,
         };
-        assert_eq!(header_title_for_card(Some(&single), "ask_user", true), "代理提问");
+        assert_eq!(
+            header_title_for_card(Some(&single), "ask_user", true),
+            "代理提问"
+        );
         assert_eq!(
             header_title_for_card(Some(&single), "ask_user", false),
             "你说的「收回监控」具体指哪一项？"

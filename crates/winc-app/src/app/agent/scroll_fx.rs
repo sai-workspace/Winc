@@ -74,6 +74,17 @@ impl App {
             return true;
         }
 
+        // 【Winc Agent】【问答卡】长选项和核对列表独立滚动，到达边界后仍消费滚轮
+        if let Some((area, max)) = self.hits.agent.question_scroll
+            && area.contains(x, y)
+            && let Some(el) = self.agent.elicitation.as_mut()
+        {
+            el.scroll = (el.scroll - dy).clamp(0.0, max);
+            el.reveal_cursor = false;
+            self.request_redraw();
+            return true;
+        }
+
         // 3.5 底部多行输入台优先消费滚轮，禁止穿透到底层编辑区或时间线
         if self.agent.open
             && self.hits.agent.composer_card.is_some_and(|r| r.contains(x, y))
