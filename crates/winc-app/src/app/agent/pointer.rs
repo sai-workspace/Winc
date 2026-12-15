@@ -537,6 +537,7 @@ impl App {
                 self.open_agent_route_hub();
             }
             AgentHit::PickerSearchField
+            | AgentHit::PickerModelCatalog
             | AgentHit::PickerAddWorkspace
             | AgentHit::PickerEffortOption(_)
             | AgentHit::PickerContextOption(_)

@@ -1,11 +1,9 @@
 //! 【Winc Agent】【供应商目录】已配置供应商和可用预设共用搜索、游标和滚动视口。
 
-use cpui_render::{Font, Frame, Rect};
+use cpui_render::{Frame, Rect};
 
 use super::draw_modal_scrollbar;
-use crate::app::agent::connect::presets::{
-    KeyPillStatus, PROVIDER_PRESETS, classify_provider_record, key_pill_status,
-};
+use crate::app::agent::connect::presets::PROVIDER_PRESETS;
 use crate::app::agent::connect::{ConnectModalState, ProvidersView};
 use crate::app::agent::{AgentHit, ConnectHit};
 use crate::app::{App, Focus, Hover};
@@ -18,6 +16,7 @@ use crate::view::{
 };
 
 const ROW_H: f32 = 43.0;
+mod table;
 
 /// 在主体区域绘制当前目录和搜索结果，按行裁剪点击区域。
 pub(super) fn draw_list(
@@ -39,11 +38,24 @@ pub(super) fn draw_list(
     } else {
         ("添加供应商", ConnectHit::OpenAddPreset)
     };
+    let table = st.shows_table();
     let mut right = area.right();
-    for (text, hit, role) in [
-        ("自定义", ConnectHit::OpenCustomEditor, ButtonRole::Normal),
-        (label, action, ButtonRole::Primary),
-    ] {
+    let mut actions = Vec::new();
+    if !table {
+        actions.push(("自定义", ConnectHit::OpenCustomEditor, ButtonRole::Normal));
+    }
+    if table || presets {
+        actions.push((
+            label,
+            action,
+            if presets {
+                ButtonRole::Normal
+            } else {
+                ButtonRole::Primary
+            },
+        ));
+    }
+    for (text, hit, role) in actions {
         let w = ui::action_button_w(app, frame, text, 60.0).min(area.w * 0.28);
         let rect = Rect::new(right - w, area.y, w, 28.0);
         draw_action_button(
@@ -73,7 +85,7 @@ pub(super) fn draw_list(
         frame,
         Rect::new(search.x + 24.0, search.y, search.w - 30.0, search.h),
         &mut st.search,
-        if presets {
+        if !table {
             "搜索供应商预设…"
         } else {
             "搜索供应商、模型或地址…"
@@ -90,12 +102,13 @@ pub(super) fn draw_list(
     // 2. 只在查询或键盘选择变化时调整视口，滚轮不改变选中项
     let rows = st.rows();
     st.cursor.sync(st.search.text(), rows.len());
-    let viewport = Rect::new(
-        area.x,
-        search.bottom() + 8.0,
-        area.w,
-        (area.h - 36.0).max(1.0),
-    );
+    let mut top = search.bottom() + 8.0;
+    if table {
+        let header = Rect::new(area.x, top, area.w - 10.0, 26.0);
+        table::draw_header(app, frame, header);
+        top = header.bottom() + 3.0;
+    }
+    let viewport = Rect::new(area.x, top, area.w, (area.bottom() - top).max(1.0));
     let total = rows.len() as f32 * ROW_H;
     let top = st.cursor.index as f32 * ROW_H;
     st.cursor.reveal_row(&mut st.scroll, top, ROW_H, viewport.h);
@@ -107,13 +120,18 @@ pub(super) fn draw_list(
             app,
             note.x + 6.0,
             note,
-            "没有匹配的供应商，按 Esc 清空搜索或选择自定义",
+            "没有匹配的供应商，按 Esc 清空搜索",
             p.text_dim,
             viewport,
         );
         return;
     }
-    let width = viewport.w - if total > viewport.h { 10.0 } else { 0.0 };
+    let width = viewport.w
+        - if table || total > viewport.h {
+            10.0
+        } else {
+            0.0
+        };
     let start = (st.scroll / ROW_H) as usize;
     let end = ((st.scroll + viewport.h) / ROW_H).ceil() as usize;
     for (i, &hit) in rows.iter().enumerate().take(end).skip(start) {
@@ -134,7 +152,11 @@ pub(super) fn draw_list(
             frame.rect_clipped(row, 6.0, bg, clip);
         }
         app.hits.agent.push(clip, AgentHit::Connect(hit));
-        draw_entry(app, frame, row, clip, st, hit, hover);
+        if let ConnectHit::EditProvider(index) = hit {
+            table::draw_row(app, frame, row, clip, st, index, hover);
+        } else {
+            draw_entry(app, frame, row, clip, hit);
+        }
     }
     if total > viewport.h {
         let track = Rect::new(
@@ -149,16 +171,8 @@ pub(super) fn draw_list(
     }
 }
 
-/// 根据当前行动作绘制名称、来源和状态，已配置项右侧可直接启用。
-fn draw_entry(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    row: Rect,
-    clip: Rect,
-    st: &ConnectModalState,
-    hit: ConnectHit,
-    hover: Option<AgentHit>,
-) {
+/// 根据预设动作绘制名称、来源和添加提示，所有内容限制在行内。
+fn draw_entry(app: &mut App, frame: &mut Frame<'_>, row: Rect, clip: Rect, hit: ConnectHit) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let cy = row.y + row.h * 0.5;
@@ -166,56 +180,6 @@ fn draw_entry(
     let mut right = row.right() - 8.0;
     // 1. 通过原始下标读取配置，避免将筛选后的位置误作供应商 ID
     let (name, detail, status, color) = match hit {
-        ConnectHit::EditProvider(index) => {
-            let rec = &st.snapshot.providers[index];
-            let (kind, name, tag) = classify_provider_record(rec);
-            draw_provider_logo_in_box(
-                app,
-                frame,
-                &rec.id,
-                &name,
-                &rec.base_url,
-                &tag,
-                icon,
-                17.0,
-                p.text,
-                icon.intersect(clip),
-            );
-            let active = rec.is_default_provider && app.active_agent_backend_id() == "builtin";
-            let action = AgentHit::Connect(ConnectHit::ActivateProvider(index));
-            let label = if active { "默认路由" } else { "启用" };
-            let width = frame.measure(Font::ui(app.fonts.ui_small), label) + 18.0;
-            let button = Rect::new(right - width, cy - 11.0, width, 22.0);
-            let fill = if hover == Some(action) {
-                p.hover
-            } else {
-                p.popup_bg
-            };
-            ui::draw_bordered_card(frame, button, 6.0, ui::hairline(p), fill, clip);
-            ui_text_small(
-                frame,
-                app,
-                button.x + 9.0,
-                button,
-                label,
-                p.accent,
-                button.intersect(clip),
-            );
-            app.hits.agent.push(button.intersect(clip), action);
-            right = button.x - 10.0;
-            let (status, color) = match key_pill_status(rec) {
-                KeyPillStatus::Missing => ("需配置密钥", p.warning),
-                KeyPillStatus::NoKey => ("免密钥", p.git_added),
-                KeyPillStatus::Set(_) => ("已配置", p.git_added),
-            };
-            let detail = format!(
-                "{} · {} 个模型 · {}",
-                kind.badge(),
-                rec.models.len(),
-                rec.host
-            );
-            (name, detail, status, color)
-        }
         ConnectHit::PickPreset(index) => {
             let preset = &PROVIDER_PRESETS[index];
             draw_provider_logo_in_box(
@@ -230,14 +194,12 @@ fn draw_entry(
                 p.text,
                 icon.intersect(clip),
             );
-            let (status, color) = if st.is_preset_added(preset.id) {
-                ("已配置 · 编辑", p.git_added)
-            } else if preset.no_key {
+            let (status, color) = if preset.no_key {
                 ("免密钥接入", p.text_muted)
             } else {
                 ("添加", p.accent)
             };
-            let detail = format!("{} · {}", preset.kind.section_meta().0, preset.note);
+            let detail = format!("{} · {}", preset.kind.badge(), preset.note);
             (preset.name.to_owned(), detail, status, color)
         }
         ConnectHit::OpenCustomEditor => {
@@ -253,7 +215,7 @@ fn draw_entry(
     };
     // 2. 状态靠右，窄窗口优先保留名称和操作
     let x = icon.right() + 8.0;
-    let status_w = frame.measure(Font::ui(app.fonts.ui_small), status);
+    let status_w = frame.measure(cpui_render::Font::ui(app.fonts.ui_small), status);
     if right - x > status_w + 80.0 {
         ui_text_small(frame, app, right - status_w, row, status, color, clip);
         right -= status_w + 10.0;

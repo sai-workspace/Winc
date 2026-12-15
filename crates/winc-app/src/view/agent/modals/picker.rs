@@ -88,7 +88,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             visible_rows as f32 * row_h
         };
         let effort_h = if has_effort_bar { 56.0 } else { 0.0 };
-        let hint_h = if is_model_hub { 22.0 } else { 0.0 };
+        let hint_h = if is_model_hub { 31.0 } else { 0.0 };
         let footer_h = context_h + effort_h + hint_h;
 
         let win = app.layout.window;
@@ -162,7 +162,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
             (list_bottom - cursor_y).max(26.0),
         );
         if is_model_hub {
-            super::picker_model::draw_hint(app, frame, card, list.bottom(), filtered.len(), picker);
+            super::picker_model::draw_actions(app, frame, card, list.bottom(), filtered.len(), picker, hover);
         }
         if filtered.is_empty() {
             picker.selected = 0;
@@ -175,7 +175,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                 list.x + 8.0,
                 Rect::new(list.x, list.y + 4.0, list.w, 22.0),
                 if is_model_hub && picker.items.is_empty() {
-                    "暂无模型，可通过右上角的 + 管理接入"
+                    "暂无可用模型"
                 } else {
                     "未找到匹配项"
                 },
@@ -236,6 +236,11 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                 app.hits.agent.push(row_clip, hit);
 
                 if is_model_hub {
+                    if picker.model_catalog && picker.filter.text().is_empty() && pos > 0
+                        && item.provider() != picker.items[filtered[pos - 1]].provider()
+                    {
+                        frame.rect_clipped(Rect::new(row.x + 6.0, row.y - 1.0, row.w - 12.0, 1.0), 0.0, ui::soft_divider(p), list);
+                    }
                     super::picker_model::draw_row(app, frame, row, row_clip, item);
                     continue;
                 }
@@ -417,7 +422,7 @@ fn compact_picker_title(kind: AgentPickerKind, raw_title: &str) -> &str {
 /// 返回搜索框简短占位提示。
 fn search_placeholder(kind: AgentPickerKind) -> &'static str {
     match kind {
-        AgentPickerKind::Model => "搜索模型或供应商，可用空格组合关键词…",
+        AgentPickerKind::Model => "搜索全部模型或供应商…",
         AgentPickerKind::Session => "搜索历史对话…",
         AgentPickerKind::Workspace => "搜索工作区…",
         _ => "过滤选项…",

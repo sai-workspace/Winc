@@ -223,6 +223,8 @@ pub enum AgentHit {
     PickerBackendTab(usize),
     /// 模型选择器顶部栏：打开 `/connect` 新增供应商。
     PickerAddProvider,
+    /// 在快捷模型列表和按供应商分组的完整目录之间切换
+    PickerModelCatalog,
     /// 工作区选择器顶部固定入口：浏览并加入/切换新的本地工作区目录。
     PickerAddWorkspace,
     /// 模型选择器底部栏：点击切换第 `idx` 个思考强度档位。
@@ -346,6 +348,7 @@ impl AgentHit {
                 | Self::PickerItemClose(_)
                 | Self::PickerSearchField
                 | Self::PickerBackendTab(_)
+                | Self::PickerModelCatalog
                 | Self::PickerAddProvider
                 | Self::PickerAddWorkspace
                 | Self::PickerEffortOption(_)

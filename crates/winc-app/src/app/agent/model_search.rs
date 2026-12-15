@@ -4,6 +4,45 @@ use winc_agent::acp::ConfigOption;
 
 use super::modals::AgentPickerItem;
 
+impl AgentPickerItem {
+    /// 从内置模型完整引用提取供应商，外部后端的路径不作为来源。
+    pub(crate) fn provider(&self) -> &str {
+        self.id
+            .split_once('/')
+            .map(|(provider, _)| provider)
+            .filter(|&provider| {
+                self.badge == provider || self.badge.strip_prefix("当前 · ") == Some(provider)
+            })
+            .unwrap_or("")
+    }
+}
+
+/// 返回快捷列表原始下标，优先当前模型，再按供应商各选一项，最后按原顺序补足。
+pub(super) fn shortcuts(items: &[AgentPickerItem]) -> Vec<usize> {
+    let mut result: Vec<_> = items
+        .iter()
+        .position(|item| item.active)
+        .into_iter()
+        .collect();
+    for distinct in [true, false] {
+        for (i, item) in items.iter().enumerate() {
+            if result.len() == 5 {
+                return result;
+            }
+            if result.contains(&i)
+                || (distinct
+                    && result
+                        .iter()
+                        .any(|&j| items[j].provider() == item.provider()))
+            {
+                continue;
+            }
+            result.push(i);
+        }
+    }
+    result
+}
+
 /// 用模型配置和内置路由标识构造列表，保留完整 ID 供提交时使用。
 pub(super) fn model_items(opt: &ConfigOption, builtin: bool) -> Vec<AgentPickerItem> {
     opt.options

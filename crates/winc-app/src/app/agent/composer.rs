@@ -368,15 +368,7 @@ impl App {
                             self.request_redraw();
                             return;
                         }
-                        if let Some(AgentModal::Picker(p)) = &mut self.agent.modal
-                            && p.kind == super::AgentPickerKind::Model && !p.filter.text().is_empty()
-                        {
-                            p.filter.set_text("");
-                            p.sync_filter();
-                            self.request_redraw();
-                            return;
-                        }
-                        if self.handle_agent_connect_escape() {
+                        if self.model_catalog_key(true) || self.handle_agent_connect_escape() {
                             return;
                         }
                         if self.handle_agent_context_escape() {
@@ -526,6 +518,9 @@ impl App {
                         }
                     }
                     Key::Named(NamedKey::Tab) => {
+                        if self.model_catalog_key(false) {
+                            return;
+                        }
                         if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
                             st.step_field(shift);
                             self.request_redraw();

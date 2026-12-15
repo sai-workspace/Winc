@@ -9,7 +9,7 @@ use crate::app::agent::AgentHit;
 use crate::app::App;
 use crate::icons;
 use crate::view::agent::ui;
-use crate::view::{center, truncate_end, ui_text_small};
+use crate::view::{truncate_end, ui_text_small};
 
 /// 在工作区切换浮层顶部绘制标题与常驻「+ 加入工作区」按钮，避免新增入口藏在长列表底部。
 ///
@@ -119,23 +119,8 @@ pub(super) fn draw_route_tab_bar(
     let bar = Rect::new(card.x + 8.0, card.y + 4.0, (card.w - 16.0).max(80.0), 28.0);
     let font = Font::ui(app.fonts.ui_small);
 
-    // 1. 右端 `+` 按钮打开统一「本地供应商 / ACP 路由」面板
-    let add_r = Rect::new(bar.right() - 24.0, bar.y + 2.0, 24.0, 24.0);
-    let add_hov = hover == Some(AgentHit::PickerAddProvider);
-    if add_hov {
-        frame.rect_clipped(add_r, 6.0, p.hover, bar);
-    }
-    icons::plus(
-        frame,
-        center(add_r),
-        8.5,
-        if add_hov { p.text } else { p.text_muted },
-        add_r,
-    );
-    app.hits.agent.push(add_r, AgentHit::PickerAddProvider);
-
-    // 2. 依次绘制首项「本地供应商」与动态 ACP 后端标签，在两者之间渲染极细竖线分隔
-    let max_right = add_r.x - 6.0;
+    // 1. 接入入口位于模型列表下方，顶栏仅显示路由
+    let max_right = bar.right();
     let mut cx = bar.x;
     for (idx, tab) in tabs.iter().enumerate() {
         if idx == 1 && !tab.is_local_provider {

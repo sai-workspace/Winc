@@ -64,9 +64,50 @@ fn provider_search_and_model_checklist_are_keyboard_accessible() {
     let snapshot = load_local_providers_snapshot(Some(&path));
     assert_eq!(snapshot.providers[0].models.len(), 2);
     let Some(AgentModal::Connect(st)) = &mut app.agent.modal else { unreachable!() };
-    assert!(!st.rows().contains(&ConnectHit::PickPreset(0)));
+    assert_eq!(st.rows(), [ConnectHit::EditProvider(0)]);
     st.search.set_text("local-74");
     assert_eq!(st.rows(), [ConnectHit::EditProvider(0)]);
+    app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::OpenAddPreset), 0.0, 0.0);
+    let Some(AgentModal::Connect(st)) = &app.agent.modal else { unreachable!() };
+    assert!(!st.rows().contains(&ConnectHit::PickPreset(0)));
+    assert!(st.rows().contains(&ConnectHit::OpenCustomEditor));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 【Winc Agent】【模型目录】快捷列表包含当前项和不同供应商，展开与搜索共用完整引用。
+#[test]
+fn model_catalog_preserves_active_and_searches_beyond_shortcuts() {
+    let (mut app, dir) = build_route_test_app("model-catalog", true);
+    app.agent.config_options = vec![ConfigOption {
+        id: "model".into(),
+        name: "Model".into(),
+        category: "model".into(),
+        current_value: "local/model-7".into(),
+        options: (0..8).map(|i| {
+            let provider = if i % 2 == 0 { "cloud" } else { "local" };
+            ConfigChoice {
+                value: format!("{provider}/model-{i}"),
+                name: format!("Model {i}"),
+                description: "128k".into(),
+            }
+        }).collect(),
+    }];
+    app.open_agent_picker(AgentPickerKind::Model);
+    maybe_save_shot(&mut app, "08-model-shortcuts-dark");
+    let Some(AgentModal::Picker(p)) = &app.agent.modal else { unreachable!() };
+    assert_eq!(p.filtered_indices(), [7, 0, 1, 2, 3]);
+    assert_eq!(p.selected, 0);
+    assert!(app.hits.agent.hit_rect(AgentHit::PickerModelCatalog).is_some());
+    app.handle_agent_hit_click(AgentHit::PickerModelCatalog, 0.0, 0.0);
+    maybe_save_shot(&mut app, "09-model-catalog-dark");
+    let Some(AgentModal::Picker(p)) = &app.agent.modal else { unreachable!() };
+    assert_eq!(p.filtered_indices(), [0, 2, 4, 6, 1, 3, 5, 7]);
+    assert_eq!(p.selected, 7);
+    app.handle_agent_hit_click(AgentHit::PickerModelCatalog, 0.0, 0.0);
+    let Some(AgentModal::Picker(p)) = &mut app.agent.modal else { unreachable!() };
+    p.filter.set_text("model-6");
+    p.sync_filter();
+    assert_eq!(p.filtered_indices(), [6]);
     let _ = std::fs::remove_dir_all(dir);
 }
 

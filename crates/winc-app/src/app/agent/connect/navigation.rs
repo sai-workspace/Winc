@@ -41,11 +41,16 @@ impl ListCursor {
 }
 
 impl ConnectModalState {
-    /// 返回可操作的结果，已配置项在前，预设去重，末行保留自定义入口。
+    /// 判断是否已接入供应商，首次接入时直接展示预设。
+    pub(crate) fn shows_table(&self) -> bool {
+        self.view == ProvidersView::List && !self.snapshot.providers.is_empty()
+    }
+
+    /// 返回当前页面的可操作行。已配置列表和新增目录分别筛选。
     pub(crate) fn rows(&self) -> Vec<ConnectHit> {
         let query = self.search.text();
         let mut rows = Vec::new();
-        if self.view == ProvidersView::List {
+        if self.shows_table() {
             let providers = self.snapshot.providers.iter().map(|rec| {
                 let name = find_preset_by_id(&rec.id).map_or("", |p| p.name);
                 [rec.id.as_str(), name, &rec.host, &rec.base_url]
@@ -70,8 +75,9 @@ impl ConnectModalState {
                     }
                 }
             }
+            return rows;
         }
-        // 2. 搜索和浏览共用一份预设目录，已配置的预设直接编辑
+        // 2. 初次接入和添加供应商共用预设目录
         let presets = PROVIDER_PRESETS
             .iter()
             .map(|p| [p.id, p.name, p.base_url, p.note, p.kind.section_meta().0]);
@@ -96,9 +102,7 @@ impl ConnectModalState {
             });
         }
         for i in indices {
-            if self.view == ProvidersView::AddPreset
-                || !self.is_preset_added(PROVIDER_PRESETS[i].id)
-            {
+            if !self.is_preset_added(PROVIDER_PRESETS[i].id) {
                 rows.push(ConnectHit::PickPreset(i));
             }
         }

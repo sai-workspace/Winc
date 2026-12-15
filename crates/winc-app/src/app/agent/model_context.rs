@@ -49,6 +49,7 @@ pub(crate) struct AgentPickerState {
     pub(crate) reveal_selected: bool,
     /// 上一帧绘制时的搜索筛选词快照，用于感知输入变化并复位滚动偏移。
     pub(crate) last_filter: String,
+    pub(crate) model_catalog: bool,
     /// 模型配置浮层：是否展开自定义上下文上限输入行。
     pub(crate) context_custom_open: bool,
     /// 模型配置浮层：当前键盘输入是否聚焦在自定义上下文输入框（`false` 时归属搜索框）。
@@ -78,7 +79,7 @@ impl AgentPickerState {
         items: Vec<AgentPickerItem>,
         selected: usize,
     ) -> Self {
-        Self {
+        let mut picker = Self {
             kind,
             title,
             items,
@@ -88,12 +89,34 @@ impl AgentPickerState {
             max_scroll: 0.0,
             reveal_selected: true,
             last_filter: String::new(),
+            model_catalog: false,
             context_custom_open: false,
             context_focus: false,
             context_input: TextField::default(),
             context_error: None,
             route_tabs: Vec::new(),
+        };
+        if picker.compact_models() {
+            picker.selected = 0;
         }
+        picker
+    }
+
+    /// 判断当前浮层是否只显示快捷模型，输入查询词时始终搜索完整列表。
+    pub(crate) fn compact_models(&self) -> bool {
+        self.kind == AgentPickerKind::Model && self.items.len() > 6
+            && !self.model_catalog && self.filter.text().is_empty()
+    }
+
+    /// 展开或收起完整模型目录，返回快捷列表时清空筛选，保持当前模型可见。
+    pub(super) fn toggle_model_catalog(&mut self) {
+        self.model_catalog = self.compact_models();
+        self.context_focus = false;
+        self.filter.set_text("");
+        self.last_filter.clear();
+        self.scroll = 0.0;
+        self.selected = self.filtered_indices().iter().position(|&i| self.items[i].active).unwrap_or(0);
+        self.reveal_selected = true;
     }
 
     /// 判断当前选择器是否需要显示内联搜索框（模型/会话列表或超过 6 项时启用，短列表直接紧凑展示）。
@@ -105,6 +128,14 @@ impl AgentPickerState {
     /// 按当前筛选词返回匹配条目在 `items` 中的下标列表。
     pub(crate) fn filtered_indices(&self) -> Vec<usize> {
         if self.kind == AgentPickerKind::Model {
+            if self.compact_models() {
+                return super::model_search::shortcuts(&self.items);
+            }
+            if self.model_catalog && self.filter.text().is_empty() {
+                let mut indices: Vec<_> = (0..self.items.len()).collect();
+                indices.sort_by_key(|&i| self.items[i].provider());
+                return indices;
+            }
             return super::model_search::matches(&self.items, self.filter.text());
         }
         if !self.shows_search() {
@@ -131,7 +162,7 @@ impl AgentPickerState {
             self.last_filter = self.filter.text().to_owned();
             self.scroll = 0.0;
             self.selected = if self.kind == AgentPickerKind::Model && self.last_filter.is_empty() {
-                self.items.iter().position(|item| item.active).unwrap_or(0)
+                self.filtered_indices().iter().position(|&i| self.items[i].active).unwrap_or(0)
             } else {
                 0
             };
@@ -179,6 +210,24 @@ pub(crate) struct ModelContextLimitView {
 }
 
 impl App {
+    /// 【Winc Agent】【模型导航】处理目录切换和逐级返回，返回是否消费按键。
+    pub(super) fn model_catalog_key(&mut self, escape: bool) -> bool {
+        let Some(AgentModal::Picker(p)) = &mut self.agent.modal else { return false };
+        if p.kind != AgentPickerKind::Model || p.context_focus {
+            return false;
+        }
+        if escape && !p.filter.text().is_empty() {
+            p.filter.set_text("");
+            p.sync_filter();
+        } else if p.model_catalog || (!escape && p.compact_models()) {
+            p.toggle_model_catalog();
+        } else {
+            return false;
+        }
+        self.request_redraw();
+        true
+    }
+
     /// 从当前会话 `config_options` 解析内置内核上下文上限快捷调节视图；非内置后端或无该选项时返回 `None`。
     ///
     /// 返回:
@@ -199,6 +248,12 @@ impl App {
     /// - `y`: 点击窗口纵坐标
     pub(in crate::app) fn handle_agent_picker_control_hit(&mut self, hit: AgentHit, x: f32, y: f32) {
         match hit {
+            AgentHit::PickerModelCatalog => {
+                if let Some(AgentModal::Picker(p)) = &mut self.agent.modal {
+                    p.toggle_model_catalog();
+                }
+                self.request_redraw();
+            }
             AgentHit::PickerSearchField => {
                 if let Some(AgentModal::Picker(p)) = &mut self.agent.modal {
                     p.context_focus = false;
