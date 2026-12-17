@@ -194,6 +194,8 @@ pub struct AgentState {
     pub(crate) queued_mode: QueuedMode,
     /// 多行对话输入器（原生支持 IME、换行、选区与撤销）。
     pub(crate) composer: TextField,
+    /// 最近提交的用户输入历史，供空输入时按上键回填。
+    pub(crate) input_history: Vec<String>,
     /// 输入器附加的编辑器上下文胶囊（文件、选区、LSP 诊断）。
     pub(crate) attached_contexts: Vec<AttachedContext>,
     /// 是否自动附加当前焦点编辑器选区或文件摘要。
@@ -341,6 +343,8 @@ pub struct AgentState {
     pub(crate) history_edit: Option<history_edit::HistoryMessageEditState>,
     /// 等待 `/tree` 分支回放完成后立即发送的新分支提示词载荷。
     pub(crate) pending_branch_prompt: Option<history_edit::PendingBranchPrompt>,
+    /// 等待 Tree 分支回放完成后带回输入框的用户正文。
+    pub(crate) pending_tree_input: Option<String>,
     /// 左侧线程栏当前选中的筛选关键字（空表示显示全部）。
     pub(crate) sidebar_filter: TextField,
     /// 左侧线程栏当前选中的后端筛选标识（`None` 表示展示全部内核/ACP 会话）。
@@ -375,7 +379,9 @@ pub struct AgentState {
 impl Default for AgentState {
     fn default() -> Self {
         let prefs = AgentPrefs::load();
-        let composer = TextField::multiline();
+        let input_history = prefs.input_history.clone();
+        let mut composer = TextField::multiline();
+        composer.set_history(input_history.clone());
         let mut transcript = Transcript::new();
         transcript.default_thought_display = if prefs.thought_compact {
             winc_agent::transcript::ThoughtDisplay::Collapsed
@@ -427,6 +433,7 @@ impl Default for AgentState {
             in_flight_prompts: VecDeque::new(),
             prompt_queue: VecDeque::new(),
             composer,
+            input_history,
             attached_contexts: Vec::new(),
             auto_attach_active: true,
             attached_images: Vec::new(),
@@ -453,6 +460,7 @@ impl Default for AgentState {
             inline_edit: None,
             history_edit: None,
             pending_branch_prompt: None,
+            pending_tree_input: None,
             background: BackgroundTracker::default(),
             subagents: SubagentTracker::default(),
             todo_call_ids: HashSet::new(),

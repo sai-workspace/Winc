@@ -586,9 +586,19 @@ impl TextField {
         };
     }
 
+    /// 返回按时间正序排列的输入历史，供 Agent 跨重启持久化。
+    pub fn history_entries_for_persistence(&self) -> Vec<String> {
+        self.history.entries.clone()
+    }
+
     /// 把当前文字记入输入历史；查找、替换和关闭查找条时调用。
     pub fn remember(&mut self) {
         self.history.record(&self.text);
+    }
+
+    /// 将指定文字记入输入历史，供 Agent 清理附件占位符后保存用户正文。
+    pub fn remember_text(&mut self, text: &str) {
+        self.history.record(text);
     }
 
     /// 是否正在翻阅输入历史（上一次修改文字来自 [`TextField::recall`]）。

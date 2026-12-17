@@ -520,6 +520,10 @@ impl App {
             }
             AcpEvent::HostConfigReloaded => {
                 self.agent.prefs = winc_agent::AgentPrefs::load();
+                self.agent.input_history = self.agent.prefs.input_history.clone();
+                self.agent
+                    .composer
+                    .set_history(self.agent.input_history.clone());
                 self.agent.completion.invalidate();
                 self.agent
                     .push_toast("已重载 Agent 配置（models / prefs）", false);
@@ -616,6 +620,10 @@ impl App {
                     self.agent.auto_follow = true;
                     self.agent.timeline_scroll_target = None;
                     self.agent.history_edit = None;
+                    if let Some(text) = self.agent.pending_tree_input.take() {
+                        self.agent.composer.set_text(&text);
+                        self.on_agent_composer_changed();
+                    }
                     if matches!(self.agent.modal, Some(AgentModal::Tree(_))) {
                         self.agent.modal = None;
                         if self.focus == Focus::Agent(super::AgentFocus::Modal) {

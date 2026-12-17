@@ -61,6 +61,7 @@ impl App {
         if trimmed.is_empty() && !has_images && !has_contexts {
             return;
         }
+        self.remember_agent_input_history(&raw_text);
 
         // 1. 纯斜杠指令不携带图片/上下文并立即走指令分发
         if trimmed.starts_with('/') && !has_images && !has_contexts {
@@ -247,6 +248,27 @@ impl App {
         }
     }
 
+    /// 【Winc Agent】【输入历史】记录用户提交的纯文本正文并同步到共享偏好文件。
+    pub(crate) fn remember_agent_input_history(&mut self, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let mut history_text = text.to_owned();
+        for image in &self.agent.attached_images {
+            history_text = history_text.replace(&image.label, "");
+        }
+        if history_text.trim().is_empty() {
+            return;
+        }
+        self.agent.composer.remember_text(&history_text);
+        self.agent.input_history = self
+            .agent
+            .composer
+            .history_entries_for_persistence();
+        self.agent.prefs.input_history = self.agent.input_history.clone();
+        self.agent.prefs.save();
+    }
+
     /// 统一分派来自 `Agent*` 焦点域的键盘交互事件（多行输入框、补全弹窗、模态浮层与内联编辑）。
     pub(in crate::app) fn on_key_agent_focus(
         &mut self,
@@ -294,10 +316,20 @@ impl App {
                 }
                 Key::Named(NamedKey::ArrowUp)
                     if self.agent.child_view.is_none()
-                        && self.agent.composer.text().is_empty()
-                        && !self.agent.prompt_queue.is_empty() =>
+                        && self.agent.composer.text().is_empty() =>
                 {
-                    self.pop_queued_prompt_to_composer();
+                    if !self.agent.prompt_queue.is_empty() {
+                        self.pop_queued_prompt_to_composer();
+                    } else {
+                        self.agent.composer.recall(true);
+                        self.on_agent_composer_changed();
+                    }
+                }
+                Key::Named(NamedKey::ArrowLeft)
+                    if self.agent.child_view.is_none()
+                        && self.agent.composer.text().trim().is_empty() =>
+                {
+                    self.execute_agent_input_text("/tree".into());
                 }
                 Key::Named(NamedKey::ArrowDown) if self.agent.completion_menu.is_some() => {
                     self.move_agent_completion(1);

@@ -450,6 +450,7 @@ fn connect_wizard_drawers_modals_and_inline_quick_edit() {
         timestamp: String::new(),
         summary: "对话起点".into(),
         detail_markdown: String::new(),
+        user_text: None,
         is_active_leaf: true,
         on_active_path: true,
         child_count: 0,

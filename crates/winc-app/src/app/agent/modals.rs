@@ -317,6 +317,20 @@ impl App {
         let Some(sid) = self.agent.transcript.session_id.clone() else {
             return;
         };
+        let user_text = (!fork)
+            .then(|| {
+                self.agent.modal.as_ref().and_then(|modal| match modal {
+                    AgentModal::Tree(tree) => tree
+                        .snapshot
+                        .nodes
+                        .iter()
+                        .find(|node| node.id == node_id)
+                        .and_then(|node| node.user_text.clone()),
+                    _ => None,
+                })
+            })
+            .flatten();
+        self.agent.pending_tree_input = user_text.filter(|text| !text.trim().is_empty());
         if let Some(host) = &self.agent.host {
             if fork {
                 host.send(AcpCommand::ForkSessionFromNode {

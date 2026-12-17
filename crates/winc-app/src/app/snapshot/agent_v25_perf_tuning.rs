@@ -402,6 +402,7 @@ fn image_negative_cache_tree_rows_cache_and_logo_in_flight_coalescing_work() {
             timestamp: String::new(),
             summary: format!("节点 {i}"),
             detail_markdown: String::new(),
+            user_text: (i % 3 == 0).then(|| format!("节点 {i}")),
             depth: 0,
             child_count: usize::from(i + 1 < 32),
             on_active_path: true,
