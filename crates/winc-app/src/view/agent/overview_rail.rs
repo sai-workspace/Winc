@@ -232,11 +232,10 @@ fn draw_preview_card(
     let (status_lbl, status_col) = status_meta(p, item.status);
     agent_icons::status_dot(frame, (x + 3.0, meta_r.y + meta_h / 2.0), 2.5, status_col, card);
 
-    let right_txt = match (is_active, item.duration.as_deref()) {
-        (true, Some(d)) => Some(format!("当前 · {d}")),
-        (true, None) => Some("当前位置".to_owned()),
-        (false, Some(d)) => Some(d.to_owned()),
-        (false, None) => None,
+    let right_txt = if is_active {
+        Some("当前位置".to_owned())
+    } else {
+        None
     };
     let right_w = right_txt
         .as_deref()
@@ -265,9 +264,9 @@ fn draw_preview_card(
     }
     y += meta_h + 4.0;
 
-    if let Some(metrics) = item.metrics.as_deref() {
+    if let Some(finished_at) = item.finished_at.as_deref() {
         let metric_r = Rect::new(x, y, inner_w, line_h);
-        let shown = truncate_end(frame, metrics, app.fonts.ui_small, inner_w);
+        let shown = truncate_end(frame, finished_at, app.fonts.ui_small, inner_w);
         ui_text_small(frame, app, x, metric_r, &shown, p.text_dim, card);
         y += line_h;
     }
