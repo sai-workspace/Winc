@@ -174,6 +174,10 @@ impl App {
                     self.mark_foreground_async_turn_activity();
                 }
             }
+            SessionUpdate::ToolCallArgumentDelta { chunk, .. } => {
+                self.agent.transcript.append_tool_argument_delta(&chunk);
+                self.mark_foreground_async_turn_activity();
+            }
             SessionUpdate::Plan(items) => {
                 if !items.is_empty() {
                     self.mark_foreground_async_turn_activity();
@@ -227,6 +231,9 @@ impl App {
             }
             SessionUpdate::GoalUpdated(goal) => {
                 self.agent.current_goal = goal;
+            }
+            SessionUpdate::TurnMetrics(metrics) => {
+                self.agent.transcript.apply_turn_metrics(metrics);
             }
             SessionUpdate::GoalTurnStarted {
                 round,
@@ -432,6 +439,10 @@ impl App {
                     Self::mark_slot_async_turn_activity(slot);
                 }
             }
+            SessionUpdate::ToolCallArgumentDelta { chunk, .. } => {
+                slot.transcript.append_tool_argument_delta(&chunk);
+                Self::mark_slot_async_turn_activity(slot);
+            }
             SessionUpdate::Plan(items) => {
                 if !items.is_empty() {
                     Self::mark_slot_async_turn_activity(slot);
@@ -460,6 +471,7 @@ impl App {
                 }
             }
             SessionUpdate::GoalUpdated(g) => slot.current_goal = g,
+            SessionUpdate::TurnMetrics(metrics) => slot.transcript.apply_turn_metrics(metrics),
             SessionUpdate::GoalTurnStarted {
                 round,
                 objective,

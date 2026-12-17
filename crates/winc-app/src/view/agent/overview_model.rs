@@ -38,6 +38,8 @@ pub(super) struct OverviewTurnItem {
     pub(super) summary: String,
     /// 该轮耗时短文案（如 `20s`，有记录时展示）。
     pub(super) duration: Option<String>,
+    /// 回合完成时的本地时刻、模型和生成速度摘要。
+    pub(super) metrics: Option<String>,
     /// 关联的去重文件名标签（至多 4 项）。
     pub(super) tags: Vec<String>,
     /// 超出展示上限的其余关联文件数量。
@@ -319,6 +321,42 @@ fn build_overview_turn_item(
     let duration = final_asst
         .and_then(|e| transcript.turn_elapsed.get(&e.id))
         .map(|d| format_duration(*d));
+    let metrics = final_asst
+        .and_then(|e| transcript.turn_metrics.get(&e.id))
+        .map(|m| {
+            let time = format_timestamp_hm(m.finished_at_ms);
+            let mut parts = Vec::new();
+            if !time.is_empty() {
+                parts.push(time);
+            }
+            if !m.model_label.is_empty() {
+                parts.push(m.model_label.clone());
+            }
+            if m.elapsed_ms > 0 {
+                parts.push(format_duration(std::time::Duration::from_millis(m.elapsed_ms)));
+            }
+            if let Some(ttft) = m.ttft_ms {
+                parts.push(format!(
+                    "TTFT {}",
+                    format_duration(std::time::Duration::from_millis(ttft))
+                ));
+            }
+            if let Some(speed) = m.tokens_per_second {
+                parts.push(format!("{speed:.1} tok/s"));
+            }
+            if m.context_tokens > 0 {
+                let cache = m
+                    .cache_hit_percent
+                    .map(|percent| format!(" C{percent}%"))
+                    .unwrap_or_default();
+                parts.push(format!(
+                    "ctx {}{cache}",
+                    winc_agent::transcript::format_short(m.context_tokens)
+                ));
+            }
+            parts.join(" · ")
+        })
+        .filter(|value| !value.is_empty());
     let (tags, hidden_tag_count) = collect_turn_file_tags(slice);
 
     OverviewTurnItem {
@@ -328,6 +366,7 @@ fn build_overview_turn_item(
         title,
         summary,
         duration,
+        metrics,
         tags,
         hidden_tag_count,
     }
@@ -376,6 +415,13 @@ pub(super) fn strip_markdown_summary(raw: &str, max_chars: usize) -> String {
     let mut out: String = normalized.chars().take(max_chars - 1).collect();
     out.push('…');
     out
+}
+
+/// 将 Unix 毫秒时间戳按本地时区近似格式化为小时和分钟。
+fn format_timestamp_hm(timestamp_ms: i64) -> String {
+    let seconds = timestamp_ms.div_euclid(1_000);
+    let (_, _, _, hour, minute, _) = crate::system::local_time_at(seconds);
+    format!("{hour:02}:{minute:02}")
 }
 
 /// 判断一行文本是否为 Markdown 表格分隔行（如 `| --- | :---: |`）。
@@ -591,6 +637,7 @@ mod tests {
                 title: format!("T{i}"),
                 summary: String::new(),
                 duration: None,
+                metrics: None,
                 tags: Vec::new(),
                 hidden_tag_count: 0,
             })
@@ -599,5 +646,42 @@ mod tests {
         assert_eq!(resolve_active_index(&items, 260.0, 500.0), 1);
         assert_eq!(resolve_active_index(&items, 650.0, 500.0), 2);
         assert_eq!(resolve_active_index(&items, 1100.0, 500.0), 3);
+    }
+
+    /// 【Winc Agent】【概览统计】验证 GUI 预览元信息包含耗时、TTFT、速度和上下文缓存命中率。
+    #[test]
+    fn overview_item_includes_turn_metrics() {
+        let mut transcript = Transcript::new();
+        transcript.push_user("请求统计".into(), vec![]);
+        transcript.append_assistant("已完成".into());
+        let assistant_id = transcript
+            .entries
+            .iter()
+            .find(|entry| matches!(entry.kind, EntryKind::Assistant { .. }))
+            .map(|entry| entry.id)
+            .unwrap();
+        transcript.turn_metrics.insert(
+            assistant_id,
+            winc_agent::acp::TurnMetrics {
+                finished_at_ms: 1_700_000_000_000,
+                elapsed_ms: 2_400,
+                ttft_ms: Some(320),
+                tokens_per_second: Some(42.5),
+                output_tokens: 102,
+                context_tokens: 8_192,
+                cache_hit_percent: Some(75),
+                model_label: "test-model".into(),
+                stop_reason: "end_turn".into(),
+            },
+        );
+        let anchors = vec![(transcript.entries[0].id, 10.0)];
+        let item = collect_overview_items(&transcript.entries, &anchors, &transcript, false)
+            .pop()
+            .expect("one overview item");
+        let metrics = item.metrics.expect("metrics preview");
+        assert!(metrics.contains("test-model"), "{metrics}");
+        assert!(metrics.contains("TTFT"), "{metrics}");
+        assert!(metrics.contains("tok/s"), "{metrics}");
+        assert!(metrics.contains("ctx"), "{metrics}");
     }
 }

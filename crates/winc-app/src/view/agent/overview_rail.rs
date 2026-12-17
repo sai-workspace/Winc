@@ -265,6 +265,13 @@ fn draw_preview_card(
     }
     y += meta_h + 4.0;
 
+    if let Some(metrics) = item.metrics.as_deref() {
+        let metric_r = Rect::new(x, y, inner_w, line_h);
+        let shown = truncate_end(frame, metrics, app.fonts.ui_small, inner_w);
+        ui_text_small(frame, app, x, metric_r, &shown, p.text_dim, card);
+        y += line_h;
+    }
+
     // 4. 加粗单行用户提问标题
     let title_font = Font::ui(app.fonts.ui).bold();
     let title_txt = truncate_end(frame, &item.title, title_font.size, inner_w);
