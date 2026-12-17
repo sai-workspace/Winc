@@ -272,7 +272,11 @@ fn build_overview_turn_item(
     let title = if !cleaned_user.is_empty() {
         cleaned_user
     } else if img_count > 0 {
-        format!("[图片 ×{img_count}]")
+        let label = match winc_i18n::locale() {
+            winc_i18n::Locale::EnUs => "Image",
+            winc_i18n::Locale::ZhCn => "图片",
+        };
+        format!("[{label} ×{img_count}]")
     } else {
         "未命名请求".to_owned()
     };

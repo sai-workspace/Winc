@@ -108,7 +108,7 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, img)| ImageChip {
-                label: format!("[图片 #{}]", i + 1),
+                label: super::composer_atoms::image_placeholder_label(i + 1),
                 path: None,
                 mime_type: Some(img.mime_type.clone()),
                 base64_data: Some(img.base64_data.clone()),

@@ -284,7 +284,11 @@ fn build_user_bubble_meta(
     let title = if !collapsed.is_empty() {
         format!("用户消息 · {collapsed}")
     } else if img_count > 0 {
-        format!("用户消息 · [图片 ×{img_count}]")
+        let image_label = match winc_i18n::locale() {
+            winc_i18n::Locale::EnUs => "Image",
+            winc_i18n::Locale::ZhCn => "图片",
+        };
+        format!("用户消息 · [{image_label} ×{img_count}]")
     } else {
         "用户消息".to_owned()
     };

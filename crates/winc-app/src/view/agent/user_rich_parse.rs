@@ -510,7 +510,9 @@ fn parse_bracket_mention_at(
         ));
     }
     if image_count > 0
-        && let Some(num_str) = inner.strip_prefix("图片 #")
+        && let Some(num_str) = inner
+            .strip_prefix("图片 #")
+            .or_else(|| inner.strip_prefix("Image #"))
         && let Ok(seq) = num_str.trim().parse::<usize>()
         && seq >= 1
         && seq <= image_count

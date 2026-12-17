@@ -347,7 +347,14 @@ pub(crate) fn draw_area_field_highlighted(
                 let x1 = (area.x + x_at(b) + 2.0).min(area.right());
                 let pill = Rect::new(x0, line.y + 1.5, (x1 - x0).max(4.0), AREA_LINE - 3.0);
                 if let Some(bd) = hl.border {
-                    let radius = if display.get(a..b).is_some_and(|text| text.starts_with("[图片 #")) { 8.5 } else { 4.0 };
+                    let radius = if display
+                        .get(a..b)
+                        .is_some_and(crate::app::agent::composer_atoms::is_image_placeholder_label)
+                    {
+                        8.5
+                    } else {
+                        4.0
+                    };
                     frame.rect_clipped(pill, radius, bd, area);
                     frame.rect_clipped(pill.inset(1.0, 1.0), radius - 1.0, hl.bg, area);
                 } else {
@@ -439,7 +446,7 @@ pub(crate) fn draw_area_field_highlighted(
             }
             if display.is_char_boundary(ov_start) && display.is_char_boundary(ov_end) {
                 let tinted = &display[ov_start..ov_end];
-                if tinted.starts_with("[图片 #") && tinted.ends_with(']') {
+                if crate::app::agent::composer_atoms::is_image_placeholder_label(tinted) {
                     let span = Rect::new(area.x + x_at(ov_start), line.y, x_at(ov_end)-x_at(ov_start), line.h);
                     image_reference::draw(frame, app, span, tinted, hl.fg, area);
                 } else {

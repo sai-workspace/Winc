@@ -92,7 +92,7 @@ impl App {
         let mut max_seq = 0usize;
         for (idx, chip) in chips.into_iter().enumerate() {
             let raw_label = if chip.label.trim().is_empty() {
-                format!("[图片 #{}]", idx + 1)
+                super::composer_atoms::image_placeholder_label(idx + 1)
             } else {
                 chip.label.clone()
             };
@@ -102,8 +102,10 @@ impl App {
                 max_seq = max_seq.max(idx + 1);
             }
             // 若原消息正文未包含 `[图片 #N]` 占位文本（如纯图消息或旧会话回放），降级为非占位标签防止编辑正文时被误同步清理
-            let label = if raw_label.starts_with("[图片 #") && !text.contains(&raw_label) {
-                format!("图片 #{}", idx + 1)
+            let label = if super::composer_atoms::is_image_placeholder_label(&raw_label)
+                && !text.contains(&raw_label)
+            {
+                super::composer_atoms::image_placeholder_label(idx + 1)
             } else {
                 raw_label
             };
@@ -364,7 +366,9 @@ impl App {
         };
         let text = st.field.text().to_owned();
         st.images.retain(|img| {
-            img.label.is_empty() || !img.label.starts_with("[图片 #") || text.contains(&img.label)
+            img.label.is_empty()
+                || !super::composer_atoms::is_image_placeholder_label(&img.label)
+                || text.contains(&img.label)
         });
         st.committed_atoms.retain(|tok| text.contains(tok.as_str()));
         if st.images.is_empty() && text.trim().is_empty() {
@@ -471,7 +475,7 @@ impl App {
             return false;
         };
         st.next_image_seq = st.next_image_seq.saturating_add(1);
-        let label = format!("[图片 #{}]", st.next_image_seq);
+        let label = super::composer_atoms::image_placeholder_label(st.next_image_seq);
         st.images.push(AttachedImage {
             label: label.clone(),
             mime_type: norm.mime_type,
@@ -560,8 +564,15 @@ fn insert_atom_into_field(field: &mut TextField, token: &str, trailing_space: bo
 
 /// 从 `[图片 #N]` 占位标签中提取递增编号 `N`。
 fn parse_image_placeholder_seq(label: &str) -> Option<usize> {
-    let inner = label.trim().strip_prefix("[图片 #")?.strip_suffix(']')?;
-    inner.trim().parse().ok()
+    let trimmed = label.trim();
+    let inner = trimmed.strip_prefix('[')?.strip_suffix(']')?;
+    inner
+        .strip_prefix("图片 #")
+        .or_else(|| inner.strip_prefix("Image #"))
+        .or_else(|| inner.strip_prefix("图片 "))?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// 当历史图片芯片仅存路径未携带 Base64 时，从本地路径按需读取并规范化为模型可接收的载荷。

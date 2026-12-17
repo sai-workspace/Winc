@@ -100,7 +100,11 @@ pub(super) fn resolve_sticky_prompt(
     let one_line = if !collapsed.is_empty() {
         collapsed
     } else if img_count > 0 {
-        format!("[图片 ×{img_count}]")
+        let label = match winc_i18n::locale() {
+            winc_i18n::Locale::EnUs => "Image",
+            winc_i18n::Locale::ZhCn => "图片",
+        };
+        format!("[{label} ×{img_count}]")
     } else {
         return None;
     };

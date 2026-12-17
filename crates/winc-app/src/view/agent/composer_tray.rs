@@ -12,7 +12,6 @@ use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::icons;
 use crate::theme::RADIUS_ROW;
 use crate::view::{draw_file_icon, truncate_end, ui_text_small};
-use winc_agent::transcript::TokenSpeedState;
 
 pub(super) const FOOTER_HEIGHT: f32 = 30.0;
 
@@ -52,22 +51,6 @@ pub(super) fn draw_workspace_footer(
 
     // 1. 右侧：当前编辑器文件自动附带开关（完整统一胶囊，与右基准线 `card.right() - 12.0` 对齐）
     let mut right_edge = bar.right();
-    if let Some((label, color)) = app.agent.transcript.token_speed_state().map(|state| match state {
-        TokenSpeedState::Current(speed) => (format!("≈{speed}"), p.accent),
-        TokenSpeedState::Last(speed) => (speed, p.text_dim),
-    }) {
-        let speed_w = frame.measure(font, &label) + 18.0;
-        if right_edge - speed_w >= bar.x + 72.0 {
-            let speed_r = Rect::new(
-                (right_edge - speed_w).round(),
-                bar.y + 3.0,
-                speed_w,
-                bar.h - 6.0,
-            );
-            ui_text_small(frame, app, speed_r.x + 9.0, speed_r, &label, color, speed_r);
-            right_edge = speed_r.x - 8.0;
-        }
-    }
     if let Some((badge, diag_count)) = app.active_editor_context_badge() {
         let text = if diag_count > 0 {
             format!("{badge} · {diag_count}")

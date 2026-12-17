@@ -20,6 +20,46 @@ pub(super) const MAX_UPLOAD_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 /// 单条消息允许附加的最大图片数量。
 pub(super) const MAX_ATTACHED_IMAGES: usize = 8;
 
+/// 根据当前界面语言生成图片附件占位文本。
+pub(crate) fn image_placeholder_label(index: usize) -> String {
+    let name = match winc_i18n::locale() {
+        winc_i18n::Locale::EnUs => "Image",
+        winc_i18n::Locale::ZhCn => "图片",
+    };
+    format!("[{name} #{index}]")
+}
+
+/// 判断文本是否为中英文图片占位符，并兼容早期无 `#` 的中文格式。
+pub(crate) fn is_image_placeholder_label(label: &str) -> bool {
+    let inner = label
+        .trim()
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or_default();
+    ["图片 #", "Image #", "图片 "]
+        .iter()
+        .any(|prefix| inner.strip_prefix(prefix).is_some_and(|n| n.parse::<usize>().is_ok()))
+}
+
+#[cfg(test)]
+mod image_placeholder_tests {
+    use super::{image_placeholder_label, is_image_placeholder_label};
+    use winc_i18n::{Locale, set_locale};
+
+    /// 验证图片占位符按界面语言生成，并兼容早期中文格式。
+    #[test]
+    fn image_placeholder_is_bilingual_and_backward_compatible() {
+        set_locale(Locale::ZhCn);
+        assert_eq!(image_placeholder_label(1), "[图片 #1]");
+        set_locale(Locale::EnUs);
+        assert_eq!(image_placeholder_label(1), "[Image #1]");
+        assert!(is_image_placeholder_label("[图片 #1]"));
+        assert!(is_image_placeholder_label("[Image #1]"));
+        assert!(is_image_placeholder_label("[图片 1]"));
+        assert!(!is_image_placeholder_label("[Image one]"));
+    }
+}
+
 /// 输入框中的原子元素类别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ComposerAtomKind {
@@ -95,7 +135,7 @@ pub(crate) fn attached_images_to_payloads_and_chips(
     let mut chips = Vec::with_capacity(attached.len());
     for (idx, img) in attached.into_iter().enumerate() {
         let label = if img.label.trim().is_empty() {
-            format!("[图片 #{}]", idx + 1)
+            image_placeholder_label(idx + 1)
         } else {
             img.label
         };
@@ -405,7 +445,7 @@ impl App {
 
         // 1. 生成与 TUI 一致的单调递增占位文本 `[图片 #N]`
         self.agent.next_image_seq = self.agent.next_image_seq.saturating_add(1);
-        let label = format!("[图片 #{}]", self.agent.next_image_seq);
+        let label = image_placeholder_label(self.agent.next_image_seq);
 
         self.agent.attached_images.push(AttachedImage {
             label: label.clone(),
@@ -585,7 +625,11 @@ impl App {
         let text = self.agent.composer.text().to_owned();
         self.agent
             .attached_images
-            .retain(|img| img.label.is_empty() || !img.label.starts_with("[图片 #") || text.contains(&img.label));
+            .retain(|img| {
+                img.label.is_empty()
+                    || !is_image_placeholder_label(&img.label)
+                    || text.contains(&img.label)
+            });
         self.agent
             .composer_committed_atoms
             .retain(|tok| text.contains(tok.as_str()));

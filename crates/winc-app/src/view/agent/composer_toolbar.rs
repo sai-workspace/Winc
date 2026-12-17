@@ -11,6 +11,7 @@ use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::icons::{self, Direction};
 use crate::theme::RADIUS_ROW;
 use crate::view::{center, truncate_end, ui_text_small};
+use winc_agent::transcript::TokenSpeedState;
 
 const ACTION: f32 = 32.0;
 const TOOL: f32 = 28.0;
@@ -242,7 +243,21 @@ pub(super) fn draw_toolbar(
         right = model.x - gap;
     }
 
-    // 3. 【Winc Agent】【上下文用量】在剩余空间内按需展示百分比，避免挤压操作按钮
+    // 3. 【Winc Agent】【速度状态】将当前或最近有效速度放在上下文用量与模型选择之间
+    if let Some((label, color)) = app.agent.transcript.token_speed_state().map(|state| match state {
+        TokenSpeedState::Current(speed) => (format!("≈{speed}"), p.accent),
+        TokenSpeedState::Last(speed) => (speed, p.text_dim),
+    }) {
+        let speed_w = (frame.measure(font, &label) + 18.0).ceil();
+        if right - left >= speed_w + gap {
+            let speed_r = slot(right - speed_w, speed_w);
+            frame.rect_clipped(speed_r, RADIUS_ROW, ui::soft_surface(p), speed_r);
+            ui_text_small(frame, app, speed_r.x + 9.0, speed_r, &label, color, speed_r);
+            right = speed_r.x - gap;
+        }
+    }
+
+    // 4. 【Winc Agent】【上下文用量】在剩余空间内按需展示百分比，避免挤压操作按钮
     if app.agent.transcript.context_window > 0 && right - left >= TOOL {
         let fraction = (app.agent.transcript.context_used as f32
             / app.agent.transcript.context_window as f32)
