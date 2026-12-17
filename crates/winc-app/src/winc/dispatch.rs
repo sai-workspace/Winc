@@ -40,6 +40,14 @@ impl Winc {
                 }
                 false
             }
+            Request::ProgramsInstalled(from, folder) => {
+                for slot in &mut self.windows {
+                    if Some(slot.key) != *from {
+                        slot.app.receive_programs_installed(folder);
+                    }
+                }
+                false
+            }
             Request::Recent(from, change) => {
                 for slot in &mut self.windows {
                     if Some(slot.key) != *from {
@@ -271,6 +279,13 @@ impl Winc {
                             self.activate(key);
                         }
                     }
+                    Request::GitUntrust(target) => {
+                        for slot in &mut self.windows {
+                            if !slot.app.is_settings_window() {
+                                slot.app.apply_git_untrust(target.as_deref());
+                            }
+                        }
+                    }
                     Request::LspFromSettings(settings, editor, action) => {
                         self.lsp_from_settings(Some(event_loop), settings, editor, action);
                     }
@@ -300,6 +315,7 @@ impl Winc {
                     // 已在 `settle` 里处理。
                     Request::Recent(..)
                     | Request::LspProjectsExcluded(..)
+                    | Request::ProgramsInstalled(..)
                     | Request::Moved(..)
                     | Request::DragOver(..)
                     | Request::DropOn(..) => {}

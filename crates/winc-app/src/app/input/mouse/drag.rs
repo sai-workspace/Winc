@@ -77,6 +77,7 @@ impl App {
             }
             if inside {
                 self.pointer.mouse = (x, y);
+                self.set_hover(Hover::None);
                 self.update_cursor_icon();
                 return;
             }
@@ -159,7 +160,6 @@ impl App {
             };
             if let Some(hover) = hover {
                 self.set_settings_pointer(None, hover);
-                self.update_cursor_icon();
             } else {
                 self.update_settings_pointer(x, y);
             }
@@ -182,6 +182,9 @@ impl App {
         self.track_tree_segment();
         if self.panels.tree.drag.is_some() {
             self.drag_tree_item(x, y);
+        }
+        if self.git.commit.drag.is_some() {
+            self.drag_commit_item(x, y);
         }
         if self.tabs.drag.is_some() {
             self.drag_tab((x, y));
@@ -207,6 +210,11 @@ impl App {
             Drag::TerminalSelect | Drag::TerminalMouse(_) => self.terminal_mouse_drag(x, y),
             Drag::None if self.terminal_group_focused_at(x, y) => self.terminal_mouse_hover(x, y),
             Drag::Select { by_word, origin } => self.drag_select(x, y, by_word, origin),
+            Drag::SelectSwitch {
+                origin,
+                units,
+                columns,
+            } => self.drag_select_switch(x, y, (origin, units), columns),
             Drag::SelectLine { line } => self.drag_select_line(x, y, line),
             Drag::Columns { anchor } => self.drag_columns(x, y, anchor),
             Drag::ColumnClick { origin, anchor } => {
@@ -423,6 +431,10 @@ impl App {
                 bar: bar @ (Scrollbar::Picker | Scrollbar::SearchResults),
                 grab,
             } => self.drag_list_scrollbar(bar, y, grab),
+            Drag::Scrollbar {
+                bar: Scrollbar::SearchPreview,
+                grab,
+            } => self.drag_search_preview_scrollbar(x, grab),
             Drag::Scrollbar {
                 bar: Scrollbar::Panel,
                 grab,
@@ -653,10 +665,20 @@ impl App {
         }
     }
 
-    /// 拖动结果列表 `bar`（选择面板或「在文件中查找」）的滑块，选中项不变。
     /// 更新指针下方的设置控件，以及其悬停提示和光标形状。
     pub(in crate::app) fn update_settings_pointer(&mut self, x: f32, y: f32) {
         if self.overlays.has_dialog() || self.modal_open() {
+            return;
+        }
+        if let Some(direction) = self.resize_edge_at(x, y) {
+            self.set_settings_pointer(None, Hover::ResizeEdge(direction));
+            return;
+        }
+        // 独立设置窗口中，指针在自绘的窗口按钮上时悬停于按钮，不指向下方的设置控件。
+        if self.is_settings_window()
+            && let Some(control) = self.window_control_at(x, y)
+        {
+            self.set_settings_pointer(None, Hover::WindowControl(control));
             return;
         }
         let part = self.settings_part_at(x, y);
@@ -672,7 +694,6 @@ impl App {
             _ => Hover::None,
         };
         self.set_settings_pointer(part, hover);
-        self.set_settings_cursor(part);
     }
 
     fn set_settings_pointer(&mut self, part: Option<SettingsPart>, hover: Hover) {
@@ -681,6 +702,11 @@ impl App {
             self.request_redraw();
         }
         self.set_hover(hover);
+        if let Hover::ResizeEdge(direction) = hover {
+            self.set_cursor_icon(resize_cursor(direction));
+        } else {
+            self.set_settings_cursor(part);
+        }
     }
 
     fn drag_list_scrollbar(&mut self, bar: Scrollbar, y: f32, grab: f32) {

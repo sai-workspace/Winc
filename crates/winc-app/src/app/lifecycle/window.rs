@@ -1,6 +1,7 @@
 //! 【窗口】【生命周期】窗口状态、显示、焦点与系统控件。
 
 mod geometry;
+mod layout;
 mod paint;
 #[cfg(test)]
 mod reclaim_tests;
@@ -281,18 +282,35 @@ impl App {
     /// 最小化期间系统报告的位置不在屏幕上，Windows 上为 (-32000, -32000)。本窗口隐藏，
     /// 或最小化且没有记下正常显示的位置时返回 `None`，新窗口改用上次关闭窗口时记下的位置。
     pub(crate) fn cascade_from(&self) -> Option<((f64, f64), f64)> {
+        let bounds = self.window_bounds()?;
+        Some((
+            super::placement::cascaded(bounds.position, bounds.scale),
+            bounds.scale,
+        ))
+    }
+
+    /// 返回本窗口的外框范围；用于将独立设置窗口居中显示在来源窗口所在的显示器上。隐藏或无法取得
+    /// 有效位置时返回 `None`。
+    pub(crate) fn window_bounds(&self) -> Option<super::WindowBounds> {
         let window = self.window.handle.as_ref()?;
         if self.window.hidden {
             return None;
         }
-        let (at, scale) = if window.is_minimized() == Some(true) {
+        if window.is_minimized() == Some(true) {
             let frame = self.window.frame?;
-            (frame.position?, frame.scale)
-        } else {
-            let at = window.outer_position().ok()?;
-            ((f64::from(at.x), f64::from(at.y)), window.scale_factor())
-        };
-        Some((super::placement::cascaded(at, scale), scale))
+            return Some(super::WindowBounds {
+                position: frame.position?,
+                size: (frame.width * frame.scale, frame.height * frame.scale),
+                scale: frame.scale,
+            });
+        }
+        let at = window.outer_position().ok()?;
+        let size = window.outer_size();
+        Some(super::WindowBounds {
+            position: (f64::from(at.x), f64::from(at.y)),
+            size: (f64::from(size.width), f64::from(size.height)),
+            scale: window.scale_factor(),
+        })
     }
 
     /// 窗口建不起来（系统窗口或渲染器）：还有别的窗口时只放弃这一个（标成关掉，应用层去掉它），
@@ -424,14 +442,12 @@ impl App {
     pub(super) fn place_traffic_lights(&self) {
         #[cfg(target_os = "macos")]
         if let (Some(window), Some(lights)) = (&self.window.handle, &self.link.traffic_lights)
-            && let Some(end) = lights.place()
-            && crate::layout::set_traffic_lights_end(end as f32)
+            && lights.place()
         {
             // 每次重绘都会重新计算布局。
             window.request_redraw();
         }
     }
-
 }
 
 /// 返回窗口所在显示器相邻两帧的间隔。

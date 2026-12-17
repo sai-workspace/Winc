@@ -23,6 +23,8 @@ pub struct InteractiveOptions {
     pub resolve_action: bool,
     /// 是否允许执行服务器命令。
     pub execute_command: bool,
+    /// 服务器声明可由 `workspace/executeCommand` 执行的命令名称。
+    pub commands: Vec<String>,
     /// 签名帮助的触发条件。
     pub signature: Option<SignatureOptions>,
     /// 语义标记的编码和可请求的范围。
@@ -329,6 +331,10 @@ pub(super) fn options(caps: Value<'_>, provider: impl Fn(&str) -> bool) -> Inter
             .field("codeActionProvider")
             .is_some_and(|v| flag(v, "resolveProvider")),
         execute_command: provider("executeCommandProvider"),
+        commands: caps
+            .field("executeCommandProvider")
+            .map(|v| strings(v, "commands"))
+            .unwrap_or_default(),
         signature: caps
             .field("signatureHelpProvider")
             .filter(|v| v.0.starts_with('{'))
@@ -381,7 +387,7 @@ pub(crate) fn workspace_edit(value: Value<'_>) -> Option<WorkspaceEdit> {
     }
     let mut documents = Vec::new();
     let mut resource_operations = false;
-    if let Some(changes) = value.field("documentChanges") {
+    if let Some(changes) = value.field("documentChanges").filter(|v| !v.is_null()) {
         for change in changes.array()? {
             let Some(doc) = change.field("textDocument") else {
                 resource_operations = true;
@@ -389,11 +395,16 @@ pub(crate) fn workspace_edit(value: Value<'_>) -> Option<WorkspaceEdit> {
             };
             documents.push(DocumentEdit {
                 uri: doc.field("uri")?.text()?,
-                version: doc.field("version").and_then(Value::number),
+                // 部分服务器（如 gopls）在未跟踪版本或未打开文件上发送 `version: 0`（Go 零值），
+                // 而客户端打开文档从 1 开始计数，0 按无版本处理。
+                version: doc
+                    .field("version")
+                    .and_then(Value::number)
+                    .filter(|&v| v > 0),
                 edits: text_edits(change.field("edits")?)?,
             });
         }
-    } else if let Some(changes) = value.field("changes") {
+    } else if let Some(changes) = value.field("changes").filter(|v| !v.is_null()) {
         for (uri, edits) in changes.object()? {
             documents.push(DocumentEdit {
                 uri: uri.text()?,
@@ -409,7 +420,7 @@ pub(crate) fn workspace_edit(value: Value<'_>) -> Option<WorkspaceEdit> {
 }
 
 /// 解码可以由服务器执行的命令及其参数。
-fn command(value: Value<'_>) -> Option<ServerCommand> {
+pub(super) fn command(value: Value<'_>) -> Option<ServerCommand> {
     Some(ServerCommand {
         name: value.field("command")?.text()?,
         arguments: value
@@ -645,6 +656,8 @@ pub enum InteractiveRequest {
     PrepareTypeHierarchy(Position),
     /// 查询类型层次结构项的父级类型与接口（`typeHierarchy/supertypes`）。
     TypeHierarchySupertypes(TypeHierarchyItem),
+    /// 切换 C/C++/Objective-C 头文件与源文件（clangd 扩展 `textDocument/switchSourceHeader`）。
+    SwitchSourceHeader,
 }
 
 /// 准备得到的类型层次结构项，供后续 `supertypes` 请求原样回传。
@@ -693,6 +706,8 @@ pub enum InteractiveResponse {
     TypeHierarchyItems(Vec<TypeHierarchyItem>),
     /// 父级类型与接口的位置列表。
     Locations(Vec<Location>),
+    /// 对应的头文件或源文件 URI，未找到时为 `None`。
+    SwitchSourceHeader(Option<String>),
 }
 
 /// 服务器发起的请求标识，保留字符串或整数的协议写法。
@@ -736,6 +751,8 @@ pub(crate) enum InteractiveKind {
     PrepareTypeHierarchy,
     /// 查询父级类型。
     TypeHierarchySupertypes,
+    /// 切换头文件与源文件。
+    SwitchSourceHeader,
 }
 
 impl InteractiveRequest {
@@ -760,6 +777,7 @@ impl InteractiveRequest {
             Self::Diagnostics(_) => K::Diagnostics,
             Self::PrepareTypeHierarchy(_) => K::PrepareTypeHierarchy,
             Self::TypeHierarchySupertypes(_) => K::TypeHierarchySupertypes,
+            Self::SwitchSourceHeader => K::SwitchSourceHeader,
         }
     }
 
@@ -786,6 +804,7 @@ impl InteractiveRequest {
             Self::ResolveInlay(hint) => caps.inlay_hints == Some(true) && hint.resolvable(),
             Self::Diagnostics(_) => caps.diagnostic.is_some(),
             Self::PrepareTypeHierarchy(_) | Self::TypeHierarchySupertypes(_) => caps.type_hierarchy,
+            Self::SwitchSourceHeader => true,
         }
     }
 }
@@ -818,6 +837,13 @@ pub(crate) fn interactive_response(
         K::Diagnostics => R::Diagnostics(report(value)?),
         K::PrepareTypeHierarchy => R::TypeHierarchyItems(type_hierarchy_items(value)?),
         K::TypeHierarchySupertypes => R::Locations(type_hierarchy_locations(value)?),
+        K::SwitchSourceHeader if value.is_null() => R::SwitchSourceHeader(None),
+        K::SwitchSourceHeader => R::SwitchSourceHeader(
+            value
+                .text()
+                .filter(|uri| !uri.is_empty())
+                .map(|uri| crate::server::canonical_uri(&uri)),
+        ),
     })
 }
 

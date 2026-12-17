@@ -90,13 +90,23 @@ pub(super) fn parse_user_message(raw: &str) -> ParsedUserMessage {
     // 1. 循环剥离消息头部成对或自闭合的内置上下文 XML 标签块
     loop {
         let trimmed = rest.trim_start();
-        if let Some((chip, after)) = consume_paired_xml_block(trimmed, "selection", UserAttachmentKind::Selection)
-            .or_else(|| consume_paired_xml_block(trimmed, "file_context", UserAttachmentKind::File))
-            .or_else(|| {
-                consume_paired_xml_block(trimmed, "lsp_diagnostics", UserAttachmentKind::Diagnostics)
-            })
+        if let Some((chip, after)) =
+            consume_paired_xml_block(trimmed, "selection", UserAttachmentKind::Selection)
+                .or_else(|| {
+                    consume_paired_xml_block(trimmed, "file_context", UserAttachmentKind::File)
+                })
+                .or_else(|| {
+                    consume_paired_xml_block(
+                        trimmed,
+                        "lsp_diagnostics",
+                        UserAttachmentKind::Diagnostics,
+                    )
+                })
         {
-            if !attachments.iter().any(|c| c.label == chip.label && c.line_suffix == chip.line_suffix) {
+            if !attachments
+                .iter()
+                .any(|c| c.label == chip.label && c.line_suffix == chip.line_suffix)
+            {
                 attachments.push(chip);
             }
             rest = after;
@@ -134,11 +144,7 @@ pub(super) fn parse_user_message(raw: &str) -> ParsedUserMessage {
 /// - 单行紧凑展示摘要
 pub(super) fn summarize_user_text(raw: &str) -> String {
     let parsed = parse_user_message(raw);
-    let body_line: String = parsed
-        .body
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let body_line: String = parsed.body.split_whitespace().collect::<Vec<_>>().join(" ");
     if !body_line.is_empty() {
         return body_line;
     }
@@ -300,7 +306,11 @@ pub(super) fn split_path_and_line_range(raw: &str) -> (String, Option<usize>, Op
             && start > 0
             && end >= start
         {
-            return (head.to_owned(), Some(start), Some(format!(":{start}-{end}")));
+            return (
+                head.to_owned(),
+                Some(start),
+                Some(format!(":{start}-{end}")),
+            );
         }
         if let Ok(line) = tail.parse::<usize>()
             && line > 0
@@ -327,11 +337,17 @@ pub(super) fn compact_file_display_name(path: &str) -> String {
     };
     let generic_base = matches!(
         base.to_ascii_lowercase().as_str(),
-        "mod.rs" | "lib.rs" | "main.rs" | "index.ts" | "index.tsx" | "index.js" | "index.jsx" | "init.py" | "__init__.py"
+        "mod.rs"
+            | "lib.rs"
+            | "main.rs"
+            | "index.ts"
+            | "index.tsx"
+            | "index.js"
+            | "index.jsx"
+            | "init.py"
+            | "__init__.py"
     );
-    if generic_base
-        && let Some(parent) = segs.next()
-    {
+    if generic_base && let Some(parent) = segs.next() {
         return format!("{parent}/{base}");
     }
     base.to_owned()
@@ -473,7 +489,10 @@ fn parse_skill_mention_at(line: &str, start: usize) -> Option<(InlineToken, usiz
     }
     let body = &line[start + 1..e];
     if body.is_empty()
-        || !body.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        || !body
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
         || !body.chars().any(|c| c.is_ascii_alphabetic())
     {
         return None;
@@ -510,10 +529,8 @@ fn parse_bracket_mention_at(
         ));
     }
     if image_count > 0
-        && let Some(num_str) = inner
-            .strip_prefix("图片 #")
-            .or_else(|| inner.strip_prefix("Image #"))
-        && let Ok(seq) = num_str.trim().parse::<usize>()
+        && let Some(seq) =
+            crate::app::agent::composer_atoms::parse_image_placeholder_seq(&line[start..end])
         && seq >= 1
         && seq <= image_count
     {
@@ -536,7 +553,20 @@ fn preceded_by_mention_boundary(text: &str, pos: usize) -> bool {
         ch.is_whitespace()
             || matches!(
                 ch,
-                '(' | '[' | '{' | '（' | '【' | '「' | '《' | '，' | '。' | '、' | '：' | '；' | ',' | ';' | ':'
+                '(' | '['
+                    | '{'
+                    | '（'
+                    | '【'
+                    | '「'
+                    | '《'
+                    | '，'
+                    | '。'
+                    | '、'
+                    | '：'
+                    | '；'
+                    | ','
+                    | ';'
+                    | ':'
             )
     })
 }
@@ -544,14 +574,44 @@ fn preceded_by_mention_boundary(text: &str, pos: usize) -> bool {
 fn is_mention_stop_punct(ch: char) -> bool {
     matches!(
         ch,
-        '，' | '。' | '！' | '？' | '；' | '、' | '（' | '）' | '【' | '】' | '《' | '》' | '「' | '」'
-            | '“' | '”' | ',' | ';' | '!' | '?' | ')' | ']' | '}'
+        '，' | '。'
+            | '！'
+            | '？'
+            | '；'
+            | '、'
+            | '（'
+            | '）'
+            | '【'
+            | '】'
+            | '《'
+            | '》'
+            | '「'
+            | '」'
+            | '“'
+            | '”'
+            | ','
+            | ';'
+            | '!'
+            | '?'
+            | ')'
+            | ']'
+            | '}'
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 【Winc Agent】【图片引用】验证繁体标记对应的缩略图及越界处理，无参数和返回值。
+    #[test]
+    fn traditional_chinese_image_reference_respects_attachment_count() {
+        assert!(matches!(
+            tokenize_user_line("[圖片 #2]", 2).as_slice(),
+            [InlineToken::ImageRef { index: 1, .. }]
+        ));
+        assert!(parse_bracket_mention_at("[圖片 #2]", 0, 1).is_none());
+    }
 
     #[test]
     fn parses_xml_context_blocks_and_generates_clean_summary() {
@@ -569,7 +629,8 @@ mod tests {
         assert_eq!(parsed.body, "请帮我检查这段代码");
         assert_eq!(summarize_user_text(raw), "请帮我检查这段代码");
 
-        let only_file = "<file_context ref=\"src/main.rs:40\" lines=\"1-80\">\nfn main() {}\n</file_context>";
+        let only_file =
+            "<file_context ref=\"src/main.rs:40\" lines=\"1-80\">\nfn main() {}\n</file_context>";
         assert_eq!(summarize_user_text(only_file), "@src/main.rs:40");
     }
 
@@ -602,7 +663,15 @@ mod tests {
             } if display_name == "my guide.md" && path == "docs/my guide.md"
         )));
         // 邮箱与纯数字 Issue 编号保留为普通文本
-        assert!(!tokens.iter().any(|t| matches!(t, InlineToken::File { path, .. } if path.contains("example.com"))));
-        assert!(!tokens.iter().any(|t| matches!(t, InlineToken::Skill { name } if name == "1306")));
+        assert!(
+            !tokens.iter().any(
+                |t| matches!(t, InlineToken::File { path, .. } if path.contains("example.com"))
+            )
+        );
+        assert!(
+            !tokens
+                .iter()
+                .any(|t| matches!(t, InlineToken::Skill { name } if name == "1306"))
+        );
     }
 }

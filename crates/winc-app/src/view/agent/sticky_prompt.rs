@@ -100,11 +100,7 @@ pub(super) fn resolve_sticky_prompt(
     let one_line = if !collapsed.is_empty() {
         collapsed
     } else if img_count > 0 {
-        let label = match winc_i18n::locale() {
-            winc_i18n::Locale::EnUs => "Image",
-            winc_i18n::Locale::ZhCn => "图片",
-        };
-        format!("[{label} ×{img_count}]")
+        crate::app::agent::composer_atoms::image_count_label(img_count)
     } else {
         return None;
     };
@@ -174,7 +170,12 @@ pub(super) fn draw_sticky_prompt_bar(
     let bar_x = col_x.round().max(rect.x + 8.0);
     let bar_right = (col_x + content_w).round().min(rect.right() - 8.0);
     let bar_w = (bar_right - bar_x).max(120.0);
-    let bar = Rect::new(bar_x, (rect.y + STICKY_TOP_GAP).round(), bar_w, STICKY_BAR_H);
+    let bar = Rect::new(
+        bar_x,
+        (rect.y + STICKY_TOP_GAP).round(),
+        bar_w,
+        STICKY_BAR_H,
+    );
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let hovered = matches!(app.pointer.hover, Hover::Agent(AgentHit::StickyUserPrompt));
@@ -255,7 +256,13 @@ pub(super) fn draw_sticky_prompt_bar(
     };
     ui::draw_bordered_card(frame, badge_r, 4.5, badge_border, badge_bg, bar);
     let badge_base = badge_r.y + (badge_r.h - bm.ascent - bm.descent) / 2.0 + bm.ascent;
-    frame.text(badge_font, (badge_r.x + 6.0, badge_base), &badge_lbl, badge_ink, badge_r);
+    frame.text(
+        badge_font,
+        (badge_r.x + 6.0, badge_base),
+        &badge_lbl,
+        badge_ink,
+        badge_r,
+    );
 
     // 4. 右侧轻量「回到提问」圆角胶囊按钮（窄栏自动收敛为纯向上箭头微按钮）
     let action_font = Font::ui(11.0);
@@ -294,7 +301,13 @@ pub(super) fn draw_sticky_prompt_bar(
             action_r,
         );
         let a_base = action_r.y + (action_r.h - am.ascent - am.descent) / 2.0 + am.ascent;
-        frame.text(action_font, (action_r.x + 17.5, a_base), action_lbl, act_ink, action_r);
+        frame.text(
+            action_font,
+            (action_r.x + 17.5, a_base),
+            action_lbl,
+            act_ink,
+            action_r,
+        );
     } else {
         icons::chevron(
             frame,
@@ -310,11 +323,7 @@ pub(super) fn draw_sticky_prompt_bar(
     let text_x = badge_r.right() + 9.0;
     let text_avail = (action_r.x - 12.0 - text_x).max(32.0);
     let shown = truncate_end(frame, &sticky.one_line, app.fonts.ui_small, text_avail);
-    let text_col = if hovered {
-        p.text
-    } else {
-        p.text.alpha(0.90)
-    };
+    let text_col = if hovered { p.text } else { p.text.alpha(0.90) };
     let text_box = Rect::new(text_x, bar.y, text_avail, bar.h - 1.0);
     ui_text_small(frame, app, text_x, text_box, &shown, text_col, bar);
 
@@ -392,7 +401,8 @@ mod tests {
         assert!(resolve_sticky_prompt(&entries, &spans, 635.0, 38.0).is_none());
 
         // 4. 第二轮气泡完全滚出顶沿后切换显示第二轮提问
-        let s2 = resolve_sticky_prompt(&entries, &spans, 700.0, 38.0).expect("应切换显示第二轮吸顶条");
+        let s2 =
+            resolve_sticky_prompt(&entries, &spans, 700.0, 38.0).expect("应切换显示第二轮吸顶条");
         assert_eq!(s2.one_line, "第二轮提问：核对架构");
         assert_eq!(s2.turn_index, 2);
         assert_eq!(s2.total_turns, 2);

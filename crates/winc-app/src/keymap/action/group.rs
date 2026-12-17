@@ -16,6 +16,8 @@ impl Action {
             | GoToSupertypes
             | GoToDeclaration
             | GoToTypeDefinition
+            | SwitchHeaderSource
+            | GoToRelatedFile
             | OpenLink
             | FindReferences
             | GoBack
@@ -23,6 +25,7 @@ impl Action {
             | JumpHistory
             | Settings
             | ExportSettings
+            | OpenConfigFile
             | ImportSettings
             | ReleaseNotes
             | RecentNotices
@@ -34,8 +37,11 @@ impl Action {
             | InstallShellCommand
             | UninstallShellCommand => Group::General,
             NewFile
+            | NewFileInCurrentFolder
+            | NewFileInRoot
             | OpenFile
             | OpenFolder
+            | OpenWslFolder
             | OpenProject
             | AddFolder
             | SaveProjectAs
@@ -49,6 +55,7 @@ impl Action {
             | CloseTab
             | CloseOtherTabs
             | CloseAllTabs
+            | TogglePinTab
             | ReopenClosed
             | NextTab
             | PreviousTab
@@ -166,6 +173,7 @@ impl Action {
             | JumpToBracket
             | TransformToUppercase
             | TransformToLowercase
+            | TransformToggleCase
             | TransformToTitlecase
             | SortLinesAscending
             | SortLinesDescending
@@ -215,7 +223,8 @@ impl Action {
             | DeleteFilePermanently
             | OpenSelected
             | PreviewSelected
-            | FindInFolder => Group::Tree,
+            | FindInFolder
+            | CollapseAllFolders => Group::Tree,
             ToggleSidebar
             | FocusSidebar
             | ShowFiles
@@ -260,6 +269,7 @@ impl Action {
             | NextDiffFile
             | PreviousDiffFile
             | ToggleDiffLayout
+            | DiffOpenSource
             | GitShowChanges
             | GitShowAllChanges
             | GitToggleCombinedDiff
@@ -271,6 +281,7 @@ impl Action {
             | GitRewordCommit
             | GitGoToChildCommit
             | GitGoToParentCommit
+            | GitRefreshLog
             | GitShowOutput
             | GitGenerateCommitMessage
             | GitClone
@@ -298,6 +309,7 @@ impl Action {
             | GitSelectionHistory
             | GitBlame
             | ShowCommit
+            | GitFocusChanges
             | GitRevertChange
             | ToggleTerminal
             | ToggleTerminalPanel
@@ -380,6 +392,7 @@ impl Action {
             | Action::GitRewordCommit
             | Action::GitGoToChildCommit
             | Action::GitGoToParentCommit
+            | Action::GitRefreshLog
             | Action::GitShowOutput
             | Action::GitGenerateCommitMessage
             | Action::GitClone
@@ -407,6 +420,7 @@ impl Action {
             | Action::GitSelectionHistory
             | Action::GitBlame
             | Action::ShowCommit
+            | Action::GitFocusChanges
             | Action::GitRevertChange => Some(Module::Git),
             Action::ToggleTerminal
             | Action::ToggleTerminalPanel
@@ -464,6 +478,7 @@ impl Action {
             | Action::GoToSupertypes
             | Action::GoToDeclaration
             | Action::GoToTypeDefinition
+            | Action::SwitchHeaderSource
             | Action::LspStart
             | Action::LspStop
             | Action::LspRestart

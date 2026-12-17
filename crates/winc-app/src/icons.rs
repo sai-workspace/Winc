@@ -7,19 +7,17 @@
 //! 图标尺寸以「宽×高」标注，单位为逻辑像素。多数图标以中心点定位；文件、目录、新建文件与文档
 //! 图标以左上角定位，具体见各函数的参数说明。
 
+mod files;
 mod window;
 pub use window::*;
 mod refs;
 pub use refs::*;
-mod files;
-mod own;
 mod search;
 mod settings;
 mod symbols;
 mod writing;
 
 pub use files::*;
-pub use own::{LineIcon, OwnIcon};
 pub use search::*;
 pub use settings::*;
 pub use symbols::*;
@@ -273,15 +271,9 @@ fn grid(extent: f32) -> f32 {
     extent * GRID_PER_EXTENT
 }
 
-/// 返回笔画 `parts`（以网格的格为单位）在屏幕上的笔画：网格中心在 `(cx, cy)`，网格边长为
-/// `size` 逻辑像素，绕中心顺时针转过 `angle` 弧度。
-///
-/// `icon` 是这些笔画所属的内置图标，未转动时按 [`Icon::placement`] 摆放：网格左上角先落到物理
-/// 像素上，再按笔宽 `width`（逻辑像素）与屏幕缩放 `scale` 微调位置和大小，使横线与竖线落在整数
-/// 物理像素上。转动中的图标和插件自带的图标（`icon` 为 `None`）按原位绘制。
+/// 将图标笔画变换到窗口坐标。未转动时用 [`Icon::placement`] 将横竖线对齐到物理像素。
 fn shape(
-    parts: &[cpui_icons::Shape],
-    icon: Option<Icon>,
+    icon: Icon,
     (cx, cy): (f32, f32),
     size: f32,
     angle: f32,
@@ -289,7 +281,7 @@ fn shape(
     scale: f32,
 ) -> Strokes<40> {
     let (mut unit, mut origin) = (size / cpui_icons::GRID, (cx - size / 2.0, cy - size / 2.0));
-    if let Some(icon) = icon.filter(|_| angle == 0.0) {
+    if angle == 0.0 {
         let place = icon.placement(size * scale, width * scale);
         // 网格左上角取整到物理像素，微调量以物理像素计。
         let corner = |v: f32, by: f32| ((v * scale).round() + by) / scale;
@@ -311,7 +303,7 @@ fn shape(
         )
     };
     let mut out = Strokes::new();
-    for part in parts {
+    for part in &icon.shapes() {
         out.push(match *part {
             cpui_icons::Shape::Line { from, to } => {
                 let ((x0, y0), (x1, y1)) = (at(from), at(to));
@@ -361,16 +353,7 @@ fn draw_turned(
     color: Color,
     clip: Rect,
 ) {
-    let parts = icon.shapes();
-    let strokes = shape(
-        &parts,
-        Some(icon),
-        center,
-        grid(extent),
-        angle,
-        width,
-        frame.scale(),
-    );
+    let strokes = shape(icon, center, grid(extent), angle, width, frame.scale());
     frame.stroke(strokes.as_slice(), width, color, clip);
 }
 
@@ -619,9 +602,17 @@ pub fn history(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Re
     draw(frame, icon, center, extent, RING_STROKE, color, clip);
 }
 
-/// 【Winc Agent】【聊天入口】以 center 为中心在 frame 绘制对话气泡，使用 color 和 clip，无返回值。
+/// 【Winc Agent】【聊天入口】在 `frame` 中以 `center` 为中心绘制对话气泡，使用 `color` 和 `clip`，无返回值。
 pub fn chat(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw(frame, Icon::MessageSquare, center, 12.5, STROKE, color, clip);
+    draw(
+        frame,
+        Icon::MessageSquare,
+        center,
+        12.5,
+        STROKE,
+        color,
+        clip,
+    );
 }
 
 /// 绘制「并排比较」图标，约 12×11：一个圆角框，中央一道竖线分成左右两栏，两栏内各一道短横。
@@ -691,6 +682,24 @@ pub fn shrink(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
 /// 绘制「复制」图标，约 12×12：两张错开叠放的圆角方块，前面一张完整，后面一张只露出左上角。
 pub fn copy(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, Icon::Copy, center, 11.5, STROKE, color, clip);
+}
+
+/// 绘制「自动换行」图标，约 12×12：上方一行、中间向右折返带左箭头、左下短线。
+pub fn code_wrap(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let strokes = [
+        // 顶行
+        Stroke::Line(cx - 5.0, cy - 4.0, cx + 5.0, cy - 4.0),
+        // 中行折返弧（向右后向下折回左）
+        Stroke::Line(cx - 5.0, cy, cx + 3.0, cy),
+        Stroke::Arc(cx + 3.0, cy + 2.0, 2.0, -FRAC_PI_2, FRAC_PI_2),
+        Stroke::Line(cx + 3.0, cy + 4.0, cx - 0.5, cy + 4.0),
+        // 折返左箭头
+        Stroke::Line(cx + 1.2, cy + 2.3, cx - 0.5, cy + 4.0),
+        Stroke::Line(cx + 1.2, cy + 5.7, cx - 0.5, cy + 4.0),
+        // 左下短线
+        Stroke::Line(cx - 5.0, cy + 4.0, cx - 2.8, cy + 4.0),
+    ];
+    frame.stroke(&strokes, STROKE, color, clip);
 }
 
 /// 绘制图标集里的一个图标：外形约 12 逻辑像素见方，中心在 `center`。

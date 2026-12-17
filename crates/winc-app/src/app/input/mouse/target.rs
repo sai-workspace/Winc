@@ -30,6 +30,16 @@ impl App {
         if self.modal_open() {
             return (Hover::None, None);
         }
+        // 提交完整引用弹窗覆盖在日志列表上方，指针位于弹窗内时不触发下方行与提示框悬停。
+        if self
+            .git
+            .log
+            .refs_popover
+            .as_ref()
+            .is_some_and(|p| p.rect.contains(x, y))
+        {
+            return (Hover::None, None);
+        }
         // 诊断卡片中有选区时指针可以离开卡片，仍指着该诊断。
         if let hover @ Hover::LspDiagnostic(_) = self.pointer.hover
             && self.lsp_tip_holds(TipCard::Diagnostic)
@@ -42,7 +52,10 @@ impl App {
         match self.pointer.drag {
             Drag::Scrollbar { bar, .. } => return (Hover::Scrollbar(bar), None),
             Drag::DiffSplit { .. } => return (Hover::None, None),
-            _ if self.tree_dragging().is_some() || self.tab_dragging() => {
+            _ if self.tree_dragging().is_some()
+                || self.commit_dragging().is_some()
+                || self.tab_dragging() =>
+            {
                 return (Hover::None, None);
             }
             _ => {}
@@ -341,7 +354,9 @@ impl App {
         }
         // 在文件中查找的对话框浮在编辑区和侧栏之上。
         if let Some(part) = self.search_dialog_part_at(x, y) {
-            return (self.list_scrollbar_at(Scrollbar::SearchResults, x, y))
+            return self
+                .search_preview_scrollbar_at(x, y)
+                .or_else(|| self.list_scrollbar_at(Scrollbar::SearchResults, x, y))
                 .unwrap_or(Target::SearchDialog(part));
         }
         // Git 面板最大化时盖在侧栏、编辑区和终端上面：先于它们判断。
@@ -529,7 +544,9 @@ impl App {
             return Target::TitleBar;
         }
         if let Some(part) = self.docked_part_at(x, y) {
-            return (self.list_scrollbar_at(Scrollbar::SearchResults, x, y))
+            return self
+                .search_preview_scrollbar_at(x, y)
+                .or_else(|| self.list_scrollbar_at(Scrollbar::SearchResults, x, y))
                 .unwrap_or(Target::SearchDock(part));
         }
         if self.terminal_contains(x, y) {

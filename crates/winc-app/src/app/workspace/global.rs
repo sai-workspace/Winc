@@ -4,17 +4,13 @@
 //! 进行，结果按版本号增量更新到列表。替换前先在 [`ReplacePreview`] 中确认，再改写文件或已打开
 //! 的文档。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use cpui_render::Rect;
-use winc_core::text::line_slice;
-use winc_editor::{
-    LineMatch, ProjectSearch, Query, ReplacePreview, replace_in_document, replace_in_file,
-    untitled_id,
-};
+use winc_editor::{DocumentId, LineMatch, ProjectSearch, Query, ReplacePreview, untitled_id};
 use winc_i18n::t;
 
 use super::*;
@@ -22,14 +18,16 @@ use crate::app::animation::Presence;
 use crate::app::input::context_menu::MenuCommand;
 use crate::layout::{PanelButton, PanelParts, PanelTool, RowAction, SidebarView};
 
+mod export;
 mod motion;
 mod navigation;
+mod open;
 mod panel;
 mod replace;
-mod open;
 mod tree;
 
 pub use motion::ResultMotion;
+use replace::ReplaceTally;
 pub(crate) use tree::{ResultLayout, ResultTree};
 
 /// 搜索条件变化之后到开始搜索之间的等待时间。
@@ -57,37 +55,6 @@ impl ResultRow {
         match self {
             ResultRow::File(f) | ResultRow::Match(f, _) => Some(f),
             ResultRow::Dir(_) => None,
-        }
-    }
-}
-
-/// 跨文件替换的统计。
-#[derive(Debug, Default)]
-struct ReplaceTally {
-    /// 有替换的文件数。
-    files: usize,
-    /// 替换的总处数。
-    count: usize,
-    /// 有替换且已打开的文件数：替换在文档中进行，尚未保存。
-    opened: usize,
-    /// 替换失败的文件，每项是文件名和原因（显示给用户的文字）。
-    failed: Vec<String>,
-}
-
-impl ReplaceTally {
-    /// 记录文件 `path` 的替换结果：成功时为替换的处数，失败时为原因；`open` 表示文件已打开。
-    fn add(&mut self, path: &Path, result: Result<usize, String>, open: bool) {
-        match result {
-            Ok(n) => {
-                self.files += usize::from(n > 0);
-                self.count += n;
-                self.opened += usize::from(open && n > 0);
-            }
-            Err(e) => {
-                let name = winc_editor::display_name(path);
-                let message = t!("workspace-replace-failed-file", name = name, error = e);
-                self.failed.push(message);
-            }
         }
     }
 }
@@ -164,6 +131,28 @@ pub struct GlobalSearch {
     pub(crate) overflow: Option<ResultOverflow>,
     /// 各文件行名字随鼠标展开、收回的过渡，与文件树相同，按文件路径区分。
     pub(crate) names: crate::app::TreeLabels,
+    /// 「在编辑器中打开结果」生成的标签页对应的跳转表。
+    pub(crate) result_editors: HashMap<DocumentId, SearchEditorLinks>,
+}
+
+/// 结果标签页对应的逐行跳转表。
+///
+/// 绑定创建时的文档版本号：文档被编辑后行号可能偏移，不再继续按旧行号跳转。
+#[derive(Debug, Clone)]
+pub(crate) struct SearchEditorLinks {
+    pub revision: u64,
+    pub lines: Vec<Option<SearchEditorTarget>>,
+}
+
+/// 结果标签页中一行对应的原始位置。
+#[derive(Debug, Clone)]
+pub(crate) struct SearchEditorTarget {
+    /// 原始文件的路径；未命名文档为结果中的键。
+    pub path: PathBuf,
+    /// 原始文件中的行号（从 0 起）；为 `None` 时是文件分组标题行，只打开文件本身。
+    pub line: Option<usize>,
+    /// 结果行中原文起点的字符偏移（含行号前缀）；使用截断预览时为 `None`。
+    pub text_col: Option<usize>,
 }
 
 impl Default for GlobalSearch {
@@ -202,6 +191,7 @@ impl Default for GlobalSearch {
             preview: None,
             overflow: None,
             names: crate::app::TreeLabels::default(),
+            result_editors: HashMap::new(),
         }
     }
 }
@@ -387,4 +377,148 @@ impl GlobalSearch {
     pub fn cached_preview(&self) -> Option<&ReplacePreview> {
         self.preview.as_ref().map(|(_, _, p)| p)
     }
+}
+
+impl App {
+    /// 把第 `index` 个结果行从结果中移除（不改文件），用于全部替换前排除不想修改的位置；目录行
+    /// 移除其中的各个文件。
+    pub(in crate::app) fn dismiss_row(&mut self, index: usize) {
+        let Some(&row) = self.panels.global.rows().get(index) else {
+            return;
+        };
+        let g = &mut self.panels.global;
+        let paths: Vec<PathBuf> = (g.row_files(row).into_iter())
+            .map(|f| g.engine.results[f].path.clone())
+            .collect();
+        for path in paths {
+            match row {
+                ResultRow::Match(_, m) => g.engine.remove_match(&path, m),
+                ResultRow::Dir(_) | ResultRow::File(_) => g.engine.remove_file(&path),
+            }
+        }
+
+        self.after_results_changed(index);
+    }
+
+    /// 处理 `paths` 中的文件在磁盘上的变化（被其他程序修改或删除）。
+    ///
+    /// 只重新搜索结果中包含的文件，已删除的从结果中移除。不在结果中的文件（包括新建的文件
+    /// 和内容改变后才匹配的文件）不处理，需要时由用户手动重新搜索。重新搜索在后台进行，搜完
+    /// 由 [`Self::poll_global`] 更新结果列表；整体搜索进行中时不处理，规则见
+    /// [`winc_editor::ProjectSearch::refresh_files`]。
+    pub(in crate::app::workspace) fn results_touched(&mut self, paths: &[PathBuf]) {
+        // 切换分支时一次可能变化上千个文件，结果中也可能有上千个文件：用集合查找，避免逐对比较。
+        let in_results: HashSet<&Path> = self
+            .panels
+            .global
+            .engine
+            .results
+            .iter()
+            .map(|f| f.path.as_path())
+            .collect();
+        let touched: Vec<PathBuf> = paths
+            .iter()
+            .filter(|p| in_results.contains(p.as_path()))
+            .cloned()
+            .collect();
+        if touched.is_empty() {
+            return;
+        }
+        let files: Vec<_> = touched
+            .into_iter()
+            .map(|path| {
+                let rope = self.dirty_rope(&path);
+                (path, rope)
+            })
+            .collect();
+        self.panels.global.engine.refresh_files(files);
+        self.request_redraw();
+    }
+
+    /// 结果行数变化之后：重新生成结果行，并选中原位置（序号 `index`，超出时取最后一行）上的行。
+    pub(super) fn after_results_changed(&mut self, index: usize) {
+        self.panels.global.rebuild_rows();
+        let rows = self.panels.global.rows().len();
+
+        if rows == 0 {
+            self.panels.global.selected = None;
+        } else {
+            self.panels.global.select_row(index.min(rows - 1));
+        }
+
+        self.clamp_results_scroll();
+        self.request_redraw();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn open_search_results_in_editor_preserves_full_lines_and_deduplicates_matches() {
+    use winc_editor::{FileResult, LineMatch};
+
+    let dir = tempfile::tempdir().unwrap();
+    let app_log = dir.path().join("app.log");
+    let long_tail = format!("{} status=500", "x".repeat(200));
+    let full_line = format!("ERROR: upstream ERROR {long_tail}");
+    std::fs::write(&app_log, format!("{}{full_line}\n", "\n".repeat(11))).unwrap();
+
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    app.panels.global.query.set_text("ERROR");
+    app.panels.global.engine.results = vec![
+        FileResult {
+            path: app_log,
+            relative: "logs/app.log".into(),
+            matches: vec![
+                LineMatch {
+                    line: 11,
+                    cols: 0..5,
+                    preview: "ERROR: upstream ERROR xxx…".into(),
+                    highlight: 0..5,
+                },
+                LineMatch {
+                    line: 11,
+                    cols: 16..21,
+                    preview: "ERROR: upstream ERROR xxx…".into(),
+                    highlight: 16..21,
+                },
+            ],
+            lossy: false,
+        },
+        FileResult {
+            path: dir.path().join("missing.log"),
+            relative: "logs/missing.log".into(),
+            matches: vec![LineMatch {
+                line: 4,
+                cols: 0..5,
+                preview: "ERROR: fallback preview".into(),
+                highlight: 0..5,
+            }],
+            lossy: false,
+        },
+    ];
+
+    app.open_search_results_in_editor();
+    let doc = app.editor.active().unwrap();
+    assert!(!doc.readonly);
+    assert!(!doc.is_dirty());
+    assert_eq!(
+        doc.name(),
+        t!("workspace-search-editor-title", query = "ERROR")
+    );
+    let summary = t!(
+        "workspace-search-summary",
+        files = 2usize,
+        total = 3usize,
+        more = ""
+    );
+    let text = doc.text().substring(0, doc.text().end_pos());
+    assert_eq!(
+        text,
+        format!(
+            "# {summary} — ERROR\n\nlogs/app.log:\n  12: {full_line}\n\nlogs/missing.log:\n   5: ERROR: fallback preview\n"
+        )
+    );
 }

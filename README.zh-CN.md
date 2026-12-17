@@ -37,11 +37,22 @@
 
 | 方面 | 能力 |
 | --- | --- |
-| **编辑与导航** | 多光标、查找替换、拆分窗格、GB 级文件流畅滚动、系统输入法、文件树、快速打开、遵循 `.gitignore` 的全局搜索，以及支持预览/文件树/Git 日志的 Vim 模式 |
-| **语法与格式化** | 预编译 DFA 语法高亮、轻量无 LSP 跳转定义与查找用法、LSP 客户端（`winc-lsp`），并支持调用 rustfmt、Prettier、Black、Ruff、gofmt 等外部格式化工具 |
-| **富媒体预览** | Markdown（含公式与 Mermaid）、图片、SVG、PDF、Word 文档、表格预览与缩放平移，随时切回源码 |
-| **Git、终端与远程** | 并排词级 Diff、按块暂存、按行提交、提交图、Blame；内置多窗格终端（`winc-pty`）与 `.winc/run.json`；SSH 远程编辑/搜索/Git/终端与 Windows WSL 支持 |
-| **界面与本地化** | 16 套内置浅色/深色主题与 JSON 自定义主题、完整英文与简体中文界面 |
+| 编辑 | 多光标、查找替换、拆分窗格、系统输入法、GB 级文件中流畅滚动、交互式颜色选择器，以及可用于预览、文件树和 Git 日志的 Vim 模式 |
+| 语法 | 常见编程语言、标记语言、数据和配置格式的高亮，以及不依赖语言服务器的跳转定义和查找用法 |
+| LSP | 语言服务器协议支持：补全、悬停提示、诊断、内联提示、跳转定义、查找引用、重命名和代码操作，支持内置及项目级自定义服务器 |
+| 格式化 | 调用 rustfmt、Prettier、Black、Ruff、gofmt 等外部工具格式化整个文件 |
+| 预览 | 支持实时编辑、大纲、公式和 Mermaid 图的 Markdown 预览，以及图片、SVG、PDF 和 LaTeX（macOS 和 Windows；Linux 上预览 PDF 需安装 poppler-utils）、Word 文档、表格，随时切回源代码 |
+| Git | 多仓库与工作树支持、并排差异（词级高亮）、在一个标签页中查看全部未提交的更改、暂存区或勾选提交、按块暂存、推送、含分支树与工作区对比的提交图、逐行追溯 |
+| 项目 | 文件树、快速打开、遵循 `.gitignore` 与 `files.exclude` 的项目搜索，可在侧栏或对话框中使用，结果以列表或树形显示 |
+| 终端 | 内置终端，支持拆分窗格、标签页组、独立浅/深色主题，自动加载项目内的 Python 虚拟环境；在 `.winc/run.json` 中保存运行配置，或在终端中直接运行当前的 Python、shell 脚本 |
+| 远程 | SSH 远程：在 Linux、macOS 和 Windows 主机的目录中编辑、搜索、格式化、使用 Git 和终端；Windows 上可打开 WSL 发行版中的目录 |
+| 插件 | 可扩展插件系统，支持自定义命令、主题、语言和语言服务器 |
+| 界面 | 多套内置浅色和深色主题，支持用 JSON 文件自定义主题，完整的英文、简体中文和繁体中文界面 |
+| 模块 | Git、终端、SSH 远程、LSP 和插件均可单独关闭；首次启动时在开始页设置外观、主题、语言和模块 |
+
+在「设置 › 插件 › 浏览」中从 Winc 官方获取插件列表。安装时，Winc 从 GitHub 下载列表指定的提交，校验所选插件的文件，仅安装这个插件。通过列表安装的插件按收录版本检查更新。
+
+手动安装时，在「添加插件」中选择 Git 地址、文件夹或 ZIP 压缩包。仓库中的插件位于 `plugins/<目录>/plugin.json`，可以选择仓库根目录、其中的 `plugins/` 目录或单个插件目录，也支持 GitHub 源码 ZIP。来源包含多个插件时，可选择需要安装的插件。从 Git 地址安装的插件按仓库默认分支检查更新，文件夹和 ZIP 安装通过重新安装新副本更新。
 
 ## 获取预编译版本
 
@@ -57,6 +68,7 @@
 winc .                      # 打开当前目录
 winc -a .                   # 将当前目录添加到当前窗口
 winc file.rs:12:5           # 打开文件并跳到指定的行和列
+winc file.rs 12 5       # 行列号也可分开写，与已有文件或目录同名时优先按路径打开
 winc --wait file            # 等待标签页关闭后再退出（如作为 Git 编辑器）
 cargo build 2>&1 | winc -   # 读取标准输入
 ```
@@ -105,10 +117,10 @@ Windows 下可使用 `cargo test --workspace --locked --no-fail-fast`。
 | --- | --- |
 | `winc-agent` | Winc 桌面端 Agent 薄适配层，桥接 `sai-core`、`sai-server` 与 `winc-preview` 图片解码 |
 | `winc-core` | 文本内核：位置换算、选区、编辑、撤销、光标移动（无 IO、无线程） |
-| `winc-syntax` | 语法高亮分析 |
-| `winc-search` | 本地与远端共用的高性能搜索核心 |
-| `winc-lsp` | 语言服务器客户端与文档同步 |
-| `winc-editor` | 文档、标签、文件树、Git、格式化等无界面编辑器逻辑 |
+| `winc-syntax` | 语法高亮：内置 `limn` 语法与运行时混合 DFA 语言定义 |
+| `winc-search` | 项目搜索、`.gitignore` 与 `files.exclude` 过滤、后台搜索工作线程 |
+| `winc-lsp` | 语言服务器协议客户端、服务生命周期与协议类型 |
+| `winc-editor` | 文档、文件树、Git、格式化等编辑器逻辑 |
 | `winc-vim` | Vim 模式按键解析与命令求值 |
 | `winc-backend` / `winc-server` / `winc-watch` | 本机/远端文件系统抽象、SSH 远端服务进程与目录监视器 |
 | `winc-preview` / `winc-typeset` / `winc-emoji` | 图片/SVG/Markdown/PDF/文档预览解码、排版与 Emoji 规则 |

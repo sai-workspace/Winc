@@ -284,11 +284,8 @@ fn build_user_bubble_meta(
     let title = if !collapsed.is_empty() {
         format!("用户消息 · {collapsed}")
     } else if img_count > 0 {
-        let image_label = match winc_i18n::locale() {
-            winc_i18n::Locale::EnUs => "Image",
-            winc_i18n::Locale::ZhCn => "图片",
-        };
-        format!("用户消息 · [{image_label} ×{img_count}]")
+        let label = crate::app::agent::composer_atoms::image_count_label(img_count);
+        format!("用户消息 · {label}")
     } else {
         "用户消息".to_owned()
     };
@@ -296,17 +293,13 @@ fn build_user_bubble_meta(
     // 1. 复用同帧用户气泡排版缓存获取精确折行数与截断态，零重复排版
     let max_bw = user_bubble_max_w(content_w);
     let inner_w = (max_bw - 28.0).max(40.0);
-    let rich = get_or_layout_user_bubble(
-        app,
-        frame,
-        entry.id,
-        &entry.text,
-        img_count,
-        inner_w,
-        true,
-    );
+    let rich =
+        get_or_layout_user_bubble(app, frame, entry.id, &entry.text, img_count, inner_w, true);
     let badge = if rich.capped_at_max {
-        Some(format!("前 {USER_BUBBLE_MAX_EXPANDED_ROWS}/{} 行", rich.total_rows_est))
+        Some(format!(
+            "前 {USER_BUBBLE_MAX_EXPANDED_ROWS}/{} 行",
+            rich.total_rows_est
+        ))
     } else if rich.total_rows_est > 0 {
         Some(format!("{} 行", rich.total_rows_est))
     } else {

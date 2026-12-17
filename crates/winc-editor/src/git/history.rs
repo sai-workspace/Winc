@@ -720,4 +720,5 @@ impl Git {
 }
 
 mod filters;
+mod worktree;
 use filters::{add_filters, add_revisions};

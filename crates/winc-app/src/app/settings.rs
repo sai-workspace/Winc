@@ -15,7 +15,9 @@ mod formatters;
 mod headers;
 mod host;
 mod import_theme;
+mod layout;
 mod lists;
+mod navigation;
 mod plugin_keys;
 pub(super) mod shortcuts;
 mod stepper;
@@ -85,6 +87,25 @@ pub struct SettingsState {
     pub nav_scroll: f32,
     /// 当前页内容的纵向滚动位置（逻辑像素），换页时回到顶部。
     pub scroll: f32,
+    /// 插件分栏右侧详情区的纵向滚动位置与最大滚动量（逻辑像素）。
+    pub(crate) plugin_detail_scroll: f32,
+    pub(crate) plugin_detail_max_scroll: f32,
+    /// 插件分栏切换时的整栏柔和淡入时钟（切插件或顶部分段标签时使用）。
+    pub(crate) plugin_detail_fade: Option<super::animation::Clock>,
+    /// 插件右侧详情区仅正文区域的柔和淡入时钟（切子标签或文档加载完成时使用，不重刷顶部标题栏）。
+    pub(crate) plugin_body_fade: Option<super::animation::Clock>,
+    /// 插件页顶部分段标签切换时的滑块过渡。
+    pub(crate) plugin_tab_slide: Option<(crate::layout::PluginTab, super::animation::Clock)>,
+    /// 插件页右侧详情子标签切换时的滑块过渡。
+    pub(crate) plugin_subtab_slide: Option<(crate::layout::SettingsPart, super::animation::Clock)>,
+    /// 插件说明和仓库说明按各自的固定来源缓存。
+    pub(in crate::app) community_readme_cache:
+        std::collections::HashMap<plugins::MarketDoc, CommunityInlineReadme>,
+    /// 已安装插件右侧详情的本地 `OVERVIEW.md` / `README.md` 解析缓存（上限 16 条）。
+    pub(crate) local_readme_cache:
+        std::collections::HashMap<PathBuf, Option<Arc<winc_preview::markdown::Markdown>>>,
+    /// 当前右侧详情区展示的 Markdown 单槽位预排版缓存（切插件或关设置时释放）。
+    pub(crate) plugin_md_layout: Option<crate::view::CachedMdLayout>,
     /// 当前插件详情页对应的安装目录。
     pub(super) plugin_page: Option<PathBuf>,
     /// 进入搜索结果或插件详情页之前，已安装插件列表的滚动位置。
@@ -156,6 +177,14 @@ pub struct SettingsState {
     /// 卡片相对窗口中央的偏移（逻辑像素），拖动标题行时改变；窗口存在期间保留，再次打开时
     /// 卡片仍在原处。
     pub offset: (f32, f32),
+}
+
+/// 市场右侧详情中内联 Markdown 文档的加载与解析状态。
+#[derive(Debug, Clone)]
+pub(crate) enum CommunityInlineReadme {
+    Loading,
+    Ready(Arc<winc_preview::markdown::Markdown>),
+    Failed,
 }
 
 /// 设置浮层出现、消失的动画用的两张快照：动画开头画一次，途中每帧直接拿来用。
@@ -230,6 +259,35 @@ fn tool_setting(setting: Setting) -> Option<(Task, &'static str)> {
 pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 200];
 
 impl App {
+    /// 插件设置页当前是否有旋转加载器、骨架脉冲、滑块或淡入过渡需要持续刷新帧。
+    pub(in crate::app) fn plugin_settings_animating(&self) -> bool {
+        if self.settings.plugin_detail_fade.is_some()
+            || self.settings.plugin_body_fade.is_some()
+            || self.settings.plugin_tab_slide.is_some()
+            || self.settings.plugin_subtab_slide.is_some()
+            || self
+                .overlays
+                .form_dialog
+                .as_ref()
+                .is_some_and(|d| d.running.is_some())
+        {
+            return true;
+        }
+        let in_plugins = (self.settings.open || self.is_settings_window())
+            && self.settings.selected.page() == SettingsPage::Plugins
+            && self.settings.listed.plugin_page.is_none();
+        if !in_plugins || self.settings.listed.plugin_tab != crate::layout::PluginTab::Marketplace {
+            return false;
+        }
+        if self.community_loading() {
+            return true;
+        }
+        matches!(
+            self.market_readme(self.settings.listed.selected_community),
+            Some(CommunityInlineReadme::Loading)
+        )
+    }
+
     /// 独立设置不绘制编辑器的通知栈，失败时用窗口内提示框说明原因。
     pub(crate) fn show_settings_error(&mut self, message: &str) {
         use crate::app::lifecycle::alert::AlertButton;
@@ -259,13 +317,9 @@ impl App {
             Request::Output(title, text) => self.show_output_tab(&title, &text),
             Request::PluginLog(plugin, text) => self.show_plugin_log_text(&plugin, &text),
             Request::ReleaseNotes => self.open_release_notes(crate::release_notes::Scope::All),
-            Request::CommunityReadme(full_name, html_url) => {
-                self.open_community_readme_of(full_name, html_url);
-            }
-            Request::CommunityOverview(full_name, html_url) => {
-                self.open_community_overview_of(full_name, html_url);
-            }
+            Request::CommunityReadme(doc) => self.open_community_readme_of(doc),
             Request::Changelog(title, text) => self.show_changelog_tab(&title, text),
+            Request::RunPluginCommand(id) => self.run_plugin_command_by_id(&id),
         }
     }
 
@@ -277,6 +331,33 @@ impl App {
             self.close_settings();
             self.open_path(&path);
         }
+    }
+
+    /// 打开全局配置文件（`config.json`）；文件尚未创建时先写入当前配置。
+    pub(in crate::app) fn open_global_config(&mut self) {
+        let Some(path) = self.store.config_path.clone() else {
+            return;
+        };
+        if !winc_backend::fs::exists(&path) {
+            self.save_config();
+        }
+        self.open_from_settings(path);
+    }
+
+    /// 同步设置页依赖运行态的动态列表（如已信任 Git 仓库），并使设置布局缓存失效。
+    pub(in crate::app) fn sync_settings_listed(&mut self) {
+        self.settings.listed.git_trusted_repos = self
+            .state
+            .trusted_repos()
+            .iter()
+            .map(|(path, _)| {
+                (
+                    winc_editor::display_name(path).into_owned(),
+                    path.display().to_string(),
+                )
+            })
+            .collect();
+        self.settings.cache = None;
     }
 
     /// 打开设置；窗口模式下请求打开或聚焦全局单例的独立「设置」窗口，无头测试下在当前窗口内打开浮层。
@@ -311,6 +392,12 @@ impl App {
 
     /// 在本窗口内打开设置（若已打开则直接定位）并切换到 `target` 指定的分类页、设置项或插件页。
     pub(crate) fn open_settings_local(&mut self, target: crate::winc::SettingsTarget) {
+        if self.is_settings_window()
+            && let Some(path) = self.store.state_path.as_deref()
+        {
+            winc_config::state_writer::flush();
+            self.state = winc_config::State::load_from(path);
+        }
         self.open_settings_now();
         match target {
             crate::winc::SettingsTarget::Default => {}
@@ -325,6 +412,14 @@ impl App {
             }
             crate::winc::SettingsTarget::Plugin(index) => {
                 self.open_plugin_settings_local(index);
+            }
+            crate::winc::SettingsTarget::Shortcut(row) => {
+                self.settings_show_page(SettingsPage::Keys);
+                self.set_recording(false);
+                self.settings.keys_query.set_text("");
+                self.settings.keys_recorded = false;
+                self.settings.scroll = 0.0;
+                self.start_key_edit(row, true);
             }
         }
         self.request_redraw();
@@ -344,6 +439,7 @@ impl App {
         self.finish_name_input();
 
         self.settings.open = true;
+        self.sync_settings_listed();
         self.settings.custom_commit_prompt = !matches!(self.read_commit_prompt(), Ok(None));
         self.settings.motion = if self.is_settings_window() {
             None
@@ -408,9 +504,11 @@ impl App {
         if self.settings_dragging() {
             self.pointer.drag = Drag::None;
         }
+        self.settings.plugin_md_layout = None;
         if self.is_settings_window() {
             self.set_recording(false);
             self.ime.field_preedit.clear();
+            self.remember_window();
             self.hide_window();
             return;
         }
@@ -461,695 +559,6 @@ impl App {
         }
 
         self.request_redraw();
-    }
-
-    /// 返回设置浮层中窗口坐标 (`x`, `y`) 处的部件。
-    ///
-    /// 先判断上一帧绘制出的「安装方法…」和「恢复默认」，再判断布局中的部件。滚动到标题之下而
-    /// 不可见的链接不可点击。
-    pub(super) fn settings_part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
-        let layout = self.settings_layout();
-        if self.settings_agent_subpage().is_some() {
-            if layout.close.contains(x, y) {
-                return Some(SettingsPart::Close);
-            }
-            if layout.search.contains(x, y) {
-                return Some(SettingsPart::SearchField);
-            }
-            if self
-                .hits
-                .agent
-                .settings_back_rects
-                .iter()
-                .any(|r| r.contains(x, y))
-            {
-                return Some(SettingsPart::AgentBack);
-            }
-            if layout.nav_body.contains(x, y) {
-                return layout
-                    .pages
-                    .iter()
-                    .find(|(_, r)| r.contains(x, y))
-                    .map(|(page, _)| SettingsPart::Page(*page));
-            }
-            return None;
-        }
-        if layout.page == SettingsPage::Keys
-            && !layout.searching
-            && let Some(part) = self.keys_part_at(&layout, x, y)
-        {
-            return Some(part);
-        }
-        if self.plugins_enabled() && layout.body.contains(x, y) {
-            if let Some(part) = self.plugin_settings_part_at(&layout, x, y) {
-                return Some(part);
-            }
-            for row in &layout.rows {
-                if let Setting::CommunityPlugin(index) = row.setting
-                    && row.row.contains(x, y)
-                {
-                    if crate::layout::plugin_menu_rect(row.control).contains(x, y) {
-                        return Some(SettingsPart::CommunityMenu(index));
-                    }
-                    if row.control.contains(x, y) {
-                        return Some(SettingsPart::Action(row.setting));
-                    }
-                    return None;
-                }
-            }
-        }
-        let link = self
-            .hits
-            .install_links
-            .iter()
-            .find(|(_, r)| r.contains(x, y) && layout.body.contains(x, y));
-        if let Some(&(setting, _)) = link {
-            return Some(SettingsPart::Install(setting));
-        }
-        let reset = (self.hits.reset_links.iter())
-            .find(|(_, r)| r.contains(x, y) && layout.body.contains(x, y));
-        if let Some(&(setting, _)) = reset
-            && layout.row(setting).is_some()
-            && !(layout.searching && matches!(setting, Setting::PluginValue(..)))
-        {
-            return Some(SettingsPart::Reset(setting));
-        }
-        match layout.part_at(x, y, &self.themes)? {
-            // 版本号和链接只有文字那一块可点，与悬停底色一致。
-            part @ (SettingsPart::Copy(setting) | SettingsPart::Link(setting)) => {
-                let area = self.settings_value_area(&layout, setting)?;
-                area.contains(x, y).then_some(part)
-            }
-            // 不支持应用内更新时不显示「检查更新」按钮，社区列表加载中禁用刷新按钮。
-            SettingsPart::Action(Setting::Updates) if !self.updates_supported() => None,
-            SettingsPart::Action(Setting::CommunityRefresh) if self.community_loading() => None,
-            SettingsPart::Switch(Setting::Plugin(index) | Setting::PluginHeader(index))
-                if !self.plugin_has_switch(index) =>
-            {
-                None
-            }
-            SettingsPart::Field(setting @ (Setting::PluginValue(..) | Setting::GithubToken))
-            | SettingsPart::Action(setting @ Setting::PluginValue(..))
-            | SettingsPart::Switch(setting @ Setting::PluginValue(..))
-            | SettingsPart::Browse(setting @ Setting::PluginValue(..))
-                if !self.setting_editable(setting) =>
-            {
-                None
-            }
-            SettingsPart::Action(
-                Setting::PluginsEmpty
-                | Setting::CommunityNotice
-                | Setting::CommunityStatus
-                | Setting::PluginDetails(_),
-            ) => None,
-            part => Some(part),
-        }
-    }
-
-    /// 返回「关于」页中版本号或链接 `setting` 实际占的区域（悬停底色和点击范围）；不在布局
-    /// `layout` 中时返回 `None`。
-    pub(in crate::app) fn settings_value_area(
-        &self,
-        layout: &SettingsLayout,
-        setting: Setting,
-    ) -> Option<Rect> {
-        let row = layout.row(setting)?;
-        let measure = |text: &str| {
-            (self.frame.renderer.as_ref()).map_or(0.0, |r| {
-                r.font_system().measure(Font::ui(self.fonts.ui), text)
-            })
-        };
-        Some(if setting == Setting::Version {
-            let text_w = measure(&crate::layout::version_line());
-            crate::layout::ProductParts::new(row.row).version_area(text_w)
-        } else {
-            let text = crate::layout::about_value(setting).unwrap_or_default();
-            let content = measure(&text) + crate::layout::LINK_ICON_W;
-            crate::layout::value_area(row.control, content)
-        })
-    }
-
-    /// 返回设置浮层当前帧的几何布局，绘制、悬停和点击共用同一份。
-    ///
-    /// 说明和按钮标签用渲染器量宽度；绘制期间渲染器不在 `App` 中，绘制时改用
-    /// [`Self::settings_layout_with`]，以同一份字形缓存量出相同的结果。
-    pub(crate) fn settings_layout(&self) -> SettingsLayout {
-        let renderer = self.frame.renderer.as_ref();
-        self.settings_layout_with(&mut |text, kind| {
-            let font = self.settings_font(kind);
-            renderer.map_or(0.0, |r| r.font_system().measure(font, text))
-        })
-    }
-
-    /// 设置浮层中 `kind` 这类文字所用的字体。
-    pub(crate) fn settings_font(&self, kind: SettingsText) -> Font {
-        Font::ui(match kind {
-            SettingsText::Description => self.fonts.ui_small,
-            SettingsText::Label => self.fonts.ui,
-        })
-    }
-
-    /// 同 [`Self::settings_layout`]，文字的宽度由 `measure` 给出。
-    pub(crate) fn settings_layout_with(
-        &self,
-        measure: &mut dyn FnMut(&str, SettingsText) -> f32,
-    ) -> SettingsLayout {
-        let view = SettingsView {
-            page: self.settings.selected.page(),
-            query: self.settings.search.text(),
-            listed: &self.settings.listed,
-            terminal: self
-                .motion
-                .module_fx
-                .terminal
-                .share(self.terminal_enabled()),
-            git: self.motion.module_fx.git.share(self.git_enabled()),
-            remote: self.motion.module_fx.remote.share(self.remote_enabled()),
-            lsp: self.motion.module_fx.lsp.share(self.lsp_enabled()),
-            plugins: self.plugins_enabled(),
-            editing: self.settings.editing.as_ref().map(|(s, _)| *s),
-            nav_scroll: self.settings.nav_scroll,
-            scroll: self.settings.scroll,
-            offset: self.settings.offset,
-            standalone: self.is_settings_window(),
-            controls: self.layout.controls,
-            nav_top: if !self.is_settings_window() || self.window.fullscreen {
-                0.0
-            } else if self.layout.controls_left.w > 0.0 {
-                crate::theme::SETTINGS_HEADER
-            } else if cfg!(target_os = "macos") {
-                crate::theme::SETTINGS_STANDALONE_HEADER
-            } else {
-                0.0
-            },
-        };
-        SettingsLayout::compute(
-            self.layout.window,
-            self.window.controls && !self.window.fullscreen && self.window.buttons.close_on_left(),
-            &view,
-            &self.themes,
-            measure,
-        )
-    }
-
-    /// 是否在显示搜索结果：分类栏顶部的搜索框不为空白。
-    pub(crate) fn settings_searching(&self) -> bool {
-        !self.settings.search.text().trim().is_empty()
-    }
-
-    /// 各可选模块是否开启，决定设置中列出哪些页。
-    pub(crate) fn settings_modules(&self) -> crate::layout::Modules {
-        crate::layout::Modules {
-            git: self.git_enabled(),
-            terminal: self.terminal_enabled(),
-            remote: self.remote_enabled(),
-            lsp: self.lsp_enabled(),
-            plugins: self.plugins_enabled(),
-        }
-    }
-
-    /// 返回键盘上下移动经过的设置项：搜索时为搜索结果，否则为各页的全部设置项。
-    fn settings_items(&self) -> Vec<Setting> {
-        let (listed, modules) = (&self.settings.listed, self.settings_modules());
-        if self.settings_searching() {
-            Setting::found(self.settings.search.text(), listed, modules)
-        } else if let Some(plugin) = listed.plugin_page {
-            self.plugin_page_items(plugin)
-        } else {
-            Setting::all(listed, modules)
-                .into_iter()
-                .flat_map(|setting| {
-                    let actions = match setting {
-                        Setting::Plugin(index) => Some(Setting::PluginActions(index)),
-                        _ => None,
-                    };
-                    (setting == Setting::InstallPlugin)
-                        .then_some(Setting::PluginSearch)
-                        .into_iter()
-                        .chain(std::iter::once(setting))
-                        .chain(actions)
-                })
-                .filter(|setting| {
-                    !matches!(
-                        setting,
-                        Setting::PluginsEmpty | Setting::CommunityNotice | Setting::CommunityStatus
-                    )
-                })
-                .collect()
-        }
-    }
-
-    pub(super) fn plugin_search_changed(&mut self) {
-        let listed = &mut self.settings.listed;
-        listed.plugin_filter = self.settings.plugin_query.text().trim().to_lowercase();
-        listed.sort_installed();
-        listed.refresh_plugin_filter();
-        self.settings.selected = Setting::PluginSearch;
-        self.settings.scroll = 0.0;
-        self.settings.hover = None;
-        self.settings.cache = None;
-        self.settings.scroll_base = None;
-        self.request_redraw();
-    }
-
-    /// 把焦点移到分类栏顶部的搜索框，全选其中的文字。
-    pub(super) fn focus_settings_search(&mut self) {
-        self.settings_leave_field();
-        self.set_recording(false);
-        self.settings.search.select_all();
-        self.set_focus(Focus::SettingsSearch);
-        self.reset_blink();
-        self.request_redraw();
-    }
-
-    /// 搜索框的内容变化后：结果从顶部显示，选中第一条结果；清空后回到搜索之前选中的项。
-    pub(in crate::app) fn settings_search_changed(&mut self) {
-        if self.settings_searching() {
-            let _ = self.exit_settings_agent_subpage();
-        }
-        if self.settings_searching()
-            && self.settings.selected.page() == SettingsPage::Plugins
-            && self.settings.plugin_page.is_none()
-        {
-            self.settings
-                .plugin_list_scroll
-                .get_or_insert(self.settings.scroll);
-        }
-        self.settings.scroll = 0.0;
-        self.settings.keyboard = false;
-        if self.settings_searching() {
-            if let Some(&first) = self.settings_items().first() {
-                let before = (self.settings.before_search).map_or(self.settings.selected, |b| b.0);
-                self.settings.selected = first;
-                self.settings.before_search = Some((before, first));
-            }
-        } else if let Some((before, first)) = self.settings.before_search.take()
-            && self.settings.selected == first
-        {
-            self.settings.selected = before;
-        }
-        if !self.settings_searching() {
-            if let Some(index) = self.settings.listed.plugin_page {
-                if self.settings.selected.page() != SettingsPage::Plugins {
-                    self.settings.selected = Setting::PluginHeader(index);
-                }
-            } else {
-                let saved = self.settings.plugin_list_scroll.take();
-                if self.settings.selected.page() == SettingsPage::Plugins {
-                    self.settings.scroll = saved.unwrap_or(0.0);
-                }
-            }
-        }
-        self.request_redraw();
-    }
-
-    /// 从搜索框进入结果列表：键盘焦点回到浮层，选中第一条结果；没有结果时不处理。搜索框为空时
-    /// 回到当前页。
-    pub(super) fn settings_enter_results(&mut self) {
-        if !self.settings_searching() {
-            if self.settings.plugin_page.is_some() {
-                self.set_focus(Focus::Settings);
-                self.request_redraw();
-            } else {
-                self.settings_show_page(self.settings.selected.page());
-            }
-            self.settings.keyboard = true;
-            return;
-        }
-        let Some(&first) = self.settings_items().first() else {
-            return;
-        };
-        self.settings.before_search = None;
-        self.settings.selected = first;
-        self.settings.keyboard = true;
-        self.set_focus(Focus::Settings);
-        self.settings_scroll_into_view();
-        self.request_redraw();
-    }
-
-    /// 切换到 `page`，并选中该页的第一项。
-    ///
-    /// 正在编辑时先离开输入框（见 [`App::settings_leave_field`]）。进入快捷键页时，光标直接
-    /// 位于搜索框中。
-    pub(super) fn settings_show_page(&mut self, page: SettingsPage) {
-        // 未列出的页（模块关闭后正在淡出的那一项）不切换过去。
-        if !SettingsPage::listed(self.settings_modules()).any(|listed| listed == page) {
-            return;
-        }
-        self.settings_leave_field();
-        let _ = self.exit_settings_agent_subpage();
-        self.close_plugin_settings();
-        self.settings.plugin_list_scroll = None;
-        self.settings.before_search = None;
-        self.settings.key_spot = None;
-        // 换页即离开搜索结果；选中的结果在该页时仍选中它。
-        if self.settings_searching() {
-            self.settings.search.set_text("");
-            self.settings.scroll = 0.0;
-        }
-        if self.settings.selected.page() != page {
-            self.settings.selected = page.first();
-            self.settings.scroll = 0.0;
-            self.settings.error = self.broken_font(page);
-        }
-        self.set_recording(false);
-        let focus = if page == SettingsPage::Keys {
-            Focus::KeySearch
-        } else {
-            Focus::Settings
-        };
-        self.set_focus(focus);
-        self.settings_nav_into_view();
-        self.reset_blink();
-        self.request_redraw();
-        if page == SettingsPage::Plugins {
-            self.settings.listed.sort_installed();
-            self.settings.listed.refresh_plugin_filter();
-            self.plugin_updates_page_opened();
-            self.look_up_github_token();
-            self.community_page_opened();
-        }
-    }
-
-    /// 返回快捷键页当前帧的几何布局，内容按搜索框中的文字筛选。
-    pub(crate) fn keys_layout(&self) -> KeysLayout {
-        let open = self.settings.key_edit.as_ref().map(|edit| edit.row);
-        let (closing, t) = match self.settings.key_slide {
-            Some((closing, clock)) => (closing, clock.progress()),
-            None => (None, 1.0),
-        };
-        self.keys_layout_with(KeyRows { open, closing, t })
-    }
-
-    /// 返回快捷键页各行高度按 `rows` 计算时的几何布局。
-    pub(crate) fn keys_layout_with(&self, rows: KeyRows) -> KeysLayout {
-        let query = self.settings.keys_query.text();
-        let recorded = self.settings.keys_recorded;
-        let keep = |row: &keymap::Row| keymap::row_matches(row, query, Os::CURRENT, recorded);
-        let settings = self.settings_layout();
-        let scroll = self.settings.scroll;
-        let source = (keymap::current_rows(), self.plugin_key_rows().page);
-        let layout = KeysLayout::compute(&settings, source.clone(), keep, rows, scroll);
-        // 收起一行后列表变短，滚动量超出范围时内容贴住底部。
-        let max = layout.max_scroll();
-        if scroll <= max {
-            return layout;
-        }
-        KeysLayout::compute(&settings, source, keep, rows, max)
-    }
-
-    /// 录制按键时处理一次按键 `stroke`：写入搜索框。
-    ///
-    /// 最多记录两个按键（两步组合键），第三个按键重新开始记录。
-    pub(super) fn record_stroke(&mut self, stroke: Stroke) {
-        let label = stroke.label(Os::CURRENT);
-        let field = &mut self.settings.keys_query;
-        let text = if self.settings.keys_recorded && field.text().split(' ').count() == 1 {
-            format!("{} {label}", field.text())
-        } else {
-            label
-        };
-        field.set_text(&text);
-        field.set_caret(text.len(), false);
-        self.settings.keys_recorded = true;
-        self.settings.scroll = 0.0;
-        self.request_redraw();
-    }
-
-    /// 开始（`on` 为 `true`）或停止录制按键。
-    ///
-    /// macOS 上菜单栏中带快捷键的菜单项（「设置…」的 ⌘,、「退出」的 ⌘Q 等）先于窗口收到按键；
-    /// 录制期间暂停这些快捷键，按键仍然送到窗口、写进搜索框。
-    pub(in crate::app) fn set_recording(&mut self, on: bool) {
-        if self.settings.recording == on {
-            return;
-        }
-        self.settings.recording = on;
-        // 没有窗口（测试中）时没有菜单栏，也不在主线程上。
-        #[cfg(target_os = "macos")]
-        if self.window.handle.is_some() {
-            crate::macos::suspend_menu_shortcuts(on);
-        }
-    }
-
-    /// 开始或停止录制按键；开始时清空搜索框。
-    pub(super) fn toggle_recording(&mut self) {
-        self.set_recording(!self.settings.recording);
-        if self.settings.recording {
-            self.settings.keys_query.set_text("");
-            self.settings.keys_recorded = false;
-            self.settings.scroll = 0.0;
-        }
-        self.set_focus(Focus::KeySearch);
-        self.reset_blink();
-        self.request_redraw();
-    }
-
-    /// 上下移动选中项，`down` 为 `true` 时向下；到达首尾后停止。
-    ///
-    /// 正在编辑时先离开输入框（见 [`App::settings_leave_field`]）。
-    pub(super) fn settings_move(&mut self, down: bool) {
-        self.settings_leave_field();
-        if self.settings_move_check(down) {
-            return;
-        }
-
-        let all = self.settings_items();
-        if all.is_empty() {
-            return;
-        }
-        let next = match all
-            .iter()
-            .position(|&setting| setting == self.settings.selected)
-        {
-            Some(position) if down => (position + 1).min(all.len() - 1),
-            Some(position) => position.saturating_sub(1),
-            None if self.settings.selected.page() == SettingsPage::Plugins => all
-                .iter()
-                .position(|setting| setting.page() == SettingsPage::Plugins)
-                .unwrap_or(0),
-            None => usize::from(down && all.len() > 1),
-        };
-
-        self.settings.keyboard = true;
-        // 搜索结果在同一列中，跨页移动不回到顶部。
-        if all[next].page() != self.settings.selected.page() && !self.settings_searching() {
-            self.settings.scroll = 0.0;
-            self.settings.error = self.broken_font(all[next].page());
-        }
-        self.settings.selected = all[next];
-        self.settings_enter_checks(down);
-        self.set_recording(false);
-        self.set_focus(match all[next] {
-            Setting::KeySearch => Focus::KeySearch,
-            Setting::PluginSearch => Focus::PluginSearch,
-            _ => Focus::Settings,
-        });
-        if !self.settings_searching() && all[next].page() == SettingsPage::Plugins {
-            self.community_page_opened();
-        }
-        self.settings_nav_into_view();
-        self.settings_scroll_into_view();
-        self.request_redraw();
-    }
-
-    /// 打开设置，切到 `setting` 所在的页，选中并滚动到这一项；选中的一行铺上底色，便于找到。
-    pub(in crate::app) fn show_setting(&mut self, setting: Setting) {
-        self.open_settings_target(crate::winc::SettingsTarget::Setting(setting));
-    }
-
-    /// 滚动设置页，使选中的设置项进入可见范围。
-    pub(in crate::app) fn settings_scroll_into_view(&mut self) {
-        let layout = self.settings_layout();
-        let selected = self.settings.selected;
-        if selected == Setting::PluginBreadcrumb {
-            self.settings.scroll = 0.0;
-            return;
-        }
-        // 标题行中的搜索框和「添加插件」不随正文滚动。
-        if matches!(selected, Setting::PluginSearch | Setting::InstallPlugin) {
-            return;
-        }
-        let row_setting = match selected {
-            Setting::PluginActions(index) if self.settings.listed.plugin_page.is_some() => {
-                Setting::PluginHeader(index)
-            }
-            Setting::PluginActions(index) => Setting::Plugin(index),
-            Setting::PluginReset(plugin, index, kind) => Setting::PluginValue(plugin, index, kind),
-            _ => selected,
-        };
-        let Some(row) = layout.row(row_setting) else {
-            return;
-        };
-        let rect = if row.setting.control() == SettingControl::ThemeList {
-            let dark = row.setting == Setting::DarkTheme;
-            theme_tile(row.control, self.theme_slot(dark))
-        } else {
-            row.row
-        };
-
-        // 行的位置已减去滚动量，先换算回内容坐标再比较；上方多露出 `SETTINGS_GROUP_GAP`，
-        // 使分组的上沿可见。
-        let top = rect.y - layout.body.y + self.settings.scroll - SETTINGS_GROUP_GAP;
-        let bottom = rect.bottom() - layout.body.y + self.settings.scroll;
-
-        let scroll = scroll_to_show(self.settings.scroll, top, bottom, layout.body.h);
-        self.settings.scroll = scroll.clamp(0.0, layout.max_scroll());
-    }
-
-    /// 把当前页在分类列表中的一项滚到可见范围内：从其他地方切换过来的页（如打开快捷键页）、
-    /// 用键盘移到的下一页在列表下方时，也能看到它被选中。
-    pub(in crate::app) fn settings_nav_into_view(&mut self) {
-        let layout = self.settings_layout();
-        let page = self.settings.selected.page();
-        let Some(&(_, row)) = layout.pages.iter().find(|(p, _)| *p == page) else {
-            return;
-        };
-        // 行的位置已减去滚动量，先换算回内容坐标再比较。
-        let list = layout.nav_body;
-        let top = row.y - list.y + layout.nav_scroll;
-        let bottom = row.bottom() - list.y + layout.nav_scroll;
-        let scroll = scroll_to_show(layout.nav_scroll, top, bottom, list.h);
-        self.settings.nav_scroll = scroll.clamp(0.0, layout.nav_max_scroll);
-    }
-
-    /// 按滚轮增量 `dy`（逻辑像素）滚动分类列表，滚动位置限制在有效范围内；列表移动后鼠标下方
-    /// 的分类随之改变。
-    pub(in crate::app) fn settings_nav_scroll_by(&mut self, dy: f32) {
-        let layout = self.settings_layout();
-        self.settings.nav_scroll = (layout.nav_scroll - dy).clamp(0.0, layout.nav_max_scroll);
-        let (x, y) = self.pointer.mouse;
-        self.settings.hover = self.settings_part_at(x, y);
-        self.request_redraw();
-    }
-
-    /// 按滚轮增量 `dy`（逻辑像素）滚动当前页，滚动位置限制在有效范围内。
-    pub(in crate::app) fn settings_scroll_by(&mut self, dy: f32) {
-        if self.settings_agent_subpage().is_some() {
-            self.wheel_settings_agent_subpage(dy);
-            return;
-        }
-        let (_, max) = self.settings_scroll_area();
-        // 列表收短后（如快捷键页收起一行）滚动量可能超出范围，从有效范围内的位置起算。
-        self.settings.scroll = (self.settings.scroll.min(max) - dy).clamp(0.0, max);
-        self.settings.scrolled_at = Some(Instant::now());
-        if self.settings.selected.page() == SettingsPage::Plugins {
-            let (x, y) = self.pointer.mouse;
-            self.update_settings_pointer(x, y);
-        }
-        self.request_redraw();
-    }
-
-    /// 当前设置页的滚动区域和最大滚动量：快捷键页为命令列表，其他页为正文。
-    pub(in crate::app) fn settings_scroll_area(&self) -> (Rect, f32) {
-        if self.settings.selected.page() == SettingsPage::Keys {
-            let keys = self.keys_layout();
-            (keys.list, keys.max_scroll())
-        } else {
-            let layout = self.settings_layout();
-            (layout.body, layout.max_scroll())
-        }
-    }
-
-    /// 处理 `←` `→`（`forward` 为 `true` 时为 `→`）：数值减一或加一，主题在缩略图之间移动一张。
-    pub(super) fn settings_step(&mut self, forward: bool) {
-        let setting = self.settings.selected;
-        self.settings.keyboard = true;
-        if self.settings_searching() && setting.page() == SettingsPage::Plugins {
-            return;
-        }
-
-        match setting.control() {
-            SettingControl::Stepper => self.settings_adjust(setting, forward),
-            SettingControl::ThemeList => {
-                let dark = setting == Setting::DarkTheme;
-                let next = step_index(self.theme_slot(dark), self.themes.list(dark).len(), forward);
-                self.set_named_theme(dark, next);
-                self.settings_scroll_into_view();
-            }
-            SettingControl::AppIcons => {
-                let current = winc_config::AppIcon::ALL
-                    .iter()
-                    .position(|&icon| icon == self.app_icon())
-                    .unwrap_or(0);
-                let next = step_index(current, winc_config::AppIcon::ALL.len(), forward);
-                self.set_app_icon(winc_config::AppIcon::ALL[next]);
-                self.settings_scroll_into_view();
-            }
-            SettingControl::Themes => {
-                let current = THEME_CHOICES
-                    .iter()
-                    .position(|(c, _)| *c == self.theme_choice)
-                    .unwrap_or(0);
-                let next = step_index(current, THEME_CHOICES.len(), forward);
-                self.set_theme_choice(THEME_CHOICES[next].0);
-            }
-            SettingControl::Switch => self.settings_set_switch(setting, forward),
-            SettingControl::Font if forward => self.settings_open_menu(setting),
-            SettingControl::Font
-            | SettingControl::Command
-            | SettingControl::Action
-            | SettingControl::Choice
-            | SettingControl::Search
-            | SettingControl::Product
-            | SettingControl::Preview
-            | SettingControl::Link
-            | SettingControl::Button
-            | SettingControl::Checks => {}
-        }
-    }
-
-    /// 处理 `↩` 或空格：输入框进入编辑，开关切换，格式化命令、「添加语言…」「排除的语言」弹出菜单，
-    /// 数值项和主题项向前一步（等同 `→`），版本号复制到剪贴板，链接在浏览器中打开，搜索项把焦点移到
-    /// 搜索框。
-    pub(super) fn settings_activate(&mut self) {
-        self.settings.keyboard = true;
-        let setting = self.settings.selected;
-        if self.settings_searching() && self.open_plugin_search_hit(setting) {
-            return;
-        }
-        if !self.setting_editable(setting) {
-            return;
-        }
-        match setting {
-            Setting::Plugin(index) => return self.open_plugin_settings(index),
-            Setting::PluginActions(index) => return self.open_plugin_menu(index),
-            Setting::PluginSearch => {
-                self.set_focus(Focus::PluginSearch);
-                self.reset_blink();
-                self.request_redraw();
-                return;
-            }
-
-            Setting::PluginBreadcrumb => {
-                self.close_plugin_settings();
-                return;
-            }
-            Setting::PluginReset(plugin, index, kind) => {
-                return self.settings_reset(Setting::PluginValue(plugin, index, kind));
-            }
-            Setting::PluginKey(..) => return self.open_plugin_key(setting),
-            Setting::PluginRequired(..) => return self.settings_open_link(setting),
-            Setting::PluginHeader(index) if !self.plugin_has_switch(index) => return,
-            _ => {}
-        }
-        match setting.control() {
-            SettingControl::Font => self.settings_start_editing(setting),
-            SettingControl::Switch => self.settings_toggle(setting),
-            SettingControl::Command
-            | SettingControl::Action
-            | SettingControl::Choice
-            | SettingControl::Button => self.settings_open_menu(setting),
-            SettingControl::Product => self.settings_copy_value(setting),
-            SettingControl::Preview => {}
-            SettingControl::Link => self.settings_open_link(setting),
-            SettingControl::Stepper
-            | SettingControl::Themes
-            | SettingControl::ThemeList
-            | SettingControl::AppIcons => self.settings_step(true),
-            SettingControl::Search => self.set_focus(Focus::KeySearch),
-            SettingControl::Checks => self.toggle_plugin_check(setting, self.plugin_check_focus()),
-        }
     }
 
     /// 把配置中修改过的项写回配置文件，再改用文件中的配置，使程序运行期间手动修改的项生效。

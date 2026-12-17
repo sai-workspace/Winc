@@ -3,8 +3,8 @@
 //! 拖动项目见 `tree_drag.rs`，工具栏按钮的收起动画见 `tool_fold.rs`；滚动时固定在顶部的各级目录
 //! 由 [`StickyRow`] 描述。
 
-mod rows;
 mod entries;
+mod rows;
 
 use winc_editor::{EXPAND_DIRS, Workspace};
 use winc_i18n::t;

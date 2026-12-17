@@ -204,3 +204,83 @@ fn jetbrains_import_supports_multi_profile_standalone_xml_and_skipped_list() {
         vec![parse_spec("f13").unwrap()]
     );
 }
+
+/// 回归 #1771：焦点在终端里时，全局「在文件中查找/替换」快捷键（如 macOS 上的 `Shift+Cmd+F`）
+/// 仍应触发，而文档内查找/替换仍不作用于终端。
+#[test]
+fn global_find_in_files_reaches_terminal_while_editor_find_does_not() {
+    let table = Custom::default().apply(Preset::Idea, Os::Mac);
+    let lookup_mac = |spec: &str| {
+        let (first, second) = parse_spec(spec).unwrap();
+        assert!(second.is_none());
+        lookup(&table, first, None, Context::Terminal)
+    };
+    assert_eq!(
+        lookup_mac("shift+cmd+f"),
+        Lookup::Run(vec![Action::FindInFiles])
+    );
+    assert_eq!(
+        lookup_mac("shift+cmd+r"),
+        Lookup::Run(vec![Action::ReplaceInFiles])
+    );
+    assert!(!Action::Replace.reaches_terminal());
+    assert!(Action::OpenSearchDialog.reaches_terminal());
+}
+
+/// 回归 #1796：严格包含的作用域（如文件树 `FindInFolder` 与全局 `FindInFiles`）绑定到同一个键时
+/// 应共存并按窄范围优先匹配；同作用域冲突与挡住组合键的宽范围单键仍按让位处理。
+#[test]
+fn narrower_scope_coexists_with_global_while_same_scope_yields() {
+    let key = parse_spec("ctrl+shift+f").unwrap();
+    let mut custom = Custom::default();
+    custom.set(Action::FindInFolder, vec![key]);
+    custom.set(Action::FindInFiles, vec![key]);
+    let table = custom.apply(Preset::VsCode, Os::Windows);
+
+    assert_eq!(
+        lookup(&table, key.0, None, Context::Tree),
+        Lookup::Run(vec![Action::FindInFolder, Action::FindInFiles])
+    );
+    assert_eq!(
+        lookup(&table, key.0, None, Context::Editor),
+        Lookup::Run(vec![Action::FindInFiles])
+    );
+
+    // 仅自定义窄范围时，不删掉宽范围的同一键。
+    let mut tree_only = Custom::default();
+    tree_only.set(Action::FindInFolder, vec![key]);
+    let table = tree_only.apply(Preset::VsCode, Os::Windows);
+    assert_eq!(
+        lookup(&table, key.0, None, Context::Tree),
+        Lookup::Run(vec![Action::FindInFolder, Action::FindInFiles])
+    );
+    assert_eq!(
+        lookup(&table, key.0, None, Context::Editor),
+        Lookup::Run(vec![Action::FindInFiles])
+    );
+
+    // 同作用域冲突仍让位：全局 `FindInFiles` 占用全局 `CommandPalette` 的键时，后者让出。
+    let palette_key = parse_spec("ctrl+shift+p").unwrap();
+    let mut same_scope = Custom::default();
+    same_scope.set(Action::FindInFiles, vec![palette_key]);
+    let table = same_scope.apply(Preset::VsCode, Os::Windows);
+    assert_eq!(
+        lookup(&table, palette_key.0, None, Context::Editor),
+        Lookup::Run(vec![Action::FindInFiles])
+    );
+
+    // 宽范围单键与窄范围两段组合键（非终端）双向冲突；窄范围单键与宽范围组合键可共存。
+    let single = parse_spec("ctrl+k").unwrap();
+    let chord = parse_spec("ctrl+k ctrl+f").unwrap();
+    assert!(conflicts((single, When::Global), (chord, When::Tree)));
+    assert!(conflicts((chord, When::Tree), (single, When::Global)));
+    assert!(!conflicts((single, When::Tree), (chord, When::Global)));
+    assert!(!conflicts((single, When::Global), (chord, When::Terminal)));
+
+    // 清空绑定后重新查询生效范围时，`FindInFolder` 仍保持 `When::Tree`，不会误退回 `Global`。
+    assert_eq!(
+        action_scopes(Action::FindInFolder, Preset::VsCode, Os::Windows),
+        vec![When::Tree]
+    );
+    assert_eq!(Action::FindInFolder.unbound_scope(), When::Tree);
+}

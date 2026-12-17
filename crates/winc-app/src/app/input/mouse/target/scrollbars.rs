@@ -8,6 +8,20 @@ impl App {
         (self.list_scrollbar_grab(bar, x, y)).map(|grab| Target::Scrollbar(bar, grab))
     }
 
+    /// 鼠标在搜索预览底部的水平滚动条上时返回它及抓取位置。
+    pub(super) fn search_preview_scrollbar_at(&self, x: f32, y: f32) -> Option<Target> {
+        let preview = self.hits.search_preview.filter(|p| p.max > 0.0)?;
+        let track = preview.area;
+        if !track.contains(x, y) || y < track.bottom() - SCROLLBAR_HIT {
+            return None;
+        }
+        let thumb = hscrollbar_thumb(track, preview.scroll, track.w + preview.max)?;
+        Some(Target::Scrollbar(
+            Scrollbar::SearchPreview,
+            scrollbar_grab(x, thumb.x, thumb.w),
+        ))
+    }
+
     /// 返回鼠标所在的可点击滚动条，以及此时按下后抓住滑块的位置。
     ///
     /// 抓取位置为到滑块起点的距离（逻辑像素）；点在滑块之外时抓住滑块中点，滑块跳到鼠标处。
@@ -15,13 +29,7 @@ impl App {
     /// 滚动条紧贴区域的右边和下边，可点击范围为从该边向内 `SCROLLBAR_HIT`，宽于绘制的滑块。
     /// 只在区域内判断，区域外的标签和状态栏不受影响。内容无需滚动、没有滑块时返回 `None`。
     pub(super) fn scrollbar_at(&self, x: f32, y: f32) -> Option<(Scrollbar, f32)> {
-        let grab = |pos: f32, start: f32, len: f32| {
-            if (start..start + len).contains(&pos) {
-                pos - start
-            } else {
-                len / 2.0
-            }
-        };
+        let grab = scrollbar_grab;
         // 搜索视图的结果列表与文件树占用侧栏中的同一区域，先判断结果列表。
         if self.panel_shown() {
             let results = self.panel_parts().results;
@@ -209,5 +217,14 @@ impl App {
         }
 
         None
+    }
+}
+
+/// 抓取滑块的位置（到滑块起点的距离）；点在滑块之外时抓住滑块中点。
+fn scrollbar_grab(pos: f32, start: f32, len: f32) -> f32 {
+    if (start..start + len).contains(&pos) {
+        pos - start
+    } else {
+        len / 2.0
     }
 }

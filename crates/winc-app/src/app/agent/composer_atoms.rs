@@ -20,45 +20,11 @@ pub(super) const MAX_UPLOAD_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 /// 单条消息允许附加的最大图片数量。
 pub(super) const MAX_ATTACHED_IMAGES: usize = 8;
 
-/// 根据当前界面语言生成图片附件占位文本。
-pub(crate) fn image_placeholder_label(index: usize) -> String {
-    let name = match winc_i18n::locale() {
-        winc_i18n::Locale::EnUs => "Image",
-        winc_i18n::Locale::ZhCn => "图片",
-    };
-    format!("[{name} #{index}]")
-}
-
-/// 判断文本是否为中英文图片占位符，并兼容早期无 `#` 的中文格式。
-pub(crate) fn is_image_placeholder_label(label: &str) -> bool {
-    let inner = label
-        .trim()
-        .strip_prefix('[')
-        .and_then(|value| value.strip_suffix(']'))
-        .unwrap_or_default();
-    ["图片 #", "Image #", "图片 "]
-        .iter()
-        .any(|prefix| inner.strip_prefix(prefix).is_some_and(|n| n.parse::<usize>().is_ok()))
-}
-
-#[cfg(test)]
-mod image_placeholder_tests {
-    use super::{image_placeholder_label, is_image_placeholder_label};
-    use winc_i18n::{Locale, set_locale};
-
-    /// 验证图片占位符按界面语言生成，并兼容早期中文格式。
-    #[test]
-    fn image_placeholder_is_bilingual_and_backward_compatible() {
-        set_locale(Locale::ZhCn);
-        assert_eq!(image_placeholder_label(1), "[图片 #1]");
-        set_locale(Locale::EnUs);
-        assert_eq!(image_placeholder_label(1), "[Image #1]");
-        assert!(is_image_placeholder_label("[图片 #1]"));
-        assert!(is_image_placeholder_label("[Image #1]"));
-        assert!(is_image_placeholder_label("[图片 1]"));
-        assert!(!is_image_placeholder_label("[Image one]"));
-    }
-}
+mod image_placeholder;
+pub(crate) use image_placeholder::{
+    image_count_label, image_placeholder_label, is_image_placeholder_label,
+    parse_image_placeholder_seq,
+};
 
 /// 输入框中的原子元素类别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -284,7 +250,10 @@ fn preceded_by_boundary(text: &str, pos: usize) -> bool {
     if pos == 0 {
         return true;
     }
-    text[..pos].chars().next_back().is_some_and(char::is_whitespace)
+    text[..pos]
+        .chars()
+        .next_back()
+        .is_some_and(char::is_whitespace)
 }
 
 /// 判断字节偏移 `pos` 右侧是否为文本末尾或空白字符。
@@ -389,10 +358,7 @@ impl App {
                 return;
             };
             let mime = mime_for_image_path(path);
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("图片");
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("图片");
             let _ = self.insert_composer_image(&bytes, mime, Some(path.to_path_buf()), name);
             return;
         }
@@ -435,8 +401,10 @@ impl App {
         source_desc: &str,
     ) -> bool {
         if self.agent.attached_images.len() >= MAX_ATTACHED_IMAGES {
-            self.agent
-                .push_toast(format!("单条消息最多附加 {MAX_ATTACHED_IMAGES} 张图片"), true);
+            self.agent.push_toast(
+                format!("单条消息最多附加 {MAX_ATTACHED_IMAGES} 张图片"),
+                true,
+            );
             return false;
         }
         let norm = winc_agent::normalize_image_for_llm(raw_bytes, mime_type);
@@ -459,8 +427,13 @@ impl App {
         self.insert_composer_atom_text(&label, false);
 
         self.focus = Focus::Agent(super::AgentFocus::Composer);
-        if let (true, Some((ow,oh)), Some((fw,fh))) = (norm.resized, norm.orig_dims, norm.final_dims) {
-            self.agent.push_toast(format!("{source_desc} 已从 {ow}×{oh} 缩放至 {fw}×{fh}"), false);
+        if let (true, Some((ow, oh)), Some((fw, fh))) =
+            (norm.resized, norm.orig_dims, norm.final_dims)
+        {
+            self.agent.push_toast(
+                format!("{source_desc} 已从 {ow}×{oh} 缩放至 {fw}×{fh}"),
+                false,
+            );
         }
         self.on_agent_composer_changed();
         true
@@ -468,7 +441,11 @@ impl App {
 
     /// 在输入框当前光标处插入原子占位文本（必要时前补分隔空格，避免粘连前文或前一个原子块）。
     fn insert_composer_atom_text(&mut self, token: &str, trailing_space: bool) {
-        let caret = self.agent.composer.caret().min(self.agent.composer.text().len());
+        let caret = self
+            .agent
+            .composer
+            .caret()
+            .min(self.agent.composer.text().len());
         let need_leading_space = caret > 0
             && self.agent.composer.text()[..caret]
                 .chars()
@@ -623,13 +600,11 @@ impl App {
     /// 同步输入台正文与已附加图片/原子令牌集合：正文被剪切、全选清空或退格删掉占位文本时自动裁剪对应附件。
     pub(crate) fn sync_composer_atoms_and_images(&mut self) {
         let text = self.agent.composer.text().to_owned();
-        self.agent
-            .attached_images
-            .retain(|img| {
-                img.label.is_empty()
-                    || !is_image_placeholder_label(&img.label)
-                    || text.contains(&img.label)
-            });
+        self.agent.attached_images.retain(|img| {
+            img.label.is_empty()
+                || !is_image_placeholder_label(&img.label)
+                || text.contains(&img.label)
+        });
         self.agent
             .composer_committed_atoms
             .retain(|tok| text.contains(tok.as_str()));

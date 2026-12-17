@@ -10,6 +10,10 @@ use inputs::*;
 mod agent_embed;
 mod keys;
 mod plugins;
+mod themes;
+
+pub(crate) use plugins::CachedMdLayout;
+use themes::{draw_icon_grid, draw_theme_grid};
 
 use std::borrow::Cow;
 
@@ -20,9 +24,9 @@ use crate::app::DialogCache;
 use crate::app::Focus;
 use crate::icons::Direction;
 use crate::layout::{
-    ActionButton, ICON_MARGIN, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl,
-    SettingRow, SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES,
-    icon_thumb, icon_tile, settings_thumb, theme_segment, theme_thumb, theme_tile,
+    ActionButton, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl, SettingRow,
+    SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES, settings_thumb,
+    theme_segment,
 };
 use winc_config::ThemeChoice;
 use winc_i18n::t;
@@ -165,6 +169,13 @@ fn draw_dialog_contents(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsL
         })
     } else if layout.page == SettingsPage::Keys && !layout.searching {
         keys::draw(app, frame, layout.body)
+    } else if let Some(split) = &layout.plugin_split {
+        if split.list.w > 0.0 || split.detail.w > 0.0 {
+            plugins::draw_split_body(app, frame, layout, split)
+        } else {
+            plugins::draw_tab_bar(app, frame, layout, split);
+            frame.within(split.content, |frame| draw_body(app, frame, layout))
+        }
     } else {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };

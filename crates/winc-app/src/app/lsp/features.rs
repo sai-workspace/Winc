@@ -120,13 +120,15 @@ pub(super) enum Feature {
         /// 发起请求时光标所在的名字。
         name: String,
     },
+    /// 切换 C/C++/Objective-C 头文件与源文件（`textDocument/switchSourceHeader`），无结果时回退到本地查找。
+    SwitchSourceHeader,
 }
 
 impl Feature {
     /// 返回用于取消同类请求的类别。互不替换的请求返回 `None`，以 [`Lane::Each`] 为键保存。
     fn lane(&self) -> Option<Lane> {
         let lane = match self {
-            Self::Navigate { .. } => Lane::Navigation,
+            Self::Navigate { .. } | Self::SwitchSourceHeader => Lane::Navigation,
             Self::Format => Lane::Format,
             Self::Hover => Lane::Hover,
             Self::Signature => Lane::Signature,
@@ -266,7 +268,7 @@ impl App {
             self.dismiss_lsp_completion();
             self.lsp.completion = Default::default();
             self.cancel_lsp_rename();
-            self.caches.sticky_cache = None;
+            self.caches.sticky_cache.clear();
             self.outline_source_changed();
         }
     }
@@ -672,9 +674,11 @@ impl App {
             }
             // 主编辑已经插入，附加修改映射过此后的输入，不要求版本和选区未变。
             Feature::ResolveCompletion(resolving) => {
-                if let Ok(Response::Resolved(item)) = result {
-                    self.lsp_completion_resolved(*resolving, encoding, *item);
-                }
+                let item = match result {
+                    Ok(Response::Resolved(item)) => Some(*item),
+                    _ => None,
+                };
+                self.lsp_completion_resolved(*resolving, encoding, item);
                 return;
             }
             Feature::ResolveSnippet(pending) => {
@@ -838,6 +842,9 @@ impl App {
 
             Feature::Navigate { goal, name } => {
                 self.lsp_navigation_result(key, goal, name, wake, encoding, result);
+            }
+            Feature::SwitchSourceHeader => {
+                self.switch_header_source_result(result);
             }
         }
     }

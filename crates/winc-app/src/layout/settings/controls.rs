@@ -16,6 +16,8 @@ impl Setting {
                 | Setting::FilesExclude
                 | Setting::AiHeader(_)
                 | Setting::GithubToken
+                | Setting::RemoteServerDir
+                | Setting::RemoteEnv(_)
                 | Setting::HostServerDir
                 | Setting::HostEnv(_)
         ) || matches!(
@@ -64,12 +66,18 @@ impl Setting {
         matches!(self, Setting::AiHeader(_) | Setting::AddAiHeader)
     }
 
-    /// 是否为打开的目录所在主机的一项设置：默认 shell、服务程序的目录、某个环境变量，或「添加
-    /// 变量…」。
+    /// 是否为远程默认或当前主机的文本/环境变量设置：默认服务程序目录、全局远端环境变量、
+    /// 主机默认 shell、主机服务程序目录、主机环境变量，或「添加变量…」。
     pub fn is_host_setting(self) -> bool {
         matches!(
             self,
-            Setting::HostShell | Setting::HostServerDir | Setting::HostEnv(_) | Setting::AddHostEnv
+            Setting::RemoteServerDir
+                | Setting::RemoteEnv(_)
+                | Setting::AddRemoteEnv
+                | Setting::HostShell
+                | Setting::HostServerDir
+                | Setting::HostEnv(_)
+                | Setting::AddHostEnv
         )
     }
 
@@ -108,6 +116,7 @@ impl Setting {
             | Setting::TabWidth
             | Setting::MaxTabs
             | Setting::GitScanDepth
+            | Setting::LspInitializeTimeout
             | Setting::AiTimeout => SettingControl::Stepper,
             Setting::Theme => SettingControl::Themes,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::ThemeList,
@@ -136,6 +145,7 @@ impl Setting {
             | Setting::VimFindBar
             | Setting::VimRelativeNumber
             | Setting::VimYankHighlight
+            | Setting::InsertSpaces
             | Setting::WordWrap
             | Setting::AlignColumns
             | Setting::WholeLines
@@ -218,6 +228,7 @@ impl Setting {
             | Setting::TerminalCursorBlinking
             | Setting::TerminalCopyOnSelect
             | Setting::TerminalConfirmClose
+            | Setting::TerminalRestoreSession
             | Setting::TerminalRestoreOutput
             | Setting::TerminalPrompt
             | Setting::TerminalGitEditor
@@ -243,6 +254,8 @@ impl Setting {
             | Setting::AiApiKey
             | Setting::GithubToken
             | Setting::AiHeader(_)
+            | Setting::RemoteServerDir
+            | Setting::RemoteEnv(_)
             | Setting::HostShell
             | Setting::HostServerDir
             | Setting::HostEnv(_) => SettingControl::Command,
@@ -269,6 +282,7 @@ impl Setting {
             | Setting::AutoSave
             | Setting::CursorStyle
             | Setting::TerminalCursorStyle
+            | Setting::TerminalTheme
             | Setting::SmoothCaret
             | Setting::TerminalRightClick
             | Setting::GitOpenWorktree
@@ -284,6 +298,7 @@ impl Setting {
             | Setting::AddFixLanguage
             | Setting::AddLspLanguage
             | Setting::AddAiHeader
+            | Setting::AddRemoteEnv
             | Setting::AddHostEnv
             | Setting::NewTheme(_)
             | Setting::ImportTheme
@@ -294,7 +309,6 @@ impl Setting {
             | Setting::PluginForgetInputs(_)
             | Setting::PluginResetAll(_) => SettingControl::Action,
             Setting::PluginsEmpty
-            | Setting::CommunityNotice
             | Setting::CommunityStatus
             | Setting::PluginRememberedEmpty(_)
             | Setting::PluginRememberedValue(..)
@@ -328,12 +342,15 @@ impl Setting {
             | Setting::CommunityRefresh
             | Setting::CommunityRetry
             | Setting::PluginUpdateAll
-            | Setting::PluginStarter(_)
+            | Setting::PluginStarter
             | Setting::PluginRun(..)
             | Setting::PluginLog(_)
             | Setting::CommunityPlugin(_) => SettingControl::Button,
-            Setting::ExportSettings
+            Setting::OpenConfig
+            | Setting::ExportSettings
             | Setting::ImportSettings
+            | Setting::GitTrustedRepo(_)
+            | Setting::GitClearTrustedRepos
             | Setting::AgentConnect
             | Setting::AgentPromptConfig
             | Setting::AgentCodeMode
@@ -436,16 +453,6 @@ impl ActionButton {
     }
 }
 
-/// 返回插件开关旁的菜单按钮位置。
-pub(crate) fn plugin_menu_rect(control: Rect) -> Rect {
-    Rect::new(
-        control.x - SETTINGS_CONTROL_H - SETTINGS_INSET,
-        control.y + (control.h - SETTINGS_CONTROL_H) / 2.0,
-        SETTINGS_CONTROL_H,
-        SETTINGS_CONTROL_H,
-    )
-}
-
 /// 返回字体输入框 `control` 右端下拉按钮的位置。
 pub(crate) fn font_menu_button(control: Rect) -> Rect {
     const WIDTH: f32 = 26.0;
@@ -464,7 +471,11 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
     let (w, h) = match setting.control() {
         // 「添加请求头…」「添加变量…」输入时排在组内，换成与命令同宽的输入框。
         SettingControl::Action
-            if editing && matches!(setting, Setting::AddAiHeader | Setting::AddHostEnv) =>
+            if editing
+                && matches!(
+                    setting,
+                    Setting::AddAiHeader | Setting::AddRemoteEnv | Setting::AddHostEnv
+                ) =>
         {
             (SETTINGS_COMMAND_W, SETTINGS_CONTROL_H)
         }
@@ -499,6 +510,14 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
         }
         SettingControl::Button if setting == Setting::CommunityLoad => {
             (SETTINGS_CHOICE_W, SETTINGS_CONTROL_H)
+        }
+        SettingControl::Button
+            if matches!(
+                setting,
+                Setting::CommunityPlugin(_) | Setting::PluginLog(_) | Setting::PluginRun(..)
+            ) =>
+        {
+            (76.0, SETTINGS_CONTROL_H)
         }
         SettingControl::Button => (SETTINGS_BUTTON_W, SETTINGS_CONTROL_H),
         SettingControl::Switch => (SETTINGS_SWITCH_W, SETTINGS_SWITCH_H),

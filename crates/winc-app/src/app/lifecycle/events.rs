@@ -5,8 +5,8 @@ mod dispatch;
 use winc_config::WindowFrame;
 
 use super::placement::{
-    DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, place, place_default, screens,
-    window_position,
+    DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, place, place_default, place_settings,
+    screens, window_position,
 };
 use super::*;
 
@@ -32,14 +32,21 @@ impl ApplicationHandler<UserEvent> for App {
         let (title, saved, frame, width, height, min_w, min_h) = if self.is_settings_window() {
             let zoom = self.zoom();
             let (min_w, min_h) = super::appearance::settings_window_min(zoom);
-            let w = (f64::from(crate::theme::SETTINGS_W) * f64::from(zoom)).round();
-            let h = (f64::from(crate::theme::SETTINGS_H) * f64::from(zoom)).round();
+            let default = (
+                (f64::from(crate::theme::SETTINGS_W) * f64::from(zoom)).round(),
+                (f64::from(crate::theme::SETTINGS_H) * f64::from(zoom)).round(),
+            );
+            let saved = self.saved_window_frame();
+            let parent = self.opening.parent_bounds.take();
+            let screens = screens(event_loop);
+            let (placed_frame, placed) =
+                place_settings(saved, parent, default, (min_w, min_h), &screens);
             (
                 winc_i18n::t!("settings-title").to_owned(),
-                None,
-                None,
-                w,
-                h,
+                saved,
+                placed_frame.map(|f| (f, placed.position)),
+                placed.width,
+                placed.height,
                 min_w,
                 min_h,
             )
@@ -107,6 +114,8 @@ impl ApplicationHandler<UserEvent> for App {
                     .with_window_icon(Some(icon.clone()))
                     .with_taskbar_icon(Some(icon));
             }
+            // 文件由窗口自己的放下目标接收（见 `crate::windows::FileDrop`）。
+            attributes = attributes.with_drag_and_drop(false);
         }
         // Wayland 的 app_id 和 X11 的 WM_CLASS 取自窗口名称，需与桌面项 `winc.desktop` 一致：
         // 任务栏、停靠栏据此找到图标并归组，窗口规则据此匹配。未设置时 Wayland 不上报 app_id。
@@ -158,7 +167,17 @@ impl ApplicationHandler<UserEvent> for App {
         // 画好，提交后解除遮蔽（见 `App::redraw`）。
         #[cfg(windows)]
         {
-            self.touch.window_input = crate::windows::WindowInput::new(&window);
+            // 系统设置变化时经窗口自己的代理通知应用，没有代理时不通知。
+            let proxy = self.link.proxy.clone();
+            let theme_changed = Box::new(move |theme| {
+                if let Some(proxy) = &proxy {
+                    let _ = proxy.send_event(UserEvent::SystemThemeChanged(theme));
+                }
+            });
+            self.touch.window_input =
+                crate::windows::WindowInput::new(&window, self.window.controls, theme_changed);
+            self.touch.file_drop = (self.link.proxy.clone())
+                .and_then(|proxy| crate::windows::FileDrop::attach(&window, proxy));
             // 同时把窗口的圆角偏好设为圆角：标题栏由应用绘制时，系统默认不一定绘制圆角。
             self.window.corners_supported = crate::windows::request_round_corners(&window);
             crate::windows::keep_shadow(
@@ -179,7 +198,8 @@ impl ApplicationHandler<UserEvent> for App {
             crate::macos::make_invisible(&window);
         }
 
-        // macOS、Windows 上没有固定主题时，窗口建好后才能查询系统外观。
+        // macOS 上没有固定主题时，窗口建好后才能查询系统外观。Windows、X11、Wayland 上建窗口之前
+        // 就已定下。
         let theme = theme.or_else(|| window.theme()).unwrap_or(Theme::Dark);
         self.palette = self.theme_palette(theme == Theme::Dark);
 
@@ -225,9 +245,14 @@ impl ApplicationHandler<UserEvent> for App {
         let renderer = FrameRenderer::unpooled(renderer);
         self.frame.renderer = Some(renderer);
         self.window.handle = Some(window.clone());
-        // 默认的款式就是可执行文件和应用包自带的图标，不必再设置。
+        // 默认的款式就是可执行文件和应用包自带的图标，窗口上不必再设置。
         if self.app_icon() != winc_config::AppIcon::default() {
             self.apply_window_icon();
+        }
+        // 快捷方式上还留着以前选的款式时，换回默认的图标。
+        #[cfg(windows)]
+        if self.app_icon() == winc_config::AppIcon::default() {
+            self.sync_shortcut_icons();
         }
         self.start_setup_intro();
         self.note_window_frame();
@@ -259,6 +284,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.install_system_hooks();
         // 启动时恢复的目录在事件循环创建之前打开，此时才能开始监视、读取运行配置和恢复终端、
         // 辅助栏、侧栏。
+        self.refresh_exclude();
         self.watch_folder();
         self.watch_extra_folders();
         self.load_run_configs_for_window();
@@ -460,6 +486,7 @@ impl App {
                     self.update_terminal_link();
                 }
                 self.update_text_link();
+                self.text_drag_modifiers_changed();
                 // 按住主修饰键时行尾追溯标注变为链接。
                 if matches!(self.pointer.hover, Hover::InlineBlame(_)) {
                     self.update_cursor_icon();

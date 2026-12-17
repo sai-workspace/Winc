@@ -37,11 +37,22 @@ It preserves Winc's fast cold start, gigabyte-scale file handling, Git tools, in
 
 | Area | Capabilities |
 | --- | --- |
-| **Editing & Navigation** | Multiple cursors, find and replace, split panes, smooth scrolling in gigabyte-sized files, native IME support, file tree, quick open, `.gitignore`-aware project search, and Vim mode across editor, previews, file tree, and Git logs |
-| **Syntax & Formatting** | Ahead-of-time compiled DFA syntax highlighting, lightweight no-LSP go-to-definition and find usages, LSP client (`winc-lsp`), and external formatting via rustfmt, Prettier, Black, Ruff, gofmt, etc. |
-| **Rich Previews** | Markdown (with math and Mermaid), images, SVG, PDF, Word documents, and spreadsheets with smooth zoom/pan and one-click source switching |
-| **Git, Terminal & Remote** | Side-by-side word-level diffs, hunk staging, line-level commits, commit graph, and blame; integrated split/tabbed terminal (`winc-pty`) with `.winc/run.json`; SSH remote editing/search/Git/terminal and WSL support on Windows |
-| **Interface & Localization** | 16 built-in light and dark themes, custom JSON themes, and full English and Simplified Chinese UI |
+| Editing | Multiple cursors, find and replace, split panes, native input methods, smooth scrolling in gigabyte-sized files, interactive color picker, and a Vim mode that also works in previews, the file tree, and Git logs |
+| Syntax | Highlighting for common programming, markup, data, and configuration languages, with lightweight go-to-definition and find usages that need no language server |
+| LSP | Language Server Protocol support with completions, hover, diagnostics, inlay hints, go-to-definition, find references, rename, and code actions, using built-in or project-selected servers |
+| Formatting | Whole-file formatting through rustfmt, Prettier, Black, Ruff, gofmt, and other external tools |
+| Preview | Live-editable Markdown with outline, math, and Mermaid diagrams, plus images, SVG, PDF and LaTeX (macOS and Windows, and PDF on Linux with poppler-utils), Word documents, and spreadsheets, with the source one click away |
+| Git | Multi-repository support, worktrees, side-by-side diffs with word-level highlights, all uncommitted changes in one tab, staging area or checkbox commits, hunk staging, push, commit graph with branch tree and working-tree comparison, and blame |
+| Project | A file tree, quick open, and project search that follows `.gitignore` and `files.exclude`, in the sidebar or a dialog, with results as a list or a tree |
+| Terminal | An integrated terminal with split panes, tab groups, independent light/dark theme, and automatic project Python environments; save run configurations in `.winc/run.json`, or run the current Python or shell script in the terminal |
+| Remote | SSH remote: edit, search, format, use Git, and open terminals in folders on Linux, macOS and Windows hosts; on Windows, open folders in WSL distributions |
+| Plugins | Extensible plugin system for custom commands, themes, languages, and language servers |
+| Interface | Built-in light and dark themes, custom themes from JSON files, and a complete interface in English, Simplified Chinese, and Traditional Chinese |
+| Modules | Git, the terminal, SSH remote, LSP, and plugins can each be turned off; the start page sets up appearance, theme, language, and modules on first launch |
+
+Open **Settings › Plugins › Browse** to get the official Winc plugin list. Winc downloads the listed commit from GitHub, verifies the selected plugin’s files, and installs only that plugin. Updates follow the versions in the list.
+
+For manual installation, choose **Add Plugin** and select a Git URL, a folder or a ZIP archive. A repository keeps its plugins in `plugins/<directory>/plugin.json`. You can select the repository, its `plugins/` folder or an individual plugin folder. GitHub source ZIPs are also supported. When a source contains several plugins, choose which ones to install. Plugins installed from a Git URL check for updates on the repository’s default branch. Folder and ZIP installations are updated by installing a new copy.
 
 ## Prebuilt Downloads
 
@@ -57,6 +68,7 @@ It preserves Winc's fast cold start, gigabyte-scale file handling, Git tools, in
 winc .                      # open the current folder
 winc -a .                   # add the current folder to the current window
 winc file.rs:12:5           # open a file at a line and column
+winc file.rs 12 5       # line and column as separate arguments (existing paths take priority)
 winc --wait file            # wait until the tab closes (e.g., as the Git editor)
 cargo build 2>&1 | winc -   # read standard input
 ```
@@ -105,10 +117,10 @@ On Windows, run `cargo test --workspace --locked --no-fail-fast`.
 | --- | --- |
 | `winc-agent` | Desktop Agent facade bridging `sai-core`, `sai-server`, and `winc-preview` image decoding |
 | `winc-core` | Headless text kernel: coordinates, selection, editing, undo, and cursor movement |
-| `winc-syntax` | Syntax highlighting analysis |
-| `winc-search` | High-performance local and remote search engine |
-| `winc-lsp` | Language Server Protocol client and document sync |
-| `winc-editor` | Headless editor logic: documents, tabs, file tree, Git, and formatting |
+| `winc-syntax` | Syntax highlighting: built-in `limn` grammars and runtime hybrid-DFA language definitions |
+| `winc-search` | Project search, `.gitignore` and `files.exclude` filtering, and background search workers |
+| `winc-lsp` | Language Server Protocol client, server lifecycle, and protocol types |
+| `winc-editor` | Editor logic: documents, file tree, Git, and formatting |
 | `winc-vim` | Headless Vim mode key notation, command table, parsing, and evaluation |
 | `winc-backend` / `winc-server` / `winc-watch` | Local/remote filesystem abstraction, SSH remote helper server, and directory watcher |
 | `winc-preview` / `winc-typeset` / `winc-emoji` | Image/SVG/Markdown/PDF/document previews, typesetting, and emoji rules |

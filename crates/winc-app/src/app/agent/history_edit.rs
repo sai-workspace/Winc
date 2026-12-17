@@ -11,7 +11,7 @@ use winc_agent::transcript::{EntryKind, ImageChip};
 
 use super::composer_atoms::{
     MAX_ATTACHED_IMAGES, MAX_UPLOAD_IMAGE_BYTES, attached_images_to_payloads_and_chips,
-    is_supported_image_path, mime_for_image_path,
+    is_supported_image_path, mime_for_image_path, parse_image_placeholder_seq,
 };
 use super::ide_bridge::AttachedImage;
 use super::{AgentHit, App, Focus};
@@ -463,8 +463,10 @@ impl App {
             .as_ref()
             .map_or(MAX_ATTACHED_IMAGES, |s| s.images.len());
         if count >= MAX_ATTACHED_IMAGES {
-            self.agent
-                .push_toast(format!("单条消息最多附加 {MAX_ATTACHED_IMAGES} 张图片"), true);
+            self.agent.push_toast(
+                format!("单条消息最多附加 {MAX_ATTACHED_IMAGES} 张图片"),
+                true,
+            );
             return false;
         }
         let norm = winc_agent::normalize_image_for_llm(raw_bytes, mime_type);
@@ -560,19 +562,6 @@ fn insert_atom_into_field(field: &mut TextField, token: &str, trailing_space: bo
         buf.push(' ');
     }
     field.insert(&buf);
-}
-
-/// 从 `[图片 #N]` 占位标签中提取递增编号 `N`。
-fn parse_image_placeholder_seq(label: &str) -> Option<usize> {
-    let trimmed = label.trim();
-    let inner = trimmed.strip_prefix('[')?.strip_suffix(']')?;
-    inner
-        .strip_prefix("图片 #")
-        .or_else(|| inner.strip_prefix("Image #"))
-        .or_else(|| inner.strip_prefix("图片 "))?
-        .trim()
-        .parse()
-        .ok()
 }
 
 /// 当历史图片芯片仅存路径未携带 Base64 时，从本地路径按需读取并规范化为模型可接收的载荷。

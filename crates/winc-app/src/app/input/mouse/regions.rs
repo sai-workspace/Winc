@@ -1,5 +1,7 @@
 //! 各区域的点击：全局搜索面板、设置浮层、快速打开、输入框、文件树、编辑区。
 
+mod settings;
+
 use super::*;
 use crate::layout::PanelButton;
 
@@ -81,295 +83,6 @@ impl App {
         }
 
         Some(Hover::None)
-    }
-
-    /// 返回在设置页滚动条上 (`x`, `y`) 处按下时抓住滑块的位置（相对滑块上沿）；点在轨道上滑块
-    /// 以外时为滑块长度的一半，使滑块跳到鼠标处。不在滚动条上或内容放得下时返回 `None`。
-    ///
-    /// 可点击的范围与唤出滚动条的范围相同：滚动区域右边 [`SCROLLBAR_HIT`] 以内。
-    pub(super) fn settings_scrollbar_at(&self, x: f32, y: f32) -> Option<(Scrollbar, f32)> {
-        let layout = self.settings_layout();
-        let (bar, area, scroll, max) = if layout.nav_body.contains(x, y) {
-            (
-                Scrollbar::SettingsNav,
-                layout.nav_body,
-                layout.nav_scroll,
-                layout.nav_max_scroll,
-            )
-        } else if self.settings_agent_subpage().is_some() {
-            return None;
-        } else {
-            let (area, max) = self.settings_scroll_area();
-            (Scrollbar::Settings, area, self.settings.scroll, max)
-        };
-        let thumb = settings_thumb(area, scroll, max)?;
-        if !area.contains(x, y) || x < area.right() - SCROLLBAR_HIT {
-            return None;
-        }
-        let grab = if (thumb.y..thumb.bottom()).contains(&y) {
-            y - thumb.y
-        } else {
-            thumb.h / 2.0
-        };
-        Some((bar, grab))
-    }
-
-    /// 拖动设置页滚动条的滑块到纵坐标 `y`；`grab` 为按下点相对滑块上沿的距离。
-    pub(super) fn drag_settings_scrollbar(&mut self, bar: Scrollbar, y: f32, grab: f32) {
-        let (area, max) = if bar == Scrollbar::SettingsNav {
-            let layout = self.settings_layout();
-            (layout.nav_body, layout.nav_max_scroll)
-        } else {
-            self.settings_scroll_area()
-        };
-        let Some(thumb) = settings_thumb(area, 0.0, max) else {
-            return;
-        };
-        let track = settings_track(area);
-        let scroll = scroll_for_thumb(track.y, track.h, thumb.h, y, grab, max);
-        if bar == Scrollbar::SettingsNav {
-            self.settings.nav_scroll = scroll;
-        } else {
-            self.settings.scroll = scroll;
-            self.settings.scrolled_at = Some(Instant::now());
-        }
-        self.request_redraw();
-    }
-
-    /// 按指针所在的设置控件更新光标形状。
-    pub(super) fn update_settings_cursor(&mut self, x: f32, y: f32) {
-        let part = self.settings_part_at(x, y);
-        self.set_settings_cursor(part);
-    }
-
-    pub(super) fn set_settings_cursor(&mut self, part: Option<SettingsPart>) {
-        let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-        let (x, y) = self.pointer.mouse;
-        let icon = match part {
-            None if self.settings_agent_subpage().is_some()
-                && self.settings_layout().body.contains(x, y) =>
-            {
-                if self.agent_field_at(x, y).is_some() {
-                    CursorIcon::Text
-                } else if self.hits.agent.hit_at(x, y).is_some_and(crate::app::agent::AgentHit::is_pointer) {
-                    CursorIcon::Pointer
-                } else {
-                    CursorIcon::Default
-                }
-            }
-            Some(SettingsPart::Field(s))
-                if s.control() == SettingControl::Font || editing == Some(s) =>
-            {
-                CursorIcon::Text
-            }
-            Some(
-                SettingsPart::KeySearch | SettingsPart::PluginSearch | SettingsPart::SearchField,
-            ) => CursorIcon::Text,
-            Some(
-                SettingsPart::Link(_)
-                | SettingsPart::AgentBack
-                | SettingsPart::PluginBack
-                | SettingsPart::Action(crate::layout::Setting::Plugin(_))
-                | SettingsPart::PluginSearchHit(_)
-                | SettingsPart::Browse(_),
-            ) => CursorIcon::Pointer,
-            _ => CursorIcon::Default,
-        };
-        self.set_cursor_icon(icon);
-    }
-
-    /// 处理设置浮层打开时的点击。
-    ///
-    /// 点在卡片外面（遮罩上）时关闭设置，不会同时点到下方的内容。正在编辑时，点到输入框
-    /// 以外的地方先离开输入框（见 [`App::settings_leave_field`]），再处理这次点击。
-    pub(super) fn click_settings(&mut self, x: f32, y: f32) {
-        let layout = self.settings_layout();
-        let part = self.settings_part_at(x, y);
-
-        if !layout.card.contains(x, y) {
-            self.close_settings();
-            return;
-        }
-        // 顶部一条的空白处：独立窗口调用系统窗口拖动，浮层卡片拖动卡片，正在编辑的输入框保持不变。
-        if part.is_none() && layout.title_strip().contains(x, y) {
-            if self.is_settings_window() {
-                if let Some(window) = &self.window.handle {
-                    let _ = window.drag_window();
-                }
-            } else {
-                let grab = (x - layout.card.x, y - layout.card.y);
-                self.pointer.drag = Drag::SettingsCard { grab };
-            }
-            return;
-        }
-
-        if !self.keeps_key_edit(part) {
-            self.cancel_key_edit();
-        }
-        let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-        if editing.is_some() && part != editing.map(SettingsPart::Field) {
-            self.settings_leave_field();
-        }
-
-        // 鼠标点击之后不再显示键盘选中的底色。
-        self.settings.keyboard = false;
-        if self.focus == Focus::PluginSearch && part != Some(SettingsPart::PluginSearch) {
-            self.set_focus(Focus::Settings);
-        }
-
-        // 右边缘的滚动条：没有点到控件时按下即抓住滑块。
-        if part.is_none()
-            && let Some((bar, grab)) = self.settings_scrollbar_at(x, y)
-        {
-            self.grab_scrollbar(bar, grab);
-            return;
-        }
-
-        match part {
-            Some(SettingsPart::Close) => self.close_settings(),
-            Some(SettingsPart::AgentBack) => {
-                let _ = self.exit_settings_agent_subpage();
-            }
-            Some(SettingsPart::Page(page)) => self.settings_show_page(page),
-            Some(SettingsPart::Reset(setting)) => self.settings_reset(setting),
-            Some(SettingsPart::Field(setting)) => {
-                self.settings.selected = setting;
-                if editing == Some(setting) {
-                    // 已经在编辑这一项时：点击定位光标，拖动选择文字。
-                    self.set_focus(Focus::Setting);
-                    self.click_field(x, y);
-                } else if setting.control() == SettingControl::Command {
-                    self.settings_open_menu(setting);
-                } else {
-                    self.settings_start_editing(setting);
-                }
-            }
-            Some(SettingsPart::FontMenu(setting)) => self.settings_open_menu(setting),
-            Some(SettingsPart::Browse(setting)) => {
-                self.settings.selected = setting;
-                self.browse_plugin_setting(setting);
-            }
-            Some(SettingsPart::Decrease(setting)) => {
-                self.settings.selected = setting;
-                self.settings_adjust(setting, false);
-            }
-            Some(SettingsPart::Increase(setting)) => {
-                self.settings.selected = setting;
-                self.settings_adjust(setting, true);
-            }
-            Some(SettingsPart::Theme(choice)) => {
-                self.settings.selected = crate::layout::Setting::Theme;
-                self.set_theme_choice(choice);
-            }
-            Some(SettingsPart::NamedTheme(dark, index)) => {
-                self.settings.selected = if dark {
-                    crate::layout::Setting::DarkTheme
-                } else {
-                    crate::layout::Setting::LightTheme
-                };
-                self.set_named_theme(dark, index);
-            }
-            Some(SettingsPart::AppIcon(icon)) => {
-                self.settings.selected = crate::layout::Setting::AppIcon;
-                self.set_app_icon(icon);
-            }
-            Some(SettingsPart::Switch(setting)) => {
-                self.settings.selected = setting;
-                self.settings_toggle(setting);
-            }
-            Some(SettingsPart::Check(setting, index)) => {
-                self.settings.selected = setting;
-                self.toggle_plugin_check(setting, index);
-            }
-            Some(SettingsPart::Action(setting)) => {
-                if setting.page() == crate::layout::SettingsPage::Plugins {
-                    self.settings.selected = setting;
-                }
-                self.settings_open_menu(setting);
-            }
-            Some(part @ SettingsPart::PluginMenu(_)) => {
-                self.pointer.settings_plugin_pressed = Some(part);
-            }
-            Some(SettingsPart::PluginBack) => {
-                self.close_plugin_settings();
-            }
-            Some(SettingsPart::PluginDoc(index, kind)) => self.open_plugin_doc_at(index, kind),
-            Some(SettingsPart::PluginUpdate(index)) => self.update_plugin_at(index),
-            Some(SettingsPart::PluginSearchHit(setting)) => {
-                self.open_plugin_search_hit(setting);
-            }
-            Some(SettingsPart::CommunityMenu(index)) => self.open_community_plugin_menu(index),
-            Some(SettingsPart::Record) => self.toggle_recording(),
-            Some(SettingsPart::Keymap) => self.open_keymap_menu(),
-            Some(
-                part @ (SettingsPart::KeyRow(_)
-                | SettingsPart::KeyEdit(_)
-                | SettingsPart::KeyReset(_)
-                | SettingsPart::KeyVim(..)
-                | SettingsPart::KeyRemove(_)
-                | SettingsPart::KeySave
-                | SettingsPart::KeyCancel),
-            ) => self.click_keys_part(part),
-            Some(SettingsPart::KeySearch) => {
-                self.set_recording(false);
-                self.set_focus(Focus::KeySearch);
-                self.click_field(x, y);
-            }
-            Some(SettingsPart::PluginSearch) => {
-                self.settings.selected = crate::layout::Setting::PluginSearch;
-                self.set_focus(Focus::PluginSearch);
-                self.click_field(x, y);
-            }
-            Some(SettingsPart::SearchField) => {
-                self.settings_leave_field();
-                let _ = self.exit_settings_agent_subpage();
-                self.set_recording(false);
-                self.set_focus(Focus::SettingsSearch);
-                self.click_field(x, y);
-            }
-            Some(SettingsPart::Copy(setting)) => self.settings_copy_value(setting),
-            Some(SettingsPart::Link(setting)) => self.settings_open_link(setting),
-            Some(SettingsPart::Install(crate::layout::Setting::LspCommand(id, slot))) => {
-                self.settings_install_lsp(id, slot);
-            }
-            Some(SettingsPart::Install(id)) => {
-                self.settings_choose_tool(id, MenuCommand::ToolInstall);
-            }
-            None => {
-                if self.settings_agent_subpage().is_some() && layout.body.contains(x, y) {
-                    self.click_settings_agent_subpage(x, y);
-                    return;
-                }
-                // 点在卡片内的空白处：落在某一行上时选中该行，焦点回到浮层。
-                if let Some(row) = layout.rows.iter().find(|r| r.row.contains(x, y)) {
-                    self.settings.selected = row.setting;
-                }
-                if self.focus == Focus::Setting {
-                    self.set_focus(Focus::Settings);
-                }
-            }
-        }
-
-        self.request_redraw();
-    }
-
-    /// 指针仍在同一个插件行按钮上时执行该按钮。
-    pub(super) fn release_settings_plugin_button(&mut self) -> bool {
-        let Some(part) = self.pointer.settings_plugin_pressed.take() else {
-            return false;
-        };
-        let (x, y) = self.pointer.mouse;
-        if self.settings.open
-            && !self.overlays.has_dialog()
-            && !self.modal_open()
-            && self.settings_part_at(x, y) == Some(part)
-            && let SettingsPart::PluginMenu(index) = part
-        {
-            self.settings.selected = crate::layout::Setting::PluginActions(index);
-            self.open_plugin_menu(index);
-        }
-        self.request_redraw();
-        true
     }
 
     /// 是否已处理对快速打开面板的点击。
@@ -755,6 +468,24 @@ impl App {
         } else {
             self.pointer.modifiers.control_key()
         };
+        // 搜索结果标签页：结果行支持双击或 `⌘`/`Ctrl` 单击跳回原始行列，文件分组标题支持
+        // `⌘`/`Ctrl` 单击打开文件（保留标题行双击选词）。
+        if !l.gutter.contains(x, y) && (count == 2 || (jump && count == 1)) {
+            let on_row = self
+                .editor
+                .active()
+                .map(|doc| ((y - l.text.y) / self.fonts.line_height) as f64 + doc.scroll_line)
+                .is_some_and(|row| row >= 0.0 && (row.floor() as usize) < self.row_count());
+            if on_row
+                && let Some((path, line, col)) = self.search_result_target_at(pos)
+                && (jump || line.is_some())
+            {
+                self.set_focus(Focus::Editor);
+                self.ime.preedit.clear();
+                self.open_search_result_target(&path, line, col);
+                return;
+            }
+        }
         // 内联提示：`⌘` 单击转到提示所指的位置，双击把提示写进代码。
         if !l.gutter.contains(x, y) && self.click_lsp_inlay((x, y), jump, count) {
             return;
@@ -826,10 +557,18 @@ impl App {
             _ => {
                 let anchor = if shift { doc.selection.anchor } else { pos };
                 doc.selection = Selection::new(anchor, pos);
-                self.start_text_drag(Drag::Select {
-                    by_word: false,
-                    origin: (anchor, anchor),
-                });
+                let units = self.line_at_units(x.max(self.layout.text.x), y);
+                match units.filter(|_| !shift) {
+                    Some(units) => self.start_text_drag(Drag::SelectSwitch {
+                        origin: pos,
+                        units,
+                        columns: false,
+                    }),
+                    None => self.start_text_drag(Drag::Select {
+                        by_word: false,
+                        origin: (anchor, anchor),
+                    }),
+                }
             }
         }
     }

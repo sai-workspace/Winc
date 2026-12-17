@@ -24,8 +24,25 @@ pub fn sidebar(frame: &mut Frame<'_>, center: (f32, f32), open: bool, color: Col
     } else {
         Icon::SidebarCollapsed
     };
-    let center = frame_center(center);
-    draw(frame, icon, center, FRAME, STROKE, color, clip);
+    framed(frame, icon, center, color, clip);
+}
+
+/// Git 日志详情栏的开关。上下布局时详情在底部，左右布局时在右侧。
+pub fn details_panel(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    stacked: bool,
+    open: bool,
+    color: Color,
+    clip: Rect,
+) {
+    let icon = match (stacked, open) {
+        (false, true) => Icon::PanelRight,
+        (false, false) => Icon::PanelRightCollapsed,
+        (true, true) => Icon::PanelBottom,
+        (true, false) => Icon::PanelBottomCollapsed,
+    };
+    framed(frame, icon, center, color, clip);
 }
 
 /// 绘制「在对话框中打开」图标，约 13×11，与侧栏标题行上的「刷新」「全部折叠」等同高、同笔宽、
@@ -46,8 +63,7 @@ pub fn panel(frame: &mut Frame<'_>, center: (f32, f32), right: bool, color: Colo
     } else {
         Icon::PanelBottom
     };
-    let center = frame_center(center);
-    draw(frame, icon, center, FRAME, STROKE, color, clip);
+    framed(frame, icon, center, color, clip);
 }
 
 /// 绘制「移到编辑器标签」图标：与 [`panel`] 相同的圆角框和隔出的面板，一个箭头从面板的分隔线
@@ -59,24 +75,19 @@ pub fn to_editor(frame: &mut Frame<'_>, center: (f32, f32), right: bool, color: 
     } else {
         Icon::PanelBottomToEditor
     };
-    let center = frame_center(center);
-    draw(frame, icon, center, FRAME, STROKE, color, clip);
+    framed(frame, icon, center, color, clip);
 }
 
 /// 绘制「分栏」图标：与侧栏开关尺寸相同的圆角框，中央一道竖线分成左右两半（左侧为代码，右侧
 /// 为预览）。
 pub fn split(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let icon = Icon::SplitView;
-    let center = frame_center(center);
-    draw(frame, icon, center, FRAME, STROKE, color, clip);
+    framed(frame, Icon::SplitView, center, color, clip);
 }
 
 /// 绘制「单栏」图标：与 [`split`] 尺寸相同的圆角框，中间一道横线分成上下两半（上面是改之前，
 /// 下面是改之后）。
 pub fn single_column(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let icon = Icon::SingleColumn;
-    let center = frame_center(center);
-    draw(frame, icon, center, FRAME, STROKE, color, clip);
+    framed(frame, Icon::SingleColumn, center, color, clip);
 }
 
 /// 按缩放倍数 `k` 绘制分栏图标，用于出现与消失的动画：`rows` 为真时是上下分栏（与
@@ -103,29 +114,27 @@ pub fn split_scaled(
     draw(frame, icon, center, FRAME * k, STROKE, color, clip);
 }
 
-/// 绘制菜单项中的线条图标 `icon`：外形和笔宽与终端图标相同。
-pub fn menu(frame: &mut Frame<'_>, icon: LineIcon, center: (f32, f32), color: Color, clip: Rect) {
-    let (center, size) = (frame_center(center), grid(FRAME));
-    let scale = frame.scale();
-    let strokes = match icon {
-        LineIcon::Set(icon) => shape(&icon.shapes(), Some(icon), center, size, 0.0, STROKE, scale),
-        LineIcon::Own(own) => shape(own.shapes(), None, center, size, 0.0, STROKE, scale),
-    };
-    frame.stroke(strokes.as_slice(), STROKE, color, clip);
+/// 与终端图标同尺寸的线条图标，按窗框的中心对齐。
+pub fn framed(frame: &mut Frame<'_>, icon: Icon, center: (f32, f32), color: Color, clip: Rect) {
+    draw(
+        frame,
+        icon,
+        frame_center(center),
+        FRAME,
+        STROKE,
+        color,
+        clip,
+    );
 }
 
 /// 绘制终端图标：与侧栏开关尺寸相同的圆角框，内部为提示符 `>_`。
 pub fn terminal(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let icon = Icon::Terminal;
-    let center = frame_center(center);
-    draw(frame, icon, center, FRAME, STROKE, color, clip);
+    framed(frame, Icon::Terminal, center, color, clip);
 }
 
 /// 绘制连接远端主机的图标：与终端图标同宽的上下两个圆角机箱，各有一道短线表示指示灯。
 ///
 /// 用于状态栏，位于终端图标的左边，线宽和外框的宽度与它一致。
 pub fn remote(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let icon = Icon::Server;
-    let center = frame_center(center);
-    draw(frame, icon, center, FRAME, STROKE, color, clip);
+    framed(frame, Icon::Server, center, color, clip);
 }

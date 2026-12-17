@@ -182,10 +182,9 @@ pub(super) fn collect_overview_ticks(
             let status = if is_last && busy {
                 OverviewTurnStatus::Running
             } else {
-                let has_asst = slice
-                    .iter()
-                    .rev()
-                    .any(|e| matches!(e.kind, EntryKind::Assistant { .. }) && !e.text.trim().is_empty());
+                let has_asst = slice.iter().rev().any(|e| {
+                    matches!(e.kind, EntryKind::Assistant { .. }) && !e.text.trim().is_empty()
+                });
                 let has_err = !has_asst
                     && slice
                         .iter()
@@ -211,7 +210,11 @@ pub(super) fn collect_overview_ticks(
 }
 
 /// 根据轻量刻度数组计算当前视口所处的活跃轮次索引。
-pub(super) fn resolve_active_tick_index(ticks: &[OverviewTick], scroll: f32, viewport_h: f32) -> usize {
+pub(super) fn resolve_active_tick_index(
+    ticks: &[OverviewTick],
+    scroll: f32,
+    viewport_h: f32,
+) -> usize {
     if ticks.is_empty() {
         return 0;
     }
@@ -236,7 +239,14 @@ pub(super) fn build_overview_item_for_tick(
 ) -> OverviewTurnItem {
     let slice = &entries[tick.slice_start..tick.slice_end];
     let is_last_turn = tick.slice_end >= entries.len();
-    build_overview_turn_item(slice, tick.turn_index, tick.content_top, is_last_turn, transcript, busy)
+    build_overview_turn_item(
+        slice,
+        tick.turn_index,
+        tick.content_top,
+        is_last_turn,
+        transcript,
+        busy,
+    )
 }
 
 /// 汇总对话流全部轮次的用户消息概览条目（供单测及全量导出复用）。
@@ -272,11 +282,7 @@ fn build_overview_turn_item(
     let title = if !cleaned_user.is_empty() {
         cleaned_user
     } else if img_count > 0 {
-        let label = match winc_i18n::locale() {
-            winc_i18n::Locale::EnUs => "Image",
-            winc_i18n::Locale::ZhCn => "图片",
-        };
-        format!("[{label} ×{img_count}]")
+        crate::app::agent::composer_atoms::image_count_label(img_count)
     } else {
         "未命名请求".to_owned()
     };
@@ -421,7 +427,9 @@ fn strip_line_prefix(line: &str) -> &str {
     let digits = s.bytes().take_while(|b| b.is_ascii_digit()).count();
     if digits > 0
         && let Some(after) = s.get(digits..)
-        && let Some(rest) = after.strip_prefix(". ").or_else(|| after.strip_prefix(") "))
+        && let Some(rest) = after
+            .strip_prefix(". ")
+            .or_else(|| after.strip_prefix(") "))
     {
         return rest.trim_start();
     }
@@ -483,7 +491,10 @@ fn collect_turn_file_tags(slice: &[Entry]) -> (Vec<String>, usize) {
 
     // 1. 优先采集工具 Diff 涉及的改动文件与入参文件字段
     for entry in slice {
-        if let EntryKind::Tool { diffs, raw_input, .. } = &entry.kind {
+        if let EntryKind::Tool {
+            diffs, raw_input, ..
+        } = &entry.kind
+        {
             for diff in diffs {
                 push_path(&diff.path);
             }
@@ -497,8 +508,8 @@ fn collect_turn_file_tags(slice: &[Entry]) -> (Vec<String>, usize) {
     if let Some(user) = slice.first() {
         for token in user.text.split_whitespace() {
             if let Some(path) = token.strip_prefix('@') {
-                let clean = path
-                    .trim_matches(|c: char| matches!(c, ',' | ';' | ')' | ']' | '"' | '\''));
+                let clean =
+                    path.trim_matches(|c: char| matches!(c, ',' | ';' | ')' | ']' | '"' | '\''));
                 push_path(clean);
             }
         }
@@ -557,7 +568,10 @@ fn extract_file_basename(raw: &str) -> Option<String> {
     let has_ext = base
         .rsplit_once('.')
         .is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty() && ext.len() <= 10);
-    let known = matches!(base, "Dockerfile" | "Makefile" | "Justfile" | "LICENSE" | "README");
+    let known = matches!(
+        base,
+        "Dockerfile" | "Makefile" | "Justfile" | "LICENSE" | "README"
+    );
     (has_ext || known).then(|| base.to_owned())
 }
 

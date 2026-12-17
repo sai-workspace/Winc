@@ -1,6 +1,39 @@
-//! 【Winc 工作区】【全局搜索】跨文件替换与列表同步。
+//! 全局搜索中的跨文件替换、单项替换与结果统计。
+
+use winc_editor::{replace_in_document, replace_in_file};
 
 use super::*;
+
+/// 跨文件替换的统计。
+#[derive(Debug, Default)]
+pub(super) struct ReplaceTally {
+    /// 有替换的文件数。
+    files: usize,
+    /// 替换的总处数。
+    count: usize,
+    /// 有替换且已打开的文件数：替换在文档中进行，尚未保存。
+    opened: usize,
+    /// 替换失败的文件，每项是文件名和原因（显示给用户的文字）。
+    failed: Vec<String>,
+}
+
+impl ReplaceTally {
+    /// 记录文件 `path` 的替换结果：成功时为替换的处数，失败时为原因；`open` 表示文件已打开。
+    fn add(&mut self, path: &Path, result: Result<usize, String>, open: bool) {
+        match result {
+            Ok(n) => {
+                self.files += usize::from(n > 0);
+                self.count += n;
+                self.opened += usize::from(open && n > 0);
+            }
+            Err(e) => {
+                let name = winc_editor::display_name(path);
+                let message = t!("workspace-replace-failed-file", name = name, error = e);
+                self.failed.push(message);
+            }
+        }
+    }
+}
 
 impl App {
     /// 弹出确认框，用户确认后执行全部替换。
@@ -307,73 +340,36 @@ impl App {
         self.request_redraw();
     }
 
-    /// 把第 `index` 个结果行从结果中移除（不改文件），用于全部替换前排除不想修改的位置；目录行
-    /// 移除其中的各个文件。
-    pub(in crate::app) fn dismiss_row(&mut self, index: usize) {
-        let Some(&row) = self.panels.global.rows().get(index) else {
-            return;
-        };
-        let g = &mut self.panels.global;
-        let paths: Vec<PathBuf> = (g.row_files(row).into_iter())
-            .map(|f| g.engine.results[f].path.clone())
-            .collect();
-        for path in paths {
-            match row {
-                ResultRow::Match(_, m) => g.engine.remove_match(&path, m),
-                ResultRow::Dir(_) | ResultRow::File(_) => g.engine.remove_file(&path),
-            }
-        }
-
-        self.after_results_changed(index);
-    }
-
-    /// 处理 `paths` 中的文件在磁盘上的变化（被其他程序修改或删除）。
+    /// 处理替换输入框中的 `↩`：选中的是一处匹配时替换它并跳到下一处；没有选中匹配时只选中下一处，
+    /// 再次执行才替换，使用户先看到再替换。
     ///
-    /// 只重新搜索结果中包含的文件，已删除的从结果中移除。不在结果中的文件（包括新建的文件
-    /// 和内容改变后才匹配的文件）不处理，需要时由用户手动重新搜索。重新搜索在后台进行，搜完
-    /// 由 [`Self::poll_global`] 更新结果列表；整体搜索进行中时不处理，规则见
-    /// [`winc_editor::ProjectSearch::refresh_files`]。
-    pub(in crate::app::workspace) fn results_touched(&mut self, paths: &[PathBuf]) {
-        // 切换分支时一次可能变化上千个文件，结果中也可能有上千个文件：用集合查找，避免逐对比较。
-        let in_results: HashSet<&Path> = self
-            .panels
-            .global
-            .engine
-            .results
-            .iter()
-            .map(|f| f.path.as_path())
-            .collect();
-        let touched: Vec<PathBuf> = paths
-            .iter()
-            .filter(|p| in_results.contains(p.as_path()))
-            .cloned()
-            .collect();
-        if touched.is_empty() {
+    /// 焦点留在替换输入框。
+    pub(in crate::app) fn replace_from_field(&mut self) {
+        if self.global_stale() {
+            self.run_global_search();
             return;
         }
-        let files: Vec<_> = touched
-            .into_iter()
-            .map(|path| {
-                let rope = self.dirty_rope(&path);
-                (path, rope)
-            })
-            .collect();
-        self.panels.global.engine.refresh_files(files);
-        self.request_redraw();
-    }
 
-    /// 结果行数变化之后：重新生成结果行，并选中原位置（序号 `index`，超出时取最后一行）上的行。
-    pub(super) fn after_results_changed(&mut self, index: usize) {
-        self.panels.global.rebuild_rows();
-        let rows = self.panels.global.rows().len();
+        let focus = self.focus;
+        let selected = self.panels.global.selected_row();
 
-        if rows == 0 {
-            self.panels.global.selected = None;
-        } else {
-            self.panels.global.select_row(index.min(rows - 1));
+        match selected.map(|i| (i, self.panels.global.rows()[i])) {
+            Some((index, ResultRow::Match(..))) => {
+                self.replace_row(index);
+
+                // 替换后原位置上是下一处匹配；该文件的匹配都已替换时，
+                // 原位置可能是下一个文件的文件行。
+                match self.panels.global.selected_row() {
+                    Some(i) if matches!(self.panels.global.rows()[i], ResultRow::Match(..)) => {
+                        self.open_result(i, false, false);
+                    }
+                    Some(_) => self.next_result(false),
+                    None => {}
+                }
+            }
+            _ => self.next_result(false),
         }
 
-        self.clamp_results_scroll();
-        self.request_redraw();
+        self.set_focus(focus);
     }
 }

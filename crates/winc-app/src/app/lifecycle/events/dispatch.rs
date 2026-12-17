@@ -29,7 +29,7 @@ impl App {
     ///
     /// 焦点移走时，文件树里输入名字的一行和终端标签的改名框随之收尾；输入框已不在时，焦点
     /// 回到文件树和终端。日志已不显示时，日志的输入框把焦点交还编辑区。每个事件处理完之后
-    /// 也核对一次，兜住后台任务的完成。
+    /// 也核对一次，兜住后台任务的完成。焦点离开编辑区时，插件命令输出的卡片随之收起。
     pub(in crate::app) fn settle_focus(&mut self) {
         if self.panels.name_input.is_some() && !self.name_input_holds_focus() {
             self.finish_name_input();
@@ -50,6 +50,7 @@ impl App {
         if matches!(self.focus, Focus::LogFilter | Focus::LogBranchSearch) && !self.log_active() {
             self.focus = Focus::Editor;
         }
+        self.settle_command_popup();
     }
 
     /// 按下的修饰键变为 `state`：按下新的修饰键时收起悬停卡片，指针在语言提示卡片上或其中有
@@ -81,6 +82,7 @@ impl App {
             self.refresh_plugin_secrets();
         } else {
             self.cancel_chord();
+            self.dismiss_command_popup();
             // 离开窗口时关掉窗口内画出来的菜单：回来时它已经不对应当前看到的位置。
             self.dismiss_popup();
             self.close_tab_switch();
@@ -147,6 +149,7 @@ impl App {
             | UserEvent::GitCommit
             | UserEvent::GitBase
             | UserEvent::GitOperated
+            | UserEvent::TerminalEnvironment
             | UserEvent::RemoteConnected
             | UserEvent::RemoteListed
             | UserEvent::FolderListed
@@ -172,7 +175,8 @@ impl App {
             | UserEvent::Replaced
             | UserEvent::Wrapped
             | UserEvent::Compared
-            | UserEvent::FilesCompared) => self.finished(done),
+            | UserEvent::FilesCompared
+            | UserEvent::RelatedFound) => self.finished(done),
             UserEvent::Rediffed => self.poll_rediffs(),
             UserEvent::HexFetched => self.request_redraw(),
             UserEvent::Outline => self.poll_outline(),
@@ -253,6 +257,16 @@ impl App {
             UserEvent::PluginRequires(done) => {
                 self.receive_plugin_requires(*done);
             }
+            #[cfg(windows)]
+            UserEvent::FileDrag(drag) => match drag {
+                crate::windows::FileDrag::Hovered => self.hover_file(),
+                crate::windows::FileDrag::Cancelled => self.end_file_hover(),
+                crate::windows::FileDrag::Dropped(paths) => {
+                    for path in &paths {
+                        self.drop_file(path);
+                    }
+                }
+            },
             UserEvent::FolderItem(path) => self.open_path(&path),
             // 提示框对应的窗口可能已经关闭：找不到目标窗口时不打开。
             UserEvent::FocusFolder(path) => _ = self.focus_window_with(&path),
@@ -286,10 +300,14 @@ impl App {
             UserEvent::PluginReplace(prepared) => self.install_plugin(*prepared),
             UserEvent::PluginRemove(folder) => self.remove_plugin(folder),
             UserEvent::PluginOperation(result) => self.plugin_operation(*result),
+            UserEvent::PluginRegistryLoaded(id, outcome) => {
+                self.plugin_registry_loaded(id, *outcome)
+            }
             UserEvent::PluginGitFinished(id, outcome) => self.plugin_git_finished(id, *outcome),
             UserEvent::PluginUpdatesChecked(report) => self.plugin_updates_checked(*report),
             UserEvent::PluginUpdateNext => self.next_plugin_update(),
             UserEvent::PluginDoc(event) => self.plugin_doc_event(*event),
+            UserEvent::InstallDeprecated(id, commit) => self.install_deprecated(&id, &commit),
             UserEvent::CommunityPluginsAllowed => self.allow_community_plugins(),
             UserEvent::CommunityPluginsLoaded(id, outcome) => {
                 self.community_plugins_loaded(id, *outcome);
@@ -365,6 +383,18 @@ impl App {
                 });
                 if let Some(command) = command {
                     self.run_menu_command(command);
+                }
+            }
+            #[cfg(target_os = "macos")]
+            UserEvent::NativeMenuClosed(id) => {
+                if self.overlays.native_menu == Some(id) {
+                    self.overlays.native_menu = None;
+                    if self.popup().is_none() {
+                        self.overlays.menu_button = None;
+                    }
+                    // 系统跟踪菜单时收走了这次按下的松开：它保持的布局到此结束。
+                    self.end_pane_hold_after_press();
+                    self.request_redraw();
                 }
             }
             #[cfg(target_os = "macos")]

@@ -58,6 +58,12 @@ pub(super) fn draw_row(
             .editor
             .find_language(id)
             .map_or(id, |language| language.name),
+        Setting::GitTrustedRepo(i) => app
+            .settings
+            .listed
+            .git_trusted_repos
+            .get(i)
+            .map_or("", |(name, _)| name.as_str()),
         _ => plugin_value.map_or_else(|| row.setting.label(), |value| value.title.as_str()),
     };
     let indent = if searching && plugin_value.is_some() {
@@ -159,6 +165,16 @@ pub(super) fn draw_row(
         }
         _ => {
             let end = ui_text(frame, app, x, row.row, &label, p.text, clip);
+            if let Setting::GitTrustedRepo(_) = row.setting
+                && let Some(path) = app.settings.listed.description(row.setting)
+            {
+                let path_x = end + 10.0;
+                let path_room = (row.control.x - 12.0 - path_x).max(0.0);
+                if path_room >= frame.measure(Font::ui(app.fonts.ui_small), "…") {
+                    let shown = ellipsize(frame, &path, app.fonts.ui_small, path_room);
+                    ui_text_small(frame, app, path_x, row.row, &shown, p.text_muted, clip);
+                }
+            }
             if show_reset {
                 draw_reset(app, frame, row.setting, (end, row.row), clip);
             }
@@ -193,12 +209,12 @@ pub(super) fn draw_row(
                 None => (t!("format-tool-auto").to_owned(), false),
             };
             let hovered = app.settings.hover == Some(SettingsPart::Field(row.setting));
-            crate::view::controls::popup_value(app, frame, row.control, &text, dim, hovered, clip);
+            super::controls::popup_value(app, frame, row.control, &text, dim, hovered, clip);
             None
         }
         SettingControl::Choice => {
             let (text, dim) = app.choice_text(row.setting);
-            crate::view::controls::popup_value(app, frame, row.control, &text, dim, hovered, clip);
+            super::controls::popup_value(app, frame, row.control, &text, dim, hovered, clip);
             None
         }
         SettingControl::Switch => {
@@ -231,8 +247,11 @@ pub(super) fn draw_row(
         SettingControl::Button
             if matches!(
                 row.setting,
-                Setting::ExportSettings
+                Setting::OpenConfig
+                    | Setting::ExportSettings
                     | Setting::ImportSettings
+                    | Setting::GitTrustedRepo(_)
+                    | Setting::GitClearTrustedRepos
                     | Setting::AgentConnect
                     | Setting::AgentPromptConfig
                     | Setting::AgentCodeMode
@@ -241,14 +260,17 @@ pub(super) fn draw_row(
             ) =>
         {
             let label = match row.setting {
+                Setting::OpenConfig => t!("settings-open-config-button"),
                 Setting::ExportSettings => t!("settings-export-button"),
                 Setting::ImportSettings => t!("settings-import-button"),
+                Setting::GitTrustedRepo(_) => t!("settings-git-trust-revoke"),
+                Setting::GitClearTrustedRepos => t!("settings-git-trust-clear-button"),
                 Setting::AgentConnect => t!("settings-agent-connect-button"),
                 Setting::AgentPromptConfig => t!("settings-agent-prompt-config-button"),
                 Setting::AgentCodeMode => t!("settings-agent-codemode-button"),
                 Setting::AgentSystemPrompt => t!("settings-agent-system-prompt-button"),
                 Setting::AgentPersonalBots => t!("settings-agent-personal-bots-button"),
-                _ => unreachable!(),
+                _ => "",
             };
             draw_action_button(
                 app,

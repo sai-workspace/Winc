@@ -55,10 +55,7 @@ pub(crate) struct CachedMarkdownEntry {
 ///
 /// 返回:
 /// - 与根目录列表顺序和内容对应的 64 位哈希值
-pub(crate) fn hash_path_roots<'a>(
-    cwd: &Path,
-    extra: impl IntoIterator<Item = &'a Path>,
-) -> u64 {
+pub(crate) fn hash_path_roots<'a>(cwd: &Path, extra: impl IntoIterator<Item = &'a Path>) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     cwd.hash(&mut hasher);
     let mut count = 0usize;
@@ -122,7 +119,9 @@ impl AgentMarkdownCache {
 
     /// 淘汰最久未访问的排版缓存条目，确保长会话内存占用有界。
     fn evict_lru_if_needed(&mut self, incoming_id: u64) {
-        if self.entries.len() < MAX_MARKDOWN_CACHE_ENTRIES || self.entries.contains_key(&incoming_id) {
+        if self.entries.len() < MAX_MARKDOWN_CACHE_ENTRIES
+            || self.entries.contains_key(&incoming_id)
+        {
             return;
         }
         if let Some(oldest) = self
@@ -228,9 +227,7 @@ impl AgentMarkdownCache {
         } else {
             let mut parsed = winc_preview::markdown::parse(text);
             let new_hashes: Vec<u64> = parsed.blocks.iter().map(hash_raw_block).collect();
-            if can_reuse_stream_prefix
-                && let Some(mut old) = prev_entry
-            {
+            if can_reuse_stream_prefix && let Some(mut old) = prev_entry {
                 let max_prefix = old
                     .raw_block_hashes
                     .len()
@@ -345,6 +342,7 @@ impl AgentMarkdownCache {
                 toggles: HashMap::new(),
                 bleed: (0.0, 0.0),
                 heading_number: None,
+                code_wrap: false,
             };
             let env = Env {
                 color: text_color,
