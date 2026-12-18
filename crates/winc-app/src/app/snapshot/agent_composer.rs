@@ -1,7 +1,9 @@
 //! 【Winc Agent】【输入框布局】验证主工作区和窄停靠面板的工具位置与点击区域。
 
 use super::*;
+use crate::app::agent::{AgentDropTarget, AgentFocus};
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
+use crate::app::{DropZone, Focus};
 use winc_agent::acp::{ConfigChoice, ConfigOption};
 
 /// 【Winc Agent】【显示宽度】验证宽度选择器与直接命令，并检查短对话的逐轮刻度和权限名称空间。
@@ -150,5 +152,175 @@ fn composer_keeps_workspace_below_card_and_actions_separate() {
             assert!(app.hits.agent.composer_card.unwrap().h > card.h);
         }
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 【Winc Agent】【输入框拖放】验证外部拖入、文件树拖入（含按住 Alt）与跨窗口拖入在
+/// 主输入台下的命中判定、遮挡回退、文件/带空格路径/目录/工作区根目录引用、图片附件与高亮绘制。
+#[test]
+fn composer_accepts_external_tree_and_cross_window_drops() {
+    let dir = sample_folder("composer-file-drop");
+    let mut app = app_with(&dir, false);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    std::fs::create_dir_all(root.join("nested")).unwrap();
+    let note = root.join("nested/note.md");
+    std::fs::write(&note, "hello\n").unwrap();
+    let spaced_dir = root.join("dir with space");
+    std::fs::create_dir_all(&spaced_dir).unwrap();
+    let spaced_file = spaced_dir.join("my file.txt");
+    std::fs::write(&spaced_file, "spaced\n").unwrap();
+    let drag_me = root.join("drag_me.txt");
+    std::fs::write(&drag_me, "drag\n").unwrap();
+    let shot = root.join("nested/shot.png");
+    write_png(
+        &shot,
+        &Snapshot {
+            pixels: vec![0x002563EB; 16],
+            width: 4,
+            height: 4,
+        },
+    )
+    .unwrap();
+    app.editor.workspace.as_mut().unwrap().refresh();
+
+    app.agent.open = true;
+    app.agent.activated = true;
+    app.agent.maximized = false;
+    app.agent.dock_left = false;
+    app.agent.width = 360.0;
+    app.agent.motion = None;
+    app.agent.grow = None;
+    app.relayout();
+    paint(&mut app);
+
+    let card = app
+        .hits
+        .agent
+        .composer_card
+        .expect("主对话输入台卡片应可见");
+    let center = (card.x + card.w / 2.0, card.y + card.h / 2.0);
+    assert_eq!(
+        app.drop_zone(center.0, center.1),
+        DropZone::Agent(AgentDropTarget::Composer)
+    );
+
+    // 1. 模态浮层遮挡时回退，不得误判为 Agent 输入框落点
+    let model_btn = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::ComposerPickModel)
+        .unwrap();
+    click(
+        &mut app,
+        (model_btn.x + model_btn.w / 2.0, model_btn.y + model_btn.h / 2.0),
+    );
+    assert!(matches!(app.agent.modal, Some(AgentModal::Picker(_))));
+    assert!(!matches!(
+        app.drop_zone(center.0, center.1),
+        DropZone::Agent(_)
+    ));
+    app.close_agent_modal();
+    paint(&mut app);
+
+    // 2. 外部拖入：悬停高亮 + 普通文件、带空格文件、目录、工作区根目录
+    app.pointer.mouse = center;
+    app.hover_file();
+    assert_eq!(
+        app.file_hover(),
+        Some(&DropZone::Agent(AgentDropTarget::Composer))
+    );
+    paint(&mut app);
+    app.end_file_hover();
+
+    app.drop_file_at(&note, center.0, center.1);
+    assert_eq!(app.focus, Focus::Agent(AgentFocus::Composer));
+    assert!(app.agent.composer.text().contains("@nested/note.md "));
+    assert!(
+        app.agent
+            .composer_committed_atoms
+            .iter()
+            .any(|a| a == "@nested/note.md")
+    );
+    assert!(
+        app.editor
+            .documents
+            .iter()
+            .all(|d| d.path.as_deref() != Some(note.as_path())),
+        "拖入 Agent 输入框不应在编辑器中打开该文件"
+    );
+
+    app.drop_file_at(&spaced_file, center.0, center.1);
+    assert!(
+        app.agent
+            .composer
+            .text()
+            .contains("@nested/note.md @\"dir with space/my file.txt\" "),
+        "实际文本={:?}",
+        app.agent.composer.text()
+    );
+    app.drop_file_at(&spaced_dir, center.0, center.1);
+    assert!(
+        app.agent.composer.text().contains("@\"dir with space\" "),
+        "拖入目录应生成目录引用：{:?}",
+        app.agent.composer.text()
+    );
+
+    app.agent.composer.set_text("");
+    app.agent.composer_committed_atoms.clear();
+    app.drop_file_at(&root, center.0, center.1);
+    let root_text = app.agent.composer.text();
+    assert!(
+        root_text.starts_with('@') && root_text.trim().len() > 1,
+        "拖入工作区根目录不应生成空 `@`：{root_text:?}"
+    );
+
+    // 3. 外部拖入图片 + 紧接普通文件（校验 `[图片 #1]` 与自动前补空格）
+    app.agent.composer.set_text("");
+    app.agent.composer_committed_atoms.clear();
+    app.agent.attached_images.clear();
+    app.agent.next_image_seq = 0;
+    app.drop_file_at(&shot, center.0, center.1);
+    assert_eq!(app.agent.attached_images.len(), 1);
+    assert_eq!(
+        app.agent.attached_images[0].source_path.as_deref(),
+        Some(shot.as_path())
+    );
+    assert_eq!(app.agent.composer.text(), "[图片 #1]");
+    app.drop_file_at(&note, center.0, center.1);
+    assert_eq!(app.agent.composer.text(), "[图片 #1] @nested/note.md ");
+
+    // 4. 跨窗口文件树拖入：悬停标出落点，松手附加引用而不移动或复制磁盘文件
+    app.agent.composer.set_text("");
+    app.agent.composer_committed_atoms.clear();
+    app.pointer.mouse = center;
+    app.drag_over(std::slice::from_ref(&note), false);
+    assert_eq!(
+        app.file_hover(),
+        Some(&DropZone::Agent(AgentDropTarget::Composer))
+    );
+    paint(&mut app);
+    app.drop_dragged_in(vec![note.clone()], false);
+    assert!(app.file_hover().is_none());
+    assert_eq!(app.agent.composer.text(), "@nested/note.md ");
+    assert!(note.is_file());
+
+    // 5. 本窗口文件树拖入（即使按住 Alt 也不得触发复制/移动）
+    app.agent.composer.set_text("");
+    app.agent.composer_committed_atoms.clear();
+    let drag_row_idx = row_of(&app, "drag_me.txt");
+    let (rx, ry) = tree_row_center(&app, drag_row_idx);
+    app.on_mouse_move(rx, ry);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(center.0, center.1);
+    assert!(app.tree_dragging().is_some());
+    assert_eq!(app.tree_agent_drop_rect(), app.hits.agent.composer_card);
+    paint(&mut app);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::ALT;
+    app.on_mouse_up(MouseButton::Left);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+    assert!(app.tree_dragging().is_none());
+    assert_eq!(app.agent.composer.text(), "@drag_me.txt ");
+    assert!(drag_me.is_file());
+
     let _ = std::fs::remove_dir_all(dir);
 }

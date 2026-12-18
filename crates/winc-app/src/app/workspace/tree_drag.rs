@@ -96,6 +96,17 @@ impl App {
         self.panels.tree.drag.as_ref().filter(|d| d.active)
     }
 
+    /// 返回当前文件树拖动悬停在 Agent 输入框上时的卡片矩形（若未拖动或被终端抢占则返回 `None`）。
+    pub(crate) fn tree_agent_drop_rect(&self) -> Option<cpui_render::Rect> {
+        self.tree_dragging()?;
+        let (x, y) = self.pointer.mouse;
+        if self.terminal_dock_at(x, y).is_some() {
+            return None;
+        }
+        let target = self.agent_drop_target(x, y)?;
+        self.agent_drop_rect(target)
+    }
+
     /// 是否按住了文件树中的一个文件、尚未形成拖动：此时松开就会打开该文件。
     pub(crate) fn tree_open_pending(&self) -> bool {
         self.panels
@@ -202,6 +213,13 @@ impl App {
                 for path in &drag.paths {
                     self.drop_path_on_terminal(group, path);
                 }
+            }
+        } else if let Some(target) =
+            self.agent_drop_target(self.pointer.mouse.0, self.pointer.mouse.1)
+        {
+            // 拖进 Agent 输入框：插入路径引用或图片，不移动/复制文件。
+            for path in &drag.paths {
+                self.drop_path_on_agent(target, path);
             }
         } else if self.pointer.modifiers.alt_key() {
             // 按着 `⌥` 松开：复制。松开前才按下 `⌥` 时放置目标没有按复制计算过，这里重新计算。

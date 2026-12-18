@@ -303,6 +303,11 @@ fn child_agent_view_switches_conditionally_for_workers_and_local_subagents() {
 
     assert!(app.hits.agent.composer_card.is_none());
     assert!(app.interactive_child_worker().is_none());
+    assert!(
+        app.agent_drop_target(app.layout.agent.x + 100.0, app.layout.agent.bottom() - 40.0)
+            .is_none(),
+        "只读本地子代理视图不应接受拖放"
+    );
 
     // 6. 在顶部切换条一键切到托管 Worker 0，验证子视图工具折叠态独立于主会话
     let w0_chip = app
@@ -314,6 +319,35 @@ fn child_agent_view_switches_conditionally_for_workers_and_local_subagents() {
     paint(&mut app);
     assert!(app.hits.agent.composer_card.is_some());
     assert_eq!(app.interactive_child_worker().unwrap().worker_id, "w-1");
+    let worker_card = app.hits.agent.composer_card.unwrap();
+    let wc = (
+        worker_card.x + worker_card.w / 2.0,
+        worker_card.y + worker_card.h / 2.0,
+    );
+    assert_eq!(
+        app.drop_zone(wc.0, wc.1),
+        crate::app::DropZone::Agent(crate::app::agent::AgentDropTarget::Composer)
+    );
+    let worker_png = dir.join("worker_shot.png");
+    write_png(
+        &worker_png,
+        &Snapshot {
+            pixels: vec![0x00EA580C; 16],
+            width: 4,
+            height: 4,
+        },
+    )
+    .unwrap();
+    app.drop_file_at(&worker_png, wc.0, wc.1);
+    assert!(
+        app.agent.attached_images.is_empty(),
+        "可交互 Worker 子视图仅支持文本，不应挂载图片附件"
+    );
+    assert!(
+        app.agent.composer.text().contains("@worker_shot.png "),
+        "可交互 Worker 子视图拖入图片应自动降级为路径引用：{:?}",
+        app.agent.composer.text()
+    );
     let child_tool_id = app.agent.managed_workers[0]
         .transcript
         .entries

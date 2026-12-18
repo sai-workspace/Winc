@@ -85,6 +85,7 @@ use super::{App, Focus, UserEvent};
 use crate::field::TextField;
 
 pub(crate) use connect::{ConnectFormField, ConnectHit, RouteHubTab};
+pub use composer_atoms::AgentDropTarget;
 pub use focus::AgentFocus;
 pub(crate) use hits::{AgentHit, AgentHits};
 pub(crate) use ide_bridge::{AttachedContext, AttachedImage, InlineEditState};

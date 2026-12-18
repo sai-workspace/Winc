@@ -415,23 +415,39 @@ fn round_island(app: &App, frame: &mut Frame<'_>, rect: Rect) {
     frame.round_surface_corners(rect, app.island_corners(rect), app.palette.frame_bg);
 }
 
-/// 拖动文件经过窗口时，为松手后接收该文件的终端面板或编辑区（含标签栏）绘制放置目标底色。
+/// 拖动文件经过窗口时，为松手后接收该文件的终端面板、Agent 输入框或编辑区（含标签栏）绘制
+/// 放置目标底色。
 ///
 /// 底色与文件树中放置目标的颜色相同；拖到文件树上时由文件树标出目标目录。
 fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
-    let area = match app.file_hover() {
-        Some(DropZone::Terminal(group)) => app.terminal_dock_card(app.terminal.group_dock(*group)),
+    let (area, radius) = match app.file_hover() {
+        Some(DropZone::Terminal(group)) => (
+            app.terminal_dock_card(app.terminal.group_dock(*group))
+                .inset(6.0, 6.0),
+            RADIUS_ISLAND - 4.0,
+        ),
         Some(DropZone::Open(Some(drop))) => {
             let Some(area) = app.drop_area(drop.pane, drop.edge) else {
                 return;
             };
-            area
+            (area.inset(6.0, 6.0), RADIUS_ISLAND - 4.0)
         }
-        Some(DropZone::Open(None)) => app.editor_card(),
-        Some(DropZone::Tree(_)) | None => return,
+        Some(DropZone::Open(None)) => (app.editor_card().inset(6.0, 6.0), RADIUS_ISLAND - 4.0),
+        Some(DropZone::Agent(target)) => {
+            let Some(area) = app.agent_drop_rect(*target) else {
+                return;
+            };
+            (area, RADIUS_CARD)
+        }
+        Some(DropZone::Tree(_)) => return,
+        None => {
+            let Some(area) = app.tree_agent_drop_rect() else {
+                return;
+            };
+            (area, RADIUS_CARD)
+        }
     };
-    let area = area.inset(6.0, 6.0);
-    frame.rect_clipped(area, RADIUS_ISLAND - 4.0, app.palette.drop_target, area);
+    frame.rect_clipped(area, radius, app.palette.drop_target, area);
 }
 
 /// 绘制拖动文件树条目时跟随鼠标的小卡片，位于鼠标右下方，内容为被拖动条目的图标和名称。

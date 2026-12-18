@@ -450,7 +450,7 @@ impl App {
     }
 
     /// 规范化图片并插入历史消息编辑框的缩略图列表与 `[图片 #N]` 占位文本。
-    fn insert_history_edit_image(
+    pub(super) fn insert_history_edit_image(
         &mut self,
         raw_bytes: &[u8],
         mime_type: &str,
@@ -491,6 +491,19 @@ impl App {
             .push_toast(format!("已附加 {source_desc} → {label}"), false);
         self.request_redraw();
         true
+    }
+
+    /// 在历史消息就地编辑框光标处插入已登记的 `@path` 原子令牌并聚焦卡片。
+    pub(super) fn insert_history_edit_path_token(&mut self, token: &str, toast: String) {
+        if let Some(st) = &mut self.agent.history_edit {
+            if !st.committed_atoms.iter().any(|s| s == token) {
+                st.committed_atoms.push(token.to_owned());
+            }
+            insert_atom_into_field(&mut st.field, token, true);
+        }
+        self.focus = Focus::Agent(super::AgentFocus::HistoryEdit);
+        self.agent.push_toast(toast, false);
+        self.request_redraw();
     }
 
     /// 移除历史消息编辑框中的第 `idx` 张图片并联动删除对应占位文本。

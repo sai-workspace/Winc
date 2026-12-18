@@ -599,3 +599,83 @@ fn history_edit_supports_slash_at_workspace_external_and_hash_skill_completion()
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&ext_dir);
 }
+
+#[test]
+fn history_edit_card_accepts_dropped_files_dirs_and_images() {
+    let (mut app, dir, [_u0, u1, _u2]) =
+        build_v11_history_app("agent-v11-history-drop", false);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    let note = root.join("notes.md");
+    std::fs::write(&note, "history drop\n").unwrap();
+    let spaced_dir = root.join("sub dir");
+    std::fs::create_dir_all(&spaced_dir).unwrap();
+    let pic = root.join("extra.png");
+    write_png(
+        &pic,
+        &Snapshot {
+            pixels: vec![0x0016A34A; 16],
+            width: 4,
+            height: 4,
+        },
+    )
+    .unwrap();
+    paint(&mut app);
+
+    let edit_u1 = hover_edit(&mut app, u1);
+    click(
+        &mut app,
+        (edit_u1.x + edit_u1.w / 2.0, edit_u1.y + edit_u1.h / 2.0),
+    );
+    paint(&mut app);
+
+    let edit_card = app
+        .hits
+        .agent
+        .history_edit_card
+        .expect("历史编辑卡片应可见并记录矩形");
+    let center = (
+        edit_card.x + edit_card.w * 0.5,
+        edit_card.y + edit_card.h * 0.5,
+    );
+    assert_eq!(
+        app.drop_zone(center.0, center.1),
+        crate::app::DropZone::Agent(crate::app::agent::AgentDropTarget::HistoryEdit)
+    );
+
+    app.pointer.mouse = center;
+    app.hover_file();
+    paint(&mut app);
+    app.end_file_hover();
+
+    let images_before = app.agent.history_edit.as_ref().unwrap().images.len();
+    app.drop_file_at(&note, center.0, center.1);
+    app.drop_file_at(&spaced_dir, center.0, center.1);
+    app.drop_file_at(&pic, center.0, center.1);
+
+    let st = app.agent.history_edit.as_ref().unwrap();
+    assert!(
+        st.field.text().contains("@notes.md "),
+        "实际={:?}",
+        st.field.text()
+    );
+    assert!(
+        st.field.text().contains("@\"sub dir\" "),
+        "实际={:?}",
+        st.field.text()
+    );
+    assert!(
+        st.committed_atoms.iter().any(|a| a == "@notes.md"),
+        "历史编辑原子表应登记拖入文件"
+    );
+    assert_eq!(st.images.len(), images_before + 1);
+    assert!(
+        st.field.text().contains("[图片 #2]"),
+        "拖入图片应插入递增占位符：{:?}",
+        st.field.text()
+    );
+    assert_eq!(app.focus, Focus::Agent(crate::app::AgentFocus::HistoryEdit));
+    assert!(app.agent.composer.text().is_empty());
+    assert!(app.agent.attached_images.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

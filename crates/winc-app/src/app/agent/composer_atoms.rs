@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use cpui_render::Rect;
 use unicode_segmentation::UnicodeSegmentation;
 use winc_agent::acp::ImagePayload;
 use winc_agent::transcript::{EntryKind, ImageChip};
@@ -25,6 +26,15 @@ pub(crate) use image_placeholder::{
     image_count_label, image_placeholder_label, is_image_placeholder_label,
     parse_image_placeholder_seq,
 };
+
+/// 可接收拖入文件、目录或图片的 Agent 输入框目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentDropTarget {
+    /// 底部主对话输入台（或可交互 Worker 子视图输入台）。
+    Composer,
+    /// 时间线内展开的历史用户消息就地编辑卡片。
+    HistoryEdit,
+}
 
 /// 输入框中的原子元素类别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +95,46 @@ fn ext_for_mime(mime: Option<&str>) -> &'static str {
         "image/bmp" => "bmp",
         _ => "png",
     }
+}
+
+/// 格式化供 Agent `@` 引用使用的展示路径与原子令牌（优先相对 `cwd`，含空白自动加双引号）。
+pub(super) fn format_agent_path_token(cwd: &str, path: &Path) -> (String, String) {
+    let display = if winc_backend::is_remote(path) {
+        winc_backend::native_lossy(path).into_owned()
+    } else {
+        let cwd_path = PathBuf::from(cwd);
+        path.strip_prefix(&cwd_path)
+            .ok()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|| path.to_string_lossy().into_owned())
+    };
+    let token = if display.chars().any(char::is_whitespace) {
+        format!("@\"{display}\"")
+    } else {
+        format!("@{display}")
+    };
+    (display, token)
+}
+
+/// 校验并读取本机图片字节，返回 `(bytes, mime_type, display_name)`。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：读取用户选择或拖入的本机图片文件"
+)]
+pub(super) fn read_upload_image_bytes(path: &Path) -> Result<(Vec<u8>, &'static str, String), String> {
+    let meta_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if meta_len > MAX_UPLOAD_IMAGE_BYTES {
+        return Err("单张图片大小超过 25 MiB 上限，未附加".to_owned());
+    }
+    let bytes = std::fs::read(path).map_err(|_| format!("读取图片失败：{}", path.display()))?;
+    let mime = mime_for_image_path(path);
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("图片")
+        .to_owned();
+    Ok((bytes, mime, name))
 }
 
 /// 将待发图片附件列表同时转换为发送给模型的 `ImagePayload` 与用于时间线用户气泡展示的 `ImageChip`。
@@ -316,6 +366,128 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 }
 
 impl App {
+    /// 判断逻辑坐标 `(x, y)` 是否命中当前可见且未被浮层遮挡的 Agent 输入框放置目标。
+    pub(crate) fn agent_drop_target(&self, x: f32, y: f32) -> Option<AgentDropTarget> {
+        if !self.agent.open
+            || self.layout.agent.w <= 0.0
+            || self.layout.agent.h <= 0.0
+            || !self.layout.agent.contains(x, y)
+            || self.overlay_covers(x, y)
+            || self.hub_page().is_some()
+            || self.agent.modal.is_some()
+            || (self.git_panel_shown() && self.layout.git_panel.contains(x, y))
+        {
+            return None;
+        }
+        if self.agent.history_edit.is_some()
+            && self
+                .hits
+                .agent
+                .history_edit_card
+                .is_some_and(|r| r.contains(x, y))
+        {
+            return Some(AgentDropTarget::HistoryEdit);
+        }
+        if (self.agent.child_view.is_none() || self.interactive_child_worker().is_some())
+            && self
+                .hits
+                .agent
+                .composer_card
+                .is_some_and(|r| r.contains(x, y))
+        {
+            return Some(AgentDropTarget::Composer);
+        }
+        None
+    }
+
+    /// 返回指定 Agent 拖放目标当前帧对应的卡片矩形（用于绘制放置高亮）。
+    pub(crate) fn agent_drop_rect(&self, target: AgentDropTarget) -> Option<Rect> {
+        match target {
+            AgentDropTarget::Composer => self.hits.agent.composer_card,
+            AgentDropTarget::HistoryEdit => self.hits.agent.history_edit_card,
+        }
+    }
+
+    /// 将拖入 Agent 输入框的文件、目录或图片附加到对应目标：
+    /// - 本机图片文件在主输入台与历史编辑框下编码挂载并插入 `[图片 #N]`；
+    /// - 可交互 Worker 子视图仅支持文本，自动降级为 `@path` 引用；
+    /// - 普通文件、目录与远端路径插入 `@path` 原子引用并聚焦目标输入框。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：检查拖入本机路径类型并读取本机图片文件"
+    )]
+    pub(crate) fn drop_path_on_agent(&mut self, target: AgentDropTarget, path: &Path) {
+        let remote = winc_backend::is_remote(path);
+        let (is_file, is_dir) = if remote {
+            (false, false)
+        } else {
+            let is_file = path.is_file();
+            let is_dir = !is_file && path.is_dir();
+            if !is_file && !is_dir {
+                self.agent
+                    .push_toast(format!("无法读取所拖入路径：{}", path.display()), true);
+                self.request_redraw();
+                return;
+            }
+            (is_file, is_dir)
+        };
+
+        let is_image = is_file && is_supported_image_path(path);
+        let worker_text_only =
+            target == AgentDropTarget::Composer && self.agent.child_view.is_some();
+        if is_image && !worker_text_only {
+            match read_upload_image_bytes(path) {
+                Ok((bytes, mime, name)) => match target {
+                    AgentDropTarget::Composer => {
+                        let _ = self.insert_composer_image(
+                            &bytes,
+                            mime,
+                            Some(path.to_path_buf()),
+                            &name,
+                        );
+                    }
+                    AgentDropTarget::HistoryEdit => {
+                        let _ = self.insert_history_edit_image(
+                            &bytes,
+                            mime,
+                            Some(path.to_path_buf()),
+                            &name,
+                        );
+                    }
+                },
+                Err(msg) => {
+                    self.agent.push_toast(msg, true);
+                    self.request_redraw();
+                }
+            }
+            return;
+        }
+
+        let cwd = self.agent_cwd();
+        let (display, token) = format_agent_path_token(&cwd, path);
+        let toast = if is_image && worker_text_only {
+            format!("Worker 仅支持文本消息，已插入路径引用：{display}")
+        } else if remote {
+            format!("已附加路径引用：{display}")
+        } else if is_dir {
+            format!("已附加目录引用：{display}")
+        } else {
+            format!("已附加文件引用：{display}")
+        };
+        match target {
+            AgentDropTarget::Composer => {
+                self.register_committed_composer_atom(&token);
+                self.insert_composer_atom_text(&token, true);
+                self.focus = Focus::Agent(super::AgentFocus::Composer);
+                self.agent.push_toast(toast, false);
+                self.on_agent_composer_changed();
+            }
+            AgentDropTarget::HistoryEdit => {
+                self.insert_history_edit_path_token(&token, toast);
+            }
+        }
+    }
+
     /// 点击输入台 `+` 按钮：打开原生系统文件选择器，供用户上传本地文件或图片。
     pub(crate) fn pick_agent_attachment(&mut self) {
         self.pick(Pick::AgentAttachFile);
@@ -346,35 +518,23 @@ impl App {
         }
         self.open_agent();
         if is_supported_image_path(path) {
-            let meta_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-            if meta_len > MAX_UPLOAD_IMAGE_BYTES {
-                self.agent
-                    .push_toast("单张图片大小超过 25 MiB 上限，未附加", true);
-                return;
+            match read_upload_image_bytes(path) {
+                Ok((bytes, mime, name)) => {
+                    let _ = self.insert_composer_image(
+                        &bytes,
+                        mime,
+                        Some(path.to_path_buf()),
+                        &name,
+                    );
+                }
+                Err(msg) => self.agent.push_toast(msg, true),
             }
-            let Ok(bytes) = std::fs::read(path) else {
-                self.agent
-                    .push_toast(format!("读取图片失败：{}", path.display()), true);
-                return;
-            };
-            let mime = mime_for_image_path(path);
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("图片");
-            let _ = self.insert_composer_image(&bytes, mime, Some(path.to_path_buf()), name);
             return;
         }
 
         // 普通文件：优先相对于当前 Agent 工作区生成 `@rel/path`，含空格时加双引号并登记为原子令牌
-        let cwd = PathBuf::from(self.agent_cwd());
-        let display = path
-            .strip_prefix(&cwd)
-            .ok()
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_else(|| path.to_string_lossy().into_owned());
-        let token = if display.chars().any(char::is_whitespace) {
-            format!("@\"{display}\"")
-        } else {
-            format!("@{display}")
-        };
+        let cwd = self.agent_cwd();
+        let (display, token) = format_agent_path_token(&cwd, path);
         self.register_committed_composer_atom(&token);
         self.insert_composer_atom_text(&token, true);
         self.focus = Focus::Agent(super::AgentFocus::Composer);
