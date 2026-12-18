@@ -136,13 +136,8 @@ impl App {
                     g.focused_field = 2;
                 }
             }
-            AgentModal::Picker(p) => {
-                if p.context_custom_open && p.context_input.view.area.contains(x, y) {
-                    p.context_focus = true;
-                } else if p.shows_search() && p.filter.view.area.contains(x, y) {
-                    p.context_focus = false;
-                }
-            }
+            AgentModal::ModelPicker(p) => p.focus_field_at(x, y),
+            AgentModal::Picker(_) => {}
             AgentModal::Jev(st) => {
                 use crate::app::agent::jev_panel::JevFormField;
                 let areas = [

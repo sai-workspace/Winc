@@ -17,7 +17,6 @@ use winc_agent::acp::{
 use winc_agent::transcript::{EntryKind, ImageChip, ThoughtDisplay};
 
 use super::*;
-use crate::app::agent::AgentPickerKind;
 use crate::app::agent::modals::PermissionModalState;
 use crate::app::agent::model_logos::ModelLogoCache;
 use crate::app::agent::typeset_cache::MAX_MARKDOWN_CACHE_ENTRIES;
@@ -548,7 +547,7 @@ fn large_timeline_with_expanded_cards_and_modals_renders_fast() {
     );
 
     // 3. 依次打开并绘制 /model 与 /connect 弹窗，确认缓存初始化与绘制均无异常
-    app.open_agent_picker(AgentPickerKind::Model);
+    app.open_agent_model_picker();
     paint(&mut app);
     app.open_agent_connect_wizard();
     paint(&mut app);

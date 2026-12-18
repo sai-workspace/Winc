@@ -446,7 +446,7 @@ impl App {
     ///
     /// 返回:
     /// - 供 `AgentPickerKind::Backend` 展示的候选项列表
-    pub(crate) fn build_agent_backend_picker_items(&self) -> Vec<super::model_context::AgentPickerItem> {
+    pub(crate) fn build_agent_backend_picker_items(&self) -> Vec<super::modals::AgentPickerItem> {
         let cur_label = self.active_agent_backend_id();
         let cfg = if cfg!(test) {
             AcpConfig::default()
@@ -478,7 +478,7 @@ impl App {
                 local_snap.providers.len()
             )
         };
-        list.push(super::model_context::AgentPickerItem {
+        list.push(super::modals::AgentPickerItem {
             id: "builtin".into(),
             label: "本地供应商 (sai-kernel)".into(),
             detail: local_detail,
@@ -523,7 +523,7 @@ impl App {
             } else {
                 String::new()
             };
-            list.push(super::model_context::AgentPickerItem {
+            list.push(super::modals::AgentPickerItem {
                 id: row.id.clone(),
                 label,
                 detail,
@@ -532,7 +532,7 @@ impl App {
             });
         }
 
-        list.push(super::model_context::AgentPickerItem {
+        list.push(super::modals::AgentPickerItem {
             id: ACP_PICKER_OPEN_CONFIG_ID.into(),
             label: "管理本地供应商与 ACP 路由…".into(),
             detail: "统一配置本地供应商、ACP 入口/启动命令与默认启动路由（与 TUI 共享）".into(),

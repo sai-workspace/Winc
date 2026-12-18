@@ -5,8 +5,8 @@
 
 use cpui_render::{Font, Frame, Rect};
 
-use crate::app::agent::modals::AgentPickerState;
 use crate::app::agent::model_context::ModelContextLimitView;
+use crate::app::agent::model_picker::{ModelPickerFocus, ModelPickerState};
 use crate::app::agent::AgentHit;
 use crate::app::{App, Focus};
 use crate::view::agent::ui;
@@ -22,15 +22,15 @@ use crate::view::{draw_bar_field, truncate_end, ui_text_small};
 /// - 所需逻辑像素高度
 pub(super) fn measure_context_section_height(
     view: Option<&ModelContextLimitView>,
-    picker: &AgentPickerState,
+    picker: &ModelPickerState,
 ) -> f32 {
     if view.is_none() {
         return 0.0;
     }
     let mut h = 58.0;
-    if picker.context_custom_open {
+    if picker.context.custom_open {
         h += 32.0;
-        if picker.context_error.is_some() {
+        if picker.context.error.is_some() {
             h += 18.0;
         }
     }
@@ -51,7 +51,7 @@ pub(super) fn draw_context_limit_section(
     frame: &mut Frame<'_>,
     area: Rect,
     view: &ModelContextLimitView,
-    picker: &mut AgentPickerState,
+    picker: &mut ModelPickerState,
     hover: Option<AgentHit>,
 ) {
     let palette = std::sync::Arc::clone(&app.palette);
@@ -77,7 +77,7 @@ pub(super) fn draw_context_limit_section(
     let custom_w = (frame.measure(font, &custom_lbl) + 12.0).min((head.w * 0.42).max(48.0));
     let custom_r = Rect::new(head.right() - custom_w, head.y, custom_w, head.h);
     let custom_hov = hover == Some(AgentHit::PickerContextCustomToggle);
-    let custom_active = picker.context_custom_open || view.active_custom_label.is_some();
+    let custom_active = picker.context.custom_open || view.active_custom_label.is_some();
     if custom_active {
         let alpha = if custom_hov {
             if p.dark { 0.26 } else { 0.17 }
@@ -188,15 +188,16 @@ pub(super) fn draw_context_limit_section(
     }
 
     // 4. 按需展开的内联自定义上下文输入行与校验错误提示
-    if picker.context_custom_open {
+    if picker.context.custom_open {
         let row_y = track.bottom() + 6.0;
         let apply_w = 48.0;
         let input_w = (track.w - apply_w - 6.0).max(60.0);
         let input_r = Rect::new(track.x, row_y, input_w, 26.0);
         let apply_r = Rect::new(input_r.right() + 6.0, row_y, apply_w, 26.0);
-        let focused = app.focus == Focus::Agent(crate::app::AgentFocus::Modal) && picker.context_focus;
+        let focused = app.focus == Focus::Agent(crate::app::AgentFocus::Modal)
+            && picker.focus == ModelPickerFocus::ContextInput;
 
-        let border = if picker.context_error.is_some() {
+        let border = if picker.context.error.is_some() {
             p.error.alpha(0.75)
         } else if focused {
             p.accent.alpha(0.75)
@@ -208,7 +209,7 @@ pub(super) fn draw_context_limit_section(
             app,
             frame,
             Rect::new(input_r.x + 8.0, input_r.y, (input_r.w - 16.0).max(20.0), input_r.h),
-            &mut picker.context_input,
+            &mut picker.context.input,
             "如 128k、256k、1m 或 max",
             focused,
         );
@@ -240,7 +241,7 @@ pub(super) fn draw_context_limit_section(
             .agent
             .push(apply_r.intersect(area), AgentHit::PickerContextApply);
 
-        if let Some(err) = picker.context_error.as_deref() {
+        if let Some(err) = picker.context.error.as_deref() {
             let err_r = Rect::new(track.x, input_r.bottom() + 2.0, track.w, 16.0);
             let shown_err = truncate_end(frame, err, app.fonts.ui_small, err_r.w);
             ui_text_small(frame, app, err_r.x, err_r, &shown_err, p.error, area);

@@ -2,8 +2,8 @@
 
 use crate::app::App;
 use crate::app::agent::AgentHit;
-use crate::app::agent::modals::AgentPickerState;
 use crate::app::agent::model_context::ModelContextLimitView;
+use crate::app::agent::model_picker::ModelPickerState;
 use crate::icons;
 use crate::view::agent::ui;
 use crate::view::{truncate_end, ui_text_small};
@@ -77,7 +77,7 @@ pub(super) fn model_footer(
     app: &mut App,
     frame: &mut Frame<'_>,
     foot: Rect,
-    picker: &AgentPickerState,
+    picker: &ModelPickerState,
     choices: &[(String, String, bool)],
     context: Option<&ModelContextLimitView>,
     hover: Option<AgentHit>,
@@ -100,7 +100,7 @@ pub(super) fn model_footer(
         let w = frame.measure(Font::ui(app.fonts.ui_small), &label).ceil()
             + if narrow { 8.0 } else { 16.0 };
         let r = Rect::new(right - w, cy - 11.0, w, 22.0);
-        let fill = if hover == Some(hit) || picker.context_open {
+        let fill = if hover == Some(hit) || picker.context.open {
             ui::neutral_selected(&p, p.popup_bg)
         } else {
             p.popup_bg

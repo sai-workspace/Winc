@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use winc_agent::acp::{ConfigChoice, ConfigOption};
 
 use super::*;
-use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
+use crate::app::agent::{AgentHit, AgentModal};
 
 /// 构造包含内置内核完整 `model` / `thought_level` / `context_limit` 配置项的测试数据集。
 fn builtin_model_context_options() -> Vec<ConfigOption> {
@@ -130,7 +130,7 @@ fn shoot_v10(app: &mut App, name: &str) {
 #[test]
 fn model_hub_adjusts_builtin_context_limit_presets_and_custom_input_in_light_and_dark() {
     let (mut app, dir) = build_v10_app("agent-v10-model-ctx-light", false);
-    app.open_agent_picker(AgentPickerKind::Model);
+    app.open_agent_model_picker();
     paint(&mut app);
 
     // 1. 【Winc Agent】【模型选择】底栏默认只展示容量，点击后展开预设与自定义入口
@@ -177,8 +177,8 @@ fn model_hub_adjusts_builtin_context_limit_presets_and_custom_input_in_light_and
         app.hits.agent.hit_rect(AgentHit::PickerContextInput).is_some(),
         "点击自定义后应展开内联输入框"
     );
-    if let Some(AgentModal::Picker(pk)) = &mut app.agent.modal {
-        pk.context_input.set_text("invalid-ctx");
+    if let Some(AgentModal::ModelPicker(pk)) = &mut app.agent.modal {
+        pk.context.input.set_text("invalid-ctx");
     }
     let apply_r = app
         .hits
@@ -189,12 +189,12 @@ fn model_hub_adjusts_builtin_context_limit_presets_and_custom_input_in_light_and
         &mut app,
         (apply_r.x + apply_r.w / 2.0, apply_r.y + apply_r.h / 2.0),
     );
-    if let Some(AgentModal::Picker(pk)) = &app.agent.modal {
-        assert!(pk.context_error.is_some(), "非法上下文值应给出行内错误提示");
+    if let Some(AgentModal::ModelPicker(pk)) = &app.agent.modal {
+        assert!(pk.context.error.is_some(), "非法上下文值应给出行内错误提示");
     }
 
-    if let Some(AgentModal::Picker(pk)) = &mut app.agent.modal {
-        pk.context_input.set_text("256k");
+    if let Some(AgentModal::ModelPicker(pk)) = &mut app.agent.modal {
+        pk.context.input.set_text("256k");
     }
     paint(&mut app);
     let apply_r2 = app.hits.agent.hit_rect(AgentHit::PickerContextApply).unwrap();
@@ -227,7 +227,7 @@ fn model_hub_adjusts_builtin_context_limit_presets_and_custom_input_in_light_and
 
     // 5. 暗色主题下采集展开自定义输入框的视觉快照
     let (mut dark_app, dark_dir) = build_v10_app("agent-v10-model-ctx-dark", true);
-    dark_app.open_agent_picker(AgentPickerKind::Model);
+    dark_app.open_agent_model_picker();
     paint(&mut dark_app);
     let capacity = dark_app.hits.agent.hit_rect(AgentHit::PickerContextToggle).unwrap();
     click(&mut dark_app, (capacity.x + 5.0, capacity.y + 5.0));
@@ -245,8 +245,8 @@ fn model_hub_adjusts_builtin_context_limit_presets_and_custom_input_in_light_and
         .hit_rect(AgentHit::PickerContextCustomToggle)
         .unwrap();
     click(&mut dark_app, (dct.x + dct.w / 2.0, dct.y + dct.h / 2.0));
-    if let Some(AgentModal::Picker(pk)) = &mut dark_app.agent.modal {
-        pk.context_input.set_text("350k");
+    if let Some(AgentModal::ModelPicker(pk)) = &mut dark_app.agent.modal {
+        pk.context.input.set_text("350k");
     }
     shoot_v10(&mut dark_app, "agent-v10-model-context-custom-dark");
 

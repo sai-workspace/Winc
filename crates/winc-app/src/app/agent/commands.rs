@@ -35,7 +35,7 @@ impl App {
             "/bg-tools" | "/bg" => self.agent.push_toast("用法：/bg-tools，无需参数", true),
             "/model" => {
                 if rest.is_empty() {
-                    self.open_agent_picker(AgentPickerKind::Model);
+                    self.open_agent_model_picker();
                 } else {
                     self.apply_agent_model_by_query(rest);
                 }
@@ -216,7 +216,7 @@ impl App {
         let query = query.trim();
         let items = self.agent.config_options.iter()
             .find(|c| c.id == "model" || c.category == "model")
-            .map(|opt| super::model_search::model_items(opt, self.active_agent_backend_id() == "builtin"))
+            .map(|opt| super::model_search::model_entries(opt, self.active_agent_backend_id() == "builtin"))
             .unwrap_or_default();
         if items.is_empty() {
             // 1. 兼容未公布模型清单的后端
@@ -224,11 +224,9 @@ impl App {
         } else if let Some(index) = super::model_search::unique(&items, query) {
             self.apply_model_value(&items[index].id);
         } else {
-            self.open_agent_picker(AgentPickerKind::Model);
-            if let Some(super::AgentModal::Picker(picker)) = &mut self.agent.modal {
-                picker.filter.set_text(query);
-                picker.filter.set_caret(query.len(), false);
-                picker.sync_filter();
+            self.open_agent_model_picker();
+            if let Some(super::AgentModal::ModelPicker(picker)) = &mut self.agent.modal {
+                picker.set_query(query);
             }
         }
     }

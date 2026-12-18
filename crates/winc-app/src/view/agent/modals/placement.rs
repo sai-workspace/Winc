@@ -141,7 +141,9 @@ fn dialog_target_size(kind: ModalKind) -> (f32, f32) {
         ModalKind::WorkerDetail => (580.0, 486.0),
         ModalKind::Btw => (620.0, 500.0),
         ModalKind::PersonalHub => (660.0, 520.0),
-        ModalKind::Context | ModalKind::Picker | ModalKind::ImageViewer => unreachable!(),
+        ModalKind::Context | ModalKind::ModelPicker | ModalKind::Picker | ModalKind::ImageViewer => {
+            unreachable!()
+        }
     }
 }
 

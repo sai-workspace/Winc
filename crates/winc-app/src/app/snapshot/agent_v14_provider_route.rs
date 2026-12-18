@@ -17,7 +17,7 @@ use super::*;
 use crate::app::agent::acp_panel::AcpConfigHit;
 use crate::app::agent::connect::presets::PROVIDER_PRESETS;
 use crate::app::agent::connect::{ConnectModalState, ProvidersView};
-use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind, ConnectHit, RouteHubTab};
+use crate::app::agent::{AgentHit, AgentModal, ConnectHit, RouteHubTab};
 
 /// 【Winc Agent】【供应商导航】检验搜索、返回、长清单勾选与显式保存的完整流程。
 #[test]
@@ -92,19 +92,19 @@ fn model_catalog_preserves_active_and_searches_beyond_shortcuts() {
             }
         }).collect(),
     }];
-    app.open_agent_picker(AgentPickerKind::Model);
+    app.open_agent_model_picker();
     maybe_save_shot(&mut app, "08-model-shortcuts-dark");
-    let Some(AgentModal::Picker(p)) = &app.agent.modal else { unreachable!() };
+    let Some(AgentModal::ModelPicker(p)) = &app.agent.modal else { unreachable!() };
     assert_eq!(p.filtered_indices(), [7, 0, 1, 2, 3]);
     assert_eq!(p.selected, 0);
     assert!(app.hits.agent.hit_rect(AgentHit::PickerModelCatalog).is_some());
     app.handle_agent_hit_click(AgentHit::PickerModelCatalog, 0.0, 0.0);
     maybe_save_shot(&mut app, "09-model-catalog-dark");
-    let Some(AgentModal::Picker(p)) = &app.agent.modal else { unreachable!() };
+    let Some(AgentModal::ModelPicker(p)) = &app.agent.modal else { unreachable!() };
     assert_eq!(p.filtered_indices(), [0, 2, 4, 6, 1, 3, 5, 7]);
     assert_eq!(p.selected, 7);
     app.handle_agent_hit_click(AgentHit::PickerModelCatalog, 0.0, 0.0);
-    let Some(AgentModal::Picker(p)) = &mut app.agent.modal else { unreachable!() };
+    let Some(AgentModal::ModelPicker(p)) = &mut app.agent.modal else { unreachable!() };
     p.filter.set_text("model-6");
     p.sync_filter();
     assert_eq!(p.filtered_indices(), [6]);
@@ -115,7 +115,7 @@ fn model_catalog_preserves_active_and_searches_beyond_shortcuts() {
     assert!(provider.right() < row.x);
     click(&mut app, (provider.x + 8.0, provider.y + 8.0));
     paint(&mut app);
-    let Some(AgentModal::Picker(p)) = &mut app.agent.modal else { unreachable!() };
+    let Some(AgentModal::ModelPicker(p)) = &mut app.agent.modal else { unreachable!() };
     assert_eq!(p.filtered_indices(), [1, 3, 5, 7]);
     assert_eq!(p.selected, 3);
     p.filter.set_text("cloud/model-6");
@@ -141,7 +141,7 @@ fn model_hover_tracks_visible_rows_without_changing_selection() {
                 description: String::new(),
             }).collect(),
         }];
-        app.open_agent_picker(AgentPickerKind::Model);
+        app.open_agent_model_picker();
         paint(&mut app);
         // 1. 快捷列表把当前模型放在首行，第二行对应原始列表的第一项
         for (hit, expected) in [
@@ -166,7 +166,7 @@ fn model_hover_tracks_visible_rows_without_changing_selection() {
             }
             let tip = app.overlays.tooltip.last.borrow();
             assert_eq!(tip.as_ref().unwrap().1, expected);
-            let Some(AgentModal::Picker(p)) = &app.agent.modal else { unreachable!() };
+            let Some(AgentModal::ModelPicker(p)) = &app.agent.modal else { unreachable!() };
             assert_eq!(p.selected, 0);
         }
         app.pointer.mouse = (0.0, 0.0);
@@ -195,12 +195,12 @@ fn ambiguous_model_query_opens_picker_and_empty_enter_keeps_it_open() {
     app.execute_agent_input_text("/model sonnet-4".into());
     assert!(app.step_agent_modal_cursor(1));
     paint(&mut app);
-    let Some(AgentModal::Picker(p)) = &mut app.agent.modal else { unreachable!() };
+    let Some(AgentModal::ModelPicker(p)) = &mut app.agent.modal else { unreachable!() };
     assert_eq!(p.filter.text(), "sonnet-4");
     assert_eq!(p.selected, 1);
     p.filter.set_text("missing-model");
-    app.commit_agent_picker_selection(None);
-    assert!(matches!(app.agent.modal, Some(AgentModal::Picker(_))));
+    app.commit_agent_model_selection(None);
+    assert!(matches!(app.agent.modal, Some(AgentModal::ModelPicker(_))));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -455,10 +455,12 @@ fn runtime_model_picker_routes_dynamically_between_local_providers_and_acp() {
             },
         ],
     }];
-    app.open_agent_picker(AgentPickerKind::Model);
-    if let Some(AgentModal::Picker(pk)) = &app.agent.modal {
-        assert_eq!(pk.items[0].badge, "当前 · ollama");
-        assert_eq!(pk.items[1].badge, "deepseek");
+    app.open_agent_model_picker();
+    if let Some(AgentModal::ModelPicker(pk)) = &app.agent.modal {
+        assert!(pk.items[0].active);
+        assert_eq!(pk.items[0].provider.as_deref(), Some("ollama"));
+        assert_eq!(pk.items[1].provider.as_deref(), Some("deepseek"));
+        assert_eq!(pk.providers, ["ollama", "deepseek"]);
     } else {
         panic!("应打开模型路由选择器");
     }

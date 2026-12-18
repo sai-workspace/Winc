@@ -24,11 +24,11 @@ pub(super) mod inspector;
 pub(super) mod jev;
 pub(super) mod memory;
 pub(super) mod memory_detail;
+mod model_picker;
 pub(super) mod personal;
 pub(super) mod picker;
 pub(super) mod picker_chrome;
 pub(super) mod picker_context;
-mod picker_model;
 mod placement;
 pub(super) mod prompt_config;
 pub(super) mod route_hub;
@@ -63,6 +63,10 @@ pub(in crate::view) fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     // 1. 下拉选择器走触发锚定浮层
+    if matches!(modal_kind, ModalKind::ModelPicker) {
+        model_picker::draw_anchored(app, frame);
+        return;
+    }
     if matches!(modal_kind, ModalKind::Picker) {
         picker::draw_anchored(app, frame);
         return;
@@ -91,7 +95,7 @@ pub(in crate::view) fn draw_embedded_modal(app: &mut App, frame: &mut Frame<'_>,
     let Some(modal_kind) = modal_tag(app) else {
         return;
     };
-    if matches!(modal_kind, ModalKind::Picker) {
+    if matches!(modal_kind, ModalKind::ModelPicker | ModalKind::Picker) {
         return;
     }
     draw_modal_body(app, frame, modal_kind, body);
@@ -115,7 +119,7 @@ fn draw_modal_body(app: &mut App, frame: &mut Frame<'_>, modal_kind: ModalKind, 
         ModalKind::WorkerDetail => worker_detail::draw(app, frame, card),
         ModalKind::Btw => btw::draw(app, frame, card),
         ModalKind::PersonalHub => personal::draw(app, frame, card),
-        ModalKind::Picker => unreachable!(),
+        ModalKind::ModelPicker | ModalKind::Picker => unreachable!(),
     }
 }
 
@@ -162,6 +166,7 @@ pub(super) fn draw_modal_scrollbar(
 #[derive(Clone, Copy)]
 pub(super) enum ModalKind {
     Connect,
+    ModelPicker,
     Picker,
     Tree,
     Goal,
@@ -182,6 +187,7 @@ pub(super) enum ModalKind {
 fn modal_tag(app: &App) -> Option<ModalKind> {
     match app.agent.modal.as_ref()? {
         AgentModal::Connect(_) => Some(ModalKind::Connect),
+        AgentModal::ModelPicker(_) => Some(ModalKind::ModelPicker),
         AgentModal::Picker(_) => Some(ModalKind::Picker),
         AgentModal::Tree(_) => Some(ModalKind::Tree),
         AgentModal::Goal(_) => Some(ModalKind::Goal),

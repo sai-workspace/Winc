@@ -4,7 +4,7 @@
 use super::*;
 use crate::app::agent::codemode_panel::CodeModeHit;
 use crate::app::agent::{
-    AgentHit, AgentModal, AgentPickerKind, ConnectHit, RouteHubTab, SettingsAgentSubpage,
+    AgentHit, AgentModal, ConnectHit, RouteHubTab, SettingsAgentSubpage,
 };
 use crate::layout::{Setting, SettingsPage, SettingsPart};
 use winc_agent::acp::SystemPromptSnapshot;
@@ -283,7 +283,7 @@ fn narrow_dock_dialogs_avoid_crushing_and_context_aligns_with_dock_side() {
     app.agent.width = 310.0;
     app.relayout();
     paint(&mut app);
-    app.open_agent_picker(AgentPickerKind::Model);
+    app.open_agent_model_picker();
     paint(&mut app);
     let picker_card = app.hits.agent.modal_card.expect("Model 选择器矩形");
     assert!(

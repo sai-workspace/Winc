@@ -60,32 +60,24 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             }
         }
         AgentHit::PickerItem(_) | AgentHit::PickerModelCatalog => {
-            let Some(crate::app::agent::AgentModal::Picker(p)) = &app.agent.modal else { return None };
-            if p.kind != crate::app::agent::AgentPickerKind::Model {
+            let Some(crate::app::agent::AgentModal::ModelPicker(p)) = &app.agent.modal else {
                 return None;
-            }
+            };
             if let AgentHit::PickerItem(pos) = hit {
                 let item = p.items.get(*p.filtered_indices().get(pos)?)?;
-                let label = item.label.trim();
-                let mut text = if label.is_empty() || label == item.id {
-                    item.id.clone()
-                } else {
-                    format!("{label}\n{}", item.id)
-                };
-                if item.active {
-                    text.insert_str(0, "当前模型 · ");
-                }
-                text
-            } else if p.compact_models() {
+                item.tooltip_text()
+            } else if p.is_compact() {
                 "显示全部模型".to_owned()
             } else {
                 "返回快捷模型列表".to_owned()
             }
         }
         AgentHit::PickerProvider(i) | AgentHit::PickerBackendTab(i) => {
-            let Some(crate::app::agent::AgentModal::Picker(p)) = &app.agent.modal else { return None };
+            let Some(crate::app::agent::AgentModal::ModelPicker(p)) = &app.agent.modal else {
+                return None;
+            };
             if matches!(hit, AgentHit::PickerProvider(_)) {
-                format!("筛选供应商 · {}", p.items.get(i)?.provider())
+                format!("筛选供应商 · {}", p.providers.get(i)?)
             } else {
                 let tab = p.route_tabs.get(i)?;
                 if tab.is_local_provider {

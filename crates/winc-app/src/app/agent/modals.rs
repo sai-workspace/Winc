@@ -13,6 +13,7 @@ use winc_agent::acp::{
 
 use super::connect::ConnectModalState;
 pub(crate) use super::elicitation::ElicitationModalState;
+pub(crate) use super::model_picker::ModelPickerState;
 pub(crate) use super::tree_view::{TreeDisplayRow, TreeViewerState};
 use super::App;
 use crate::app::Focus;
@@ -35,7 +36,136 @@ impl PermissionModalState {
     }
 }
 
-pub(crate) use super::model_context::{AgentPickerItem, AgentPickerKind, AgentPickerState};
+/// 通用单列下拉选择器分类（独立模型与路由浮层已拆分至 `AgentModal::ModelPicker`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AgentPickerKind {
+    Width,
+    Effort,
+    Mode,
+    Backend,
+    Session,
+    Workspace,
+}
+
+/// 通用选择器列表单行数据。
+#[derive(Debug, Clone)]
+pub(crate) struct AgentPickerItem {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) detail: String,
+    pub(crate) badge: String,
+    pub(crate) active: bool,
+}
+
+/// 纯粹的通用单列下拉选择器浮层状态。
+pub(crate) struct AgentPickerState {
+    pub(crate) kind: AgentPickerKind,
+    pub(crate) title: String,
+    pub(crate) items: Vec<AgentPickerItem>,
+    pub(crate) filter: TextField,
+    pub(crate) selected: usize,
+    /// 列表纵向内容滚动偏移（逻辑像素；由滚轮/滚动条独立驱动，不强制切换选中条目）。
+    pub(crate) scroll: f32,
+    /// 上一帧绘制计算出的最大纵向可滚偏移（逻辑像素，供滚轮即刻钳位）。
+    pub(crate) max_scroll: f32,
+    /// 是否需在下一帧绘制时将 `selected` 滚入可见区域（仅首次打开、键盘导航或筛选变化时置位）。
+    pub(crate) reveal_selected: bool,
+    /// 上一帧绘制时的搜索筛选词快照，用于感知输入变化并复位滚动偏移。
+    pub(crate) last_filter: String,
+}
+
+impl AgentPickerState {
+    /// 构造通用下拉选择器状态。
+    pub(crate) fn new(
+        kind: AgentPickerKind,
+        title: String,
+        items: Vec<AgentPickerItem>,
+        selected: usize,
+    ) -> Self {
+        Self {
+            kind,
+            title,
+            items,
+            filter: TextField::default(),
+            selected,
+            scroll: 0.0,
+            max_scroll: 0.0,
+            reveal_selected: true,
+            last_filter: String::new(),
+        }
+    }
+
+    /// 判断当前选择器是否需要显示内联搜索框（会话列表或超过 6 项时启用，短列表直接紧凑展示）。
+    pub(crate) fn shows_search(&self) -> bool {
+        matches!(self.kind, AgentPickerKind::Session) || self.items.len() > 6
+    }
+
+    /// 按当前筛选词返回匹配条目在 `items` 中的下标列表。
+    pub(crate) fn filtered_indices(&self) -> Vec<usize> {
+        if !self.shows_search() {
+            return (0..self.items.len()).collect();
+        }
+        let q = self.filter.text().trim().to_ascii_lowercase();
+        self.items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                q.is_empty()
+                    || item.label.to_ascii_lowercase().contains(&q)
+                    || item.id.to_ascii_lowercase().contains(&q)
+                    || item.detail.to_ascii_lowercase().contains(&q)
+                    || item.badge.to_ascii_lowercase().contains(&q)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// 在绘制、移动和确认前同步查询词变化，避免连续输入时使用上一帧行号。
+    pub(crate) fn sync_filter(&mut self) {
+        if self.shows_search() && self.last_filter != self.filter.text() {
+            self.last_filter = self.filter.text().to_owned();
+            self.scroll = 0.0;
+            self.selected = 0;
+            self.reveal_selected = true;
+        }
+    }
+
+    /// 按方向键循环移动选中行，返回是否需要重绘。
+    pub(crate) fn step(&mut self, delta: isize) -> bool {
+        self.sync_filter();
+        let count = self.filtered_indices().len();
+        if count > 0 {
+            self.selected = (self.selected as isize + delta).rem_euclid(count as isize) as usize;
+            self.reveal_selected = true;
+            return true;
+        }
+        false
+    }
+
+    /// 返回当前搜索框引用（仅启用搜索栏时可聚焦）。
+    pub(crate) fn focused_field_mut(&mut self) -> Option<&mut TextField> {
+        self.shows_search().then_some(&mut self.filter)
+    }
+
+    /// 检测坐标是否命中可见搜索输入框。
+    pub(crate) fn contains_field_point(&self, x: f32, y: f32) -> bool {
+        self.shows_search() && self.filter.view.area.contains(x, y)
+    }
+
+    /// 响应滚轮滚动列表内容，返回滚动偏移是否发生变化。
+    pub(crate) fn scroll_by(&mut self, dy: f32, fallback_max: f32) -> bool {
+        let max = self.max_scroll.max(fallback_max);
+        if max > 0.0 {
+            let next = (self.scroll - dy).clamp(0.0, max);
+            if (next - self.scroll).abs() > 0.01 {
+                self.scroll = next;
+                self.reveal_selected = false;
+                return true;
+            }
+        }
+        false
+    }
+}
 
 /// `/goal` 长程自治目标设置弹窗状态。
 pub(crate) struct GoalModalState {
@@ -58,6 +188,7 @@ pub(crate) struct InspectorModalState {
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum AgentModal {
     Connect(ConnectModalState),
+    ModelPicker(ModelPickerState),
     Picker(AgentPickerState),
     Tree(TreeViewerState),
     Goal(GoalModalState),
@@ -100,7 +231,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 打开指定类别的 Agent 搜索选择器（模型、思考深度、模式、后端、会话历史）。
+    /// 打开指定类别的 Agent 通用下拉选择器（思考深度、模式、后端、会话历史、宽度等）。
     pub(crate) fn open_agent_picker(&mut self, kind: AgentPickerKind) {
         self.ensure_agent_started();
         let (title, items): (String, Vec<AgentPickerItem>) = match kind {
@@ -114,18 +245,6 @@ impl App {
                     active: width == self.agent.prefs.display_width,
                 }).collect();
                 ("显示宽度".into(), items)
-            }
-            AgentPickerKind::Model => {
-                let is_builtin = self.active_agent_backend_id() == "builtin";
-                let opt = self
-                    .agent
-                    .config_options
-                    .iter()
-                    .find(|c| c.id == "model" || c.category == "model");
-                let list = opt
-                    .map(|c| super::model_search::model_items(c, is_builtin))
-                    .unwrap_or_default();
-                ("切换路由与模型 (/model · /connect)".into(), list)
             }
             AgentPickerKind::Effort => {
                 let opt = self
@@ -185,10 +304,7 @@ impl App {
         };
 
         let selected = items.iter().position(|i| i.active).unwrap_or(0);
-        let mut picker = AgentPickerState::new(kind, title, items, selected);
-        if kind == AgentPickerKind::Model {
-            picker.route_tabs = self.agent_route_tabs();
-        }
+        let picker = AgentPickerState::new(kind, title, items, selected);
         self.agent.modal = Some(AgentModal::Picker(picker));
         self.focus = Focus::Agent(super::AgentFocus::Modal);
         self.reset_blink();
@@ -207,14 +323,8 @@ impl App {
             .get(target_idx)
             .and_then(|&orig_idx| picker.items.get(orig_idx))
             .cloned();
-        if chosen.is_none() && picker.kind == AgentPickerKind::Model {
-            self.agent.modal = Some(AgentModal::Picker(picker));
-            self.request_redraw();
-            return;
-        }
         if let Some(item) = chosen {
             match picker.kind {
-                AgentPickerKind::Model => self.apply_model_value(&item.id),
                 AgentPickerKind::Width => self.set_agent_width(&item.id),
                 AgentPickerKind::Effort => {
                     self.apply_agent_config_option("thought_level", &item.id);
@@ -461,15 +571,8 @@ impl App {
             return self.connect_focused_field_mut();
         }
         match &mut self.agent.modal {
-            Some(AgentModal::Picker(p)) => {
-                if p.context_custom_open && p.context_focus {
-                    Some(&mut p.context_input)
-                } else if p.shows_search() {
-                    Some(&mut p.filter)
-                } else {
-                    None
-                }
-            }
+            Some(AgentModal::ModelPicker(p)) => p.focused_field_mut(),
+            Some(AgentModal::Picker(p)) => p.focused_field_mut(),
             Some(AgentModal::Goal(g)) => match g.focused_field {
                 1 => Some(&mut g.token_budget),
                 2 => Some(&mut g.max_turns),

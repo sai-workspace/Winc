@@ -500,7 +500,7 @@ impl App {
             AgentHit::ComposerGitBranch => {}
             AgentHit::ComposerCodeMode => self.open_agent_codemode_modal(),
             AgentHit::ComposerPickMode => self.open_agent_picker(super::AgentPickerKind::Mode),
-            AgentHit::ComposerPickModel => self.open_agent_picker(super::AgentPickerKind::Model),
+            AgentHit::ComposerPickModel => self.open_agent_model_picker(),
             AgentHit::ComposerPickEffort => self.open_agent_picker(super::AgentPickerKind::Effort),
             AgentHit::ComposerContextMeter => self.open_agent_context_window(),
             AgentHit::ComposerSubmit => {
@@ -517,33 +517,34 @@ impl App {
                 let _ = self.close_agent_modal();
             }
             AgentHit::Connect(action) => self.handle_agent_connect_hit(action, x, y),
-            AgentHit::PickerItem(idx) => self.commit_agent_picker_selection(Some(idx)),
+            AgentHit::PickerItem(idx) => match self.agent.modal {
+                Some(AgentModal::ModelPicker(_)) => self.commit_agent_model_selection(Some(idx)),
+                _ => self.commit_agent_picker_selection(Some(idx)),
+            },
             AgentHit::PickerItemClose(idx) => self.close_agent_picker_session_tab(idx),
-            AgentHit::PickerBackendTab(idx) => {
-                if let Some(AgentModal::Picker(p)) = &self.agent.modal && let Some(tab) = p.route_tabs.get(idx) {
-                    let spec = tab.spec_id.clone();
-                    let active = tab.active;
-                    let _ = self.close_agent_modal();
-                    if !active {
-                        self.switch_agent_backend(&spec);
-                    }
-                }
-            }
-            AgentHit::PickerAddProvider => {
+            AgentHit::PickerAddWorkspace => {
                 let _ = self.close_agent_modal();
-                self.open_agent_route_hub();
+                self.trigger_agent_switch_workspace_dialog();
             }
-            AgentHit::PickerSearchField
+            AgentHit::PickerSearchField => {
+                if let Some(AgentModal::ModelPicker(p)) = &mut self.agent.modal {
+                    p.focus_search();
+                }
+                self.focus = Focus::Agent(super::AgentFocus::Modal);
+                self.click_field(x, y);
+                self.request_redraw();
+            }
+            AgentHit::PickerBackendTab(_)
+            | AgentHit::PickerAddProvider
             | AgentHit::PickerProvider(_)
             | AgentHit::PickerContextToggle
             | AgentHit::PickerModelCatalog
-            | AgentHit::PickerAddWorkspace
             | AgentHit::PickerEffortOption(_)
             | AgentHit::PickerContextOption(_)
             | AgentHit::PickerContextCustomToggle
             | AgentHit::PickerContextInput
             | AgentHit::PickerContextApply => {
-                self.handle_agent_picker_control_hit(hit, x, y);
+                self.handle_agent_model_picker_hit(hit, x, y);
             }
             AgentHit::TreeItem(row_idx) => {
                 let double = self.click_count(x, y) >= 2;

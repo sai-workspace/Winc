@@ -10,198 +10,8 @@ use winc_agent::kernel::context_budget::{
 };
 
 use super::modals::AgentModal;
-use super::{AgentHit, App, Focus};
-use crate::field::TextField;
-
-/// 统一 Agent 高级选择器分类。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AgentPickerKind {
-    Width,
-    Model,
-    Effort,
-    Mode,
-    Backend,
-    Session,
-    Workspace,
-}
-
-/// 选择器列表单行数据。
-#[derive(Debug, Clone)]
-pub(crate) struct AgentPickerItem {
-    pub(crate) id: String,
-    pub(crate) label: String,
-    pub(crate) detail: String,
-    pub(crate) badge: String,
-    pub(crate) active: bool,
-}
-
-/// 可搜索统一选择器浮层状态。
-pub(crate) struct AgentPickerState {
-    pub(crate) kind: AgentPickerKind,
-    pub(crate) title: String,
-    pub(crate) items: Vec<AgentPickerItem>,
-    pub(crate) filter: TextField,
-    pub(crate) selected: usize,
-    /// 列表纵向内容滚动偏移（逻辑像素；由滚轮/滚动条独立驱动，不强制切换选中条目）。
-    pub(crate) scroll: f32,
-    /// 上一帧绘制计算出的最大纵向可滚偏移（逻辑像素，供滚轮即刻钳位）。
-    pub(crate) max_scroll: f32,
-    /// 是否需在下一帧绘制时将 `selected` 滚入可见区域（仅首次打开、键盘导航或筛选变化时置位）。
-    pub(crate) reveal_selected: bool,
-    /// 上一帧绘制时的搜索筛选词快照，用于感知输入变化并复位滚动偏移。
-    pub(crate) last_filter: String,
-    pub(crate) model_catalog: bool,
-    pub(crate) provider_filter: Option<String>,
-    pub(crate) rail_scroll: f32,
-    pub(crate) rail_max: f32,
-    pub(crate) rail_area: cpui_render::Rect,
-    pub(crate) context_open: bool,
-    /// 模型配置浮层：是否展开自定义上下文上限输入行。
-    pub(crate) context_custom_open: bool,
-    /// 模型配置浮层：当前键盘输入是否聚焦在自定义上下文输入框（`false` 时归属搜索框）。
-    pub(crate) context_focus: bool,
-    /// 模型配置浮层：自定义上下文上限输入文本框（支持 `256k` / `1m` / `max`）。
-    pub(crate) context_input: TextField,
-    /// 模型配置浮层：自定义上下文上限输入校验错误提示。
-    pub(crate) context_error: Option<String>,
-    /// 模型配置浮层：打开时缓存的「本地供应商 | ACP 后端」路由标签（避免每帧读盘 `models.json` 与遍历 `$PATH`）。
-    pub(crate) route_tabs: Vec<super::sessions::AgentRouteTab>,
-}
-
-impl AgentPickerState {
-    /// 构造带默认上下文编辑状态的选择器实例。
-    ///
-    /// 参数:
-    /// - `kind`: 选择器类型
-    /// - `title`: 浮层标题
-    /// - `items`: 候选项列表
-    /// - `selected`: 初始选中行下标
-    ///
-    /// 返回:
-    /// - 初始化完成的 `AgentPickerState`
-    pub(crate) fn new(
-        kind: AgentPickerKind,
-        title: String,
-        items: Vec<AgentPickerItem>,
-        selected: usize,
-    ) -> Self {
-        let mut picker = Self {
-            kind,
-            title,
-            items,
-            filter: TextField::default(),
-            selected,
-            scroll: 0.0,
-            max_scroll: 0.0,
-            reveal_selected: true,
-            last_filter: String::new(),
-            model_catalog: false,
-            provider_filter: None,
-            rail_scroll: 0.0,
-            rail_max: 0.0,
-            rail_area: cpui_render::Rect::new(0.0, 0.0, 0.0, 0.0),
-            context_open: false,
-            context_custom_open: false,
-            context_focus: false,
-            context_input: TextField::default(),
-            context_error: None,
-            route_tabs: Vec::new(),
-        };
-        if picker.compact_models() {
-            picker.selected = 0;
-        }
-        picker
-    }
-
-    /// 判断当前浮层是否只显示快捷模型，输入查询词时始终搜索完整列表。
-    pub(crate) fn compact_models(&self) -> bool {
-        self.kind == AgentPickerKind::Model && self.items.len() > 6
-            && !self.model_catalog && self.provider_filter.is_none() && self.filter.text().is_empty()
-    }
-
-    /// 展开或收起完整模型目录，返回快捷列表时清空筛选，保持当前模型可见。
-    pub(super) fn toggle_model_catalog(&mut self) {
-        self.model_catalog = self.compact_models();
-        self.provider_filter = None;
-        self.context_focus = false;
-        self.filter.set_text("");
-        self.last_filter.clear();
-        self.scroll = 0.0;
-        self.selected = self.filtered_indices().iter().position(|&i| self.items[i].active).unwrap_or(0);
-        self.reveal_selected = true;
-    }
-
-    /// 判断当前选择器是否需要显示内联搜索框（模型/会话列表或超过 6 项时启用，短列表直接紧凑展示）。
-    pub(crate) fn shows_search(&self) -> bool {
-        matches!(self.kind, AgentPickerKind::Model | AgentPickerKind::Session)
-            || self.items.len() > 6
-    }
-
-    /// 按当前筛选词返回匹配条目在 `items` 中的下标列表。
-    pub(crate) fn filtered_indices(&self) -> Vec<usize> {
-        if self.kind == AgentPickerKind::Model {
-            if let Some(provider) = &self.provider_filter && self.filter.text().is_empty() {
-                return self.items.iter().enumerate().filter_map(|(i, item)| {
-                    (item.provider() == provider).then_some(i)
-                }).collect();
-            }
-            if self.compact_models() {
-                return super::model_search::shortcuts(&self.items);
-            }
-            if self.model_catalog && self.filter.text().is_empty() {
-                let mut indices: Vec<_> = (0..self.items.len()).collect();
-                indices.sort_by_key(|&i| self.items[i].provider());
-                return indices;
-            }
-            return super::model_search::matches(&self.items, self.filter.text());
-        }
-        if !self.shows_search() {
-            return (0..self.items.len()).collect();
-        }
-        let q = self.filter.text().trim().to_ascii_lowercase();
-        self.items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| {
-                q.is_empty()
-                    || item.label.to_ascii_lowercase().contains(&q)
-                    || item.id.to_ascii_lowercase().contains(&q)
-                    || item.detail.to_ascii_lowercase().contains(&q)
-                    || item.badge.to_ascii_lowercase().contains(&q)
-            })
-            .map(|(i, _)| i)
-            .collect()
-    }
-
-    /// 在绘制、移动和确认前同步查询，避免连续输入时使用上一帧的行号。
-    pub(crate) fn sync_filter(&mut self) {
-        if self.shows_search() && self.last_filter != self.filter.text() {
-            self.last_filter = self.filter.text().to_owned();
-            self.scroll = 0.0;
-            self.selected = if self.kind == AgentPickerKind::Model && self.last_filter.is_empty() {
-                self.filtered_indices().iter().position(|&i| self.items[i].active).unwrap_or(0)
-            } else {
-                0
-            };
-            self.reveal_selected = true;
-        }
-    }
-
-    /// 用最新候选刷新当前浮层，保留选中模型的完整 ID，首次加载定位当前模型。
-    pub(super) fn refresh_models(&mut self, items: Vec<AgentPickerItem>) {
-        self.sync_filter();
-        let old = self.filtered_indices().get(self.selected).map(|&i| self.items[i].id.clone());
-        self.items = items;
-        if let Some(provider) = &self.provider_filter && !self.items.iter().any(|i| i.provider() == provider) {
-            self.provider_filter = None;
-        }
-        let filtered = self.filtered_indices();
-        let next = filtered.iter().position(|&i| Some(&self.items[i].id) == old.as_ref())
-            .or_else(|| filtered.iter().position(|&i| self.items[i].active)).unwrap_or(0);
-        self.reveal_selected |= next != self.selected;
-        self.selected = next;
-    }
-}
+use super::model_picker::ModelPickerFocus;
+use super::App;
 
 /// 供模型配置浮层渲染的单个上下文上限预设按钮。
 #[derive(Debug, Clone)]
@@ -230,26 +40,6 @@ pub(crate) struct ModelContextLimitView {
 }
 
 impl App {
-    /// 【Winc Agent】【模型导航】处理目录切换和逐级返回，返回是否消费按键。
-    pub(super) fn model_catalog_key(&mut self, escape: bool) -> bool {
-        let Some(AgentModal::Picker(p)) = &mut self.agent.modal else { return false };
-        if p.kind != AgentPickerKind::Model || p.context_focus {
-            return false;
-        }
-        if escape && !p.filter.text().is_empty() {
-            p.filter.set_text("");
-            p.sync_filter();
-        } else if p.context_open && escape {
-            p.context_open = false;
-        } else if p.provider_filter.is_some() || p.model_catalog || (!escape && p.compact_models()) {
-            p.toggle_model_catalog();
-        } else {
-            return false;
-        }
-        self.request_redraw();
-        true
-    }
-
     /// 从当前会话 `config_options` 解析内置内核上下文上限快捷调节视图；非内置后端或无该选项时返回 `None`。
     ///
     /// 返回:
@@ -262,119 +52,10 @@ impl App {
         Some(build_context_limit_view(opt, self.agent.transcript.context_window))
     }
 
-    /// 统一处理模型配置浮层中的内联控件点击（搜索框、思考强度滑块、上下文预设与自定义输入）。
-    ///
-    /// 参数:
-    /// - `hit`: 命中的 Picker 扩展控件
-    /// - `x`: 点击窗口横坐标
-    /// - `y`: 点击窗口纵坐标
-    pub(in crate::app) fn handle_agent_picker_control_hit(&mut self, hit: AgentHit, x: f32, y: f32) {
-        match hit {
-            AgentHit::PickerProvider(idx) => {
-                if let Some(AgentModal::Picker(p)) = &mut self.agent.modal
-                    && let Some(item) = p.items.get(idx) {
-                    let provider = item.provider().to_owned();
-                    let select = p.provider_filter.as_ref() != Some(&provider);
-                    p.toggle_model_catalog();
-                    p.model_catalog = false;
-                    p.provider_filter = select.then_some(provider);
-                    p.selected = p.filtered_indices().iter().position(|&i| p.items[i].active).unwrap_or(0);
-                }
-                self.request_redraw();
-            }
-            AgentHit::PickerContextToggle => {
-                if let Some(AgentModal::Picker(p)) = &mut self.agent.modal {
-                    p.context_open = !p.context_open;
-                    p.context_focus = false;
-                    p.reveal_selected = true;
-                }
-                self.request_redraw();
-            }
-            AgentHit::PickerModelCatalog => {
-                if let Some(AgentModal::Picker(p)) = &mut self.agent.modal {
-                    p.toggle_model_catalog();
-                }
-                self.request_redraw();
-            }
-            AgentHit::PickerSearchField => {
-                if let Some(AgentModal::Picker(p)) = &mut self.agent.modal {
-                    p.context_focus = false;
-                }
-                self.focus = Focus::Agent(super::AgentFocus::Modal);
-                self.click_field(x, y);
-                self.request_redraw();
-            }
-            AgentHit::PickerAddWorkspace => {
-                let _ = self.close_agent_modal();
-                self.trigger_agent_switch_workspace_dialog();
-            }
-            AgentHit::PickerEffortOption(idx) => {
-                let chosen = self
-                    .agent
-                    .config_options
-                    .iter()
-                    .find(|c| c.id == "thought_level" || c.category == "thought_level")
-                    .and_then(|opt| opt.options.get(idx).map(|c| (opt.id.clone(), c.value.clone())));
-                if let Some((cid, val)) = chosen {
-                    self.apply_agent_config_option(&cid, &val);
-                    self.request_redraw();
-                }
-            }
-            AgentHit::PickerContextOption(opt_idx) => {
-                let chosen = find_context_limit_option(&self.agent.config_options)
-                    .and_then(|opt| opt.options.get(opt_idx).map(|c| (opt.id.clone(), c.value.clone())));
-                if let Some((cid, val)) = chosen {
-                    self.apply_agent_context_limit_value(&cid, &val);
-                }
-            }
-            AgentHit::PickerContextCustomToggle => {
-                let prefill = self
-                    .agent_model_context_limit_view()
-                    .and_then(|v| {
-                        v.active_custom_label.or_else(|| {
-                            v.is_overridden
-                                .then(|| format_context_tokens(v.effective_tokens))
-                        })
-                    });
-                if let Some(AgentModal::Picker(p)) = &mut self.agent.modal {
-                    p.context_custom_open = !p.context_custom_open;
-                    p.context_error = None;
-                    if p.context_custom_open {
-                        if let Some(text) = prefill {
-                            p.context_input.set_text(&text);
-                        } else {
-                            p.context_input.set_text("");
-                        }
-                        p.context_focus = true;
-                    } else {
-                        p.context_focus = false;
-                    }
-                }
-                self.focus = Focus::Agent(super::AgentFocus::Modal);
-                self.reset_blink();
-                self.request_redraw();
-            }
-            AgentHit::PickerContextInput => {
-                if let Some(AgentModal::Picker(p)) = &mut self.agent.modal {
-                    p.context_custom_open = true;
-                    p.context_focus = true;
-                    p.context_error = None;
-                }
-                self.focus = Focus::Agent(super::AgentFocus::Modal);
-                self.click_field(x, y);
-                self.request_redraw();
-            }
-            AgentHit::PickerContextApply => {
-                self.submit_agent_picker_custom_context();
-            }
-            _ => {}
-        }
-    }
-
     /// 校验并应用模型配置浮层中用户输入的自定义上下文大小（支持 `256k`、`350000`、`1m`、`max`）。
-    pub(crate) fn submit_agent_picker_custom_context(&mut self) {
+    pub(crate) fn submit_agent_model_custom_context(&mut self) {
         let raw = match &self.agent.modal {
-            Some(AgentModal::Picker(p)) => p.context_input.text().trim().to_owned(),
+            Some(AgentModal::ModelPicker(p)) => p.context.input.text().trim().to_owned(),
             _ => return,
         };
         let config_id = find_context_limit_option(&self.agent.config_options)
@@ -387,18 +68,18 @@ impl App {
                 let wire_value = parsed
                     .map(|v| v.to_string())
                     .unwrap_or_else(|| "max".to_owned());
-                if let Some(AgentModal::Picker(p)) = &mut self.agent.modal {
-                    p.context_error = None;
-                    p.context_custom_open = false;
-                    p.context_focus = false;
+                if let Some(AgentModal::ModelPicker(p)) = &mut self.agent.modal {
+                    p.context.error = None;
+                    p.context.custom_open = false;
+                    p.focus = ModelPickerFocus::Search;
                 }
                 self.apply_agent_context_limit_value(&config_id, &wire_value);
             }
             Err(err) => {
-                if let Some(AgentModal::Picker(p)) = &mut self.agent.modal {
-                    p.context_error = Some(err);
-                    p.context_custom_open = true;
-                    p.context_focus = true;
+                if let Some(AgentModal::ModelPicker(p)) = &mut self.agent.modal {
+                    p.context.error = Some(err);
+                    p.context.custom_open = true;
+                    p.focus = ModelPickerFocus::ContextInput;
                 }
                 self.request_redraw();
             }
@@ -410,7 +91,7 @@ impl App {
     /// 参数:
     /// - `config_id`: 配置项 ID（`context_limit`）
     /// - `value`: 规范化配置值（正整数字符串或 `"max"`）
-    fn apply_agent_context_limit_value(&mut self, config_id: &str, value: &str) {
+    pub(super) fn apply_agent_context_limit_value(&mut self, config_id: &str, value: &str) {
         let parsed = parse_context_tokens(value).ok().flatten();
         let cap = find_context_limit_option(&self.agent.config_options)
             .map(extract_model_capacity)
@@ -448,11 +129,11 @@ impl App {
         if effective > 0 {
             self.agent.transcript.context_window = effective;
         }
-        if let Some(AgentModal::Picker(p)) = &mut self.agent.modal {
-            p.context_error = None;
+        if let Some(AgentModal::ModelPicker(p)) = &mut self.agent.modal {
+            p.context.error = None;
             if value.eq_ignore_ascii_case("max") || is_standard_preset_value(value) {
-                p.context_custom_open = false;
-                p.context_focus = false;
+                p.context.custom_open = false;
+                p.focus = ModelPickerFocus::Search;
             }
         }
 

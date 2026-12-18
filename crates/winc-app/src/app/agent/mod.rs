@@ -41,6 +41,7 @@ pub mod memory_panel;
 pub mod modals;
 pub mod model_context;
 pub mod model_logos;
+pub mod model_picker;
 mod model_search;
 pub mod panel_motion;
 pub mod path_links;

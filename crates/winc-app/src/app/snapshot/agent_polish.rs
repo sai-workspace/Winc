@@ -10,7 +10,7 @@ use winc_agent::transcript::{QuestionAnswer, QuestionRecord, QuestionRecordItem}
 
 use super::*;
 use crate::app::Focus;
-use crate::app::agent::modals::{AgentPickerItem, AgentPickerState};
+use crate::app::agent::model_picker::{ModelEntry, ModelPickerState};
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 
 /// 辅助函数：打开并稳定展开 Agent 面板（不启动后台真实内核进程）。
@@ -336,29 +336,27 @@ fn synara_narrow_dock_busy_error_copy_and_dark_picker_bounds() {
     shoot_polish(&mut app, "agent-synara-dark-narrow-error");
 
     // 4. 验证暗色模型选择器滚动条、过界选中钳位与空匹配提示
-    let items: Vec<AgentPickerItem> = (0..14)
-        .map(|i| AgentPickerItem {
+    let items: Vec<ModelEntry> = (0..14)
+        .map(|i| ModelEntry {
             id: format!("model-{i}"),
+            provider: None,
+            model_name: format!("model-{i}"),
             label: if i == 3 {
                 "Claude-3.7-Sonnet".into()
             } else {
                 format!("Provider Model #{i}")
             },
             detail: format!("provider/model-{i} · 200k context"),
-            badge: if i == 0 { "推荐".into() } else { String::new() },
             active: i == 0,
         })
         .collect();
-    app.agent.modal = Some(AgentModal::Picker(AgentPickerState::new(
-        AgentPickerKind::Model,
-        "选择模型 (/model)".into(),
-        items,
-        2,
-    )));
+    let mut model_picker = ModelPickerState::new(items, Vec::new());
+    model_picker.selected = 2;
+    app.agent.modal = Some(AgentModal::ModelPicker(model_picker));
     app.focus = Focus::Agent(crate::app::AgentFocus::Modal);
     shoot_polish(&mut app, "agent-synara-dark-picker");
 
-    if let Some(AgentModal::Picker(p)) = app.agent.modal.as_mut() {
+    if let Some(AgentModal::ModelPicker(p)) = app.agent.modal.as_mut() {
         p.selected = 12;
         p.filter.set_text("claude");
     }
@@ -372,7 +370,7 @@ fn synara_narrow_dock_busy_error_copy_and_dark_picker_bounds() {
         "clamped filtered picker item must remain visible"
     );
 
-    if let Some(AgentModal::Picker(p)) = app.agent.modal.as_mut() {
+    if let Some(AgentModal::ModelPicker(p)) = app.agent.modal.as_mut() {
         p.filter.set_text("no-match-zzz");
     }
     paint(&mut app);
@@ -594,7 +592,7 @@ fn synara_adapted_tool_cards_and_anchored_popovers() {
     shoot_polish(&mut app, "agent-synara-tool-cards-light");
 
     // 2. 验证锚定下拉浮层（Model 靠输入台模型键上方弹出，宽度紧凑非居中大弹窗）
-    app.open_agent_picker(AgentPickerKind::Model);
+    app.open_agent_model_picker();
     shoot_polish(&mut app, "agent-synara-popover-model-light");
     let model_card = app.hits.agent.modal_card.expect("anchored model popover");
     let composer_card = app.hits.agent.composer_card.expect("composer card rect");

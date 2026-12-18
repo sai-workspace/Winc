@@ -2,23 +2,10 @@
 
 use winc_agent::acp::ConfigOption;
 
-use super::modals::AgentPickerItem;
-
-impl AgentPickerItem {
-    /// 从内置模型完整引用提取供应商，外部后端的路径不作为来源。
-    pub(crate) fn provider(&self) -> &str {
-        self.id
-            .split_once('/')
-            .map(|(provider, _)| provider)
-            .filter(|&provider| {
-                self.badge == provider || self.badge.strip_prefix("当前 · ") == Some(provider)
-            })
-            .unwrap_or("")
-    }
-}
+use super::model_picker::ModelEntry;
 
 /// 返回快捷列表原始下标，优先当前模型，再按供应商各选一项，最后按原顺序补足。
-pub(super) fn shortcuts(items: &[AgentPickerItem]) -> Vec<usize> {
+pub(super) fn shortcuts(items: &[ModelEntry]) -> Vec<usize> {
     let mut result: Vec<_> = items
         .iter()
         .position(|item| item.active)
@@ -33,7 +20,7 @@ pub(super) fn shortcuts(items: &[AgentPickerItem]) -> Vec<usize> {
                 || (distinct
                     && result
                         .iter()
-                        .any(|&j| items[j].provider() == item.provider()))
+                        .any(|&j| items[j].provider_str() == item.provider_str()))
             {
                 continue;
             }
@@ -43,28 +30,28 @@ pub(super) fn shortcuts(items: &[AgentPickerItem]) -> Vec<usize> {
     result
 }
 
-/// 用模型配置和内置路由标识构造列表，保留完整 ID 供提交时使用。
-pub(super) fn model_items(opt: &ConfigOption, builtin: bool) -> Vec<AgentPickerItem> {
+/// 用模型配置与内置路由标识构造结构化模型列表，显式分离供应商与模型名，保留完整 ID 供提交使用。
+pub(super) fn model_entries(opt: &ConfigOption, builtin: bool) -> Vec<ModelEntry> {
     opt.options
         .iter()
         .map(|choice| {
             let active = choice.value == opt.current_value;
-            let provider = choice
-                .value
-                .split_once('/')
-                .map(|(id, _)| id.trim())
-                .filter(|id| builtin && !id.is_empty());
-            let badge = match (active, provider) {
-                (true, Some(id)) => format!("当前 · {id}"),
-                (true, None) => "当前".into(),
-                (false, Some(id)) => id.to_owned(),
-                _ => String::new(),
+            let (provider, model_name) = if builtin {
+                match choice.value.split_once('/') {
+                    Some((prov, rest)) if !prov.trim().is_empty() => {
+                        (Some(prov.trim().to_owned()), rest.to_owned())
+                    }
+                    _ => (None, choice.value.clone()),
+                }
+            } else {
+                (None, choice.value.clone())
             };
-            AgentPickerItem {
+            ModelEntry {
                 id: choice.value.clone(),
+                provider,
+                model_name,
                 label: choice.name.clone(),
                 detail: choice.description.clone(),
-                badge,
                 active,
             }
         })
@@ -121,23 +108,23 @@ fn model_id(id: &str) -> &str {
 }
 
 /// 用查询词搜索浮层的名称、引用和说明，返回候选原始下标。
-pub(super) fn matches(items: &[AgentPickerItem], query: &str) -> Vec<usize> {
+pub(super) fn matches(items: &[ModelEntry], query: &str) -> Vec<usize> {
     rank(
         query,
         items.iter().map(|item| {
             [
                 item.id.as_str(),
-                model_id(&item.id),
+                item.model_name.as_str(),
                 &item.label,
                 &item.detail,
-                &item.badge,
+                item.provider_str(),
             ]
         }),
     )
 }
 
 /// 为命令解析唯一目标下标。完整引用优先，名称冲突时交由用户确认。
-pub(super) fn unique(items: &[AgentPickerItem], query: &str) -> Option<usize> {
+pub(super) fn unique(items: &[ModelEntry], query: &str) -> Option<usize> {
     let query = query.trim();
     if query.is_empty() {
         return None;
@@ -150,7 +137,9 @@ pub(super) fn unique(items: &[AgentPickerItem], query: &str) -> Option<usize> {
         return exact.next().is_none().then_some(index);
     }
     let mut names = items.iter().enumerate().filter(|(_, item)| {
-        item.label.eq_ignore_ascii_case(query) || model_id(&item.id).eq_ignore_ascii_case(query)
+        item.label.eq_ignore_ascii_case(query)
+            || item.model_name.eq_ignore_ascii_case(query)
+            || model_id(&item.id).eq_ignore_ascii_case(query)
     });
     if let Some((index, _)) = names.next() {
         return names.next().is_none().then_some(index);
@@ -167,15 +156,20 @@ pub(super) fn unique(items: &[AgentPickerItem], query: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::agent::modals::{AgentPickerKind, AgentPickerState};
+    use crate::app::agent::model_picker::ModelPickerState;
 
     /// 按指定引用生成测试候选，模拟多家供应商提供同一模型。
-    fn item(id: &str) -> AgentPickerItem {
-        AgentPickerItem {
+    fn item(id: &str) -> ModelEntry {
+        let (provider, model_name) = match id.split_once('/') {
+            Some((p, m)) if !p.is_empty() => (Some(p.to_owned()), m.to_owned()),
+            _ => (None, id.to_owned()),
+        };
+        ModelEntry {
             id: id.into(),
-            label: model_id(id).into(),
+            provider,
+            label: model_name.clone(),
+            model_name,
             active: false,
-            badge: String::new(),
             detail: "128k".into(),
         }
     }
@@ -197,7 +191,7 @@ mod tests {
     /// 后端刷新列表时按完整 ID 保留选择，清空搜索后恢复当前模型。
     #[test]
     fn keeps_selection_across_refresh() {
-        let mut picker = AgentPickerState::new(AgentPickerKind::Model, String::new(), vec![], 0);
+        let mut picker = ModelPickerState::new(vec![], vec![]);
         let mut active = item("b/sonnet");
         active.active = true;
         picker.refresh_models(vec![item("a/sonnet"), active.clone()]);

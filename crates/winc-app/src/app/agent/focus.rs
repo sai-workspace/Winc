@@ -75,13 +75,8 @@ impl App {
                 self.agent.thread_list_scroll = 0.0;
             }
             AgentFocus::Modal => match self.agent.modal.as_mut() {
-                Some(AgentModal::Picker(p)) => {
-                    if p.context_custom_open && p.context_focus {
-                        p.context_error = None;
-                    } else {
-                        p.sync_filter();
-                    }
-                }
+                Some(AgentModal::ModelPicker(p)) => p.on_field_edited(),
+                Some(AgentModal::Picker(p)) => p.sync_filter(),
                 Some(AgentModal::Skills(st)) => st.scroll = 0.0,
                 Some(AgentModal::Memory(st)) => {
                     st.status_note = None;

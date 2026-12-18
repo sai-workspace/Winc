@@ -17,7 +17,7 @@ use super::*;
 use crate::app::agent::ide_bridge::AttachedImage;
 use crate::app::agent::modals::InspectorModalState;
 use crate::app::agent::sessions::ThreadSlot;
-use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
+use crate::app::agent::{AgentHit, AgentModal};
 
 /// 打开静态稳定态 Agent 面板（不启动外部后台进程）。
 fn open_agent_v2(app: &mut App) {
@@ -269,7 +269,7 @@ fn v2_full_workspace_tabs_hud_shell_diff_composer_acp_picker_and_inspector() {
     app.agent.plan_expanded = false;
 
     // 7. 打开集成 ACP 后端切换与思考强度滑块的模型锚定浮层
-    app.open_agent_picker(AgentPickerKind::Model);
+    app.open_agent_model_picker();
     shoot_v2(&mut app, "agent-v2-model-acp-hub-light");
     assert!(
         app.hits

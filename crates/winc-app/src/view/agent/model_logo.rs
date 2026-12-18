@@ -60,20 +60,6 @@ pub(super) fn draw_picker_item_logo(
     clip: Rect,
 ) {
     match kind {
-        AgentPickerKind::Model => {
-            let backend = app.active_agent_backend_id();
-            draw_model_logo(
-                app,
-                frame,
-                item_id,
-                item_label,
-                &backend,
-                center,
-                MODEL_LOGO_SIZE,
-                color,
-                clip,
-            );
-        }
         AgentPickerKind::Backend => {
             let canonical = winc_agent::canonical_backend_id(item_id);
             if canonical == "builtin" {

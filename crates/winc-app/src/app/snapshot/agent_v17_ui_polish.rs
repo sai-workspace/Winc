@@ -92,7 +92,7 @@ fn composer_model_logo_renders_models_dev_svg_and_activity_row_renders_cleanly()
     );
 
     // 4. 打开模型选择浮层验证列表项同步复用共享 DeepSeek SVG 图标
-    app.open_agent_picker(crate::app::agent::AgentPickerKind::Model);
+    app.open_agent_model_picker();
     shoot_v17(&mut app, "agent-v17-model-picker-logo-light");
     app.agent.modal = None;
 

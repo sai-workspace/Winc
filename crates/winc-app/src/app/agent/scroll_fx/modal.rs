@@ -118,23 +118,20 @@ impl App {
                     self.request_redraw();
                 }
             }
-            AgentModal::Picker(picker) => {
-                if picker.rail_area.contains(x, y) && picker.rail_max > 0.0 {
-                    picker.rail_scroll = (picker.rail_scroll - dy).clamp(0.0, picker.rail_max);
+            AgentModal::ModelPicker(picker) => {
+                let fallback_max = (self.hits.agent.modal_scroll_content
+                    - self.hits.agent.modal_scroll_viewport)
+                    .max(0.0);
+                if picker.scroll_at(x, y, dy, fallback_max) {
                     self.request_redraw();
-                    return true;
                 }
-                let max = picker.max_scroll.max(
-                    (self.hits.agent.modal_scroll_content - self.hits.agent.modal_scroll_viewport)
-                        .max(0.0),
-                );
-                if max > 0.0 {
-                    let next = (picker.scroll - dy).clamp(0.0, max);
-                    if (next - picker.scroll).abs() > 0.01 {
-                        picker.scroll = next;
-                        picker.reveal_selected = false;
-                        self.request_redraw();
-                    }
+            }
+            AgentModal::Picker(picker) => {
+                let fallback_max = (self.hits.agent.modal_scroll_content
+                    - self.hits.agent.modal_scroll_viewport)
+                    .max(0.0);
+                if picker.scroll_by(dy, fallback_max) {
+                    self.request_redraw();
                 }
             }
             AgentModal::Connect(st) => {

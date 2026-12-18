@@ -19,19 +19,25 @@ pub(super) const SEND_CENTER_INSET: f32 = INSET + ACTION / 2.0;
 
 /// 【Winc Agent】【输入工具栏】按 app 和 hover 为 frame 中的按钮 r 绘制悬停或展开背景，登记 hit，不返回值。
 fn tool(app: &mut App, frame: &mut Frame<'_>, r: Rect, hit: AgentHit, hover: Option<AgentHit>) {
-    let picker = match &app.agent.modal {
-        Some(AgentModal::Picker(pk)) => Some(pk.kind),
-        _ => None,
+    let opened = match (&app.agent.modal, hit) {
+        (Some(AgentModal::ModelPicker(_)), AgentHit::ComposerPickModel) => true,
+        (Some(AgentModal::Picker(pk)), AgentHit::ComposerPickMode)
+            if pk.kind == AgentPickerKind::Mode =>
+        {
+            true
+        }
+        (Some(AgentModal::Picker(pk)), AgentHit::ComposerPickEffort)
+            if pk.kind == AgentPickerKind::Effort =>
+        {
+            true
+        }
+        (Some(AgentModal::Picker(pk)), AgentHit::ComposerPickModel)
+            if pk.kind == AgentPickerKind::Backend =>
+        {
+            true
+        }
+        _ => false,
     };
-    let opened = matches!(
-        (picker, hit),
-        (Some(AgentPickerKind::Mode), AgentHit::ComposerPickMode)
-            | (Some(AgentPickerKind::Effort), AgentHit::ComposerPickEffort)
-            | (
-                Some(AgentPickerKind::Model | AgentPickerKind::Backend),
-                AgentHit::ComposerPickModel
-            )
-    );
     let p = &*app.palette;
     if opened || hover == Some(hit) {
         let bg = if opened {

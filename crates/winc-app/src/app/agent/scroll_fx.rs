@@ -445,6 +445,9 @@ impl App {
                 let max_start = total.saturating_sub(cap);
                 tree.scroll = ((frac * max_start as f32).round() as usize).min(max_start);
             }
+            AgentModal::ModelPicker(picker) => {
+                picker.set_scroll_from_scrollbar(target_px);
+            }
             AgentModal::Picker(picker) => {
                 picker.scroll = target_px;
                 picker.reveal_selected = false;

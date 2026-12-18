@@ -129,7 +129,6 @@ fn composer_keeps_workspace_below_card_and_actions_separate() {
         // 1. 【Winc Agent】【输入框布局】通过真实鼠标事件验证图标和框外工作区可打开对应选择器
         for (action, kind) in [
             (AgentHit::ComposerPickMode, AgentPickerKind::Mode),
-            (AgentHit::ComposerPickModel, AgentPickerKind::Model),
             (AgentHit::ComposerPickEffort, AgentPickerKind::Effort),
             (AgentHit::ComposerPickWorkspace, AgentPickerKind::Workspace),
         ] {
@@ -142,6 +141,11 @@ fn composer_keeps_workspace_below_card_and_actions_separate() {
             app.close_agent_modal();
             paint(&mut app);
         }
+        let model_r = app.hits.agent.hit_rect(AgentHit::ComposerPickModel).unwrap();
+        click(&mut app, (model_r.x + model_r.w / 2.0, model_r.y + model_r.h / 2.0));
+        assert!(matches!(&app.agent.modal, Some(AgentModal::ModelPicker(_))));
+        app.close_agent_modal();
+        paint(&mut app);
         // 2. 【Winc Agent】【输入框布局】首两行共用最小高度，第三行再向上扩展
         if !dark {
             app.agent.composer.set_text("1\n2");
@@ -214,7 +218,7 @@ fn composer_accepts_external_tree_and_cross_window_drops() {
         &mut app,
         (model_btn.x + model_btn.w / 2.0, model_btn.y + model_btn.h / 2.0),
     );
-    assert!(matches!(app.agent.modal, Some(AgentModal::Picker(_))));
+    assert!(matches!(app.agent.modal, Some(AgentModal::ModelPicker(_))));
     assert!(!matches!(
         app.drop_zone(center.0, center.1),
         DropZone::Agent(_)

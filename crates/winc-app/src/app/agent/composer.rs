@@ -389,16 +389,13 @@ impl App {
                             self.request_redraw();
                             return;
                         }
-                        if let Some(AgentModal::Picker(p)) = &mut self.agent.modal
-                            && p.context_custom_open
+                        if let Some(AgentModal::ModelPicker(p)) = &mut self.agent.modal
+                            && p.on_escape()
                         {
-                            p.context_custom_open = false;
-                            p.context_focus = false;
-                            p.context_error = None;
                             self.request_redraw();
                             return;
                         }
-                        if self.model_catalog_key(true) || self.handle_agent_connect_escape() {
+                        if self.handle_agent_connect_escape() {
                             return;
                         }
                         if self.handle_agent_context_escape() {
@@ -471,8 +468,15 @@ impl App {
                                 self.handle_agent_connect_enter();
                                 return;
                             }
-                            Some(AgentModal::Picker(p)) if p.context_custom_open && p.context_focus => {
-                                self.submit_agent_picker_custom_context();
+                            Some(AgentModal::ModelPicker(p)) => {
+                                match p.on_enter() {
+                                    super::model_picker::ModelPickerEnterAction::SubmitCustomContext => {
+                                        self.submit_agent_model_custom_context();
+                                    }
+                                    super::model_picker::ModelPickerEnterAction::CommitSelectedModel => {
+                                        self.commit_agent_model_selection(None);
+                                    }
+                                }
                                 return;
                             }
                             Some(AgentModal::Picker(_)) => {
@@ -548,7 +552,10 @@ impl App {
                         }
                     }
                     Key::Named(NamedKey::Tab) => {
-                        if self.model_catalog_key(false) {
+                        if let Some(AgentModal::ModelPicker(p)) = &mut self.agent.modal
+                            && p.on_tab()
+                        {
+                            self.request_redraw();
                             return;
                         }
                         if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
@@ -679,12 +686,14 @@ impl App {
     /// 移动当前列表类 Agent 浮层的激活行游标。
     pub(in crate::app) fn step_agent_modal_cursor(&mut self, delta: isize) -> bool {
         match &mut self.agent.modal {
+            Some(AgentModal::ModelPicker(p)) => {
+                if p.step(delta) {
+                    self.request_redraw();
+                }
+                true
+            }
             Some(AgentModal::Picker(p)) => {
-                p.sync_filter();
-                let count = p.filtered_indices().len();
-                if count > 0 {
-                    p.selected = (p.selected as isize + delta).rem_euclid(count as isize) as usize;
-                    p.reveal_selected = true;
+                if p.step(delta) {
                     self.request_redraw();
                 }
                 true
@@ -711,10 +720,8 @@ impl App {
         if let Some(modal) = &self.agent.modal {
             let hit = match modal {
                 AgentModal::Connect(st) => st.contains_field_point(x, y),
-                AgentModal::Picker(p) => {
-                    (p.shows_search() && p.filter.view.area.contains(x, y))
-                        || (p.context_custom_open && p.context_input.view.area.contains(x, y))
-                }
+                AgentModal::ModelPicker(p) => p.contains_field_point(x, y),
+                AgentModal::Picker(p) => p.contains_field_point(x, y),
                 AgentModal::Goal(g) => {
                     g.objective.view.area.contains(x, y)
                         || g.token_budget.view.area.contains(x, y)
