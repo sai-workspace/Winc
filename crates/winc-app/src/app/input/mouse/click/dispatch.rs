@@ -1,6 +1,7 @@
 //! 【鼠标】【左键点击】根据命中目标分发点击事件。
 
 use super::*;
+use crate::app::git::log::BranchRow;
 
 impl App {
     /// 【鼠标】【左键点击】按逻辑坐标 `x`、`y` 处理 `target`，用上次按下的标签 `pressed_tab` 判断连击，无返回值。
@@ -139,6 +140,7 @@ impl App {
                     let preview = self.preview_index() == Some(index);
                     let was_active = self.editor.active == Some(index);
                     let can_rename = !double
+                        && self.config.rename_on_tab_click != Some(false)
                         && !preview
                         && was_active
                         && self.window.focused
@@ -232,9 +234,13 @@ impl App {
                     click.count = 2;
                 }
             }
-            // 分支面板里的分支：单击筛选，双击签出（第一次点击已经按它筛选了），
-            // 再连续点击不做别的。
-            Target::Log(target @ crate::app::git::log::LogTarget::BranchRow(i)) => {
+            // 分支和标签单击筛选，分支双击签出。分组和目录每次按下都要切换折叠。
+            Target::Log(target @ crate::app::git::log::LogTarget::BranchRow(i))
+                if matches!(
+                    self.log_branch_rows().get(i),
+                    Some(BranchRow::Branch { .. } | BranchRow::Tag(_))
+                ) =>
+            {
                 match self.click_count(x, y) {
                     1 => self.press_log(target),
                     2 => self.checkout_log_branch_row(i),

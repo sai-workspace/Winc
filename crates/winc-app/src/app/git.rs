@@ -106,11 +106,6 @@ impl SharedGit {
     pub(super) fn keep(&self, git: Git) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(git);
     }
-
-    /// 清除已找到的 `git`（关闭目录或 Git 模块时），下次使用时重新查找。
-    pub(super) fn forget(&self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
 }
 
 /// 返回后台任务找不到 `git` 时向用户显示的原因。
@@ -134,14 +129,8 @@ struct Outcome {
 
 /// 随 `.git/config` 变化或首次打开仓库时读取的低频仓库配置。
 struct RepoConfig {
-    /// 仓库配置的远程名。
-    remotes: Vec<String>,
-    /// 仓库配置的远程仓库和地址。
-    remote_list: Vec<winc_editor::git::Remote>,
-    /// 发布当前分支时使用的远程（[`winc_editor::git::Git::publish_target`]）；没有远程时为 `None`。
-    publish_remote: Option<String>,
-    /// 拉取当前分支时是否配置为变基（[`winc_editor::git::Git::pull_rebases`]）。
-    pull_rebase: bool,
+    /// 远程和本分支的推送、拉取设置。
+    sync: git::SyncSettings,
     /// 仓库的公共 Git 目录；取不到时为 `None`。
     common_dir: Option<PathBuf>,
     /// 提交信息模板（见 [`Git::commit_template`]），没有配置或读不到时为 `None`。
@@ -154,9 +143,7 @@ struct Refs {
     branches: Vec<Branch>,
     /// 各个标签的名字，最近创建的在前。
     tags: Vec<String>,
-    /// 「推送」当前分支实际推到的地方（见 `branch::push_target`）；分支与配置未变时不重读。
-    push_target: Option<Option<String>>,
-    /// 低频仓库配置；仅在首次读取、手动刷新或 `.git/config` 变化时读取。
+    /// 仓库配置；首次读取、手动刷新、切换分支或配置变化时读取。
     config: Option<RepoConfig>,
     /// 储藏，最新的在前。
     stashes: Vec<Stash>,
@@ -185,10 +172,8 @@ pub struct PushPreview {
     pub intent: commit::PushIntent,
     /// 推送的源：当前分支、其他本地分支，或推送到某个提交为止。
     pub source: commit::PushSource,
-    /// 会送出的提交的标题，最新的在前，至多 [`commit::PUSH_PREVIEW`] 个。
-    pub subjects: Vec<String>,
-    /// 会送出的提交数。
-    pub total: usize,
+    /// 预览中的提交以及据以计算的远程跟踪分支位置。
+    pub commits: git::TransferPreview,
     /// 实际推到的（远程，目标），见 `Git::push_destination`；取不到时为 `None`，对话框按上游或
     /// 同名分支填写。
     pub destination: Option<(String, String)>,
@@ -200,14 +185,12 @@ impl PushPreview {
         Self {
             intent,
             source,
-            subjects: Vec::new(),
-            total: 0,
+            commits: git::TransferPreview::default(),
             destination: None,
         }
     }
 
-    /// 读出把当前分支或其中的提交 `source` 按 `intent` 推送时会送出的提交和实际的目标。会访问
-    /// 磁盘，在后台调用。
+    /// 在后台读出从 `source` 推送的实际目标及提交。发布其他分支时按该分支的配置选择远程。
     ///
     /// # Errors
     ///
@@ -215,63 +198,54 @@ impl PushPreview {
     pub fn read(
         git: &winc_editor::git::Git,
         root: &Path,
-        intent: commit::PushIntent,
+        mut intent: commit::PushIntent,
         source: commit::PushSource,
     ) -> Result<Self, String> {
-        use winc_editor::git::Outgoing;
-        let (target, publish) = match &intent {
-            commit::PushIntent::Publish(remote) => (Outgoing::Publish, Some(remote.as_str())),
-            _ => (Outgoing::Upstream, None),
+        let destination = match &source {
+            commit::PushSource::Branch(name) => {
+                let publish = matches!(intent, commit::PushIntent::Publish(_));
+                let (remote, target) = git.branch_destination(root, name, publish)?;
+                if publish {
+                    intent = commit::PushIntent::Publish(remote.clone());
+                }
+                let target = target
+                    .strip_prefix("refs/heads/")
+                    .map(str::to_owned)
+                    .unwrap_or(target);
+                Some((remote, target))
+            }
+            _ => git.push_destination(
+                root,
+                match &intent {
+                    commit::PushIntent::Publish(remote) => Some(remote),
+                    _ => None,
+                },
+            ),
         };
-        let (subjects, total) = git.outgoing(root, target, &source.rev(), commit::PUSH_PREVIEW)?;
-        let destination = git.push_destination(root, publish);
+        let outgoing = Self::outgoing(&intent, destination.as_ref());
+        let commits = git.outgoing(root, outgoing, &source.rev(), commit::PUSH_PREVIEW)?;
         Ok(Self {
             intent,
             source,
-            subjects,
-            total,
+            commits,
             destination,
         })
     }
 
-    /// 读出推送本地分支 `name` 会送出的提交和目标（见 `Git::branch_destination`）：`publish`
-    /// 为真时发布。会访问磁盘，在后台调用。
-    ///
-    /// # Errors
-    ///
-    /// 选不出目标或读不出会送出的提交时返回原因。
-    pub fn read_branch(
-        git: &winc_editor::git::Git,
-        root: &Path,
-        name: &str,
-        publish: bool,
-    ) -> Result<Self, String> {
-        use winc_editor::git::Outgoing;
-        let (remote, target) = git.branch_destination(root, name, publish)?;
-        let target = (target.strip_prefix("refs/heads/").map(str::to_owned)).unwrap_or(target);
-        let (intent, outgoing) = match publish {
-            true => (
-                commit::PushIntent::Publish(remote.clone()),
-                Outgoing::Publish,
-            ),
-            false => {
-                let to = Outgoing::To {
-                    remote: &remote,
-                    branch: &target,
-                };
-                (commit::PushIntent::Push, to)
-            }
-        };
-        let source = commit::PushSource::Branch(name.to_owned());
-        let (subjects, total) =
-            git.outgoing(root, outgoing, &source.rev(), commit::PUSH_PREVIEW)?;
-        Ok(Self {
-            intent,
-            source,
-            subjects,
-            total,
-            destination: Some((remote, target)),
-        })
+    /// 默认目标和手动输入的分支使用相同的预览规则。评审引用没有远程跟踪分支，按上游计算。
+    fn outgoing<'a>(
+        intent: &commit::PushIntent,
+        target: Option<&'a (String, String)>,
+    ) -> git::Outgoing<'a> {
+        if let Some((remote, branch)) = target
+            && (!branch.starts_with("refs/") || branch.starts_with("refs/heads/"))
+        {
+            return git::Outgoing::To { remote, branch };
+        }
+        match intent {
+            commit::PushIntent::Publish(_) => git::Outgoing::Publish,
+            _ => git::Outgoing::Upstream,
+        }
     }
 }
 
@@ -338,7 +312,7 @@ pub(crate) struct GitState {
     pub remote_list: Vec<winc_editor::git::Remote>,
     /// 发布当前分支时使用的远程，与状态一起刷新；没有远程时为 `None`。
     pub publish_remote: Option<String>,
-    /// 「推送」当前分支实际推到的地方（见 `branch::push_target`），与状态一起刷新。菜单、提示
+    /// 「推送」当前分支实际推到的地方（见 `Git::sync_settings`），与状态一起刷新。菜单、提示
     /// 据此写明去向：它可能不是上游，例如配置了代码评审的引用。
     pub push_target: Option<String>,
     /// 拉取当前分支时是否配置为变基，与状态一起刷新；「拉取自…」的「变基」默认按它勾选。
@@ -427,7 +401,7 @@ pub(crate) struct GitState {
     /// [`App::ask_push`]）。
     pub push_preview: Arc<Mutex<Option<PushPreview>>>,
     /// 推送或拉取对话框改了目标后在后台读到的提交（见 [`App::refresh_transfer_list`]）。
-    pub(super) transfer_commits: Arc<Mutex<Option<form::TransferCommits>>>,
+    pub(super) transfer_commits: Arc<Mutex<Option<git::TransferPreview>>>,
     /// 克隆对话框的目标目录在后台检查的结果，按完成的先后排列（见 [`App::refresh_clone_check`]）。
     pub(in crate::app) clone_check: Arc<Mutex<Vec<(PathBuf, clone::CloneTarget)>>>,
     /// 正在进行的克隆的总进度（百分点），由克隆的线程写入（见 [`App::submit_clone`]）；还没有
@@ -445,8 +419,8 @@ pub(crate) struct GitState {
     /// 仓库配置的当前用户的邮箱（见 [`winc_editor::git::RecentHistory::me`]）；日志的作者筛选里
     /// 「我」按它筛选。没有读到时为空。
     pub(crate) my_email: String,
-    /// 读作者时的仓库和它的 `HEAD`：换了仓库或 `HEAD` 动过（提交、拉取、切换）时重读。
-    authors_for: Option<(PathBuf, Option<String>)>,
+    /// 上次读取作者时的提交号。切换仓库时清空。
+    authors_for: Option<String>,
     /// 已经读过 `git` 版本的仓库：每个仓库每次运行只读一次，不随每次刷新多运行一条命令。
     version_read: HashSet<PathBuf>,
     /// 开着的 Git 输出标签已经显示到记录的第几个字节（见 `winc_editor::git::output_snapshot`）；
@@ -573,19 +547,33 @@ impl GitState {
         }
     }
 
+    /// 仓库或 Git 程序更换后，旧任务即使已经发回结果也不能覆盖新状态。
+    fn cancel_refresh(&mut self) {
+        if let Some(cancel) = self.running.take() {
+            cancel.cancel();
+            (self.sender, self.receiver) = channel();
+        }
+        if let Some(cancel) = self.line_counts_running.take() {
+            cancel.cancel();
+            self.line_counts_done = Arc::default();
+        }
+        self.tool = SharedGit::default();
+        self.again = false;
+        self.refresh_due = None;
+        self.config_wanted = false;
+    }
+
     /// 停止正在运行的刷新并清空状态。
     ///
     /// 未找到 `git` 的结论同样清除，下次重新查找。
     fn clear(&mut self) {
-        if let Some(cancel) = self.running.take() {
-            cancel.cancel();
-        }
-        self.again = false;
+        self.cancel_refresh();
         self.conflict_preview = None;
         self.recheck_due = None;
         self.refs_wanted = false;
         self.root = None;
-        self.tool.forget();
+        self.push_preview = Arc::default();
+        self.transfer_commits = Arc::default();
         self.status = None;
         self.branches.clear();
         self.tags.clear();

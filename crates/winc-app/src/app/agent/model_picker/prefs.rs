@@ -196,6 +196,10 @@ impl ModelPickerPrefs {
     ///
     /// 返回:
     /// - 解析成功返回对应配置，文件不存在或格式损坏时返回默认值
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "模型选择器偏好文件仅保存在本机配置目录"
+    )]
     pub(crate) fn load_from_path(path: &Path) -> Self {
         let Ok(raw) = std::fs::read_to_string(path) else {
             return Self::default();
@@ -234,6 +238,10 @@ impl ModelPickerPrefs {
     ///
     /// 参数:
     /// - `path`: 目标 JSON 路径
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "模型选择器偏好文件仅保存在本机配置目录"
+    )]
     pub(crate) fn save_to_path(&self, path: &Path) {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);

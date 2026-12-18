@@ -5,7 +5,7 @@ use super::*;
 impl App {
     /// 把焦点移到 `focus`，并核对焦点与输入框的对应。
     ///
-    /// `App` 的焦点只在这里改写，不直接赋值给 `focus` 字段。
+    /// `App` 的实际焦点只在这里改写，绘制后台窗格时临时隐藏。
     pub(in crate::app) fn set_focus(&mut self, focus: Focus) {
         // 1. 【Winc Agent】【文件定位】从侧栏再次打开活动文件时，文档标识不变，仍需恢复编辑区
         let reveal = self.agent_workspace_mode()
@@ -23,6 +23,15 @@ impl App {
             }
         }
         self.settle_focus();
+    }
+
+    /// 绘制后台窗格时隐藏光标。临时的绘制状态不能触发失焦处理，否则会提交前台正在输入的名字。
+    pub(in crate::app) fn draw_background_pane(&mut self, draw: impl FnOnce(&mut App)) {
+        let focus = std::mem::replace(&mut self.focus, Focus::Tree);
+        self.panes.drawing_background = true;
+        draw(self);
+        self.panes.drawing_background = false;
+        self.focus = focus;
     }
 
     /// 核对焦点与输入框，两者必须对应：开着的输入框持有焦点，持有焦点的输入框仍然开着。
@@ -134,6 +143,7 @@ impl App {
             UserEvent::FilesChanged => self.files_changed(),
             UserEvent::GitQuestion => self.poll_git_questions(),
             UserEvent::RemoteQuestion => self.poll_remote_questions(),
+            UserEvent::CopyError(text) => self.set_clipboard(text, false),
             UserEvent::RemoteStage => self.remote_stage_changed(),
             UserEvent::RemoteHealth => self.request_redraw(),
             UserEvent::RemoteClosed(target) => self.remote_closed(&target),
@@ -190,6 +200,7 @@ impl App {
             }
             UserEvent::GitSwitchBranch(branch, stash) => self.switch_branch(branch, stash),
             UserEvent::GitForcePush => self.run_git_sync(true),
+            UserEvent::GitForcePushDialog => self.submit_forced_push(),
             UserEvent::GitCommitTodo(ok) => self.todo_confirmed(ok),
             UserEvent::GitPushConfirmed(intent, never) => self.push_confirmed(intent, never),
             UserEvent::GitShowLog => self.git_show_log(),
@@ -234,7 +245,11 @@ impl App {
                 let (doc, dir, text) = *approved;
                 self.latex_rc_approved(doc, &dir, &text);
             }
-            UserEvent::GitLogConfirmed(op) => self.run_log_confirmed(op),
+            UserEvent::GitLogConfirmed(root, op) => {
+                if self.git.root.as_ref() == Some(&root) {
+                    self.run_log_confirmed(op);
+                }
+            }
             UserEvent::GitRemoveWorktree(path, branch) => self.remove_worktree_now(&path, branch),
             UserEvent::GitOpenWorktree(path, new, remember) => {
                 self.open_worktree_chosen(&path, new, remember);
@@ -317,6 +332,7 @@ impl App {
                 self.open_folder_in(&path, new_window, never_ask);
             }
             UserEvent::AttachFolder(path) => self.add_folder(&path),
+            UserEvent::OpenFolderWithUntitled(path) => self.open_first_folder(&path),
             UserEvent::Pasted(done, failure, copying) => {
                 self.copy_finished(&copying);
                 self.pasted_into_tree(done, failure);
@@ -634,8 +650,10 @@ impl App {
         if let Some(renderer) = &mut self.frame.renderer
             && let Some(at) = renderer.purgeable_at()
         {
-            if now >= at {
+            if at <= Instant::now() {
                 renderer.make_idle_purgeable();
+                // macOS 分批回收呈现缓冲，备用缓冲和仍在使用的缓冲可能有下一次回收期限。
+                earliest(&mut wake, renderer.purgeable_at().filter(|&next| next > at));
             } else {
                 earliest(&mut wake, Some(at));
             }

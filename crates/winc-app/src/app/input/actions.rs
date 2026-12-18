@@ -759,6 +759,7 @@ impl App {
             TerminalPaste => self.terminal_paste(),
             NewTerminal => self.new_default_terminal_tab(),
             NewEditorTerminal => self.new_editor_terminal(None),
+            NewSshTerminal => self.open_terminal_host_picker(),
             CloseTerminal => self.close_terminal_pane(),
             NextTerminal => self.cycle_terminal_tab(true),
             PreviousTerminal => self.cycle_terminal_tab(false),
@@ -816,7 +817,7 @@ impl App {
                 .into_iter()
                 .collect()
         } else if self.focus == Focus::CommitList {
-            self.selected_commit_paths()
+            self.commit_selection()
         } else {
             self.shortcut_target().into_iter().collect()
         };
@@ -839,7 +840,7 @@ impl App {
                 .shortcut_target()
                 .ok_or(winc_i18n::t!("cmd-no-selected-file")),
             (Action::RevealInFinder, Focus::CommitList) => {
-                let paths = self.selected_commit_paths();
+                let paths = self.commit_selection();
                 let [path] = paths.as_slice() else {
                     return Err(winc_i18n::t!("cmd-reveal-select-one-file"));
                 };
@@ -1069,6 +1070,8 @@ impl App {
             {
                 return false;
             }
+            // 在主机上新建终端要用到远程模块。
+            Action::NewSshTerminal if !self.remote_enabled() => return false,
             // 转发端口要用到打开的目录所在主机的连接。
             Action::RemoteForwardPort if self.port_host().is_none() => return false,
             // 模块已经启用时没有要启用的；启用后内置终端的各条命令列出。

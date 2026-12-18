@@ -89,6 +89,9 @@ workspace-open-folder-where-detail = 在此視窗中開啟將關閉「{ $current
 workspace-open-folder-this-window = 此視窗
 workspace-open-folder-new-window = 新視窗
 workspace-open-folder-attach = 新增到此專案
+workspace-move-untitled = 要把 { $count } 個未命名文件移入「{ $name }」嗎？
+workspace-move-untitled-detail = 不移入時，「{ $name }」將在新視窗中開啟，這些文件留在此視窗。
+workspace-move-untitled-move = 移入
 
 ## 開始頁
 
@@ -211,6 +214,7 @@ workspace-stash-title = 儲藏更改
 workspace-stash-placeholder = 說明（可選）
 workspace-stash-hint = 含未跟蹤的檔案 · { common-key-enter } 儲藏
 workspace-picker-remote-hosts-placeholder = 選擇主機，或輸入 使用者@主機、主機:目錄
+workspace-picker-remote-terminal-placeholder = 選擇主機，或輸入 使用者@主機
 workspace-picker-remote-folders-placeholder = 輸入目錄名篩選，/ 進入；也可輸入路徑
 workspace-picker-remote-connected = 已連線
 workspace-picker-remote-connect = 連線到 { $host }
@@ -259,6 +263,12 @@ workspace-remote-dialog-installing = 正在安裝服務程式…
 workspace-remote-dialog-starting = 正在啟動服務程式…
 workspace-remote-dialog-invalid-host = 主機名無效
 workspace-remote-dialog-invalid-port = 埠無效
+workspace-remote-connection-failed = SSH 連線失敗
+workspace-remote-key-permissions = 私鑰檔案權限過寬，SSH 已忽略該金鑰。
+workspace-remote-publickey-failed = 公鑰驗證失敗，請檢查使用者名稱和金鑰。
+workspace-remote-auth-failed = SSH 身分驗證失敗。
+workspace-remote-host-key-changed = 主機金鑰已變更，請核實主機身分後再連線。
+workspace-remote-host-key-failed = 主機金鑰驗證失敗。
 workspace-picker-remote-new = 新主機…
 workspace-remote-menu = 連線到 SSH 主機…
 workspace-remote-submenu = 連線到 SSH 主機
@@ -357,6 +367,7 @@ workspace-picker-recently-used = 最近使用
 workspace-picker-symbols-too-large = 檔案過大，無法列出符號
 workspace-picker-no-symbols = 此檔案中未找到符號
 workspace-picker-no-matching-symbols = 無匹配的符號
+workspace-picker-no-workspace-symbols = 沒有執行中的語言伺服器提供工作區符號
 workspace-picker-folders-placeholder = 按名稱或路徑查詢…
 workspace-picker-languages-placeholder = 選擇語言…
 workspace-picker-wsl-placeholder = 選擇 WSL 發行版…
@@ -543,6 +554,8 @@ workspace-close-more-files = ……還有 { $count } 個檔案
 workspace-close-save-many = 要儲存對以下 { $count } 個檔案的修改嗎？
 workspace-close-save-all = 全部儲存
 workspace-close-dont-save = 不儲存
+workspace-close-keep-untitled = 保留為未命名
+workspace-close-keep-detail = 選擇「保留為未命名」將讓未命名文件留在目錄之外，繼續在此視窗中開啟。
 workspace-reopen-tab-none = 無可重新開啟的分頁
 
 ## 提示和視窗

@@ -25,6 +25,15 @@ pub(super) fn add_filters(command: &mut Command, query: &LogQuery) {
     }
 }
 
+/// 所有分支和标签，含游离的 HEAD；允许仓库还没有提交。
+pub(super) const ALL_REVISIONS: [&str; 5] = [
+    "--ignore-missing",
+    "--branches",
+    "--remotes",
+    "--tags",
+    "HEAD",
+];
+
 /// 追加日志从哪些提交往回查找；其后只能是 `--` 和路径。
 ///
 /// 分支名前面加 `--end-of-options`：叫 `-x` 的分支不会被当成选项。
@@ -33,15 +42,8 @@ pub(super) fn add_revisions(command: &mut Command, query: &LogQuery) {
         ([], BranchScope::All, Some(_)) => {
             command.arg("HEAD");
         }
-        // 尚无提交的仓库没有 `HEAD`。
         ([], BranchScope::All, None) => {
-            command.args([
-                "--ignore-missing",
-                "--branches",
-                "--remotes",
-                "--tags",
-                "HEAD",
-            ]);
+            command.args(ALL_REVISIONS);
         }
         ([], BranchScope::Local, _) => {
             command.arg("--branches");
@@ -50,7 +52,9 @@ pub(super) fn add_revisions(command: &mut Command, query: &LogQuery) {
             command.arg("--remotes");
         }
         (branches, _, _) => {
-            command.arg("--end-of-options").args(branches);
+            command
+                .args(["--ignore-missing", "--end-of-options"])
+                .args(branches);
         }
     }
 }

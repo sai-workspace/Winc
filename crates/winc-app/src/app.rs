@@ -311,6 +311,8 @@ pub enum UserEvent {
     OpenFolderIn(PathBuf, bool, bool),
     /// 「要在哪里打开」提示框中选择了「添加到此项目」：该目录加入当前项目。
     AttachFolder(PathBuf),
+    /// 「是否移入未命名文档」提示框中选择了「移入」：在此窗口打开目录，未命名文档随之移入。
+    OpenFolderWithUntitled(PathBuf),
     /// 后台格式化已有结果。
     Formatted,
     /// 后台发送的 `.http` 请求已有结果。
@@ -405,6 +407,8 @@ pub enum UserEvent {
     GitSwitchBranch(winc_editor::git::Branch, bool),
     /// 确认框中确认强制推送当前分支。
     GitForcePush,
+    /// 确认框中确认推送对话框的强制推送。
+    GitForcePushDialog,
     /// 新增 TODO 的确认框：仍然提交（`true`）或取消。
     GitCommitTodo(bool),
     /// 暂存全部更改的确认框：暂存并提交（第一项为 `true`）或取消；第二项为勾选了「不再询问」。
@@ -431,6 +435,8 @@ pub enum UserEvent {
     GitQuestion,
     /// 后台到远端主机的连接已建立或已失败。
     RemoteConnected,
+    /// 用户在错误的详情中选择了复制原文。
+    CopyError(String),
     /// 远程选择面板在后台读好了一个目录。
     RemoteListed,
     /// 后台为目录菜单读好了一个远端目录。
@@ -487,7 +493,7 @@ pub enum UserEvent {
     /// 要粘贴到本机终端标签的图片已在后台存为文件：标签，文件的路径或失败的原因。
     TerminalImageSaved(u16, Result<PathBuf, String>),
     /// 确认框中确认日志中对一个提交的操作（签出该提交、硬重置）。
-    GitLogConfirmed(git::log::LogConfirmed),
+    GitLogConfirmed(PathBuf, git::log::LogConfirmed),
     /// 确认框中确认移除参数所指的工作树；第二个参数是一并删除的分支（勾选「同时删除分支」时）。
     GitRemoveWorktree(PathBuf, Option<String>),
     /// 提示框中选定了打开工作树的方式：目录、是否在新窗口、是否记住。

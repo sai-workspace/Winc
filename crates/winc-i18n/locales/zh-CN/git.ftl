@@ -292,10 +292,7 @@ git-log-expand-branches = 全部展开分支
 git-log-collapse-branches = 全部折叠分支
 git-compare-title = 比较两个版本
 git-compare-range-title = 所选 { $count } 个提交的改动
-git-log-path-title = 按路径筛选
-git-log-path-label = 路径
-git-log-path-placeholder = 相对仓库根目录，例如 src/app 或 *.rs
-git-log-path-button = 筛选
+git-log-path-placeholder = 搜索路径或输入通配符，例如 *.rs
 git-log-filter-date = 日期
 git-log-filter-path = 路径
 git-log-filter-branches = { $count } 个分支
@@ -383,6 +380,13 @@ git-undo-commit-confirm-button = 撤销提交
 git-force-push-confirm = 要强制推送「{ $branch }」吗？
 git-force-push-confirm-detail = 上游的 { $count } 个提交将被本地改写后的版本替换。若上游已有其他新提交，推送将被拒绝。
 git-force-push-confirm-button = 强制推送
+git-force-push-to-confirm = 要强制推送到「{ $remote }/{ $target }」吗？
+git-force-push-to-confirm-detail =
+    将用「{ $source }」覆盖远程分支，可能丢失远程独有的提交。
+    若远程分支与预览不符，Git 将拒绝推送。
+git-force-push-create-detail =
+    将从「{ $source }」创建远程分支。
+    若分支已存在，Git 将拒绝推送。
 git-push-confirm-publish-button = 发布
 git-push-confirm-review = 查看提交
 git-push-confirm-more = 另有 { $count } 个提交
@@ -398,6 +402,8 @@ git-push-form-branch = 分支
 git-push-form-commits = 提交
 git-push-form-tags = 推送标签
 git-push-form-tags-hint = 本地的全部标签
+git-push-form-force = 强制推送
+git-push-form-force-hint = --force-with-lease
 git-push-form-pushing = 正在推送…
 git-push-form-nothing = 没有新的提交
 git-push-form-branch-invalid = 分支名无效
@@ -582,6 +588,10 @@ git-log-filter-remote = 远程
 git-log-filter-all = 全部
 git-log-filter-repo = 仓库
 git-log-filter-branch = 分支
+git-log-select-hint = 切换选择
+git-log-select-clear = 清除
+git-log-select-apply = 应用
+git-log-select-empty = 无匹配项
 git-log-branch-picker-placeholder = 搜索分支名
 git-log-filter-author = 作者
 git-log-filter-file = 文件 { $path }
@@ -852,3 +862,6 @@ git-combined-next = 下一处更改
 git-combined-collapse-files = 折叠所有文件
 git-combined-expand-files = 展开所有文件
 git-generate-prompt-failed = 无法访问提交信息提示词：{ $error }
+
+git-log-repositories-all = 全部仓库
+git-log-repositories-count = { $count } 个仓库

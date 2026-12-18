@@ -180,6 +180,8 @@ pub struct Capabilities {
     pub completion: Option<CompletionOptions>,
     /// 格式化、重命名、语义标记及其他交互功能。
     pub interactive: InteractiveOptions,
+    /// 服务器在 `initialize` 响应 `serverInfo.version` 中报告的版本号。
+    pub server_version: Option<String>,
 }
 
 /// 仅使用语言服务器结果的符号跳转目标。
@@ -544,6 +546,12 @@ pub(crate) fn capabilities(value: Value<'_>) -> Option<Capabilities> {
         caps.field(name)
             .is_some_and(|value| value.is_true() || value.0.starts_with('{'))
     };
+    let server_version = value
+        .field("serverInfo")
+        .filter(|info| info.0.starts_with('{'))
+        .and_then(|info| info.field("version"))
+        .and_then(Value::string)
+        .and_then(|version| parse_server_version(&version));
     Some(Capabilities {
         encoding,
         sync: SyncOptions {
@@ -577,6 +585,7 @@ pub(crate) fn capabilities(value: Value<'_>) -> Option<Capabilities> {
                     .unwrap_or_default(),
                 resolve: p.field("resolveProvider").is_some_and(Value::is_true),
             }),
+        server_version,
     })
 }
 
@@ -731,6 +740,31 @@ pub(crate) fn completion_item(
             }
         }),
     })
+}
+
+/// 提取 `serverInfo.version` 中的单行版本号。
+///
+/// 部分服务器（如 `gopls`）会把构建信息序列化为 JSON 字符串返回，优先取出其中的 `Main.Version`
+/// 或 `Version` 字段；无可读字段时不把原始 JSON 暴露给界面。
+fn parse_server_version(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let candidate = if trimmed.starts_with('{') {
+        let obj = Value(trimmed);
+        obj.field("Main")
+            .filter(|main| main.0.starts_with('{'))
+            .and_then(|main| main.field("Version"))
+            .or_else(|| obj.field("Version"))
+            .or_else(|| obj.field("version"))
+            .and_then(Value::string)?
+    } else {
+        std::borrow::Cow::Borrowed(trimmed)
+    };
+    candidate
+        .lines()
+        .next()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
 }
 
 #[cfg(test)]

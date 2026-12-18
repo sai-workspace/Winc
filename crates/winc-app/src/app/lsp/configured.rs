@@ -641,14 +641,40 @@ fn launch_of(servers: &Servers, key: &ServerKey) -> (Option<String>, Vec<(String
     (options, env.into_iter().collect())
 }
 
+/// 内置服务器需要默认开启的初始化选项，用户与项目设置可以覆盖。
+fn default_initialization_options(server: &str) -> Option<Json> {
+    match server {
+        // gopls 在 initialize 阶段依据 initializationOptions.semanticTokens 决定是否声明
+        // semanticTokensProvider，仅通过 workspace/configuration 无法开启静态语义标记。
+        "gopls" => Some(Json::object([("semanticTokens", Json::Bool(true))])),
+        _ => None,
+    }
+}
+
+/// 内置服务器需要默认开启的选项，用户与项目设置可以覆盖。
+fn default_settings(server: &str) -> Option<Json> {
+    match server {
+        // gopls 启动后会通过 workspace/configuration 查询 gopls 节，需同步保持默认开启。
+        "gopls" => Some(Json::object([(
+            "gopls",
+            Json::object([("semanticTokens", Json::Bool(true))]),
+        )])),
+        _ => None,
+    }
+}
+
 /// 返回设置 `servers` 中给服务器 `key` 的 `settings`（JSON 原文）。
 pub(super) fn settings_of(servers: &Servers, key: &ServerKey) -> Option<String> {
-    combined(
-        servers
-            .get(&server_name(&key.program))
-            .and_then(|s| s.settings.as_ref()),
-        key.project.as_ref().and_then(|p| p.settings.as_ref()),
-    )
+    let name = server_name(&key.program);
+    let user = servers.get(&name).and_then(|s| s.settings.as_ref());
+    let project = key.project.as_ref().and_then(|p| p.settings.as_ref());
+    let Some(mut value) = default_settings(&name) else {
+        return combined(user, project);
+    };
+    for source in [user, project].into_iter().flatten() {
+        merge(&mut value, source);
+    }
+    Some(value.compact())
 }
 
 impl ServerKey {
@@ -671,17 +697,36 @@ impl ServerKey {
         self.user_options == options && self.env == env
     }
 
-    /// 返回初始化请求中的选项（JSON 原文）：用户的选项加上 Winc 自己的（如 Vue 插件）。
+    /// 返回初始化请求中的选项（JSON 原文）：内置默认值、Winc 自己的选项（如 Vue 插件）与用户选项合并。
     ///
-    /// 两边都写了的键用用户的值；都是数组时合在一起，用户的在前，使用户加的插件与 Vue 插件
+    /// 同名键优先保留用户的值；都是数组时合在一起，用户的在前，使用户加的插件与 Vue 插件
     /// 同时加载。
     pub(super) fn initialization_options(&self) -> Option<String> {
-        let (own, user) = match (&self.options, &self.user_options) {
-            (Some(own), Some(user)) => (own, user),
-            (own, user) => return user.clone().or_else(|| own.clone()),
+        let default = default_initialization_options(&server_name(&self.program));
+        let Some(user) = &self.user_options else {
+            return match (default, &self.options) {
+                (None, own) => own.clone(),
+                (Some(default), None) => Some(default.compact()),
+                (Some(mut default), Some(own)) => {
+                    if let Some(parsed) = Json::parse(own) {
+                        merge(&mut default, &parsed);
+                    }
+                    Some(default.compact())
+                }
+            };
         };
-        let (Some(Json::Object(own)), Some(Json::Object(mut merged))) =
-            (Json::parse(own), Json::parse(user))
+        let own = match (default, &self.options) {
+            (None, None) => return Some(user.clone()),
+            (None, Some(own)) => Json::parse(own),
+            (Some(default), None) => Some(default),
+            (Some(mut default), Some(own)) => {
+                if let Some(parsed) = Json::parse(own) {
+                    merge(&mut default, &parsed);
+                }
+                Some(default)
+            }
+        };
+        let (Some(Json::Object(own)), Some(Json::Object(mut merged))) = (own, Json::parse(user))
         else {
             return Some(user.clone());
         };

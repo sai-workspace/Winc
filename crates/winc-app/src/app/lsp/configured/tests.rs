@@ -199,3 +199,41 @@ fn user_options_are_merged_with_the_vue_plugin() {
         Some(r#"{"hostInfo":"mine","plugins":[{"name":"user"},{"name":"vue"}]}"#)
     );
 }
+
+#[test]
+fn gopls_enables_semantic_tokens_by_default_and_user_settings_win() {
+    let mut servers = Servers::new();
+    let gopls = key("/bin/gopls", None);
+    assert_eq!(
+        gopls.initialization_options().as_deref(),
+        Some(r#"{"semanticTokens":true}"#)
+    );
+    assert_eq!(
+        settings_of(&servers, &gopls).as_deref(),
+        Some(r#"{"gopls":{"semanticTokens":true}}"#)
+    );
+    servers.insert(
+        "gopls".into(),
+        LspServer {
+            initialization_options: Some(
+                Json::parse(r#"{"semanticTokens":false,"usePlaceholders":true}"#).unwrap(),
+            ),
+            settings: Some(
+                Json::parse(
+                    r#"{"gopls":{"semanticTokens":false,"hoverKind":"NoDocumentation"}}"#,
+                )
+                .unwrap(),
+            ),
+            ..LspServer::default()
+        },
+    );
+    let configured = key("/bin/gopls", None).configured(&servers, None);
+    assert_eq!(
+        configured.initialization_options().as_deref(),
+        Some(r#"{"semanticTokens":false,"usePlaceholders":true}"#)
+    );
+    assert_eq!(
+        settings_of(&servers, &configured).as_deref(),
+        Some(r#"{"gopls":{"hoverKind":"NoDocumentation","semanticTokens":false}}"#)
+    );
+}
