@@ -54,8 +54,9 @@ fn background_search_tracks_acknowledgment_and_terminal_event() {
         .agent
         .hit_rect(AgentHit::ComposerBackground)
         .unwrap();
+    let card = app.hits.agent.composer_card.unwrap();
     let stop = app.hits.agent.hit_rect(AgentHit::ComposerStop).unwrap();
-    assert!(button.right() <= stop.x);
+    assert!(button.y >= card.bottom() && button.right() <= card.right() && stop.bottom() <= card.bottom());
     let entries = app.agent.transcript.entries.len();
     app.handle_agent_hit_click(AgentHit::ComposerBackground, button.x, button.y);
     assert_eq!(app.agent.composer.text(), "保留草稿");

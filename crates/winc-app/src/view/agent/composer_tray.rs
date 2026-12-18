@@ -1,4 +1,4 @@
-//! 【Winc Agent】【工作区信息】在输入框下方显示当前主机、工作区和可用的编辑器上下文。
+//! 【Winc Agent】【工作区信息】在输入框下方显示当前主机、工作区、分支与运行指标（上下文、速率与转后台）。
 
 use std::sync::LazyLock;
 
@@ -11,7 +11,8 @@ use crate::app::agent::codemode_panel::composer_codemode_badge;
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::icons;
 use crate::theme::RADIUS_ROW;
-use crate::view::{draw_file_icon, truncate_end, ui_text_small};
+use crate::view::{center, truncate_end, ui_text_small};
+use winc_agent::transcript::TokenSpeedState;
 
 pub(super) const FOOTER_HEIGHT: f32 = 30.0;
 
@@ -49,51 +50,91 @@ pub(super) fn draw_workspace_footer(
     let cy = bar.y + bar.h / 2.0;
     let font = Font::ui(app.fonts.ui_small);
 
-    // 1. 右侧：当前编辑器文件自动附带开关（完整统一胶囊，与右基准线 `card.right() - 12.0` 对齐）
+    // 1. 右侧：转后台按钮、Token 速率（无背景）与上下文进度环
     let mut right_edge = bar.right();
-    if let Some((badge, diag_count)) = app.active_editor_context_badge() {
-        let text = if diag_count > 0 {
-            format!("{badge} · {diag_count}")
-        } else {
-            badge.clone()
-        };
-        let max_w = (bar.w * 0.46).clamp(76.0, 210.0);
-        let shown = truncate_end(frame, &text, app.fonts.ui_small, max_w - 44.0);
-        let bw = frame.measure(font, &shown) + 44.0;
-        let auto_r = Rect::new((right_edge - bw).round(), bar.y + 3.0, bw, bar.h - 6.0);
-        let on = app.agent.auto_attach_active;
-        let hov = hover == Some(AgentHit::ComposerToggleAutoAttach);
-        if hov {
-            frame.rect_clipped(auto_r, RADIUS_ROW, p.hover, bar);
+    if app.can_background_agent_tools() {
+        let label = "转后台";
+        let width = frame.measure(font, label).ceil() + 16.0;
+        if right_edge - width >= bar.x + 56.0 {
+            let hit = AgentHit::ComposerBackground;
+            let bg_r = Rect::new((right_edge - width).round(), bar.y + 3.0, width, bar.h - 6.0);
+            let bg = if hover == Some(hit) {
+                p.hover
+            } else {
+                ui::soft_surface(p)
+            };
+            frame.rect_clipped(bg_r, RADIUS_ROW, bg, bar);
+            ui_text_small(frame, app, bg_r.x + 8.0, bg_r, label, p.text_muted, bg_r);
+            app.hits.agent.push(bg_r, hit);
+            right_edge = bg_r.x - 6.0;
         }
-        let icon_name = badge.split(':').next().unwrap_or(&badge);
-        let fx = draw_file_icon(frame, p, (auto_r.x + 5.0, cy), icon_name, auto_r) + 4.0;
-        let ink = if hov {
-            p.text
-        } else if on {
-            p.text_muted
-        } else if diag_count > 0 {
-            p.warning
-        } else {
-            p.text_dim
-        };
-        ui_text_small(frame, app, fx, auto_r, &shown, ink, auto_r);
-        icons::checkbox(
-            frame,
-            (auto_r.right() - 9.0, cy),
-            on.then_some(true),
-            p.accent_fill,
-            p.text_dim.alpha(0.58),
-            p.text_on_accent,
-            auto_r,
-        );
-        app.hits
-            .agent
-            .push(auto_r, AgentHit::ComposerToggleAutoAttach);
-        right_edge = auto_r.x - 8.0;
     }
 
-    // 1.5 右侧紧邻文件开关：内置内核启用 Code Mode 时展示极简可点击状态徽标（Direct 模式隐藏保持零噪点）
+    if let Some((label, color)) = app.agent.transcript.token_speed_state().map(|state| match state {
+        TokenSpeedState::Current(speed) => (format!("≈{speed}"), p.accent),
+        TokenSpeedState::Last(speed) => (speed, p.text_dim),
+    }) {
+        let speed_w = (frame.measure(font, &label) + 4.0).ceil();
+        if right_edge - speed_w >= bar.x + 76.0 {
+            let speed_r = Rect::new(
+                (right_edge - speed_w).round(),
+                bar.y + 3.0,
+                speed_w,
+                bar.h - 6.0,
+            );
+            ui_text_small(frame, app, speed_r.x + 2.0, speed_r, &label, color, bar);
+            right_edge = speed_r.x - 6.0;
+        }
+    }
+
+    if app.agent.transcript.context_window > 0 {
+        let fraction = (app.agent.transcript.context_used as f32
+            / app.agent.transcript.context_window as f32)
+            .clamp(0.0, 1.0);
+        let pct = (fraction * 100.0).round() as u32;
+        let ink = match pct {
+            95.. => p.error,
+            85.. => p.warning,
+            _ => p.text_muted,
+        };
+        let label = format!("{pct}%");
+        let compact_w = 22.0;
+        let full_w = (frame.measure(font, &label) + 24.0).ceil();
+        let avail = right_edge - (bar.x + 56.0);
+        let width = if avail >= full_w {
+            full_w
+        } else if avail >= compact_w {
+            compact_w
+        } else {
+            0.0
+        };
+        if width > 0.0 {
+            let meter_r = Rect::new((right_edge - width).round(), bar.y + 3.0, width, bar.h - 6.0);
+            if hover == Some(AgentHit::ComposerContextMeter) {
+                frame.rect_clipped(meter_r, RADIUS_ROW, p.hover, bar);
+            }
+            let ring_x = if width == compact_w {
+                center(meter_r).0
+            } else {
+                meter_r.x + 10.0
+            };
+            icons::progress_ring(
+                frame,
+                (ring_x, cy),
+                fraction.max(0.04),
+                ink,
+                p.text_dim.alpha(0.32),
+                meter_r,
+            );
+            if width == full_w {
+                ui_text_small(frame, app, meter_r.x + 19.0, meter_r, &label, p.text_muted, meter_r);
+            }
+            app.hits.agent.push(meter_r, AgentHit::ComposerContextMeter);
+            right_edge = meter_r.x - 6.0;
+        }
+    }
+
+    // 1.5 右侧紧邻上下文进度环：内置内核启用 Code Mode 时展示极简可点击状态徽标（Direct 模式隐藏保持零噪点）
     if let Some(badge) = composer_codemode_badge(app.current_agent_code_mode()) {
         let cm_w = (frame.measure(font, badge) + 26.0).round();
         if right_edge - cm_w >= bar.x + 76.0 {

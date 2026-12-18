@@ -227,20 +227,27 @@ fn draw_preview_card(
     let x = card.x + 12.0;
     let mut y = card.y + pad_y;
 
-    // 3. 顶部元信息行：语义状态圆点 + 轮次状态（左）+ 当前位置/耗时（右）
+    // 3. 顶部元信息行：语义状态圆点 + 轮次状态（左）+ 回合时间与当前位置（右）
     let meta_r = Rect::new(x, y, inner_w, meta_h);
     let (status_lbl, status_col) = status_meta(p, item.status);
     agent_icons::status_dot(frame, (x + 3.0, meta_r.y + meta_h / 2.0), 2.5, status_col, card);
 
-    let right_txt = if is_active {
-        Some("当前位置".to_owned())
+    let small_font = Font::ui(app.fonts.ui_small);
+    let active_txt = is_active.then_some("当前位置");
+    let active_w = active_txt.map_or(0.0, |s| frame.measure(small_font, s));
+    let time_txt = item.finished_at.as_deref();
+    let time_w = time_txt.map_or(0.0, |s| frame.measure(small_font, s));
+    let right_gap = if active_txt.is_some() && time_txt.is_some() {
+        8.0
     } else {
-        None
+        0.0
     };
-    let right_w = right_txt
-        .as_deref()
-        .map(|s| frame.measure(Font::ui(app.fonts.ui_small), s) + 8.0)
-        .unwrap_or(0.0);
+    let right_content_w = active_w + right_gap + time_w;
+    let right_w = if right_content_w > 0.0 {
+        right_content_w + 8.0
+    } else {
+        0.0
+    };
     let left_raw = format!("第 {} 轮 · {status_lbl}", item.turn_index);
     let left_txt = truncate_end(
         frame,
@@ -249,27 +256,25 @@ fn draw_preview_card(
         (inner_w - right_w - 12.0).max(40.0),
     );
     ui_text_small(frame, app, x + 10.0, meta_r, &left_txt, p.text_dim, card);
-    if let Some(rt) = right_txt.as_deref() {
-        let tw = frame.measure(Font::ui(app.fonts.ui_small), rt);
-        let col = if is_active { p.accent } else { p.text_dim };
+    let mut right_cursor = x + inner_w;
+    if let Some(rt) = active_txt {
+        let rx = (right_cursor - active_w).max(x + 12.0);
         ui_text_small(
             frame,
             app,
-            (x + inner_w - tw).max(x + 12.0),
+            rx,
             meta_r,
             rt,
-            col,
+            p.accent,
             card,
         );
+        right_cursor = rx - right_gap;
+    }
+    if let Some(finished_at) = time_txt {
+        let rx = (right_cursor - time_w).max(x + 12.0);
+        ui_text_small(frame, app, rx, meta_r, finished_at, p.text_dim, card);
     }
     y += meta_h + 4.0;
-
-    if let Some(finished_at) = item.finished_at.as_deref() {
-        let metric_r = Rect::new(x, y, inner_w, line_h);
-        let shown = truncate_end(frame, finished_at, app.fonts.ui_small, inner_w);
-        ui_text_small(frame, app, x, metric_r, &shown, p.text_dim, card);
-        y += line_h;
-    }
 
     // 4. 加粗单行用户提问标题
     let title_font = Font::ui(app.fonts.ui).bold();

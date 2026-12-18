@@ -86,23 +86,27 @@ fn composer_keeps_workspace_below_card_and_actions_separate() {
         let input = hits.hit_rect(AgentHit::ComposerInput).unwrap();
         if dark {
             assert!(card.w <= 340.0, "expected a docked panel, got {card:?}");
-            assert!(hits.hit_rect(AgentHit::ComposerToggleAutoAttach).is_some());
+            let auto_chip = hits.hit_rect(AgentHit::ComposerToggleAutoAttach).unwrap();
+            assert!(auto_chip.y > card.y && auto_chip.bottom() <= input.y);
+            let meter = hits.hit_rect(AgentHit::ComposerContextMeter).unwrap();
+            assert!(meter.y >= card.bottom() && meter.right() <= card.right());
         } else {
             assert!(card.w >= 700.0);
             assert!(hits.hit_rect(AgentHit::ComposerPickModel).unwrap().w > 150.0);
             assert!(hits.hit_rect(AgentHit::ComposerPickEffort).unwrap().w > 40.0);
+            assert!(input.y > card.y && input.y - card.y <= 14.0);
         }
         assert!(workspace.y >= card.bottom());
-        assert!(input.y > card.y && input.y - card.y <= 14.0);
         assert!(input.h >= 40.0);
         if app.agent.workspace_override.is_some() {
             assert_eq!(app.agent_active_workspace_name().as_deref(), Some("~"));
         }
-        let mut actions = vec![AgentHit::ComposerAttachContext, AgentHit::ComposerPickMode];
-        if dark {
-            actions.push(AgentHit::ComposerContextMeter);
-        }
-        actions.extend([AgentHit::ComposerPickModel, AgentHit::ComposerPickEffort]);
+        let mut actions = vec![
+            AgentHit::ComposerAttachContext,
+            AgentHit::ComposerPickMode,
+            AgentHit::ComposerPickModel,
+            AgentHit::ComposerPickEffort,
+        ];
         if dark {
             actions.push(AgentHit::ComposerStop);
         }

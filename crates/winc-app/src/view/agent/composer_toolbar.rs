@@ -11,7 +11,6 @@ use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::icons::{self, Direction};
 use crate::theme::RADIUS_ROW;
 use crate::view::{center, truncate_end, ui_text_small};
-use winc_agent::transcript::TokenSpeedState;
 
 const ACTION: f32 = 32.0;
 const TOOL: f32 = 28.0;
@@ -78,19 +77,6 @@ fn draw_actions(app: &mut App, frame: &mut Frame<'_>, bar: Rect, hover: Option<A
         app.hits.agent.push(r, AgentHit::ComposerStop);
         right = r.x - 6.0;
     }
-    if app.can_background_agent_tools() {
-        let label = "转后台";
-        let width = frame.measure(Font::ui(app.fonts.ui_small), label).ceil() + 16.0;
-        if right - bar.x >= width + TOOL + 4.0 {
-            let hit = AgentHit::ComposerBackground;
-            let r = Rect::new(right - width, bar.y + 3.0, width, ACTION - 6.0);
-            let bg = if hover == Some(hit) { p.hover } else { ui::soft_surface(p) };
-            frame.rect_clipped(r, RADIUS_ROW, bg, r);
-            ui_text_small(frame, app, r.x + 8.0, r, label, p.text_muted, r);
-            app.hits.agent.push(r, hit);
-            right = r.x - 6.0;
-        }
-    }
     right
 }
 
@@ -135,8 +121,7 @@ pub(super) fn draw_toolbar(
         let group = crate::app::agent::commands::canonical_mode_group(&app.agent.current_mode);
         let font = Font::ui(app.fonts.ui_small);
         let label = app.agent_mode_label();
-        let reserve = if app.agent.transcript.context_window > 0 { 132.0 } else { 72.0 };
-        let room = (right - left - reserve - TOOL).clamp(0.0, 108.0);
+        let room = (right - left - 72.0 - TOOL).clamp(0.0, 108.0);
         let label = if frame.measure(font, label) <= room {
             label
         } else {
@@ -161,20 +146,15 @@ pub(super) fn draw_toolbar(
         left = mode.right() + 4.0;
     }
 
-    // 2. 【Winc Agent】【模型选择】优先显示所选模型，窄屏保留思考等级按钮和上下文进度环
+    // 2. 【Winc Agent】【模型选择】优先显示所选模型，窄屏保留思考等级按钮
     let font = Font::ui(app.fonts.ui_small);
     let gap = 4.0;
-    let reserve_meter = if app.agent.transcript.context_window > 0 && right - left >= 132.0 {
-        TOOL + gap
-    } else {
-        0.0
-    };
     if right - left >= TOOL * 2.0 + gap
         && let Some(effort) = app.current_agent_effort_label().filter(|s| !s.is_empty())
     {
         let label = truncate_end(frame, &effort, font.size, 76.0);
         let full = frame.measure(font, &label).ceil() + TOOL;
-        let show = right - left - reserve_meter >= full + 172.0;
+        let show = right - left >= full + 172.0;
         let width = if show { full } else { TOOL };
         let r = slot(right - width, width);
         tool(app, frame, r, AgentHit::ComposerPickEffort, hover);
@@ -191,7 +171,7 @@ pub(super) fn draw_toolbar(
         );
         right = r.x - gap;
     }
-    let available = right - left - reserve_meter;
+    let available = right - left;
     if available >= TOOL {
         let name = app.current_agent_composer_model_label();
         let name = if available < 194.0 && !app.active_agent_is_builtin() {
@@ -241,63 +221,6 @@ pub(super) fn draw_toolbar(
             );
         }
         right = model.x - gap;
-    }
-
-    // 3. 【Winc Agent】【速度状态】将当前或最近有效速度放在上下文用量与模型选择之间
-    if let Some((label, color)) = app.agent.transcript.token_speed_state().map(|state| match state {
-        TokenSpeedState::Current(speed) => (format!("≈{speed}"), p.accent),
-        TokenSpeedState::Last(speed) => (speed, p.text_dim),
-    }) {
-        let speed_w = (frame.measure(font, &label) + 18.0).ceil();
-        if right - left >= speed_w + gap {
-            let speed_r = slot(right - speed_w, speed_w);
-            frame.rect_clipped(speed_r, RADIUS_ROW, ui::soft_surface(p), speed_r);
-            ui_text_small(frame, app, speed_r.x + 9.0, speed_r, &label, color, speed_r);
-            right = speed_r.x - gap;
-        }
-    }
-
-    // 4. 【Winc Agent】【上下文用量】在剩余空间内按需展示百分比，避免挤压操作按钮
-    if app.agent.transcript.context_window > 0 && right - left >= TOOL {
-        let fraction = (app.agent.transcript.context_used as f32
-            / app.agent.transcript.context_window as f32)
-            .clamp(0.0, 1.0);
-        let pct = (fraction * 100.0).round() as u32;
-        let ink = match pct {
-            95.. => p.error,
-            85.. => p.warning,
-            _ => p.text_muted,
-        };
-        let label = format!("{pct}%");
-        let full = (frame.measure(font, &label) + 26.0).ceil();
-        let width = if right - left >= full { full } else { TOOL };
-        let meter = slot(right - width, width);
-        tool(app, frame, meter, AgentHit::ComposerContextMeter, hover);
-        let ring_x = if width == TOOL {
-            center(meter).0
-        } else {
-            meter.x + 11.0
-        };
-        icons::progress_ring(
-            frame,
-            (ring_x, cy),
-            fraction.max(0.04),
-            ink,
-            p.text_dim.alpha(0.32),
-            meter,
-        );
-        if width == full {
-            ui_text_small(
-                frame,
-                app,
-                meter.x + 20.0,
-                meter,
-                &label,
-                p.text_muted,
-                meter,
-            );
-        }
-        right = meter.x - 4.0;
     }
     draw_composer_line_badge(
         app,

@@ -96,10 +96,12 @@ pub(super) fn measure_composer_layout(
     } else {
         THUMB_STRIP_STEP_H
     };
-    let ctx_h = if app.agent.attached_contexts.is_empty() {
-        0.0
-    } else {
+    let has_context_chips = !app.agent.attached_contexts.is_empty()
+        || (app.agent.child_view.is_none() && app.active_editor_context_badge().is_some());
+    let ctx_h = if has_context_chips {
         CHIP_STRIP_STEP_H
+    } else {
+        0.0
     };
     let paste_h = if app.agent.pasted_blocks.is_empty() {
         0.0
@@ -166,8 +168,10 @@ pub(super) fn draw_composer(
         y = draw_attached_image_thumbs(app, frame, card, rect, y, hover);
     }
 
-    // 3. 手动附加的编辑器上下文胶囊与大段粘贴折叠胶囊条
-    if !app.agent.attached_contexts.is_empty() {
+    // 3. 当前焦点文件胶囊、手动附加的编辑器上下文胶囊与大段粘贴折叠胶囊条
+    if !app.agent.attached_contexts.is_empty()
+        || (app.agent.child_view.is_none() && app.active_editor_context_badge().is_some())
+    {
         y = draw_attached_context_chips(app, frame, card, rect, y);
     }
     if !app.agent.pasted_blocks.is_empty() {
