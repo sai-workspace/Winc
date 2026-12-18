@@ -59,32 +59,103 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 "查看长程目标状态 (/goal)".to_owned()
             }
         }
-        AgentHit::PickerItem(_) | AgentHit::PickerModelCatalog => {
+        AgentHit::PickerItem(pos) => {
             let Some(crate::app::agent::AgentModal::ModelPicker(p)) = &app.agent.modal else {
                 return None;
             };
-            if let AgentHit::PickerItem(pos) = hit {
-                let item = p.items.get(*p.filtered_indices().get(pos)?)?;
-                item.tooltip_text()
-            } else if p.is_compact() {
-                "显示全部模型".to_owned()
-            } else {
-                "返回快捷模型列表".to_owned()
+            let item = p.items.get(*p.visible_model_indices().get(pos)?)?;
+            item.tooltip_text()
+        }
+        AgentHit::ModelPicker(mp) => {
+            use crate::app::agent::model_picker::{ModelGroupBy, ModelPickerHit, ModelPickerTab};
+            let Some(crate::app::agent::AgentModal::ModelPicker(p)) = &app.agent.modal else {
+                return None;
+            };
+            match mp {
+                ModelPickerHit::GroupBy(ModelGroupBy::Provider) => {
+                    "按已配置的供应商分组展示模型".to_owned()
+                }
+                ModelPickerHit::GroupBy(ModelGroupBy::Maker) => {
+                    "按模型原厂（Anthropic / OpenAI / DeepSeek 等）分类展示".to_owned()
+                }
+                ModelPickerHit::Tab(ModelPickerTab::All) => {
+                    "查看全部模型（可勾选或取消列表显示）".to_owned()
+                }
+                ModelPickerHit::Tab(ModelPickerTab::Shown) => {
+                    "仅查看当前已勾选显示的模型".to_owned()
+                }
+                ModelPickerHit::Tab(ModelPickerTab::Order) => {
+                    "拖拽或使用 Alt+↑/↓ 调整已显示模型的排列顺序".to_owned()
+                }
+                ModelPickerHit::RailAll => match p.group_by {
+                    ModelGroupBy::Provider => "查看全部供应商下的模型".to_owned(),
+                    ModelGroupBy::Maker => "查看全部厂商下的模型".to_owned(),
+                },
+                ModelPickerHit::RailAllCheck => {
+                    let (_, _, all_free_shown, _) = p.total_counts();
+                    if all_free_shown {
+                        "隐藏全部非当前模型（需二次确认）".to_owned()
+                    } else {
+                        "显示全部已隐藏模型（需二次确认）".to_owned()
+                    }
+                }
+                ModelPickerHit::RailGroup(idx) => {
+                    let g = p.groups().get(idx)?;
+                    let (shown, total, _, _) = p.group_counts(idx);
+                    format!("{}（{shown}/{total}）", g.label)
+                }
+                ModelPickerHit::RailGroupCheck(idx) | ModelPickerHit::GroupToggleAll(idx) => {
+                    let g = p.groups().get(idx)?;
+                    let (_, _, all_free_shown, has_free) = p.group_counts(idx);
+                    if !has_free {
+                        format!("{}：当前模型使用中，无法隐藏", g.label)
+                    } else if all_free_shown {
+                        format!("{}：全部隐藏", g.label)
+                    } else {
+                        format!("{}：全部显示", g.label)
+                    }
+                }
+                ModelPickerHit::GroupFold(idx) => {
+                    let g = p.groups().get(idx)?;
+                    format!("折叠或展开 {}", g.label)
+                }
+                ModelPickerHit::ModelCheck(pos) => {
+                    let item = p.items.get(*p.visible_model_indices().get(pos)?)?;
+                    if item.active {
+                        "当前正在使用该模型，无法隐藏".to_owned()
+                    } else if p.is_hidden(item) {
+                        "勾选后在「已显示」模型列表中展示".to_owned()
+                    } else {
+                        "取消勾选后从「已显示」模型列表中隐藏".to_owned()
+                    }
+                }
+                ModelPickerHit::OrderRow(pos) => {
+                    let item = p.items.get(*p.ordered_shown_indices().get(pos)?)?;
+                    format!("{} · 拖拽移动或按 Alt+↑/↓ 调整顺序", item.display_label())
+                }
+                ModelPickerHit::OrderMoveUp(_) => "上移一位 (Alt+↑)".to_owned(),
+                ModelPickerHit::OrderMoveDown(_) => "下移一位 (Alt+↓)".to_owned(),
+                ModelPickerHit::ToggleOnlyPicked => {
+                    if p.only_picked {
+                        "已开启：仅显示手动勾选的模型，后续新增模型默认保持隐藏".to_owned()
+                    } else {
+                        "已关闭：后续新增模型默认显示；开启后仅展示手动勾选的模型".to_owned()
+                    }
+                }
+                ModelPickerHit::HideAll => "隐藏全部非当前模型（需点击两次确认）".to_owned(),
+                ModelPickerHit::ShowAll => "恢复显示全部被隐藏的模型（需点击两次确认）".to_owned(),
+                ModelPickerHit::ResetOrder => "清除自定义顺序，恢复默认智能排序".to_owned(),
             }
         }
-        AgentHit::PickerProvider(i) | AgentHit::PickerBackendTab(i) => {
+        AgentHit::PickerBackendTab(i) => {
             let Some(crate::app::agent::AgentModal::ModelPicker(p)) = &app.agent.modal else {
                 return None;
             };
-            if matches!(hit, AgentHit::PickerProvider(_)) {
-                format!("筛选供应商 · {}", p.providers.get(i)?)
+            let tab = p.route_tabs.get(i)?;
+            if tab.is_local_provider {
+                "切换到本地供应商内核".to_owned()
             } else {
-                let tab = p.route_tabs.get(i)?;
-                if tab.is_local_provider {
-                    "切换到本地供应商".to_owned()
-                } else {
-                    format!("切换后端 · {}", tab.label)
-                }
+                format!("切换后端 · {}", tab.label)
             }
         }
         AgentHit::PickerContextToggle => app.agent_model_context_limit_view()?.summary_label,

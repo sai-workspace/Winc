@@ -535,10 +535,9 @@ impl App {
                 self.request_redraw();
             }
             AgentHit::PickerBackendTab(_)
+            | AgentHit::ModelPicker(_)
             | AgentHit::PickerAddProvider
-            | AgentHit::PickerProvider(_)
             | AgentHit::PickerContextToggle
-            | AgentHit::PickerModelCatalog
             | AgentHit::PickerEffortOption(_)
             | AgentHit::PickerContextOption(_)
             | AgentHit::PickerContextCustomToggle

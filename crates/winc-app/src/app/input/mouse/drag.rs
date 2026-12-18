@@ -642,6 +642,7 @@ impl App {
             Drag::AgentImagePan { anchor, start_pan } => {
                 self.drag_agent_image_pan(x, y, anchor, start_pan);
             }
+            Drag::AgentModelOrder => self.drag_agent_model_order(y),
             Drag::Scrollbar {
                 bar: Scrollbar::AgentTimeline,
                 grab,

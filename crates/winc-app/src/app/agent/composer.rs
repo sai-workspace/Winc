@@ -603,6 +603,18 @@ impl App {
                             return;
                         }
                     }
+                    Key::Named(NamedKey::ArrowUp)
+                        if self.pointer.modifiers.alt_key()
+                            && self.move_agent_model_order_selected(-1) =>
+                    {
+                        return;
+                    }
+                    Key::Named(NamedKey::ArrowDown)
+                        if self.pointer.modifiers.alt_key()
+                            && self.move_agent_model_order_selected(1) =>
+                    {
+                        return;
+                    }
                     Key::Named(NamedKey::ArrowUp) if self.step_agent_modal_cursor(-1) => {
                         return;
                     }

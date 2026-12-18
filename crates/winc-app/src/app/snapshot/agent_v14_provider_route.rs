@@ -77,56 +77,140 @@ fn provider_search_and_model_checklist_are_keyboard_accessible() {
 /// 【Winc Agent】【模型目录】快捷列表包含当前项和不同供应商，展开与搜索共用完整引用。
 #[test]
 fn model_catalog_preserves_active_and_searches_beyond_shortcuts() {
-    let (mut app, dir) = build_route_test_app("model-catalog", true);
+    use crate::app::agent::model_picker::{ModelGroupBy, ModelPickerHit, ModelPickerTab};
+    let (mut app, dir) = build_route_test_app("model-catalog", false);
     app.agent.config_options = vec![ConfigOption {
         id: "model".into(),
         name: "Model".into(),
         category: "model".into(),
-        current_value: "local/model-7".into(),
-        options: (0..8).map(|i| {
-            let provider = if i % 2 == 0 { "cloud" } else { "local" };
+        current_value: "WorkBuddy/deepseek-v4.1-flash".into(),
+        options: vec![
             ConfigChoice {
-                value: format!("{provider}/model-{i}"),
-                name: format!("Model {i}"),
-                description: "128k".into(),
-            }
-        }).collect(),
+                value: "rsia/gpt-5.2".into(),
+                name: "GPT-5.2".into(),
+                description: "rsia [openai-responses] · 400k ctx · 思考 · 可用".into(),
+            },
+            ConfigChoice {
+                value: "rsia/gpt-4.1".into(),
+                name: "GPT-4.1".into(),
+                description: "rsia [openai-responses] · 1m ctx · 可用".into(),
+            },
+            ConfigChoice {
+                value: "any/claude-sonnet-4-5".into(),
+                name: "Claude Sonnet 4.5".into(),
+                description: "any [anthropic-messages] · 200k ctx · 思考 · 可用".into(),
+            },
+            ConfigChoice {
+                value: "any/claude-opus-4-6".into(),
+                name: "Claude Opus 4.6".into(),
+                description: "any [anthropic-messages] · 200k ctx · 思考 · 可用".into(),
+            },
+            ConfigChoice {
+                value: "ChatGPT/o3".into(),
+                name: "o3".into(),
+                description: "ChatGPT [openai-responses] · 200k ctx · 思考 · 可用".into(),
+            },
+            ConfigChoice {
+                value: "WorkBuddy/deepseek-v4.1-flash".into(),
+                name: "DeepSeek V4.1 Flash".into(),
+                description: "WorkBuddy [openai-chat] · 1m ctx · 可用".into(),
+            },
+            ConfigChoice {
+                value: "WorkBuddy/hy4".into(),
+                name: "Hy4".into(),
+                description: "WorkBuddy [openai-chat] · 960k ctx · 可用".into(),
+            },
+            ConfigChoice {
+                value: "WorkBuddy/hy4-flash".into(),
+                name: "Hy4 flash (FREE)".into(),
+                description: "WorkBuddy [openai-chat] · 960k ctx · 可用".into(),
+            },
+        ],
     }];
     app.open_agent_model_picker();
-    maybe_save_shot(&mut app, "08-model-shortcuts-dark");
-    let Some(AgentModal::ModelPicker(p)) = &app.agent.modal else { unreachable!() };
-    assert_eq!(p.filtered_indices(), [7, 0, 1, 2, 3]);
-    assert_eq!(p.selected, 0);
-    assert!(app.hits.agent.hit_rect(AgentHit::PickerModelCatalog).is_some());
-    app.handle_agent_hit_click(AgentHit::PickerModelCatalog, 0.0, 0.0);
-    maybe_save_shot(&mut app, "09-model-catalog-dark");
-    let Some(AgentModal::ModelPicker(p)) = &app.agent.modal else { unreachable!() };
-    assert_eq!(p.filtered_indices(), [0, 2, 4, 6, 1, 3, 5, 7]);
-    assert_eq!(p.selected, 7);
-    app.handle_agent_hit_click(AgentHit::PickerModelCatalog, 0.0, 0.0);
-    let Some(AgentModal::ModelPicker(p)) = &mut app.agent.modal else { unreachable!() };
-    p.filter.set_text("model-6");
-    p.sync_filter();
-    assert_eq!(p.filtered_indices(), [6]);
-    // 1. 【Winc Agent】【供应商筛选】点击图标显示同一供应商的所有模型，输入后可以跨供应商检索
     paint(&mut app);
-    let provider = app.hits.agent.hit_rect(AgentHit::PickerProvider(1)).unwrap();
+    // 1. 隐藏 rsia 的一项模型，使左侧栏出现部分勾选三态（1/2）与全选（3/3）对照，并点选 WorkBuddy 采集浅色截图
+    app.handle_agent_hit_click(AgentHit::ModelPicker(ModelPickerHit::ModelCheck(1)), 0.0, 0.0);
+    app.handle_agent_hit_click(AgentHit::ModelPicker(ModelPickerHit::RailGroup(3)), 0.0, 0.0);
+    maybe_save_shot(&mut app, "08-model-magpie-provider-light");
+    {
+        let Some(AgentModal::ModelPicker(p)) = &app.agent.modal else { unreachable!() };
+        assert_eq!(p.total_counts().0, 7);
+        assert_eq!(p.total_counts().1, 8);
+        assert_eq!(p.visible_model_indices().len(), 3);
+    }
+
+    // 2. 切换「按厂商」分组，验证 Anthropic / OpenAI / DeepSeek / 其他 顺序与暗色视觉效果
+    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.handle_agent_hit_click(
+        AgentHit::ModelPicker(ModelPickerHit::GroupBy(ModelGroupBy::Maker)),
+        0.0,
+        0.0,
+    );
+    maybe_save_shot(&mut app, "09-model-magpie-maker-dark");
+    {
+        let Some(AgentModal::ModelPicker(p)) = &app.agent.modal else { unreachable!() };
+        let labels: Vec<&str> = p.groups().iter().map(|g| g.label.as_str()).collect();
+        assert_eq!(labels, ["Anthropic", "OpenAI", "DeepSeek", "其他"]);
+    }
+
+    // 3. 切换「排序」视图验证拖拽与 Alt+↑/↓ 移位及默认排序复位
+    app.handle_agent_hit_click(
+        AgentHit::ModelPicker(ModelPickerHit::Tab(ModelPickerTab::Order)),
+        0.0,
+        0.0,
+    );
+    maybe_save_shot(&mut app, "10-model-magpie-order-dark");
+    app.handle_agent_hit_click(
+        AgentHit::ModelPicker(ModelPickerHit::OrderMoveDown(0)),
+        0.0,
+        0.0,
+    );
+    {
+        let Some(AgentModal::ModelPicker(p)) = &app.agent.modal else { unreachable!() };
+        assert!(p.has_custom_order);
+    }
+    app.handle_agent_hit_click(AgentHit::ModelPicker(ModelPickerHit::ResetOrder), 0.0, 0.0);
+    {
+        let Some(AgentModal::ModelPicker(p)) = &app.agent.modal else { unreachable!() };
+        assert!(!p.has_custom_order);
+    }
+
+    // 4. 回到「全部」视图并搜索跨供应商模型，再验证左侧分组筛选与搜索互不阻断
+    app.handle_agent_hit_click(
+        AgentHit::ModelPicker(ModelPickerHit::GroupBy(ModelGroupBy::Provider)),
+        0.0,
+        0.0,
+    );
+    app.handle_agent_hit_click(
+        AgentHit::ModelPicker(ModelPickerHit::Tab(ModelPickerTab::All)),
+        0.0,
+        0.0,
+    );
+    paint(&mut app);
+    let provider = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::ModelPicker(ModelPickerHit::RailGroup(3)))
+        .unwrap();
     let row = app.hits.agent.hit_rect(AgentHit::PickerItem(0)).unwrap();
     assert!(provider.right() < row.x);
-    click(&mut app, (provider.x + 8.0, provider.y + 8.0));
+    click(&mut app, (provider.x + 12.0, provider.y + 8.0));
     paint(&mut app);
-    let Some(AgentModal::ModelPicker(p)) = &mut app.agent.modal else { unreachable!() };
-    assert_eq!(p.filtered_indices(), [1, 3, 5, 7]);
-    assert_eq!(p.selected, 3);
-    p.filter.set_text("cloud/model-6");
-    p.sync_filter();
-    assert_eq!(p.filtered_indices(), [6]);
+    {
+        let Some(AgentModal::ModelPicker(p)) = &mut app.agent.modal else { unreachable!() };
+        assert_eq!(p.visible_model_indices().len(), 3);
+        p.filter.set_text("rsia gpt-5.2");
+        p.sync_filter();
+        assert_eq!(p.visible_model_indices(), [0]);
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
 /// 【Winc Agent】【模型悬停】无参数，验证两种主题下的命中、延迟提示与移出行为，无返回值。
 #[test]
 fn model_hover_tracks_visible_rows_without_changing_selection() {
+    use crate::app::agent::model_picker::ModelPickerHit;
     for theme in ["dark", "light"] {
         let name = format!("model-hover-{theme}");
         let (mut app, dir) = build_route_test_app(&name, theme == "dark");
@@ -143,11 +227,11 @@ fn model_hover_tracks_visible_rows_without_changing_selection() {
         }];
         app.open_agent_model_picker();
         paint(&mut app);
-        // 1. 快捷列表把当前模型放在首行，第二行对应原始列表的第一项
+        // 1. 按供应商分组后，cloud 组排在前面且内部按版本号降序（Model 6 在首行），左栏首组为 cloud（7/7）
         for (hit, expected) in [
-            (AgentHit::PickerItem(0), "当前模型 · Model 7\nlocal/model-7"),
-            (AgentHit::PickerItem(1), "Model 0\ncloud/model-0"),
-            (AgentHit::PickerProvider(0), "筛选供应商 · cloud"),
+            (AgentHit::PickerItem(0), "Model 6\ncloud/model-6"),
+            (AgentHit::PickerItem(7), "当前模型 · Model 7\nlocal/model-7"),
+            (AgentHit::ModelPicker(ModelPickerHit::RailGroup(0)), "cloud（7/7）"),
         ] {
             let area = app.hits.agent.hit_rect(hit).unwrap();
             let (x, y) = (area.x + 10.0, area.y + area.h / 2.0);
@@ -159,7 +243,7 @@ fn model_hover_tracks_visible_rows_without_changing_selection() {
             assert!(app.overlays.tooltip.last.borrow().is_none());
             // 2. 停留后显示完整引用，移动指针不改变键盘选中行
             app.overlays.tooltip.since = Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
-            if hit == AgentHit::PickerItem(1) {
+            if hit == AgentHit::PickerItem(0) {
                 maybe_save_shot(&mut app, &name);
             } else {
                 paint(&mut app);
@@ -167,7 +251,7 @@ fn model_hover_tracks_visible_rows_without_changing_selection() {
             let tip = app.overlays.tooltip.last.borrow();
             assert_eq!(tip.as_ref().unwrap().1, expected);
             let Some(AgentModal::ModelPicker(p)) = &app.agent.modal else { unreachable!() };
-            assert_eq!(p.selected, 0);
+            assert_eq!(p.selected, 7);
         }
         app.pointer.mouse = (0.0, 0.0);
         app.set_hover(app.hover_at(0.0, 0.0));
@@ -460,7 +544,8 @@ fn runtime_model_picker_routes_dynamically_between_local_providers_and_acp() {
         assert!(pk.items[0].active);
         assert_eq!(pk.items[0].provider.as_deref(), Some("ollama"));
         assert_eq!(pk.items[1].provider.as_deref(), Some("deepseek"));
-        assert_eq!(pk.providers, ["ollama", "deepseek"]);
+        let labels: Vec<&str> = pk.groups().iter().map(|g| g.label.as_str()).collect();
+        assert_eq!(labels, ["ollama", "deepseek"]);
     } else {
         panic!("应打开模型路由选择器");
     }

@@ -91,6 +91,7 @@ pub use focus::AgentFocus;
 pub(crate) use hits::{AgentHit, AgentHits};
 pub(crate) use ide_bridge::{AttachedContext, AttachedImage, InlineEditState};
 pub(crate) use modals::{AgentModal, AgentPickerKind, ElicitationModalState, PermissionModalState};
+pub(crate) use model_picker::ModelPickerHit;
 pub(crate) use panel_motion::AgentPanelMotion;
 pub(crate) use sessions::ThreadSlot;
 pub(crate) use settings_embed::SettingsAgentSubpage;
@@ -144,6 +145,8 @@ pub struct AgentState {
     pub(crate) last_cwd: Option<String>,
     /// 持久化用户偏好。
     pub(crate) prefs: AgentPrefs,
+    /// 持久化模型列表分组、显隐与排序偏好（落盘于 `model_picker.json`）。
+    pub(crate) model_picker_prefs: model_picker::ModelPickerPrefs,
     /// 当前是否正在生成或执行工具。
     pub(crate) busy: bool,
     /// 是否正等待会话就绪。
@@ -410,6 +413,7 @@ impl Default for AgentState {
             preferred_thought_level: prefs.thought_level.clone(),
             preferred_execution_mode: prefs.execution_mode.clone(),
             prefs,
+            model_picker_prefs: model_picker::ModelPickerPrefs::load(),
             busy: false,
             connecting: false,
             agent_banner: "sai-kernel".into(),

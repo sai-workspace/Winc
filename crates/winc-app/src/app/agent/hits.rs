@@ -13,6 +13,7 @@ use super::connect::ConnectHit;
 use super::context_detail::ContextDetailHit;
 use super::image_viewer::ImageViewerHit;
 use super::memory_panel::MemoryModalHit;
+use super::model_picker::ModelPickerHit;
 use super::personal_panel::PersonalHit;
 use super::prompt_config_panel::PromptConfigHit;
 use super::subagent_view::ChildViewHit;
@@ -223,14 +224,13 @@ pub enum AgentHit {
     PickerItemClose(usize),
     /// 选择器顶部内联搜索输入框（点击将输入焦点切回搜索栏）。
     PickerSearchField,
-    /// 模型选择器顶部栏：切换第 `idx` 个 ACP / 内核后端。
+    /// 模型选择器：切换第 `idx` 个 ACP / 内核后端。
     PickerBackendTab(usize),
-    PickerProvider(usize),
+    /// 模型选择器：Magpie 风格分组/显隐/排序等细分控件动作。
+    ModelPicker(ModelPickerHit),
     PickerContextToggle,
-    /// 模型选择器顶部栏：打开 `/connect` 新增供应商。
+    /// 模型选择器：打开 `/connect` 新增供应商。
     PickerAddProvider,
-    /// 在快捷模型列表和按供应商分组的完整目录之间切换
-    PickerModelCatalog,
     /// 工作区选择器顶部固定入口：浏览并加入/切换新的本地工作区目录。
     PickerAddWorkspace,
     /// 模型选择器底部栏：点击切换第 `idx` 个思考强度档位。
@@ -354,9 +354,8 @@ impl AgentHit {
                 | Self::PickerItemClose(_)
                 | Self::PickerSearchField
                 | Self::PickerBackendTab(_)
-                | Self::PickerProvider(_)
+                | Self::ModelPicker(_)
                 | Self::PickerContextToggle
-                | Self::PickerModelCatalog
                 | Self::PickerAddProvider
                 | Self::PickerAddWorkspace
                 | Self::PickerEffortOption(_)
@@ -420,10 +419,9 @@ impl AgentHit {
                 | Self::AgentTab(_)
                 | Self::AgentTabClose(_)
                 | Self::PickerItem(_)
-                | Self::PickerModelCatalog
+                | Self::ModelPicker(_)
                 | Self::PickerItemClose(_)
                 | Self::PinnedHudTab(_)
-                | Self::PickerProvider(_)
                 | Self::PickerBackendTab(_)
                 | Self::PickerEffortOption(_)
                 | Self::PickerContextToggle
@@ -527,6 +525,7 @@ impl AgentHit {
                 | Self::Personal(PersonalHit::CreateBotField)
                 | Self::Btw(BtwHit::Input)
                 | Self::ImageViewer(ImageViewerHit::Stage)
+                | Self::ModelPicker(ModelPickerHit::OrderRow(_))
                 | Self::PickerSearchField
                 | Self::PickerContextInput
                 | Self::ComposerGitBranch

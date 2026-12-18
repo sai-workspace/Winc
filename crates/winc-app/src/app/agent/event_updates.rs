@@ -192,7 +192,9 @@ impl App {
                     super::execution_mode::sync_current(&opts, &mut self.agent.current_mode);
                     self.agent.config_options = opts;
                     // 若模型配置浮层正处于打开状态，实时刷新列表中的当前模型与上下文容量标注
-                    let builtin = self.active_agent_backend_id() == "builtin";
+                    let backend_id = self.active_agent_backend_id();
+                    let builtin = backend_id == "builtin";
+                    let backend_prefs = self.agent.model_picker_prefs.backend_prefs(&backend_id);
                     if let Some(super::AgentModal::ModelPicker(pk)) = &mut self.agent.modal
                         && let Some(model_opt) = self
                             .agent
@@ -200,7 +202,10 @@ impl App {
                             .iter()
                             .find(|c| c.id == "model" || c.category == "model")
                     {
-                        pk.refresh_models(super::model_search::model_entries(model_opt, builtin));
+                        pk.refresh_models(
+                            super::model_search::model_entries(model_opt, builtin),
+                            &backend_prefs,
+                        );
                     }
                 }
             }

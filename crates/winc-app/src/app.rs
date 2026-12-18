@@ -866,6 +866,8 @@ enum Drag {
         anchor: (f32, f32),
         start_pan: (f32, f32),
     },
+    /// 在模型选择器「排序」视图中按住左键纵向拖拽调整模型顺序。
+    AgentModelOrder,
 }
 
 impl Drag {

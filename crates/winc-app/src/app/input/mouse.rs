@@ -159,6 +159,9 @@ impl App {
         if matches!(self.pointer.drag, Drag::ImageResize) {
             self.finish_image_resize();
         }
+        if matches!(self.pointer.drag, Drag::AgentModelOrder) {
+            self.finish_agent_model_order_drag();
+        }
         if button == MouseButton::Left && matches!(self.pointer.drag, Drag::MarkdownText) {
             self.offer_selection_toolbar();
         }

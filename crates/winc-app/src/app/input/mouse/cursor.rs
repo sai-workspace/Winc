@@ -298,13 +298,15 @@ impl App {
             CursorIcon::Grab
         } else if matches!(
             self.pointer.drag,
-            Drag::Picture { .. } | Drag::AgentImagePan { .. }
+            Drag::Picture { .. } | Drag::AgentImagePan { .. } | Drag::AgentModelOrder
         ) {
             CursorIcon::Grabbing
         } else if matches!(
             self.pointer.hover,
             Hover::Agent(crate::app::agent::AgentHit::ImageViewer(
                 crate::app::agent::image_viewer::ImageViewerHit::Stage
+            )) | Hover::Agent(crate::app::agent::AgentHit::ModelPicker(
+                crate::app::agent::ModelPickerHit::OrderRow(_)
             ))
         ) {
             CursorIcon::Grab

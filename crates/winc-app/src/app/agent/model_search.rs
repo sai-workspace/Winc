@@ -2,35 +2,16 @@
 
 use winc_agent::acp::ConfigOption;
 
-use super::model_picker::ModelEntry;
+use super::model_picker::{ModelEntry, extract_context_short, infer_maker};
 
-/// 返回快捷列表原始下标，优先当前模型，再按供应商各选一项，最后按原顺序补足。
-pub(super) fn shortcuts(items: &[ModelEntry]) -> Vec<usize> {
-    let mut result: Vec<_> = items
-        .iter()
-        .position(|item| item.active)
-        .into_iter()
-        .collect();
-    for distinct in [true, false] {
-        for (i, item) in items.iter().enumerate() {
-            if result.len() == 5 {
-                return result;
-            }
-            if result.contains(&i)
-                || (distinct
-                    && result
-                        .iter()
-                        .any(|&j| items[j].provider_str() == item.provider_str()))
-            {
-                continue;
-            }
-            result.push(i);
-        }
-    }
-    result
-}
-
-/// 用模型配置与内置路由标识构造结构化模型列表，显式分离供应商与模型名，保留完整 ID 供提交使用。
+/// 用模型配置与内置路由标识构造结构化模型列表，显式分离供应商、模型原厂、展示名与上下文短标。
+///
+/// 参数:
+/// - `opt`: 后端声明的模型配置项
+/// - `builtin`: 是否为内置本地供应商内核（带 `provider/` 前缀）
+///
+/// 返回:
+/// - 结构化的 [`ModelEntry`] 列表
 pub(super) fn model_entries(opt: &ConfigOption, builtin: bool) -> Vec<ModelEntry> {
     opt.options
         .iter()
@@ -46,6 +27,8 @@ pub(super) fn model_entries(opt: &ConfigOption, builtin: bool) -> Vec<ModelEntry
             } else {
                 (None, choice.value.clone())
             };
+            let (maker_key, maker_label) = infer_maker(&choice.value, &choice.name);
+            let context_short = extract_context_short(&choice.description);
             ModelEntry {
                 id: choice.value.clone(),
                 provider,
@@ -53,6 +36,9 @@ pub(super) fn model_entries(opt: &ConfigOption, builtin: bool) -> Vec<ModelEntry
                 label: choice.name.clone(),
                 detail: choice.description.clone(),
                 active,
+                maker_key,
+                maker_label,
+                context_short,
             }
         })
         .collect()
@@ -107,7 +93,7 @@ fn model_id(id: &str) -> &str {
     id.split_once('/').map_or(id, |(_, model)| model)
 }
 
-/// 用查询词搜索浮层的名称、引用和说明，返回候选原始下标。
+/// 用查询词搜索浮层的名称、引用、供应商、原厂和说明，返回候选原始下标。
 pub(super) fn matches(items: &[ModelEntry], query: &str) -> Vec<usize> {
     rank(
         query,
@@ -118,6 +104,7 @@ pub(super) fn matches(items: &[ModelEntry], query: &str) -> Vec<usize> {
                 &item.label,
                 &item.detail,
                 item.provider_str(),
+                &item.maker_label,
             ]
         }),
     )
@@ -156,7 +143,7 @@ pub(super) fn unique(items: &[ModelEntry], query: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::agent::model_picker::ModelPickerState;
+    use crate::app::agent::model_picker::{BackendModelPrefs, ModelPickerState};
 
     /// 按指定引用生成测试候选，模拟多家供应商提供同一模型。
     fn item(id: &str) -> ModelEntry {
@@ -164,6 +151,7 @@ mod tests {
             Some((p, m)) if !p.is_empty() => (Some(p.to_owned()), m.to_owned()),
             _ => (None, id.to_owned()),
         };
+        let (maker_key, maker_label) = infer_maker(id, &model_name);
         ModelEntry {
             id: id.into(),
             provider,
@@ -171,6 +159,9 @@ mod tests {
             model_name,
             active: false,
             detail: "128k".into(),
+            maker_key,
+            maker_label,
+            context_short: "128K".into(),
         }
     }
 
@@ -194,11 +185,12 @@ mod tests {
         let mut picker = ModelPickerState::new(vec![], vec![]);
         let mut active = item("b/sonnet");
         active.active = true;
-        picker.refresh_models(vec![item("a/sonnet"), active.clone()]);
+        let empty = BackendModelPrefs::default();
+        picker.refresh_models(vec![item("a/sonnet"), active.clone()], &empty);
         assert_eq!(picker.selected, 1);
         picker.filter.set_text("son");
         picker.sync_filter();
-        picker.refresh_models(vec![active, item("a/sonnet")]);
+        picker.refresh_models(vec![active, item("a/sonnet")], &empty);
         assert_eq!(picker.selected, 1);
         picker.filter.set_text("");
         picker.sync_filter();

@@ -59,26 +59,23 @@ pub(super) fn draw_picker_item_logo(
     color: Color,
     clip: Rect,
 ) {
-    match kind {
-        AgentPickerKind::Backend => {
-            let canonical = winc_agent::canonical_backend_id(item_id);
-            if canonical == "builtin" {
-                icons::stroke(frame, icons::Icon::Cpu, center, color, clip);
-                return;
-            }
-            draw_model_logo(
-                app,
-                frame,
-                "",
-                item_label,
-                &canonical,
-                center,
-                MODEL_LOGO_SIZE,
-                color,
-                clip,
-            );
+    if kind == AgentPickerKind::Backend {
+        let canonical = winc_agent::canonical_backend_id(item_id);
+        if canonical == "builtin" {
+            icons::stroke(frame, icons::Icon::Cpu, center, color, clip);
+            return;
         }
-        _ => {}
+        draw_model_logo(
+            app,
+            frame,
+            "",
+            item_label,
+            &canonical,
+            center,
+            MODEL_LOGO_SIZE,
+            color,
+            clip,
+        );
     }
 }
 
@@ -182,6 +179,179 @@ pub(super) fn draw_provider_logo_in_box(
         color,
         clip,
     );
+}
+
+/// 【模型图标】【尝试绘制供应商矢量图标】命中 `models.dev` 缓存时居中绘制并返回 `true`；
+/// 未收录或加载中时返回 `false`，交由调用方绘制统一几何线框图标（避免字母缩写与名称重复）。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `provider_id`: 供应商配置 ID
+/// - `display_name`: 供应商展示名称
+/// - `base_url`: 接口基础地址
+/// - `box_rect`: 目标图标方块矩形
+/// - `logo_size`: SVG 逻辑边长
+/// - `color`: 图标前景色
+/// - `clip`: 裁剪区域
+///
+/// 返回:
+/// - 已绘制出就绪 SVG 图标时返回 `true`，否则返回 `false`
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_provider_logo_if_ready(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    provider_id: &str,
+    display_name: &str,
+    base_url: &str,
+    box_rect: Rect,
+    logo_size: f32,
+    color: Color,
+    clip: Rect,
+) -> bool {
+    let candidates = resolve_provider_logo_candidates(provider_id, display_name, base_url);
+    let query_key = provider_logo_query_key(provider_id, base_url);
+
+    if !app.agent.model_logos.contains_query(&query_key)
+        && app
+            .agent
+            .model_logos
+            .bind_from_shared_pool(&query_key, &candidates)
+            .is_none()
+        && app.agent.host.is_some()
+        && !candidates.is_empty()
+    {
+        if let Some(cached) = load_cached_logo_for_provider(provider_id, display_name, base_url) {
+            app.agent.model_logos.insert_ready(query_key.clone(), cached);
+        } else {
+            let primary = candidates.first().cloned();
+            let already_fetching = primary
+                .as_deref()
+                .is_some_and(|cid| app.agent.model_logos.is_candidate_in_flight(cid));
+            if !already_fetching {
+                app.agent
+                    .model_logos
+                    .mark_fetching(query_key.clone(), primary);
+                if let Some(host) = &app.agent.host
+                    && host
+                        .fetch_provider_logo(
+                            query_key.clone(),
+                            provider_id.to_owned(),
+                            display_name.to_owned(),
+                            base_url.to_owned(),
+                        )
+                        .is_err()
+                {
+                    app.agent.model_logos.mark_unavailable(query_key.clone());
+                }
+            } else {
+                app.agent
+                    .model_logos
+                    .mark_waiting_in_flight(query_key.clone(), primary);
+            }
+        }
+    }
+
+    let center = (
+        box_rect.x + box_rect.w / 2.0,
+        box_rect.y + box_rect.h / 2.0,
+    );
+    draw_ready_svg(
+        app,
+        frame,
+        &query_key,
+        &candidates,
+        center,
+        logo_size,
+        color,
+        clip,
+    )
+}
+
+/// 【模型图标】【模型行原厂图标绘制】仅在模型具备已知原厂键 `maker_key` 时绘制对应的 `models.dev` 矢量图标；
+/// 未知原厂（如 `Hy4`）留空以保持列表文字纵列齐整（对齐 Magpie 模型列表视觉规范）。
+///
+/// 参数:
+/// - `app`: 应用状态
+/// - `frame`: 当前渲染帧
+/// - `maker_key`: 规范模型原厂键（空串表示无原厂图标）
+/// - `raw_id`: 原始模型 ID
+/// - `display`: 模型展示名
+/// - `center`: 图标逻辑中心坐标
+/// - `logo_size`: SVG 逻辑边长
+/// - `color`: 图标前景色
+/// - `clip`: 裁剪区域
+///
+/// 返回:
+/// - 已绘制出就绪 SVG 图标时返回 `true`，留空或加载中返回 `false`
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_model_maker_logo(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    maker_key: &str,
+    raw_id: &str,
+    display: &str,
+    center: (f32, f32),
+    logo_size: f32,
+    color: Color,
+    clip: Rect,
+) -> bool {
+    if maker_key.trim().is_empty() {
+        return false;
+    }
+    let query_key = provider_logo_query_key(maker_key, "");
+    let candidates = vec![maker_key.to_owned()];
+
+    // 1. 优先命中内存共享池与磁盘缓存，否则发起异步下载
+    if !app.agent.model_logos.contains_query(&query_key)
+        && app
+            .agent
+            .model_logos
+            .bind_from_shared_pool(&query_key, &candidates)
+            .is_none()
+        && app.agent.host.is_some()
+    {
+        if let Some(cached) = load_cached_logo_for_provider(maker_key, display, "")
+            .or_else(|| load_cached_logo_for_model(raw_id, display, "builtin"))
+        {
+            app.agent.model_logos.insert_ready(query_key.clone(), cached);
+        } else {
+            let primary = Some(maker_key.to_owned());
+            let already_fetching = app.agent.model_logos.is_candidate_in_flight(maker_key);
+            if !already_fetching {
+                app.agent
+                    .model_logos
+                    .mark_fetching(query_key.clone(), primary);
+                if let Some(host) = &app.agent.host
+                    && host
+                        .fetch_provider_logo(
+                            query_key.clone(),
+                            maker_key.to_owned(),
+                            display.to_owned(),
+                            String::new(),
+                        )
+                        .is_err()
+                {
+                    app.agent.model_logos.mark_unavailable(query_key.clone());
+                }
+            } else {
+                app.agent
+                    .model_logos
+                    .mark_waiting_in_flight(query_key.clone(), primary);
+            }
+        }
+    }
+
+    draw_ready_svg(
+        app,
+        frame,
+        &query_key,
+        &candidates,
+        center,
+        logo_size,
+        color,
+        clip,
+    )
 }
 
 /// 内部通用模型图标解析、按需拉取与芯片图标回退绘制。

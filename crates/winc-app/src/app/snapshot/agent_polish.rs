@@ -337,17 +337,26 @@ fn synara_narrow_dock_busy_error_copy_and_dark_picker_bounds() {
 
     // 4. 验证暗色模型选择器滚动条、过界选中钳位与空匹配提示
     let items: Vec<ModelEntry> = (0..14)
-        .map(|i| ModelEntry {
-            id: format!("model-{i}"),
-            provider: None,
-            model_name: format!("model-{i}"),
-            label: if i == 3 {
-                "Claude-3.7-Sonnet".into()
+        .map(|i| {
+            let label = if i == 3 {
+                "Claude-3.7-Sonnet".to_owned()
             } else {
                 format!("Provider Model #{i}")
-            },
-            detail: format!("provider/model-{i} · 200k context"),
-            active: i == 0,
+            };
+            let id = format!("model-{i}");
+            let (maker_key, maker_label) =
+                crate::app::agent::model_picker::infer_maker(&id, &label);
+            ModelEntry {
+                id: id.clone(),
+                provider: None,
+                model_name: id,
+                label,
+                detail: format!("provider/model-{i} · 200k context"),
+                active: i == 0,
+                maker_key,
+                maker_label,
+                context_short: "200K".into(),
+            }
         })
         .collect();
     let mut model_picker = ModelPickerState::new(items, Vec::new());
@@ -596,11 +605,11 @@ fn synara_adapted_tool_cards_and_anchored_popovers() {
     shoot_polish(&mut app, "agent-synara-popover-model-light");
     let model_card = app.hits.agent.modal_card.expect("anchored model popover");
     let composer_card = app.hits.agent.composer_card.expect("composer card rect");
-    assert!(model_card.w <= 416.0 && model_card.w < app.hits.agent.main_area.w);
+    assert!(model_card.w <= 580.0 && model_card.w < app.hits.agent.main_area.w);
     assert!(model_card.x >= app.hits.agent.main_area.x && model_card.right() <= app.hits.agent.main_area.right());
     assert!(
-        model_card.bottom() <= composer_card.bottom(),
-        "model popover should float above toolbar"
+        model_card.bottom() <= composer_card.y,
+        "model popover should float cleanly above composer card"
     );
 
     // 3. 验证紧凑权限模式浮层（4 项无搜索框，紧贴左下模式按钮上方弹出）
