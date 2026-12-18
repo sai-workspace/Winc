@@ -393,35 +393,14 @@ fn draw_all_list_glyph(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color
     frame.stroke(&strokes, 1.35, color, clip);
 }
 
-/// 绘制 Magpie 同款通用供应商六边形线框立方体图标（替代冗余字母缩写）。
+/// 绘制 Magpie 同款通用供应商六边形线框立方体图标（复用 `model_logo` 共享实现）。
 pub(super) fn draw_provider_cube_glyph(
     frame: &mut Frame<'_>,
-    (cx, cy): (f32, f32),
+    center: (f32, f32),
     color: Color,
     clip: Rect,
 ) {
-    let rx = 5.2_f32;
-    let ry = 2.7_f32;
-    let h = 5.5_f32;
-    let top = (cx, cy - h);
-    let tr = (cx + rx, cy - ry);
-    let br = (cx + rx, cy + ry);
-    let bot = (cx, cy + h);
-    let bl = (cx - rx, cy + ry);
-    let tl = (cx - rx, cy - ry);
-    let mid = (cx, cy + 0.2);
-    let strokes = [
-        Stroke::Line(top.0, top.1, tr.0, tr.1),
-        Stroke::Line(tr.0, tr.1, br.0, br.1),
-        Stroke::Line(br.0, br.1, bot.0, bot.1),
-        Stroke::Line(bot.0, bot.1, bl.0, bl.1),
-        Stroke::Line(bl.0, bl.1, tl.0, tl.1),
-        Stroke::Line(tl.0, tl.1, top.0, top.1),
-        Stroke::Line(tl.0, tl.1, mid.0, mid.1),
-        Stroke::Line(tr.0, tr.1, mid.0, mid.1),
-        Stroke::Line(mid.0, mid.1, bot.0, bot.1),
-    ];
-    frame.stroke(&strokes, 1.15, color, clip);
+    model_logo::draw_provider_cube_glyph(frame, center, color, clip);
 }
 
 /// 绘制「其他」原厂分组的简约圆角方框图标。

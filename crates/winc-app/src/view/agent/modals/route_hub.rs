@@ -59,22 +59,25 @@ pub(super) fn draw_route_hub_chrome(
     let tab2_w = (frame.measure(font, &acp_lbl) + 28.0).clamp(88.0, 148.0);
     let seg_w = (tab1_w + tab2_w + 6.0).min(bar.w);
     let seg_r = Rect::new(bar.x, bar.y, seg_w, 28.0);
-    ui::draw_bordered_card(frame, seg_r, 8.0, ui::soft_divider(p), ui::soft_surface(p), bar);
-
     let tabs = [
         (
             RouteHubTab::Providers,
-            Rect::new(seg_r.x + 3.0, seg_r.y + 3.0, tab1_w, 22.0),
+            Rect::new(seg_r.x + 2.0, seg_r.y + 2.0, tab1_w, 24.0),
             local_lbl,
             on_local_route,
         ),
         (
             RouteHubTab::Acp,
-            Rect::new(seg_r.x + 3.0 + tab1_w, seg_r.y + 3.0, tab2_w, 22.0),
+            Rect::new(seg_r.x + 2.0 + tab1_w, seg_r.y + 2.0, tab2_w, 24.0),
             acp_lbl,
             !on_local_route,
         ),
     ];
+    let active_slot = tabs
+        .iter()
+        .find(|(kind, tr, _, _)| *kind == active_tab && tr.right() <= seg_r.right() - 1.0)
+        .map(|(_, tr, _, _)| *tr);
+    crate::view::controls::segment_track(frame, p, seg_r, p.popup_bg, active_slot, bar);
 
     let (mx, my) = app.mouse_position();
     for (tab_kind, tr, label, route_live) in tabs {
@@ -84,17 +87,8 @@ pub(super) fn draw_route_hub_chrome(
         let selected = active_tab == tab_kind;
         let hit = AgentHit::Connect(ConnectHit::SwitchRouteTab(tab_kind));
         let hov = hover == Some(hit) && tr.contains(mx, my);
-        if selected {
-            ui::draw_bordered_card(
-                frame,
-                tr,
-                6.0,
-                ui::hairline(p),
-                ui::elevated_surface(p),
-                seg_r,
-            );
-        } else if hov {
-            frame.rect_clipped(tr, 6.0, p.hover, seg_r);
+        if !selected && hov {
+            frame.rect_clipped(tr, 5.0, p.hover, seg_r);
         }
         let dot_col = if route_live {
             if tab_kind == RouteHubTab::Providers {

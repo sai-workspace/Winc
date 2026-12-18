@@ -190,6 +190,12 @@ impl App {
         {
             return true;
         }
+        if matches!(action, Paste | TerminalPaste)
+            && focus == AgentFocus::Modal
+            && self.try_connect_smart_paste()
+        {
+            return true;
+        }
         if action == Copy
             && focus == AgentFocus::Composer
             && self.agent.composer.selected_text().is_empty()

@@ -147,6 +147,78 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 ModelPickerHit::ResetOrder => "清除自定义顺序，恢复默认智能排序".to_owned(),
             }
         }
+        AgentHit::Connect(ch) => {
+            use crate::app::agent::connect::presets::{
+                KeyPillStatus, PROVIDER_PRESETS, key_pill_status,
+            };
+            use crate::app::agent::connect::{ConnectHit, EditorModelFilter};
+            let Some(crate::app::agent::AgentModal::Connect(st)) = &app.agent.modal else {
+                return None;
+            };
+            match ch {
+                ConnectHit::PickPreset(idx) => {
+                    let preset = PROVIDER_PRESETS.get(idx)?;
+                    let added = if st.is_preset_added(preset.id) {
+                        "已添加 · 点击编辑配置"
+                    } else if preset.no_key {
+                        "本机服务 · 默认免密钥"
+                    } else {
+                        "点击快速接入"
+                    };
+                    format!("{} · {}\n{} · {added}", preset.name, preset.note, preset.base_url)
+                }
+                ConnectHit::EditProvider(idx) => {
+                    let rec = st.snapshot.providers.get(idx)?;
+                    let key_desc = match key_pill_status(rec) {
+                        KeyPillStatus::Set(masked) => format!("密钥 {masked}"),
+                        KeyPillStatus::NoKey => "免密钥".to_owned(),
+                        KeyPillStatus::Missing => "未配置密钥".to_owned(),
+                    };
+                    format!(
+                        "{}（{} 个模型 · {key_desc}）\n点击编辑配置",
+                        rec.base_url,
+                        rec.models.len()
+                    )
+                }
+                ConnectHit::ActivateProvider(idx) => {
+                    let rec = st.snapshot.providers.get(idx)?;
+                    if rec.is_default_provider && app.active_agent_backend_id() == "builtin" {
+                        format!("当前默认路由供应商：{}", rec.id)
+                    } else {
+                        format!("切换当前会话与默认启动路由至 {}", rec.id)
+                    }
+                }
+                ConnectHit::ToggleModel(pos) => {
+                    let ed = st.editor.as_ref()?;
+                    let orig = *ed.filtered_model_indices().get(pos)?;
+                    let m = ed.models.get(orig)?;
+                    let meta = m.metadata_badge();
+                    let state = if m.selected { "已勾选 · 点击取消" } else { "未勾选 · 点击加入" };
+                    if meta.is_empty() {
+                        format!("{}\n{state}", m.id)
+                    } else {
+                        format!("{} · {meta}\n{state}", m.id)
+                    }
+                }
+                ConnectHit::SetModelFilterMode(EditorModelFilter::All) => {
+                    "显示全部可用模型（含未勾选）".to_owned()
+                }
+                ConnectHit::SetModelFilterMode(EditorModelFilter::Selected) => {
+                    "仅查看当前已勾选的模型".to_owned()
+                }
+                ConnectHit::ExpandAllModels => "展开其余未显示的模型芯片".to_owned(),
+                ConnectHit::FetchModels => {
+                    "请求供应商 /models 接口自动获取模型清单并匹配能力元信息".to_owned()
+                }
+                ConnectHit::TestConnection => {
+                    "向已选或首个模型发送最小测试请求，校验地址、协议与密钥连通性".to_owned()
+                }
+                ConnectHit::OpenCustomEditor | ConnectHit::OpenCustomWithQuery => {
+                    "手动填写任意 OpenAI / Responses / Anthropic / Gemini 兼容服务".to_owned()
+                }
+                _ => return None,
+            }
+        }
         AgentHit::PickerBackendTab(i) => {
             let Some(crate::app::agent::AgentModal::ModelPicker(p)) = &app.agent.modal else {
                 return None;

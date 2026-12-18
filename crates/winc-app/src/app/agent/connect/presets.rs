@@ -18,16 +18,6 @@ pub(crate) enum ProviderKind {
 }
 
 impl ProviderKind {
-    /// 返回用于列表行徽标的紧凑分类短词。
-    pub(crate) const fn badge(self) -> &'static str {
-        match self {
-            Self::Local => "本机",
-            Self::Vendor => "厂商",
-            Self::Relay => "中转",
-            Self::Custom => "自建",
-        }
-    }
-
     /// 返回预设网格分组标题与一句话说明。
     pub(crate) const fn section_meta(self) -> (&'static str, &'static str) {
         match self {

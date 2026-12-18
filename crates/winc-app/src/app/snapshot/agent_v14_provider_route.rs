@@ -19,17 +19,17 @@ use crate::app::agent::connect::presets::PROVIDER_PRESETS;
 use crate::app::agent::connect::{ConnectModalState, ProvidersView};
 use crate::app::agent::{AgentHit, AgentModal, ConnectHit, RouteHubTab};
 
-/// 【Winc Agent】【供应商导航】检验搜索、返回、长清单勾选与显式保存的完整流程。
+/// 【Winc Agent】【供应商导航】检验三分类预设网格搜索、返回、长清单芯片勾选与显式保存的完整流程。
 #[test]
 fn provider_search_and_model_checklist_are_keyboard_accessible() {
     let (mut app, dir) = build_route_test_app("provider-navigation", false);
     let path = dir.join("models.json");
     app.open_agent_connect_modal_with_path(path.clone());
-    // 1. 连续按键不依赖绘制帧，列表末项也能滚入视口
+    // 1. 连续方向键可定位至预设目录末项，且三分类多列网格在首屏完整呈现
     assert!(app.step_agent_modal_cursor(100));
     paint(&mut app);
     let Some(AgentModal::Connect(st)) = &mut app.agent.modal else { unreachable!() };
-    assert!(st.scroll > 0.0);
+    assert_eq!(st.cursor.index, st.rows().len() - 1);
     st.search.set_text("ollama");
     app.handle_agent_connect_enter();
     assert!(app.handle_agent_connect_escape());
@@ -46,7 +46,7 @@ fn provider_search_and_model_checklist_are_keyboard_accessible() {
         ..Default::default()
     }).collect();
     ed.focused = crate::app::agent::ConnectFormField::ModelFilter;
-    // 2. 末项可以通过键盘和鼠标访问，回车只改变草稿
+    // 2. 长模型芯片列表末项可通过键盘自动滚入视口并由鼠标/回车访问，回车只改变草稿
     assert!(app.step_agent_modal_cursor(74));
     paint(&mut app);
     assert!(app.hits.agent.hit_rect(AgentHit::Connect(ConnectHit::ToggleModel(74))).is_some());
@@ -59,7 +59,7 @@ fn provider_search_and_model_checklist_are_keyboard_accessible() {
     app.handle_agent_connect_enter();
     assert!(app.handle_agent_connect_escape());
     assert!(!path.exists());
-    // 3. 全局保存只写入供应商配置，保存后可反查模型且预设不重复出现
+    // 3. 全局保存只写入供应商配置；保存后列表可反查模型，预设网格保留已添加绿点标示
     assert!(app.try_run_agent_focus_action(crate::app::AgentFocus::Modal, crate::keymap::Action::Save));
     let snapshot = load_local_providers_snapshot(Some(&path));
     assert_eq!(snapshot.providers[0].models.len(), 2);
@@ -67,9 +67,11 @@ fn provider_search_and_model_checklist_are_keyboard_accessible() {
     assert_eq!(st.rows(), [ConnectHit::EditProvider(0)]);
     st.search.set_text("local-74");
     assert_eq!(st.rows(), [ConnectHit::EditProvider(0)]);
+    assert_eq!(st.matched_models_for_provider(0), ["local-74"]);
     app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::OpenAddPreset), 0.0, 0.0);
     let Some(AgentModal::Connect(st)) = &app.agent.modal else { unreachable!() };
-    assert!(!st.rows().contains(&ConnectHit::PickPreset(0)));
+    assert!(st.is_preset_added("ollama"));
+    assert!(st.rows().contains(&ConnectHit::PickPreset(0)));
     assert!(st.rows().contains(&ConnectHit::OpenCustomEditor));
     let _ = std::fs::remove_dir_all(dir);
 }

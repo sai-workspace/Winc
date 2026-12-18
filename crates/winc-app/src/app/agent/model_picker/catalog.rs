@@ -42,6 +42,23 @@ pub(crate) struct ModelGroup {
     pub(crate) model_indices: Vec<usize>,
 }
 
+/// 【模型分类】【原厂规范排序位次】返回原厂键在 Magpie 规范顺序中的排序位次，未知原厂排在末尾。
+///
+/// 参数:
+/// - `key`: 原厂 `models.dev` 键（空串表示「其他」）
+///
+/// 返回:
+/// - 排序位次（越小越靠前）
+pub(crate) fn maker_rank(key: &str) -> usize {
+    if key.is_empty() {
+        return MAKERS.len();
+    }
+    MAKERS
+        .iter()
+        .position(|&(k, _)| k == key)
+        .unwrap_or(MAKERS.len())
+}
+
 /// 【模型分类】【推导模型原厂】根据原始模型 ID 与展示名识别原厂图标键与分组显示名。
 ///
 /// 参数:

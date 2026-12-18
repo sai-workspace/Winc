@@ -2,7 +2,7 @@
 //! 以及供应商接入/预设面板提供统一的 `models.dev` 单色矢量图标绘制能力；按主题色与物理缩放
 //! 光栅化，未命中、加载中或离线时优雅回退至模型图标或双字母徽标。
 
-use cpui_render::{Color, Font, Frame, Rect};
+use cpui_render::{Color, Frame, Rect, Stroke};
 use winc_agent::model_logos::{
     load_cached_logo_for_model, load_cached_logo_for_provider, model_logo_query_key,
     provider_logo_query_key, resolve_logo_candidates, resolve_provider_logo_candidates,
@@ -10,8 +10,8 @@ use winc_agent::model_logos::{
 
 use crate::app::App;
 use crate::app::agent::AgentPickerKind;
+use crate::app::agent::connect::presets::ProviderKind;
 use crate::icons;
-use crate::view::ui_text_small;
 
 /// 输入台与选择浮层模型图标逻辑边长（`models.dev` 40×40 视口自带约 10% 光学留白，15px 视觉重量与 13px 线性图标一致）。
 pub(super) const MODEL_LOGO_SIZE: f32 = 15.0;
@@ -79,106 +79,139 @@ pub(super) fn draw_picker_item_logo(
     }
 }
 
-/// 【模型图标】【供应商方块徽标绘制】在已配置供应商行（28×28）或预设瓷砖（24×24）方块内
-/// 优先绘制 `models.dev` 厂商矢量图标，未收录、加载中或离线时居中回退绘制双字母短标 `fallback_tag`。
+/// 【模型图标】【统一供应商图标绘制】优先绘制 `models.dev` 厂商矢量图标；
+/// 未收录或离线时按来源分类绘制克制的几何线框图标（立方体 / 本机终端 / 聚合网关），避免双字母缩写与名称重复。
 ///
 /// 参数:
 /// - `app`: 应用状态
 /// - `frame`: 当前渲染帧
-/// - `provider_id`: 供应商配置 ID（如 `openai`、`qwen`、`ollama`）
+/// - `provider_id`: 供应商配置 ID
 /// - `display_name`: 供应商展示名称
 /// - `base_url`: 接口基础地址
-/// - `fallback_tag`: 回退双字母徽标（如 `OA`、`QW`、`LL`）
+/// - `kind`: 供应商来源分类（决定回退几何图标样式）
 /// - `box_rect`: 外层图标方块矩形
-/// - `logo_size`: SVG 逻辑边长（如 17.0 或 15.0）
-/// - `color`: 图标与回退文字前景色
+/// - `logo_size`: SVG 逻辑边长
+/// - `color`: 图标前景色
 /// - `clip`: 裁剪区域
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_provider_logo_in_box(
+pub(super) fn draw_provider_icon(
     app: &mut App,
     frame: &mut Frame<'_>,
     provider_id: &str,
     display_name: &str,
     base_url: &str,
-    fallback_tag: &str,
+    kind: ProviderKind,
     box_rect: Rect,
     logo_size: f32,
     color: Color,
     clip: Rect,
 ) {
-    let candidates = resolve_provider_logo_candidates(provider_id, display_name, base_url);
-    let query_key = provider_logo_query_key(provider_id, base_url);
-
-    // 1. 优先命中跨视图共享内存池，零 I/O 零网络开销
-    if !app.agent.model_logos.contains_query(&query_key)
-        && app
-            .agent
-            .model_logos
-            .bind_from_shared_pool(&query_key, &candidates)
-            .is_none()
-        && app.agent.host.is_some()
-        && !candidates.is_empty()
-    {
-        if let Some(cached) = load_cached_logo_for_provider(provider_id, display_name, base_url) {
-            app.agent.model_logos.insert_ready(query_key.clone(), cached);
-        } else {
-            let primary = candidates.first().cloned();
-            let already_fetching = primary
-                .as_deref()
-                .is_some_and(|cid| app.agent.model_logos.is_candidate_in_flight(cid));
-            if !already_fetching {
-                app.agent
-                    .model_logos
-                    .mark_fetching(query_key.clone(), primary);
-                if let Some(host) = &app.agent.host
-                    && host
-                        .fetch_provider_logo(
-                            query_key.clone(),
-                            provider_id.to_owned(),
-                            display_name.to_owned(),
-                            base_url.to_owned(),
-                        )
-                        .is_err()
-                {
-                    app.agent.model_logos.mark_unavailable(query_key.clone());
-                }
-            } else {
-                app.agent
-                    .model_logos
-                    .mark_waiting_in_flight(query_key.clone(), primary);
-            }
-        }
-    }
-
-    // 2. 已就绪时在方块中心按物理缩放绘制着色矢量图
-    let center = (
-        box_rect.x + box_rect.w / 2.0,
-        box_rect.y + box_rect.h / 2.0,
-    );
-    if draw_ready_svg(
+    if draw_provider_logo_if_ready(
         app,
         frame,
-        &query_key,
-        &candidates,
-        center,
+        provider_id,
+        display_name,
+        base_url,
+        box_rect,
         logo_size,
         color,
         clip,
     ) {
         return;
     }
-
-    // 3. 未收录（如 oMLX / llama.cpp / 自建代理）或加载中时，居中绘制清晰双字母徽标
-    let tag_w = frame.measure(Font::ui(app.fonts.ui_small), fallback_tag);
-    ui_text_small(
-        frame,
-        app,
-        box_rect.x + (box_rect.w - tag_w) / 2.0,
-        box_rect,
-        fallback_tag,
-        color,
-        clip,
+    let center = (
+        box_rect.x + box_rect.w / 2.0,
+        box_rect.y + box_rect.h / 2.0,
     );
+    match kind {
+        ProviderKind::Local => draw_provider_local_glyph(frame, center, color, clip),
+        ProviderKind::Relay => draw_provider_relay_glyph(frame, center, color, clip),
+        ProviderKind::Vendor | ProviderKind::Custom => {
+            draw_provider_cube_glyph(frame, center, color, clip);
+        }
+    }
+}
+
+/// 绘制 Magpie 同款通用供应商六边形线框立方体图标（替代冗余字母缩写）。
+///
+/// 参数:
+/// - `frame`: 当前渲染帧
+/// - `center`: 图标逻辑中心坐标
+/// - `color`: 线条前景色
+/// - `clip`: 裁剪区域
+pub(super) fn draw_provider_cube_glyph(
+    frame: &mut Frame<'_>,
+    (cx, cy): (f32, f32),
+    color: Color,
+    clip: Rect,
+) {
+    let rx = 5.2_f32;
+    let ry = 2.7_f32;
+    let h = 5.5_f32;
+    let top = (cx, cy - h);
+    let tr = (cx + rx, cy - ry);
+    let br = (cx + rx, cy + ry);
+    let bot = (cx, cy + h);
+    let bl = (cx - rx, cy + ry);
+    let tl = (cx - rx, cy - ry);
+    let mid = (cx, cy + 0.2);
+    let strokes = [
+        Stroke::Line(top.0, top.1, tr.0, tr.1),
+        Stroke::Line(tr.0, tr.1, br.0, br.1),
+        Stroke::Line(br.0, br.1, bot.0, bot.1),
+        Stroke::Line(bot.0, bot.1, bl.0, bl.1),
+        Stroke::Line(bl.0, bl.1, tl.0, tl.1),
+        Stroke::Line(tl.0, tl.1, top.0, top.1),
+        Stroke::Line(tl.0, tl.1, mid.0, mid.1),
+        Stroke::Line(tr.0, tr.1, mid.0, mid.1),
+        Stroke::Line(mid.0, mid.1, bot.0, bot.1),
+    ];
+    frame.stroke(&strokes, 1.15, color, clip);
+}
+
+/// 绘制本机推理服务的极简终端主机几何线框图标。
+fn draw_provider_local_glyph(
+    frame: &mut Frame<'_>,
+    (cx, cy): (f32, f32),
+    color: Color,
+    clip: Rect,
+) {
+    let x0 = cx - 5.5;
+    let x1 = cx + 5.5;
+    let y0 = cy - 4.5;
+    let y1 = cy + 2.5;
+    let strokes = [
+        // 屏幕矩形框
+        Stroke::Line(x0, y0, x1, y0),
+        Stroke::Line(x1, y0, x1, y1),
+        Stroke::Line(x1, y1, x0, y1),
+        Stroke::Line(x0, y1, x0, y0),
+        // 底座连杆与底托
+        Stroke::Line(cx, y1, cx, cy + 5.0),
+        Stroke::Line(cx - 3.2, cy + 5.0, cx + 3.2, cy + 5.0),
+    ];
+    frame.stroke(&strokes, 1.15, color, clip);
+}
+
+/// 绘制聚合中转网关的极简三节点路由线框图标。
+fn draw_provider_relay_glyph(
+    frame: &mut Frame<'_>,
+    (cx, cy): (f32, f32),
+    color: Color,
+    clip: Rect,
+) {
+    let top = (cx, cy - 4.2);
+    let bl = (cx - 4.4, cy + 3.4);
+    let br = (cx + 4.4, cy + 3.4);
+    let strokes = [
+        Stroke::Line(top.0, top.1, bl.0, bl.1),
+        Stroke::Line(top.0, top.1, br.0, br.1),
+        Stroke::Line(bl.0, bl.1, br.0, br.1),
+    ];
+    frame.stroke(&strokes, 1.15, color, clip);
+    for (px, py) in [top, bl, br] {
+        frame.rect_clipped(Rect::new(px - 1.5, py - 1.5, 3.0, 3.0), 1.5, color, clip);
+    }
 }
 
 /// 【模型图标】【尝试绘制供应商矢量图标】命中 `models.dev` 缓存时居中绘制并返回 `true`；

@@ -13,12 +13,12 @@ mod state;
 mod state_ops;
 mod version;
 
-pub(crate) use catalog::infer_maker;
+pub(crate) use catalog::{infer_maker, maker_rank};
 #[cfg(test)]
 pub(crate) use prefs::BackendModelPrefs;
 pub(crate) use prefs::ModelPickerPrefs;
 pub(crate) use state::{DisplayRow, ModelPickerState, OrderDragState};
-pub(crate) use version::extract_context_short;
+pub(crate) use version::{extract_context_short, sort_indices_by_version};
 
 use crate::field::TextField;
 

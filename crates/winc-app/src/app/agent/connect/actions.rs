@@ -120,6 +120,15 @@ impl App {
                 self.reset_blink();
                 self.request_redraw();
             }
+            ConnectHit::OpenCustomWithQuery => {
+                if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
+                    let hint = st.search.text().to_owned();
+                    st.open_editor(ProviderEditorState::new_custom_with_hint(&hint), hit);
+                }
+                self.focus = Focus::Agent(crate::app::AgentFocus::Modal);
+                self.reset_blink();
+                self.request_redraw();
+            }
             ConnectHit::BackToList => {
                 if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
                     st.back();
@@ -168,6 +177,24 @@ impl App {
                         ed.clear_test_feedback();
                     }
                     ed.error = None;
+                }
+                self.request_redraw();
+            }
+            ConnectHit::SetModelFilterMode(mode) => {
+                if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
+                    && let Some(ed) = &mut st.editor
+                {
+                    ed.model_filter_mode = mode;
+                    ed.cursor.index = 0;
+                    ed.error = None;
+                }
+                self.request_redraw();
+            }
+            ConnectHit::ExpandAllModels => {
+                if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
+                    && let Some(ed) = &mut st.editor
+                {
+                    ed.models_expanded = true;
                 }
                 self.request_redraw();
             }
@@ -354,8 +381,7 @@ impl App {
                             "已保存 `{eff_pid}`（{} 个模型）→ {shown_path}",
                             chosen.len()
                         );
-                        st.status_note = Some((msg.clone(), false));
-                        self.agent.push_toast(msg, false);
+                        st.status_note = Some((msg, false));
                     }
                 }
             }
@@ -392,9 +418,8 @@ impl App {
                 if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
                     st.reload_snapshot();
                     st.show_directory(ProvidersView::List);
-                    st.status_note = Some((msg.clone(), false));
+                    st.status_note = Some((msg, false));
                 }
-                self.agent.push_toast(msg, false);
             }
             Ok(false) => {
                 self.agent.push_toast(format!("未找到本地供应商 `{id}`"), true);
@@ -508,6 +533,45 @@ impl App {
         } else if dispatched_fg {
             self.agent.pending_builtin_model_reload = None;
         }
+    }
+
+    /// 【供应商编辑器】【智能粘贴 curl】当焦点位于接口地址或 API Key 输入框且剪贴板内容为 `curl` 命令时，
+    /// 自动解析并填充基础地址、协议、API Key 与模型；非 `curl` 文本返回 `false` 交由常规粘贴处理。
+    ///
+    /// 返回:
+    /// - 命中并完成自动填充时返回 `true`，否则返回 `false`
+    pub(crate) fn try_connect_smart_paste(&mut self) -> bool {
+        let can_smart_paste = matches!(
+            &self.agent.modal,
+            Some(AgentModal::Connect(st))
+                if st.editor.as_ref().is_some_and(|ed| matches!(
+                    ed.focused,
+                    ConnectFormField::BaseUrl | ConnectFormField::ApiKey
+                ))
+        );
+        if !can_smart_paste {
+            return false;
+        }
+        let Some(content) = self.clipboard_text() else {
+            return false;
+        };
+        let Some(parsed) = super::smart_paste::parse_curl_snippet(&content) else {
+            return false;
+        };
+        if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
+            && let Some(ed) = &mut st.editor
+        {
+            let filled = ed.apply_curl_snippet(&parsed);
+            if !filled.is_empty() {
+                st.status_note = Some((
+                    format!("已从 curl 命令自动填充：{}", filled.join("、")),
+                    false,
+                ));
+            }
+        }
+        self.reset_blink();
+        self.request_redraw();
+        true
     }
 
     /// 处理本地供应商面板中的 `Enter` 提交快捷键。

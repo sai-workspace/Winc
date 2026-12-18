@@ -1,10 +1,15 @@
 //! 【Winc Agent】【本地供应商与双路由中心状态机】管理已配置供应商、预设目录与编辑草稿。
 
 pub(crate) mod actions;
+pub(crate) mod model_groups;
 mod navigation;
 pub(crate) mod presets;
 pub(crate) mod probe;
+pub(crate) mod smart_paste;
 pub(crate) mod store_path;
+
+pub(crate) use model_groups::{EditorModelFilter, EditorModelListing};
+pub(crate) use navigation::PresetSection;
 
 use std::path::PathBuf;
 
@@ -65,6 +70,8 @@ pub(crate) enum ConnectHit {
     OpenAddPreset,
     /// 进入「+ 自定义供应商」空白单页编辑器
     OpenCustomEditor,
+    /// 将当前预设搜索词直接带入自定义供应商编辑器
+    OpenCustomWithQuery,
     /// 返回上一级目录
     BackToList,
     /// 点击已配置供应商第 `idx` 行进入单页编辑器
@@ -79,6 +86,10 @@ pub(crate) enum ConnectHit {
     ToggleKeyVisibility,
     /// 直接点选线协议分段胶囊
     SelectProtocol(ProtocolChoice),
+    /// 切换编辑器模型芯片区域的「全部 / 已选」过滤模式
+    SetModelFilterMode(EditorModelFilter),
+    /// 展开超过默认上限而折叠的其余未选模型芯片
+    ExpandAllModels,
     /// 发起异步 `/models` 模型列表探测
     FetchModels,
     /// 一键全选当前可见（含筛选后）模型列表
@@ -115,6 +126,8 @@ pub(crate) struct ProviderEditorState {
     pub(crate) protocol: ProtocolChoice,
     pub(crate) models: Vec<DiscoveredModel>,
     pub(crate) model_filter: TextField,
+    pub(crate) model_filter_mode: EditorModelFilter,
+    pub(crate) models_expanded: bool,
     pub(crate) cursor: navigation::ListCursor,
     pub(crate) manual_model: TextField,
     pub(crate) set_default: bool,
@@ -160,6 +173,8 @@ impl ProviderEditorState {
                 .map(ProtocolChoice::from_wire_api)
                 .unwrap_or(ProtocolChoice::Auto),
             models: rec.models.clone(),
+            model_filter_mode: EditorModelFilter::All,
+            models_expanded: false,
             cursor: Default::default(),
             model_filter: TextField::default(),
             manual_model: TextField::default(),
@@ -198,6 +213,8 @@ impl ProviderEditorState {
             api_key: field_with_text(initial_key, true),
             key_visible: false,
             protocol: preset.protocol,
+            model_filter_mode: EditorModelFilter::All,
+            models_expanded: false,
             cursor: Default::default(),
             models: Vec::new(),
             model_filter: TextField::default(),
@@ -229,6 +246,8 @@ impl ProviderEditorState {
             api_key: TextField::masked(),
             key_visible: false,
             protocol: ProtocolChoice::Auto,
+            model_filter_mode: EditorModelFilter::All,
+            models_expanded: false,
             cursor: Default::default(),
             models: Vec::new(),
             model_filter: TextField::default(),
@@ -244,6 +263,122 @@ impl ProviderEditorState {
         }
     }
 
+    /// 根据预设页搜索词构建预填充自定义供应商草稿（若输入为 URL 则填入地址，否则填入供应商 ID）。
+    ///
+    /// 参数:
+    /// - `raw_hint`: 用户在预设搜索框中输入的文本
+    ///
+    /// 返回:
+    /// - 预填充后的 [`ProviderEditorState`]
+    pub(crate) fn new_custom_with_hint(raw_hint: &str) -> Self {
+        let mut ed = Self::new_custom();
+        let trimmed = raw_hint.trim();
+        if trimmed.is_empty() {
+            return ed;
+        }
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            let norm = winc_agent::kernel::discovery::normalize_base_url(trimmed);
+            let derived = winc_agent::kernel::discovery::match_score::derive_provider_id_from_url(&norm);
+            ed.base_url = field_with_text(&norm, false);
+            ed.provider_id = field_with_text(&derived, false);
+            ed.is_local_server = is_local_server_url(&norm);
+            ed.focused = if ed.is_local_server {
+                ConnectFormField::BaseUrl
+            } else {
+                ConnectFormField::ApiKey
+            };
+        } else {
+            let sanitized: String = trimmed
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
+                .collect();
+            let sanitized = sanitized.trim_matches('-');
+            if !sanitized.is_empty() {
+                ed.provider_id = field_with_text(sanitized, false);
+                ed.focused = ConnectFormField::BaseUrl;
+            }
+        }
+        ed
+    }
+
+    /// 构建按 Magpie 原厂分组与版本号排序后的编辑器模型展示结构。
+    pub(crate) fn model_listing(&self) -> EditorModelListing {
+        model_groups::build_editor_model_listing(
+            &self.models,
+            self.model_filter.text(),
+            self.model_filter_mode,
+            self.models_expanded,
+        )
+    }
+
+    /// 将解析出的 `curl` 命令片段自动填入表单字段，并返回本次已填充字段名称列表。
+    ///
+    /// 参数:
+    /// - `parsed`: 解析后的 [`smart_paste::ParsedCurlSnippet`]
+    ///
+    /// 返回:
+    /// - 已自动填充的字段中文摘要列表
+    pub(crate) fn apply_curl_snippet(
+        &mut self,
+        parsed: &smart_paste::ParsedCurlSnippet,
+    ) -> Vec<&'static str> {
+        let mut filled = Vec::new();
+        // 1. 填充规范化后的接口地址并按需推导供应商 ID
+        if !parsed.base_url.is_empty() {
+            self.base_url = field_with_text(&parsed.base_url, false);
+            self.is_local_server = is_local_server_url(&parsed.base_url);
+            filled.push("接口地址");
+            if self.provider_id.text().trim().is_empty() {
+                let derived =
+                    winc_agent::kernel::discovery::match_score::derive_provider_id_from_url(
+                        &parsed.base_url,
+                    );
+                if !derived.is_empty() {
+                    self.provider_id = field_with_text(&derived, false);
+                }
+            }
+        }
+        // 2. 自动设定识别到的线协议
+        if let Some(proto) = parsed.protocol {
+            self.protocol = proto;
+            filled.push("协议");
+        }
+        // 3. 填入提取到的 API Key（保留当前明文/掩码显隐状态）
+        if let Some(key) = parsed.api_key.as_deref() {
+            self.api_key = field_with_text(key, !self.key_visible);
+            filled.push("API Key");
+        }
+        // 4. 若请求体包含模型名，则自动加入并勾选
+        if let Some(model_id) = parsed.model.as_deref() {
+            if let Some(existing) = self
+                .models
+                .iter_mut()
+                .find(|m| m.id.eq_ignore_ascii_case(model_id))
+            {
+                existing.selected = true;
+            } else {
+                self.models.push(DiscoveredModel {
+                    id: model_id.to_owned(),
+                    name: model_id.to_owned(),
+                    context_window: 128_000,
+                    max_tokens: 16_384,
+                    selected: true,
+                    ..Default::default()
+                });
+            }
+            filled.push("模型");
+        }
+        self.error = None;
+        self.clear_test_feedback();
+        filled
+    }
+
     /// 切换 API Key 输入框明文/掩码显示并完整保留内容与光标。
     pub(crate) fn toggle_key_visibility(&mut self) {
         let text = self.api_key.text().to_owned();
@@ -251,9 +386,9 @@ impl ProviderEditorState {
         self.api_key = field_with_text(&text, !self.key_visible);
     }
 
-    /// 返回按 `model_filter` 筛选后的模型在 `self.models` 中的下标列表。
+    /// 返回当前芯片区可见模型在 `self.models` 中的有序下标列表（按原厂分组与版本号排序）。
     pub(crate) fn filtered_model_indices(&self) -> Vec<usize> {
-        super::model_search::rank(self.model_filter.text(), self.models.iter().map(|m| [m.id.as_str(), m.name.as_str()]))
+        self.model_listing().visible_indices
     }
 
     /// 统计当前已勾选的模型数量。
@@ -261,15 +396,15 @@ impl ProviderEditorState {
         self.models.iter().filter(|m| m.selected).count()
     }
 
-    /// 批量设置当前可见（含筛选后）模型列表的勾选状态，返回实际处理的可见模型数量。
+    /// 批量设置当前匹配（含筛选过滤后、跨越折叠截断）模型列表的勾选状态，返回实际处理的模型数量。
     ///
     /// 参数:
     /// - `selected`: `true` 表示全选，`false` 表示全不选
     ///
     /// 返回:
-    /// - 本次作用的可见模型条目数
+    /// - 本次作用的匹配模型条目数
     pub(crate) fn set_visible_models_selected(&mut self, selected: bool) -> usize {
-        let indices = self.filtered_model_indices();
+        let indices = self.model_listing().matched_indices;
         for &idx in &indices {
             if let Some(m) = self.models.get_mut(idx) {
                 m.selected = selected;
@@ -475,6 +610,11 @@ impl ConnectModalState {
             winc_agent::kernel::config_store::load_acp_config(Some(&self.models_path))
                 .effective_backends()
                 .len();
+    }
+
+    /// 返回打开当前编辑器前的来源视图，供顶部返回胶囊显示对应文案。
+    pub(crate) fn editor_origin(&self) -> ProvidersView {
+        self.editor_origin
     }
 
     /// 判断给定预设 ID 是否已存在于当前 `models.json` 已配置供应商中。

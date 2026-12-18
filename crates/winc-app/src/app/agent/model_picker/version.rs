@@ -56,6 +56,42 @@ pub(crate) fn extract_context_short(detail: &str) -> String {
     String::new()
 }
 
+/// 【模型排序】【通用下标智能排序】供模型选择器与供应商编辑器共用的组内版本排序逻辑：
+/// 已知原厂组按版本新旧降序；「其他」组按忽略大小写自然数值升序。
+///
+/// 参数:
+/// - `indices`: 待就地排序的下标切片
+/// - `is_other`: 是否为未知原厂「其他」分组
+/// - `label_and_id`: 为下标返回 `(展示名, 原始模型 ID)` 的闭包
+pub(crate) fn sort_indices_by_version<'a, F>(
+    indices: &mut [usize],
+    is_other: bool,
+    label_and_id: F,
+) where
+    F: Fn(usize) -> (&'a str, &'a str),
+{
+    if is_other {
+        indices.sort_by(|&a, &b| {
+            cmp_natural_ci(label_and_id(a).0, label_and_id(b).0).then_with(|| a.cmp(&b))
+        });
+        return;
+    }
+    let versions: HashMap<usize, ParsedVersion> = indices
+        .iter()
+        .map(|&i| {
+            let (label, raw) = label_and_id(i);
+            let label_v = parse_version(label);
+            let v = if !label_v.nums.is_empty() {
+                label_v
+            } else {
+                parse_version(raw)
+            };
+            (i, v)
+        })
+        .collect();
+    indices.sort_by(|&a, &b| cmp_newer(&versions[&a], &versions[&b]).then_with(|| a.cmp(&b)));
+}
+
 /// 【模型排序】【组内智能排序】已知原厂/供应商组按版本新旧降序；「其他」组按自然数值升序。
 ///
 /// 参数:
@@ -63,26 +99,9 @@ pub(crate) fn extract_context_short(detail: &str) -> String {
 /// - `items`: 全量模型列表
 /// - `is_other`: 是否为未知原厂「其他」分组
 pub(super) fn sort_group_by_version(indices: &mut [usize], items: &[ModelEntry], is_other: bool) {
-    if is_other {
-        indices.sort_by(|&a, &b| {
-            cmp_natural_ci(items[a].display_label(), items[b].display_label())
-                .then_with(|| a.cmp(&b))
-        });
-        return;
-    }
-    let versions: HashMap<usize, ParsedVersion> = indices
-        .iter()
-        .map(|&i| {
-            let label_v = parse_version(items[i].display_label());
-            let v = if !label_v.nums.is_empty() {
-                label_v
-            } else {
-                parse_version(&items[i].model_name)
-            };
-            (i, v)
-        })
-        .collect();
-    indices.sort_by(|&a, &b| cmp_newer(&versions[&a], &versions[&b]).then_with(|| a.cmp(&b)));
+    sort_indices_by_version(indices, is_other, |i| {
+        (items[i].display_label(), items[i].model_name.as_str())
+    });
 }
 
 /// 从模型名提取版本数字序列、日期快照与预览标记（对齐 Magpie `versionOf`）。

@@ -1,22 +1,28 @@
-//! 【Winc Agent】【本地供应商管理浮层入口】渲染统一路由顶条、供应商目录、编辑器和操作提示。
+//! 【Winc Agent】【本地供应商管理浮层入口】统一渲染双路由顶条、已配置供应商列表、
+//! Magpie 风格三分类预设网格、单页供应商编辑器以及底部状态与快捷键栏。
+
+mod editor;
+mod editor_fields;
+mod editor_models;
+mod list;
+mod presets_grid;
 
 use cpui_render::{Frame, Rect};
 
-use super::{connect_editor, connect_providers};
 use super::route_hub::draw_route_hub_chrome;
+use crate::app::App;
 use crate::app::agent::connect::ProvidersView;
 use crate::app::agent::connect::store_path::display_models_path;
 use crate::app::agent::{AgentModal, RouteHubTab};
-use crate::app::App;
 use crate::view::{truncate_end, ui_text_small};
 
-/// 绘制统一接入中心的「本地供应商」路由页签。
+/// 【本地供应商】【浮层入口绘制】渲染统一接入中心的「本地供应商」路由页签。
 ///
 /// 参数:
 /// - `app`: 应用状态
 /// - `frame`: 当前渲染帧
-/// - `card`: 模态浮卡外框
-pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
+/// - `card`: 模态浮卡外框（独立弹窗或设置内嵌正文区域）
+pub(in crate::view::agent::modals) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let (local_count, acp_count, default_backend) = match app.agent.modal.as_ref() {
         Some(AgentModal::Connect(st)) => (
             st.snapshot.providers.len(),
@@ -26,6 +32,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         _ => return,
     };
 
+    // 1. 绘制顶部双路由切换条（本地供应商 | ACP 后端）与实时生效路由摘要
     let body = draw_route_hub_chrome(
         app,
         frame,
@@ -40,31 +47,28 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         return;
     };
     if let AgentModal::Connect(st) = &mut modal {
-        let note_h = 30.0;
-        let content_rect = Rect::new(
-            body.x,
-            body.y,
-            body.w,
-            (body.h - note_h).max(100.0),
-        );
+        let note_h = 28.0;
+        let content_rect = Rect::new(body.x, body.y, body.w, (body.h - note_h).max(100.0));
 
+        // 2. 按当前子视图分发至列表卡片、三分类预设网格或单页编辑器
         match st.view {
-            ProvidersView::List | ProvidersView::AddPreset => {
-                connect_providers::draw_list(app, frame, content_rect, st);
+            ProvidersView::Editor => editor::draw_editor(app, frame, content_rect, st),
+            ProvidersView::List if st.shows_table() => {
+                list::draw_providers_list(app, frame, content_rect, st);
             }
-            ProvidersView::Editor => {
-                connect_editor::draw_editor(app, frame, content_rect, st);
+            ProvidersView::List | ProvidersView::AddPreset => {
+                presets_grid::draw_presets_sheet(app, frame, content_rect, st);
             }
         }
 
+        // 3. 绘制底部细分隔线与实时状态反馈或精简快捷键/路径提示
         let p = &*app.palette;
-        // 滚动内容区与底部配置/状态栏之间绘制 1px 柔和分隔线，防止滚动视口末行与底栏粘连裁切
         let div_y = content_rect.bottom() + 4.0;
         frame.rect(
             Rect::new(body.x, div_y, body.w, 1.0),
             crate::view::agent::ui::soft_divider(p),
         );
-        let note_r = Rect::new(body.x, div_y + 6.0, body.w, 18.0);
+        let note_r = Rect::new(body.x, div_y + 5.0, body.w, 18.0);
         if let Some((msg, is_err)) = st.status_note.as_ref() {
             let shown = truncate_end(frame, msg, app.fonts.ui_small, note_r.w);
             let col = if *is_err { p.error } else { p.git_added };
@@ -72,12 +76,12 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         } else {
             let keys = if st.editor.is_some() {
                 if cfg!(target_os = "macos") {
-                    "Tab 切换字段   ↑↓ 选择   Enter 勾选模型   Cmd+S 保存   Cmd+Enter 保存并切换"
+                    "Tab 切字段 · ↑↓ 选模型 · Enter 勾选 · Cmd+S 保存 · Cmd+Enter 保存并切换"
                 } else {
-                    "Tab 切换字段   ↑↓ 选择   Enter 勾选模型   Ctrl+S 保存   Ctrl+Enter 保存并切换"
+                    "Tab 切字段 · ↑↓ 选模型 · Enter 勾选 · Ctrl+S 保存 · Ctrl+Enter 保存并切换"
                 }
             } else {
-                "↑↓ 选择   Enter 打开   Esc 清空或返回"
+                "↑↓ 选择 · Enter 打开 · Esc 清空或返回"
             };
             let path_tip = format!("{keys}     {}", display_models_path(&st.models_path));
             let shown = truncate_end(frame, &path_tip, app.fonts.ui_small, note_r.w);

@@ -129,7 +129,7 @@ pub(super) fn compute_modal_placement(app: &App, kind: ModalKind) -> ModalPlacem
 /// - `(target_w, target_h)` 逻辑像素尺寸
 fn dialog_target_size(kind: ModalKind) -> (f32, f32) {
     match kind {
-        ModalKind::Connect | ModalKind::AcpConfig => (640.0, 552.0),
+        ModalKind::Connect | ModalKind::AcpConfig => (680.0, 584.0),
         ModalKind::PromptConfig => (640.0, 560.0),
         ModalKind::CodeMode => (560.0, 476.0),
         ModalKind::Jev => (560.0, 546.0),
