@@ -23,6 +23,7 @@ const LOCAL_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("tools", "查看与切换工具标签风格（zh / en）或工具暴露策略"),
     ("jev", "管理 Jev System One 智能路由与权限审计策略"),
     ("codemode", "打开 Code Mode 持久 JS 沙箱配置面板或切换模式 (/codemode [ui|status|off|on|only])"),
+    ("freehand", "实验性 FreeHand 模型上下文自管理开关与状态 (/freehand [status|on|off|toggle|auto-compact on|off])"),
     ("skills", "浏览并筛选可用 Skills 知识库"),
     ("memory", "管理项目与全局跨会话记忆（查询、编辑、增删、压缩自动提炼）"),
     ("acp", "切换内置内核或外置 ACP 后端，或执行 /acp config 配置入口与启动命令"),
