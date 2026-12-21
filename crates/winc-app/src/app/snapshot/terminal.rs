@@ -136,3 +136,62 @@ fn restored_remote_tabs_wait_for_the_shell_setup() {
     drop(app);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+
+/// 回归：终端中按住 ⇧ 拖动选字时，滚轮滚动回滚缓冲后选区终点应跟随鼠标当前指向的新内容。
+#[test]
+fn shift_drag_selection_follows_wheel_scrolled_terminal_content() {
+    use winit::event::{MouseScrollDelta, TouchPhase};
+
+    let dir = sample_folder("terminal-shift-drag-wheel");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let mut bytes = String::new();
+    for line in 0..80 {
+        bytes.push_str(&format!("history-line-{line:02}\r\n"));
+    }
+    show_terminal(&mut app, &bytes);
+    paint(&mut app);
+    let grid = app.terminal_grid();
+    debug_assert!(grid.w > 0.0 && grid.h > 0.0);
+    let line_height = app.fonts.terminal_line_height;
+    let cell = app.metrics.terminal_cell;
+    let start_x = grid.x + cell * 2.0;
+    let start_y = grid.y + line_height * 2.0;
+    let end_y = grid.y + line_height * 4.0;
+
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    app.on_mouse_move(start_x, start_y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(start_x + cell * 3.0, end_y);
+    let before = app
+        .terminal
+        .tab()
+        .and_then(|tab| tab.selection)
+        .expect("shift+drag should create terminal selection");
+    let scroll_before = app.terminal.tab().unwrap().scroll_position().0;
+
+    // 滚轮向上翻回滚缓冲，鼠标屏幕位置不变，选区终点应指向新视口中的内容
+    app.on_wheel_event(
+        MouseScrollDelta::LineDelta(0.0, 3.0),
+        TouchPhase::Moved,
+    );
+    let after = app
+        .terminal
+        .tab()
+        .and_then(|tab| tab.selection)
+        .expect("wheel during drag should keep terminal selection");
+    let scroll_after = app.terminal.tab().unwrap().scroll_position().0;
+    assert!(
+        scroll_after > scroll_before,
+        "wheel should scroll terminal scrollback: before={scroll_before}, after={scroll_after}"
+    );
+    assert_eq!(after.anchor, before.anchor, "anchor must stay on original content");
+    assert!(
+        after.head.line < before.head.line,
+        "selection head should follow the scrolled content under the mouse: before={:?}, after={:?}",
+        before.head,
+        after.head
+    );
+    app.on_mouse_up(MouseButton::Left);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -382,6 +382,27 @@ impl App {
         }
     }
 
+    /// 拖选过程中滚动视图后，把选区终点重新对齐到鼠标当前指向的内容位置。
+    ///
+    /// 选区 `anchor`/`head` 使用内容绝对行号；滚轮改变视口后必须按新视口重新取样，
+    /// 否则鼠标位置不变时选区终点仍停留在旧内容上，无法用滚轮扩展选区。
+    fn sync_terminal_selection_head_after_scroll(&mut self) {
+        if self.pointer.drag != Drag::TerminalSelect {
+            return;
+        }
+        let between = self
+            .terminal
+            .tab()
+            .and_then(|t| t.selection)
+            .is_some_and(|selection| selection.unit == Unit::Char);
+        let (x, y) = self.pointer.mouse;
+        if let Some(head) = self.terminal_point(x, y, between)
+            && let Some(selection) = self.terminal.tab_mut().and_then(|t| t.selection.as_mut())
+        {
+            selection.head = head;
+        }
+    }
+
     /// 滚轮在终端上（`dy` 是逻辑像素，正数往上）。
     ///
     /// 翻回滚缓冲时按像素移动；上报给程序、改发方向键时攒够一行才发一次。
@@ -395,6 +416,7 @@ impl App {
             let (position, _) = tab.scroll_position();
             tab.set_scroll_position(position + f64::from(dy / line_height));
             self.fetch_terminal_history();
+            self.sync_terminal_selection_head_after_scroll();
             self.request_redraw();
             return;
         }
