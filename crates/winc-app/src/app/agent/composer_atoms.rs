@@ -826,7 +826,7 @@ impl App {
             .iter()
             .find(|e| e.id == entry_id)
             .and_then(|e| match &e.kind {
-                EntryKind::User { images } => images.get(image_idx).cloned(),
+                EntryKind::User { images, .. } => images.get(image_idx).cloned(),
                 _ => None,
             });
         let Some(chip) = chip else {

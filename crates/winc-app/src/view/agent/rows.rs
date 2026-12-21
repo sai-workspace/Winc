@@ -67,10 +67,15 @@ pub(super) fn group_entries<'a>(
         }
         let slice = &entries[turn_start..turn_end];
         let has_next_turn = turn_end < entries.len();
+        let next_is_steer = turn_end < entries.len()
+            && matches!(
+                entries[turn_end].kind,
+                EntryKind::User { steer: true, .. }
+            );
         let (turn_diffs, anchor_rel_idx) =
             collect_turn_changed_files(slice, has_next_turn, transcript);
 
-        if let Some(plan) = inspect_turn_work(slice, has_next_turn, transcript) {
+        if let Some(plan) = inspect_turn_work(slice, has_next_turn, next_is_steer, transcript) {
             let mut cursor = 0usize;
             for fold in [plan.leading, plan.trailing].into_iter().flatten() {
                 if fold.start_idx > cursor {
@@ -377,7 +382,7 @@ pub(super) fn prepare_unit_assets(
                     &|kind| p.token(kind),
                 );
             }
-            EntryKind::User { images } => {
+            EntryKind::User { images, .. } => {
                 let single = images.len() == 1;
                 let (box_w, box_h) = if single {
                     (188.0_f32.min((content_w * 0.72).max(80.0)), 132.0_f32)
@@ -534,7 +539,7 @@ pub(super) fn measure_unit_height(
         }
         RenderUnit::TurnWorkToggle { .. } => TURN_WORK_ROW_H,
         RenderUnit::Single(entry) => match &entry.kind {
-            EntryKind::User { images } => {
+            EntryKind::User { images, .. } => {
                 measure_user_entry(app, frame, entry, images, content_w)
             }
             EntryKind::Thought {
@@ -645,7 +650,7 @@ pub(super) fn draw_unit(
             draw_turn_work_toggle(app, frame, *turn_id, label, *expanded, box_rect, clip);
         }
         RenderUnit::Single(entry) => match &entry.kind {
-            EntryKind::User { images } => {
+            EntryKind::User { images, .. } => {
                 draw_user_entry(app, frame, entry, images, box_rect, clip, can_edit);
             }
             EntryKind::Thought {

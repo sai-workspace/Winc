@@ -164,7 +164,11 @@ impl App {
                 if self.active_agent_backend_id() == canonical
                     && self.agent.transcript.session_id.as_deref() == Some(session_id.as_str())
                 {
-                    self.agent.transcript.push_user(text.clone(), Vec::new());
+                    if self.agent.busy {
+                        self.agent.transcript.push_steer_user(text.clone(), Vec::new());
+                    } else {
+                        self.agent.transcript.push_user(text.clone(), Vec::new());
+                    }
                     self.agent.suppress_mirror_prompt = true;
                     self.dispatch_agent_prompt(text, String::new(), core_images);
                     self.agent.suppress_mirror_prompt = false;
@@ -178,11 +182,16 @@ impl App {
                     s.backend == canonical
                         && s.transcript.session_id.as_deref() == Some(session_id.as_str())
                 }) {
+                    let was_busy = slot.busy;
                     if !slot.busy || slot.turn_started_at.is_none() {
                         slot.turn_started_at = Some(Instant::now());
                         slot.transcript.begin_turn();
                     }
-                    slot.transcript.push_user(text.clone(), Vec::new());
+                    if was_busy {
+                        slot.transcript.push_steer_user(text.clone(), Vec::new());
+                    } else {
+                        slot.transcript.push_user(text.clone(), Vec::new());
+                    }
                     slot.busy = true;
                     slot.pending_prompts.push_back(prompt_id);
                     slot.last_activity = Instant::now();

@@ -52,6 +52,7 @@ pub mod pointer;
 pub mod prompt_config_panel;
 pub mod scroll_fx;
 mod session_sync;
+mod steer;
 pub mod sessions;
 pub mod settings_embed;
 pub mod skills_panel;

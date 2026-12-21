@@ -142,10 +142,12 @@ impl App {
             return;
         }
 
-        // 实时发送或空闲发包时将文本与真实图片芯片一同写入用户气泡并投递给后端
-        self.agent
-            .transcript
-            .push_user(display_text.clone(), image_chips.clone());
+        // 实时发送或空闲发包时将文本与真实图片芯片一同写入用户气泡并投递给后端；忙碌时标记为并发插话
+        super::steer::push_user_or_steer(
+            &mut self.agent,
+            display_text.clone(),
+            image_chips.clone(),
+        );
         self.agent.auto_follow = true;
         self.dispatch_agent_prompt_with_chips(prompt_text, display_text, images, image_chips);
     }
@@ -181,9 +183,11 @@ impl App {
             // 若输入框为空且队列有待发条，立刻弹出首条触发引导
             if let Some(next) = self.agent.prompt_queue.pop_front() {
                 if !next.pushed_to_transcript {
-                    self.agent
-                        .transcript
-                        .push_user(next.display_text.clone(), next.image_chips.clone());
+                    super::steer::push_user_or_steer(
+                        &mut self.agent,
+                        next.display_text.clone(),
+                        next.image_chips.clone(),
+                    );
                 }
                 self.dispatch_agent_prompt_with_chips(
                     next.text,
@@ -213,9 +217,11 @@ impl App {
         self.agent.composer_expanded = false;
         self.agent.composer.set_text("");
         self.agent.completion_menu = None;
-        self.agent
-            .transcript
-            .push_user(display_text.clone(), image_chips.clone());
+        super::steer::push_user_or_steer(
+            &mut self.agent,
+            display_text.clone(),
+            image_chips.clone(),
+        );
         self.dispatch_agent_prompt_with_chips(rewritten, display_text, images, image_chips);
     }
 

@@ -443,6 +443,13 @@ impl App {
                     self.agent.in_flight_prompts.remove(pos);
                 }
                 self.agent.busy = !self.agent.in_flight_prompts.is_empty();
+                if let Some(ref u) = usage {
+                    self.agent.last_turn_usage = Some(u.clone());
+                }
+                // 仍有并发插话在途时先不闭合回合，避免过早写入结束行或错误折叠中间过程
+                if self.agent.busy {
+                    return;
+                }
                 self.agent.async_turn_last_event = None;
                 self.agent.async_turn_saw_usage = false;
                 let model_label = self.turn_done_model_label();
@@ -454,9 +461,6 @@ impl App {
                 self.agent
                     .transcript
                     .finish_turn(&model_label, reason_text, usage.as_ref());
-                if let Some(u) = usage {
-                    self.agent.last_turn_usage = Some(u);
-                }
                 self.agent.context_requests = self.agent.context_requests.saturating_add(1);
                 let cur_used = self.agent.transcript.context_used;
                 if cur_used > 0 && self.agent.context_history.last().copied() != Some(cur_used) {

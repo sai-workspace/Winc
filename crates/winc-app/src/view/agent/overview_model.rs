@@ -274,7 +274,7 @@ fn build_overview_turn_item(
     let user_entry = &slice[0];
     // 1. 提取用户标题（支持纯图片消息兜底）
     let img_count = match &user_entry.kind {
-        EntryKind::User { images } => images.len(),
+        EntryKind::User { images, .. } => images.len(),
         _ => 0,
     };
     let summarized = super::user_rich_parse::summarize_user_text(&user_entry.text);

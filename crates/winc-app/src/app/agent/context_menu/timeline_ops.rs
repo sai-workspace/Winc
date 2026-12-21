@@ -90,7 +90,7 @@ fn resolve_image_meta(
     match src {
         AgentImageMenuSource::UserBubble(eid, idx) => {
             let entry = app.agent.transcript.entries.iter().find(|e| e.id == eid)?;
-            let EntryKind::User { images } = &entry.kind else {
+            let EntryKind::User { images, .. } = &entry.kind else {
                 return None;
             };
             let img = images.get(idx)?;

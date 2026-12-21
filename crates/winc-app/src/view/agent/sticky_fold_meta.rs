@@ -276,7 +276,7 @@ fn build_user_bubble_meta(
     content_w: f32,
 ) -> StickyFoldVisual {
     let img_count = match &entry.kind {
-        EntryKind::User { images } => images.len(),
+        EntryKind::User { images, .. } => images.len(),
         _ => 0,
     };
     let cleaned = summarize_user_text(&entry.text);

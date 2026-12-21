@@ -92,7 +92,7 @@ pub(super) fn resolve_sticky_prompt(
     // 3. 构造单行紧凑文案与悬停完整提示（支持纯图片消息兜底）
     let entry = entries.iter().find(|e| e.id == candidate.entry_id)?;
     let img_count = match &entry.kind {
-        EntryKind::User { images } => images.len(),
+        EntryKind::User { images, .. } => images.len(),
         _ => 0,
     };
     let cleaned = super::user_rich_parse::summarize_user_text(&entry.text);
@@ -362,7 +362,7 @@ mod tests {
         Entry {
             id,
             text: text.to_owned(),
-            kind: EntryKind::User { images: Vec::new() },
+            kind: EntryKind::User { images: Vec::new(), steer: false },
         }
     }
 

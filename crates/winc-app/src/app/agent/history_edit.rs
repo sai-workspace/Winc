@@ -75,7 +75,7 @@ impl App {
         let mut user_turn_idx = 0usize;
         let mut found: Option<(String, Vec<ImageChip>)> = None;
         for entry in &self.agent.transcript.entries {
-            if let EntryKind::User { images } = &entry.kind {
+            if let EntryKind::User { images, .. } = &entry.kind {
                 if entry.id == entry_id {
                     found = Some((entry.text.clone(), images.clone()));
                     break;

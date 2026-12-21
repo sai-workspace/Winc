@@ -212,7 +212,7 @@ pub(crate) fn collect_context_window_snapshot(app: &mut App) -> ContextWindowSna
 
     for entry in &app.agent.transcript.entries {
         match &entry.kind {
-            EntryKind::User { images } => {
+            EntryKind::User { images, .. } => {
                 if cur_turn_tokens > 0 && turn_idx > 0 {
                     items.push(ContextBreakdownItem {
                         name: format!("第 {turn_idx} 轮"),

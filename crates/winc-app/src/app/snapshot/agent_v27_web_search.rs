@@ -65,7 +65,7 @@ fn web_search_card_renders_structured_results_links_expand_all_and_right_click_m
     app.agent.transcript.entries.push(Entry {
         id: 5001,
         text: "帮我搜一下 Tokio 异步运行时最新基准资料。".into(),
-        kind: EntryKind::User { images: Vec::new() },
+        kind: EntryKind::User { images: Vec::new(), steer: false },
     });
     app.agent.transcript.entries.push(Entry {
         id: 5002,
@@ -221,7 +221,7 @@ fn web_search_card_integrates_with_sticky_fold_and_falls_back_on_error_text() {
     app.agent.transcript.entries.push(Entry {
         id: 6001,
         text: "检索网络搜索吸顶联动与异常降级场景。".into(),
-        kind: EntryKind::User { images: Vec::new() },
+        kind: EntryKind::User { images: Vec::new(), steer: false },
     });
     app.agent.transcript.entries.push(Entry {
         id: 6002,

@@ -200,7 +200,7 @@ pub(super) fn collect_sticky_fold_spans(
                             });
                         }
                     }
-                    EntryKind::User { images } => {
+                    EntryKind::User { images, .. } => {
                         if app.agent.fold_state.is_user_bubble_expanded(entry.id) {
                             let max_bw = user_bubble_max_w(content_w);
                             let inner_w = (max_bw - 28.0).max(40.0);

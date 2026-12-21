@@ -541,14 +541,19 @@ impl App {
         let model_label = slot.turn_done_model_label();
         slot.pending_prompts.retain(|id| *id != prompt_id);
         slot.busy = !slot.pending_prompts.is_empty();
+        if let Some(u) = usage {
+            slot.last_turn_usage = Some(u.clone());
+        }
+        // 仍有并发插话待完成时保持当前回合未闭合，等全部请求结束后再收尾折叠
+        if slot.busy {
+            slot.last_activity = Instant::now();
+            return true;
+        }
         slot.async_turn_last_event = None;
         slot.async_turn_saw_usage = false;
         slot.transcript
             .finish_turn(&model_label, stop_reason, usage);
         slot.background.on_prompt_finished(stop_reason);
-        if let Some(u) = usage {
-            slot.last_turn_usage = Some(u.clone());
-        }
         slot.context_requests = slot.context_requests.saturating_add(1);
         let cur_used = slot.transcript.context_used;
         if cur_used > 0 && slot.context_history.last().copied() != Some(cur_used) {

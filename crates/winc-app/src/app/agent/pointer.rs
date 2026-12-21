@@ -437,9 +437,11 @@ impl App {
             AgentHit::QueuedSteer(idx) => {
                 if let Some(next) = self.agent.prompt_queue.remove(idx) {
                     if !next.pushed_to_transcript {
-                        self.agent
-                            .transcript
-                            .push_user(next.display_text.clone(), next.image_chips.clone());
+                        super::steer::push_user_or_steer(
+                            &mut self.agent,
+                            next.display_text.clone(),
+                            next.image_chips.clone(),
+                        );
                     }
                     self.dispatch_agent_prompt_with_chips(
                         next.text,

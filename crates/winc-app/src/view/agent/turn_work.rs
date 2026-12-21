@@ -42,6 +42,7 @@ pub(super) struct TurnWorkPlan {
 /// 参数:
 /// - `slice`: 当前回合条目切片（通常以 `EntryKind::User` 开头）
 /// - `has_next_turn`: 后续是否已存在新一轮用户消息（历史已完成回合）
+/// - `next_is_steer`: 后续边界是否为并发插话用户消息，插话前整个分段都属于本轮未闭合过程
 /// - `transcript`: 当前会话记录（提供真实回合耗时与已完成回合集合）
 ///
 /// 返回:
@@ -49,6 +50,7 @@ pub(super) struct TurnWorkPlan {
 pub(super) fn inspect_turn_work(
     slice: &[Entry],
     has_next_turn: bool,
+    next_is_steer: bool,
     transcript: &Transcript,
 ) -> Option<TurnWorkPlan> {
     if slice.is_empty() {
@@ -59,7 +61,29 @@ pub(super) fn inspect_turn_work(
         return None;
     }
 
-    // 1. 定位本轮最后一条非空助手正文与末尾结束行状态（被用户中断的回合保持展开便于排查）
+    // 1. 并发插话边界前的整段都属于当前回合的中间过程（含末尾中间回复），统一收起为工作过程
+    if next_is_steer {
+        let pre_slice = &slice[body_start..];
+        let step_count = pre_slice.iter().filter(|e| is_visible_work_entry(e)).count();
+        if step_count == 0 {
+            return None;
+        }
+        let elapsed = sum_turn_elapsed(pre_slice, transcript)
+            .or_else(|| sum_done_line_durations(pre_slice))
+            .or_else(|| sum_thought_elapsed(pre_slice));
+        let turn_id = slice.last()?.id;
+        return Some(TurnWorkPlan {
+            leading: Some(TurnWorkFold {
+                turn_id,
+                start_idx: body_start,
+                end_idx: slice.len(),
+                label: format_worked_label(elapsed, step_count),
+            }),
+            trailing: None,
+        });
+    }
+
+    // 2. 定位本轮最后一条非空助手正文与末尾结束行状态（被用户中断的回合保持展开便于排查）
     let final_prose_idx = (body_start..slice.len()).rev().find(|&i| {
         matches!(slice[i].kind, EntryKind::Assistant { .. }) && !slice[i].text.trim().is_empty()
     });
@@ -75,7 +99,7 @@ pub(super) fn inspect_turn_work(
     }
     let tail_done_normal = last_done_idx.is_some();
 
-    // 2. 存在最终非空助手正文时：分别检查前置工作过程与正文后置收尾工具段
+    // 3. 存在最终非空助手正文时：分别检查前置工作过程与正文后置收尾工具段
     if let Some(prose_idx) = final_prose_idx {
         let final_id = slice[prose_idx].id;
         let prose_done_normal = slice[prose_idx..].iter().any(|e| match &e.kind {
@@ -131,7 +155,7 @@ pub(super) fn inspect_turn_work(
             .then_some(TurnWorkPlan { leading, trailing });
     }
 
-    // 3. 无非空助手正文的纯工具/思考回合：仅当已正常完成（含结束行、后续回合或历史恢复标记）时收起
+    // 4. 无非空助手正文的纯工具/思考回合：仅当已正常完成（含结束行、后续回合或历史恢复标记）时收起
     let tail_id = slice.last()?.id;
     let (end_idx, turn_id) = if let Some(di) = last_done_idx {
         (di, slice[di].id)

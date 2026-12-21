@@ -56,7 +56,7 @@ fn sticky_fold_pins_long_thought_and_anchors_scroll_on_collapse() {
     app.agent.transcript.entries.push(Entry {
         id: 1001,
         text: "请完整排查这次长思考与大段工具输出下的吸顶标题体验。".into(),
-        kind: EntryKind::User { images: Vec::new() },
+        kind: EntryKind::User { images: Vec::new(), steer: false },
     });
     app.agent.transcript.entries.push(Entry {
         id: 1002,
@@ -172,7 +172,7 @@ fn sticky_fold_stacks_under_prompt_for_long_tool_and_hud_avoids_both() {
     app.agent.transcript.entries.push(Entry {
         id: 2001,
         text: "请执行批量源码巡检脚本并汇总异常。".into(),
-        kind: EntryKind::User { images: Vec::new() },
+        kind: EntryKind::User { images: Vec::new(), steer: false },
     });
     app.agent.transcript.entries.push(Entry {
         id: 2002,
@@ -280,7 +280,7 @@ fn sticky_fold_handles_nested_turn_work_and_long_user_bubble() {
     app.agent.transcript.entries.push(Entry {
         id: 3001,
         text: long_user_msg,
-        kind: EntryKind::User { images: Vec::new() },
+        kind: EntryKind::User { images: Vec::new(), steer: false },
     });
     app.agent.transcript.entries.push(Entry {
         id: 3002,
@@ -384,7 +384,7 @@ fn sticky_fold_handles_read_group_and_nested_expanded_read_child() {
     app.agent.transcript.entries.push(Entry {
         id: 4001,
         text: "请连续读取这几个模块文件并定位吸顶逻辑。".into(),
-        kind: EntryKind::User { images: Vec::new() },
+        kind: EntryKind::User { images: Vec::new(), steer: false },
     });
     for (offset, path) in [
         (0u64, "src/a.rs"),
