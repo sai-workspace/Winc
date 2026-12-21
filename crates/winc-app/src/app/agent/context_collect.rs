@@ -477,9 +477,12 @@ pub(crate) fn collect_context_window_snapshot(app: &mut App) -> ContextWindowSna
             (0, used_tokens, false)
         };
 
-    let mut history_points = app.agent.context_history.clone();
+    let mut history_points = app.agent.transcript.context_history.clone();
     if history_points.is_empty() && used_tokens > 0 {
-        history_points.push(used_tokens);
+        history_points.push(winc_agent::transcript::ContextHistoryPoint {
+            window_tokens,
+            used_tokens,
+        });
     }
     let request_count = (app.agent.context_requests as usize).max(history_points.len());
 

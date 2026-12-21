@@ -316,7 +316,6 @@ pub struct AgentState {
     /// 新消息到达时自动吸附滚动到底部。
     pub(crate) auto_follow: bool,
     /// 当前激活会话的每请求上下文占用历史点（供上下文窗口底部趋势折线图使用）。
-    pub(crate) context_history: Vec<u64>,
     /// 当前激活会话累计请求计数。
     pub(crate) context_requests: u32,
     /// 最近一轮上报的精确 Token 用量（含 `cached_read_tokens` 缓存命中数）。
@@ -499,7 +498,6 @@ impl Default for AgentState {
             sidebar_show_all_project: false,
             sidebar_chats_expanded: false,
             auto_follow: true,
-            context_history: Vec::new(),
             context_requests: 0,
             last_turn_usage: None,
             last_system_prompt: None,

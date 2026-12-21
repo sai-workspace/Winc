@@ -463,12 +463,10 @@ impl App {
                     .finish_turn(&model_label, reason_text, usage.as_ref());
                 self.agent.context_requests = self.agent.context_requests.saturating_add(1);
                 let cur_used = self.agent.transcript.context_used;
-                if cur_used > 0 && self.agent.context_history.last().copied() != Some(cur_used) {
-                    if self.agent.context_history.len() >= 64 {
-                        self.agent.context_history.remove(0);
-                    }
-                    self.agent.context_history.push(cur_used);
-                }
+                let cur_window = self.agent.transcript.context_window;
+                self.agent
+                    .transcript
+                    .record_context_usage(cur_used, cur_window);
                 self.agent.background.on_prompt_finished(&stop_reason);
                 if !self.agent.busy {
                     self.clear_agent_elicitation_if_matches(None);
@@ -579,7 +577,6 @@ impl App {
                     self.agent.markdown_cache.clear();
                     self.agent.background.clear();
                     self.agent.todo_call_ids.clear();
-                    self.agent.context_history.clear();
                     self.agent.context_requests = 0;
                     self.agent.last_turn_usage = None;
                     self.agent.last_system_prompt = None;
@@ -607,9 +604,9 @@ impl App {
                     if nav.context_window > 0 {
                         self.agent.transcript.context_window = nav.context_window;
                     }
-                    if nav.used_tokens > 0 {
-                        self.agent.context_history.push(nav.used_tokens);
-                    }
+                    self.agent
+                        .transcript
+                        .record_context_usage(nav.used_tokens, nav.context_window);
                     if !nav.current_mode.is_empty() {
                         self.agent.current_mode = nav.current_mode;
                     }

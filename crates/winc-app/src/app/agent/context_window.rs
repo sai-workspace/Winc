@@ -3,6 +3,7 @@
 //! 具体文本估算、细项拆分与等比校准逻辑由同级 `context_collect` 模块承接。
 
 use winc_agent::acp::AcpCommand;
+use winc_agent::transcript::ContextHistoryPoint;
 
 pub(crate) use super::context_collect::collect_context_window_snapshot;
 pub(crate) use super::context_detail::{ContextDetailPiece, ContextDetailState};
@@ -124,7 +125,7 @@ pub(crate) struct ContextWindowSnapshot {
     pub(crate) cached_tokens: u64,
     pub(crate) fresh_tokens: u64,
     pub(crate) items: Vec<ContextBreakdownItem>,
-    pub(crate) history_points: Vec<u64>,
+    pub(crate) history_points: Vec<ContextHistoryPoint>,
     pub(crate) turn_count: usize,
     pub(crate) request_count: usize,
 }
@@ -163,8 +164,8 @@ impl ContextWindowSnapshot {
         }
         let mut steps: Vec<u64> = Vec::new();
         for pair in self.history_points.windows(2) {
-            let prev = pair[0];
-            let cur = pair[1];
+            let prev = pair[0].used_tokens;
+            let cur = pair[1].used_tokens;
             if cur > prev && (cur as f64) >= (prev as f64) * 0.6 {
                 steps.push(cur - prev);
             }
@@ -214,6 +215,30 @@ impl ContextWindowSnapshot {
             .filter(|i| i.category == cat)
             .map(|i| i.tokens)
             .sum()
+    }
+}
+
+
+/// 【上下文窗口】【历史提示】接收请求序号、使用量与窗口上限，返回曲线悬停提示文案。
+///
+/// 参数:
+/// - `index`: 从零开始的请求下标
+/// - `used`: 该请求使用的上下文 Token 数
+/// - `window`: 该请求对应的窗口上限（0 表示未知）
+///
+/// 返回:
+/// - 形如 `第 45 个请求：376K / 1.05M（36%）` 的提示文本
+pub(crate) fn history_point_label(index: usize, used: u64, window: u64) -> String {
+    let n = index + 1;
+    if window > 0 {
+        let pct = ((used as f64 / window as f64) * 100.0).round() as u64;
+        format!(
+            "第 {n} 个请求：{} / {}（{pct}%）",
+            format_ctx_tokens(used),
+            format_ctx_tokens(window)
+        )
+    } else {
+        format!("第 {n} 个请求：{} token", format_ctx_tokens(used))
     }
 }
 
@@ -339,6 +364,7 @@ impl App {
                 }
                 true
             }
+            AgentHit::ContextHistoryPoint(_) => true,
             AgentHit::ContextRow(item_idx) => {
                 if let Some(AgentModal::Context(ctx)) = &mut self.agent.modal
                     && item_idx < ctx.snapshot.items.len()

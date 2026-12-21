@@ -583,7 +583,9 @@ fn fix5_context_window_anchored_above_composer_and_magpie_calibrated_math() {
 
     app.agent.transcript.context_used = 42_000;
     app.agent.transcript.context_window = 200_000;
-    app.agent.context_history = vec![14_000, 26_500, 42_000];
+    for used in [14_000, 26_500, 42_000] {
+        app.agent.transcript.record_context_usage(used, 1_048_576);
+    }
     app.agent.context_requests = 8;
     app.agent.last_turn_usage = Some(TurnUsage {
         input_tokens: 1_500,

@@ -649,10 +649,16 @@ pub(crate) fn sample_context_snapshot_for_test() -> ContextWindowSnapshot {
         cached_tokens: 38_700,
         fresh_tokens: 203,
         items,
-        history_points: vec![
-            8_200, 11_500, 14_800, 19_400, 24_200, 28_600, 31_400, 33_900, 35_800, 37_200, 38_100,
-            38_900,
-        ],
+        history_points: [
+            8_200_u64, 11_500, 14_800, 19_400, 24_200, 28_600, 31_400, 33_900, 35_800, 37_200,
+            38_100, 38_900,
+        ]
+        .into_iter()
+        .map(|used_tokens| winc_agent::transcript::ContextHistoryPoint {
+            window_tokens: 960_000,
+            used_tokens,
+        })
+        .collect(),
         turn_count: 4,
         request_count: 24,
     }

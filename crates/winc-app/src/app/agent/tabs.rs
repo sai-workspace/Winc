@@ -195,7 +195,6 @@ impl App {
             async_turn_last_event: self.agent.async_turn_last_event.take(),
             async_turn_saw_usage: std::mem::take(&mut self.agent.async_turn_saw_usage),
             changed_files: std::mem::take(&mut self.agent.changed_files),
-            context_history: std::mem::take(&mut self.agent.context_history),
             context_requests: self.agent.context_requests,
             last_turn_usage: self.agent.last_turn_usage.take(),
             last_system_prompt: self.agent.last_system_prompt.take(),
@@ -282,7 +281,6 @@ impl App {
         self.agent.async_turn_last_event = slot.async_turn_last_event;
         self.agent.async_turn_saw_usage = slot.async_turn_saw_usage;
         self.agent.changed_files = slot.changed_files;
-        self.agent.context_history = slot.context_history;
         self.agent.context_requests = slot.context_requests;
         self.agent.last_turn_usage = slot.last_turn_usage;
         self.agent.last_system_prompt = slot.last_system_prompt;
@@ -622,7 +620,6 @@ impl App {
         self.agent.subagents = winc_agent::subagent::Tracker::default();
         self.agent.todo_call_ids.clear();
         self.agent.changed_files.clear();
-        self.agent.context_history.clear();
         self.agent.context_requests = 0;
         self.agent.last_turn_usage = None;
         self.agent.last_system_prompt = None;

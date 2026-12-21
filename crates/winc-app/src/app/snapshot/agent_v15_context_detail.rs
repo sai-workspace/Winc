@@ -186,7 +186,9 @@ fn seed_rich_context_session(app: &mut App, dir: &Path) {
 
     app.agent.transcript.context_used = 36_800;
     app.agent.transcript.context_window = 200_000;
-    app.agent.context_history = vec![12_400, 24_800, 36_800];
+    for used in [12_400, 24_800, 36_800] {
+        app.agent.transcript.record_context_usage(used, 1_048_576);
+    }
     app.agent.context_requests = 6;
     app.agent.last_turn_usage = Some(TurnUsage {
         input_tokens: 1_800,
@@ -503,6 +505,45 @@ fn context_detail_treemap_grid_long_text_reveal_and_async_refresh() {
     } else {
         panic!("上下文弹窗不应被关闭");
     }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+/// 【上下文窗口】【趋势悬停】无参数，验证底栏趋势曲线注册请求点命中区并生成悬停请求详情文案。
+///
+/// 输入:
+/// - 无
+///
+/// 输出:
+/// - 无
+#[test]
+fn context_history_curve_registers_points_and_hover_tooltip() {
+    let (mut app, dir) = build_detail_app("agent-v15-context-history", false);
+    seed_rich_context_session(&mut app, &dir);
+    paint(&mut app);
+    app.open_agent_context_window();
+    paint(&mut app);
+
+    let (used, window) = match app.agent.modal.as_ref() {
+        Some(AgentModal::Context(ctx)) => {
+            let p = ctx.snapshot.history_points.get(1).expect("应保留请求级上下文历史点");
+            assert_eq!(ctx.snapshot.history_points.len(), 3);
+            (p.used_tokens, p.window_tokens)
+        }
+        _ => panic!("应打开上下文窗口浮层"),
+    };
+    for i in 0..3 {
+        assert!(
+            app.hits.agent.hit_rect(AgentHit::ContextHistoryPoint(i)).is_some(),
+            "趋势曲线请求点 {i} 应注册悬停命中区"
+        );
+    }
+    let label = crate::app::agent::context_window::history_point_label(1, used, window);
+    assert!(
+        label.starts_with("第 2 个请求：24.8K /") && label.contains('（'),
+        "悬停提示应展示该请求用量与占比: {label}"
+    );
+    app.pointer.hover = crate::app::Hover::Agent(AgentHit::ContextHistoryPoint(1));
+    paint(&mut app);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

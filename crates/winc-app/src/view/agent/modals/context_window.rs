@@ -5,7 +5,7 @@
 //! - 明细区「内容」：分段分类筛选条 + 可滚动占比行（色标 / 名称 / `×N` / 标签胶囊 / 比例条 / Token 数）+「显示全部 N 项」；
 //! - 底栏「本会话」：会话元信息路径与面积填充折线增长趋势图。
 
-use cpui_render::{Color, Font, Frame, Rect, Stroke};
+use cpui_render::{Color, Font, Frame, Rect};
 
 use super::context_charts::{
     HoveredChartCallout, category_style, draw_chart_hover_callout, draw_context_visualization,
@@ -99,11 +99,18 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
             hover_callout.as_ref(),
             card,
         );
-        draw_session_footer(frame, p, ctx, footer_r, surface, card);
+        let history_callout = super::context_history::draw_session_footer(
+            app, frame, p, ctx, footer_r, surface, card,
+        );
 
         // 6. 顶层即时悬停详情浮卡（在明细列表与图例之上绘制，确保零遮挡）
         if let Some(callout) = hover_callout.as_ref() {
             draw_chart_hover_callout(frame, p, callout, surface, card);
+        }
+        if let Some(callout) = history_callout.as_ref() {
+            super::context_history::draw_history_hover_callout(
+                frame, p, callout, card,
+            );
         }
     }
     app.agent.modal = Some(modal);
@@ -634,102 +641,5 @@ fn draw_breakdown_section(
             list_r.h,
         );
         draw_modal_scrollbar(app, frame, track, ctx.scroll, content_h, list_r.h, ROW_H, clip);
-    }
-}
-
-/// 绘制底栏会话路径元信息与「本会话」蓝色面积折线增长趋势图。
-fn draw_session_footer(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    ctx: &ContextWindowModalState,
-    rect: Rect,
-    surface: Color,
-    clip: Rect,
-) {
-    let snap = &ctx.snapshot;
-    frame.rect_clipped(Rect::new(rect.x, rect.y, rect.w, 1.0), 0.0, ui::soft_divider(p), clip);
-
-    let font = Font::ui(11.0);
-    let m = frame.metrics(font);
-
-    // 1. 第一行：`Codex › Greeting › #1796417339271`（左）与 `4 轮`（右）
-    let row1_y = rect.y + 8.0;
-    let base1 = row1_y + m.ascent;
-    let turns_s = format!("{} 轮", snap.turn_count);
-    let turns_w = frame.measure(font, &turns_s);
-    frame.text(font, (rect.right() - turns_w, base1), &turns_s, p.text_dim, clip);
-
-    let crumb_raw = format!(
-        "{} › {} › #{}",
-        snap.backend_label, snap.session_title, snap.session_short_id
-    );
-    let crumb_shown = truncate_end(frame, &crumb_raw, 11.0, (rect.w - turns_w - 16.0).max(60.0));
-    frame.text(font, (rect.x, base1), &crumb_shown, p.text_dim, clip);
-
-    // 2. 第二行：左「本会话」，中面积折线趋势图，右「N 个请求」
-    let row2_y = rect.y + 30.0;
-    let row2_h = (rect.bottom() - row2_y).max(18.0);
-    let base2 = row2_y + (row2_h - m.ascent - m.descent) / 2.0 + m.ascent;
-    frame.text(font, (rect.x, base2), "本会话", p.text_dim, clip);
-
-    let req_s = format!("{} 个请求", snap.request_count);
-    let req_w = frame.measure(font, &req_s);
-    frame.text(font, (rect.right() - req_w, base2), &req_s, p.text_dim, clip);
-
-    let spark_x = rect.x + frame.measure(font, "本会话") + 14.0;
-    let spark_right = rect.right() - req_w - 16.0;
-    let spark_w = spark_right - spark_x;
-    if spark_w < 30.0 {
-        return;
-    }
-    let spark_r = Rect::new(spark_x, row2_y + 2.0, spark_w, row2_h - 4.0);
-    let line_col = if p.dark { Color::hex(0x60A5FA) } else { Color::hex(0x2563EB) };
-    let area_col = line_col.alpha(if p.dark { 0.16 } else { 0.11 });
-
-    // 构建至少 2 个趋势点以平滑渲染基线/曲线
-    let mut pts_val = snap.history_points.clone();
-    if pts_val.is_empty() {
-        pts_val.push(snap.used_tokens);
-        pts_val.push(snap.used_tokens);
-    } else if pts_val.len() == 1 {
-        pts_val.push(pts_val[0]);
-    }
-    let max_v = pts_val.iter().copied().max().unwrap_or(1).max(1) as f32;
-    let n = pts_val.len();
-    let pad_top = 3.0_f32;
-    let usable_h = (spark_r.h - pad_top - 2.0).max(4.0);
-
-    let mut coords: Vec<(f32, f32)> = Vec::with_capacity(n);
-    for (i, &val) in pts_val.iter().enumerate() {
-        let fx = if n <= 1 {
-            1.0
-        } else {
-            i as f32 / (n - 1) as f32
-        };
-        let fy = (val as f32 / max_v).clamp(0.05, 1.0);
-        let px = spark_r.x + fx * (spark_r.w - 4.0);
-        let py = spark_r.bottom() - 1.0 - fy * usable_h;
-        coords.push((px, py));
-    }
-
-    // 面积填充多边形
-    let mut poly = Vec::with_capacity(coords.len() + 2);
-    poly.push((coords[0].0, spark_r.bottom()));
-    poly.extend_from_slice(&coords);
-    poly.push((coords[coords.len() - 1].0, spark_r.bottom()));
-    frame.polygon(&poly, area_col, clip);
-
-    // 折线本体
-    let mut strokes = Vec::with_capacity(coords.len());
-    for pair in coords.windows(2) {
-        strokes.push(Stroke::Line(pair[0].0, pair[0].1, pair[1].0, pair[1].1));
-    }
-    frame.stroke(&strokes, 1.5, line_col, clip);
-
-    // 末端空心蓝环标记点
-    if let Some(&(ex, ey)) = coords.last() {
-        frame.rect_clipped(Rect::new(ex - 2.6, ey - 2.6, 5.2, 5.2), 2.6, surface, clip);
-        let ring = Stroke::Arc(ex, ey, 2.8, -std::f32::consts::PI, std::f32::consts::PI);
-        frame.stroke(&[ring], 1.5, line_col, clip);
     }
 }

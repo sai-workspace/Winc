@@ -225,12 +225,14 @@ impl App {
                 self.note_foreground_async_turn_usage();
                 if used > 0 {
                     self.agent.context_requests = self.agent.context_requests.saturating_add(1);
-                    if self.agent.context_history.last().copied() != Some(used) {
-                        if self.agent.context_history.len() >= 64 {
-                            self.agent.context_history.remove(0);
-                        }
-                        self.agent.context_history.push(used);
-                    }
+                    let window = if size > 0 {
+                        size
+                    } else {
+                        self.agent.transcript.context_window
+                    };
+                    self.agent
+                        .transcript
+                        .record_context_usage(used, window);
                 }
             }
             SessionUpdate::GoalUpdated(goal) => {
@@ -466,12 +468,12 @@ impl App {
                 Self::note_slot_async_turn_usage(slot);
                 if used > 0 {
                     slot.context_requests = slot.context_requests.saturating_add(1);
-                    if slot.context_history.last().copied() != Some(used) {
-                        if slot.context_history.len() >= 64 {
-                            slot.context_history.remove(0);
-                        }
-                        slot.context_history.push(used);
-                    }
+                    let window = if size > 0 {
+                        size
+                    } else {
+                        slot.transcript.context_window
+                    };
+                    slot.transcript.record_context_usage(used, window);
                 }
             }
             SessionUpdate::GoalUpdated(g) => slot.current_goal = g,
@@ -556,12 +558,8 @@ impl App {
         slot.background.on_prompt_finished(stop_reason);
         slot.context_requests = slot.context_requests.saturating_add(1);
         let cur_used = slot.transcript.context_used;
-        if cur_used > 0 && slot.context_history.last().copied() != Some(cur_used) {
-            if slot.context_history.len() >= 64 {
-                slot.context_history.remove(0);
-            }
-            slot.context_history.push(cur_used);
-        }
+        let cur_window = slot.transcript.context_window;
+        slot.transcript.record_context_usage(cur_used, cur_window);
         slot.last_activity = Instant::now();
         let display_id = slot
             .transcript

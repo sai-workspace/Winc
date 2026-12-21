@@ -275,6 +275,8 @@ pub enum AgentHit {
     ContextTile(usize),
     /// `/context` 上下文窗口：点击「内容」明细列表第 `item_idx` 行下钻查看完整正文与工具 Schema。
     ContextRow(usize),
+    /// `/context` 上下文窗口：悬停趋势曲线上的第 `idx` 个请求点。
+    ContextHistoryPoint(usize),
     /// `/context` 上下文窗口：详情内容视图内交互控件（返回、分类切换、手风琴、复制、展开更多）。
     ContextDetail(ContextDetailHit),
     /// `/context` 上下文窗口：切换「显示全部 N 项 / 收起」。
@@ -379,6 +381,7 @@ impl AgentHit {
                 | Self::ContextFilter(_)
                 | Self::ContextTile(_)
                 | Self::ContextRow(_)
+                | Self::ContextHistoryPoint(_)
                 | Self::ContextDetail(_)
                 | Self::ContextExpandAll
                 | Self::SkillsSearchField
@@ -529,6 +532,7 @@ impl AgentHit {
                 | Self::PickerSearchField
                 | Self::PickerContextInput
                 | Self::ComposerGitBranch
+                | Self::ContextHistoryPoint(_)
                 | Self::ModalBackdrop
         )
     }

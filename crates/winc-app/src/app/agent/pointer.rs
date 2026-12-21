@@ -660,6 +660,7 @@ impl App {
             | AgentHit::ContextFilter(_)
             | AgentHit::ContextTile(_)
             | AgentHit::ContextRow(_)
+            | AgentHit::ContextHistoryPoint(_)
             | AgentHit::ContextDetail(_)
             | AgentHit::ContextExpandAll => {
                 let _ = self.handle_agent_context_hit(hit);
