@@ -447,6 +447,7 @@ fn connect_wizard_drawers_modals_and_inline_quick_edit() {
         parent_id: None,
         depth: 0,
         kind: winc_agent::acp::SessionTreeNodeKind::Root,
+        has_tool_calls: false,
         timestamp: String::new(),
         summary: "对话起点".into(),
         detail_markdown: String::new(),

@@ -398,6 +398,7 @@ fn image_negative_cache_tree_rows_cache_and_logo_in_flight_coalescing_work() {
             } else {
                 SessionTreeNodeKind::ToolResult
             },
+            has_tool_calls: false,
             timestamp: String::new(),
             summary: format!("节点 {i}"),
             detail_markdown: String::new(),
