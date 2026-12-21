@@ -263,7 +263,7 @@ impl App {
         x: f32,
         y: f32,
         hit_margin: f32,
-    ) -> Option<(crate::layout::Scrollbar, f32)> {
+    ) -> Option<(winc_layout::Scrollbar, f32)> {
         if !self.agent.open {
             return None;
         }
@@ -284,13 +284,13 @@ impl App {
             return None;
         }
         let content = max_scroll + track.h;
-        let thumb = crate::layout::scrollbar_thumb(track, cur_scroll, content)?;
+        let thumb = winc_layout::scrollbar_thumb(track, cur_scroll, content)?;
         let grab = if (thumb.y..=thumb.bottom()).contains(&y) {
             y - thumb.y
         } else {
             thumb.h / 2.0
         };
-        Some((crate::layout::Scrollbar::AgentTimeline, grab))
+        Some((winc_layout::Scrollbar::AgentTimeline, grab))
     }
 
     /// 根据鼠标拖拽纵坐标 `y` 更新主对话或子 Agent 时间线滚动条位置。
@@ -326,7 +326,7 @@ impl App {
         x: f32,
         y: f32,
         hit_margin: f32,
-    ) -> Option<(crate::layout::Scrollbar, f32)> {
+    ) -> Option<(winc_layout::Scrollbar, f32)> {
         self.agent.modal.as_ref()?;
         let track = self.hits.agent.modal_scrollbar_track;
         let thumb = self.hits.agent.modal_scrollbar_thumb;
@@ -343,7 +343,7 @@ impl App {
         } else {
             thumb.h / 2.0
         };
-        Some((crate::layout::Scrollbar::AgentModal, grab))
+        Some((winc_layout::Scrollbar::AgentModal, grab))
     }
 
     /// 判断坐标 `(x, y)` 是否命中左侧 Agent 对话树滚动条轨道（支持点击跳转与拖拽）。
@@ -352,7 +352,7 @@ impl App {
         x: f32,
         y: f32,
         hit_margin: f32,
-    ) -> Option<(crate::layout::Scrollbar, f32)> {
+    ) -> Option<(winc_layout::Scrollbar, f32)> {
         let track = self.hits.agent.sidebar_scrollbar_track;
         let thumb = self.hits.agent.sidebar_scrollbar_thumb;
         if track.w <= 0.0
@@ -372,7 +372,7 @@ impl App {
         } else {
             thumb.h / 2.0
         };
-        Some((crate::layout::Scrollbar::AgentSidebar, grab))
+        Some((winc_layout::Scrollbar::AgentSidebar, grab))
     }
 
     /// 根据鼠标拖拽/点击纵坐标 `y` 更新当前 Agent 浮层的滚动位置（覆盖 Tree / Inspector / Picker / Connect）。
@@ -489,14 +489,14 @@ impl App {
         x: f32,
         y: f32,
         hit_margin: f32,
-    ) -> Option<(crate::layout::Scrollbar, f32)> {
+    ) -> Option<(winc_layout::Scrollbar, f32)> {
         if !self.agent.open {
             return None;
         }
         let check = |track: cpui_render::Rect,
                      thumb: cpui_render::Rect,
                      max_scroll: f32,
-                     bar: crate::layout::Scrollbar| {
+                     bar: winc_layout::Scrollbar| {
             if track.w <= 0.0 || track.h <= 0.0 || thumb.h <= 0.0 || max_scroll <= 0.0 {
                 return None;
             }
@@ -516,14 +516,14 @@ impl App {
             self.hits.agent.composer_scrollbar_track,
             self.hits.agent.composer_scrollbar_thumb,
             self.hits.agent.composer_scroll_max,
-            crate::layout::Scrollbar::AgentComposer,
+            winc_layout::Scrollbar::AgentComposer,
         )
         .or_else(|| {
             check(
                 self.hits.agent.history_edit_scrollbar_track,
                 self.hits.agent.history_edit_scrollbar_thumb,
                 self.hits.agent.history_edit_scroll_max,
-                crate::layout::Scrollbar::AgentHistoryEdit,
+                winc_layout::Scrollbar::AgentHistoryEdit,
             )
         })
     }
@@ -564,7 +564,7 @@ impl App {
     /// - 存在可见区域内的活跃滚动缓动、流光推理或运行中子任务时返回 `true`
     pub(in crate::app) fn agent_animating(&self) -> bool {
         let sidebar_agent = self.panels.sidebar.visible
-            && self.panels.sidebar.view == crate::layout::SidebarView::Agent;
+            && self.panels.sidebar.view == winc_layout::SidebarView::Agent;
         if !self.agent.open && !sidebar_agent {
             return false;
         }

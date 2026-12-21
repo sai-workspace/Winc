@@ -36,7 +36,7 @@ use winc_agent::transcript::{Entry, EntryKind, is_code_mode_tool, is_question_to
 
 use crate::app::App;
 use crate::icons;
-use crate::theme::Palette;
+use winc_theme::Palette;
 
 /// 渲染与测量单条工具记录所需的只读参数包。
 pub(in crate::view::agent) struct ToolViewArgs<'a> {

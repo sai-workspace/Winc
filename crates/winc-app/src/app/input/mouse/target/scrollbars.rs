@@ -66,6 +66,23 @@ impl App {
                 return Some((Scrollbar::Outline, grab(y, thumb.y, thumb.h)));
             }
         }
+        // 调试面板的三个列表。
+        if let Some(pane) = self.debug_pane_at(x, y) {
+            let list = self.debug_parts().list(pane);
+            if x >= list.right() - SCROLLBAR_HIT {
+                let (scroll, content) = (self.debug_scroll(pane), self.debug_content(pane));
+                let thumb = scrollbar_thumb(list, scroll, content)?;
+                return Some((Scrollbar::Debug(pane), grab(y, thumb.y, thumb.h)));
+            }
+        }
+        // 问题面板的列表。
+        if self.problems_tab_shown() {
+            let list = self.problems_list();
+            if list.contains(x, y) && x >= list.right() - SCROLLBAR_HIT {
+                let thumb = scrollbar_thumb(list, self.problems_scroll(), self.problems_content())?;
+                return Some((Scrollbar::Problems, grab(y, thumb.y, thumb.h)));
+            }
+        }
         // 提交视图中提交历史一组的各行。
         if self.commit_shown()
             && let Some(rows) = self.history_rows_area()

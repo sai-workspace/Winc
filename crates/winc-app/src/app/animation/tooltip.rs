@@ -39,9 +39,9 @@ impl App {
     /// 当前悬停目标对应的提示延迟：行尾 Git Blame 卡片更长，普通提示用 [`TOOLTIP_DELAY`]。
     pub(crate) fn tooltip_delay(&self) -> Duration {
         if matches!(self.pointer.hover, Hover::InlineBlame(_)) {
-            crate::theme::BLAME_HOVER_DELAY
+            winc_theme::BLAME_HOVER_DELAY
         } else {
-            crate::theme::TOOLTIP_DELAY
+            winc_theme::TOOLTIP_DELAY
         }
     }
 

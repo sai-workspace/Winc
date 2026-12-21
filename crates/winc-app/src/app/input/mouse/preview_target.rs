@@ -30,6 +30,9 @@ impl App {
         {
             return Some(Target::HttpRun(line));
         }
+        if let Some(line) = self.breakpoint_slot_at(x, y) {
+            return Some(Target::Breakpoint(line));
+        }
         if self.editor.active.is_some()
             && self.active_shows_text()
             && l.gutter.contains(x, y)

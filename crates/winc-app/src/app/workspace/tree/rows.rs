@@ -133,7 +133,7 @@ impl App {
         }
         let block = motion.map(TreeMotion::block);
         let hidden = motion.map_or(0.0, TreeMotion::hidden);
-        let scroll = crate::layout::drawn_scroll(self.panels.tree.scroll);
+        let scroll = winc_layout::drawn_scroll(self.panels.tree.scroll);
         tree_row_slot(self.layout.tree, scroll, v, block, hidden)
             .0
             .y

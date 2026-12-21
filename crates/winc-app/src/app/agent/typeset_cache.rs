@@ -12,7 +12,7 @@ use winc_preview::markdown::Block;
 use winc_typeset::{Colors, Cx, Env, LaidBlock, Memo};
 
 use super::path_links::{PathProbeCache, enrich_markdown_blocks_with_roots};
-use crate::theme::PROSE_FONT;
+use winc_theme::PROSE_FONT;
 
 /// 代码块顶部操作栏高度（逻辑像素，展示语言标签与复制/插入按钮）。
 pub(crate) const CODE_BLOCK_HEADER_H: f32 = 28.0;

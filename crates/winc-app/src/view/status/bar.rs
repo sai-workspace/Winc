@@ -2,8 +2,6 @@
 
 use super::*;
 
-/// 绘制状态栏，并更新路径段和右侧可点击项的命中区域（`StatusState::crumb_hits`、
-/// `StatusState::hits`）。
 pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
@@ -39,120 +37,39 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let mut right = bar.right() - 14.0;
     let mut status_hits = Vec::new();
 
-    // 最右边始终是设置按钮，不随模块和当前文档变化：悬停时与其他可点击项一样铺按钮底色。
-    let item = StatusItem::Settings;
-    let (pill, center) = icon_slot(bar, &mut right, GEAR_INK, 1.0);
-    let hovered = app.pointer.hover == Hover::Status(item);
-    draw_button(frame, p, pill, bar, hovered, false);
-    let color = if hovered { p.text } else { p.text_muted };
-    icons::gear(frame, center, color, bar);
-    status_hits.push((pill, item));
-
-    // 终端模块开着时左边是终端面板的开关：悬停时与其他可点击项一样铺按钮底色，面板开着时图标亮、
-    // 保存时灰。面板保存、后台有命令结束了时右上角一个小点（失败了是红的），和标签上的一样。开关模
-    // 块时淡入淡出，左边的几项跟着滑过去（`App::track_modules`）；消失途中点不到。
-    let enabled = app.terminal_enabled();
-    let share = app.motion.module_fx.terminal.share(enabled);
-    let opacity = app.motion.module_fx.terminal.opacity(enabled);
-    if share > 0.0 {
-        let item = StatusItem::Terminal;
-        let (pill, center) = icon_slot(bar, &mut right, BOX_INK, share);
-        let open = app.terminal.primary.open;
-        let hovered = enabled && app.pointer.hover == Hover::Status(item);
-        frame.with_opacity(opacity, |frame| {
-            draw_button(frame, p, pill, bar, hovered, false);
-        });
-        let color = if open || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        icons::terminal(frame, center, color.alpha(opacity), bar);
-        let t = &app.terminal;
-        let unseen = (0..t.group_count())
-            .filter(|&at| {
-                if t.editor_at(at).is_none()
-                    && t.group_dock(at) == crate::app::terminal::Dock::Other
-                {
-                    !t.group_shown(at)
-                } else {
-                    !open
-                }
-            })
-            .flat_map(|at| t.group_tabs(at))
-            .filter_map(|tab| tab.group_mark())
-            .filter(|&mark| mark != crate::app::terminal::TabMark::Busy);
-        // 收起的终端里最要紧的一个点：运行中的不算。
-        if let Some(mark) = unseen.min() {
-            let dot = terminal::mark_color(p, mark);
-            let at = Rect::new(pill.right() - 7.0, pill.y + 2.0, 5.0, 5.0);
-            frame.rect_clipped(at, 2.5, dot.alpha(opacity), bar);
-        }
-        if app.terminal_enabled() {
-            status_hits.push((pill, item));
-        }
-    }
-
-    draw_other_terminal_toggle(app, frame, bar, &mut right, &mut status_hits);
-    draw_git_panel_toggle(app, frame, bar, &mut right, &mut status_hits);
-    if !app.agent_workspace_mode() {
-        draw_agent_toggle(app, frame, bar, &mut right, &mut status_hits);
-    }
+    // 图标按钮在最右边：内置按钮的顺序见 `STATUS`，其后是插件按钮。
+    let button_hits = super::super::bar_buttons::draw_status_builtins(app, frame, bar, &mut right);
+    let plugin_hits =
+        super::super::bar_buttons::draw_status_buttons(app, frame, bar, &mut right, ITEM_GAP);
+    draw_agent_toggle(app, frame, bar, &mut right, &mut status_hits);
     if !app.agent.open && app.config.agent_enabled != Some(false) && right > 280.0 {
-        let (entry,hit) = super::agent::entry(app, frame, bar, right);
-        app.hits.agent.push(entry,hit);
+        let (entry, hit) = super::agent::entry(app, frame, bar, right);
+        app.hits.agent.push(entry, hit);
         right = entry.x - 8.0;
     }
-
-    // 远程模块开着时终端开关左边是连接远端主机的按钮：点击打开主机面板。打开的目录在远端
-    // 主机上时图标亮，否则灰。出现、消失的方式与终端开关相同。
-    let enabled = app.remote_enabled();
-    let share = app.motion.module_fx.remote.share(enabled);
-    let opacity = app.motion.module_fx.remote.opacity(enabled);
-    if share > 0.0 {
-        let item = StatusItem::Remote;
-        let (pill, center) = icon_slot(bar, &mut right, BOX_INK, share);
-        let connected = app.editor.root().is_some_and(winc_backend::is_remote);
-        let hovered = enabled && app.pointer.hover == Hover::Status(item);
-        // 转发的菜单开着时按钮画成按下的样子。
-        let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
-        frame.with_opacity(opacity, |frame| {
-            draw_button(frame, p, pill, bar, hovered, pressed);
-        });
-        // 打开着远端目录而连接已断开、或对端迟迟没有响应时用提醒色。
-        let troubled = (app.editor.root().and_then(winc_backend::locate)).is_some_and(|at| {
-            !winc_backend::remote::is_connected(&at.target)
-                || winc_backend::remote::is_stalled(&at.target)
-        });
-        let color = if troubled {
-            p.warning
-        } else if connected || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        icons::remote(frame, center, color.alpha(opacity), bar);
-        if enabled {
-            status_hits.push((pill, item));
-        }
-    }
-
-    draw_notices_button(app, frame, bar, &mut right, &mut status_hits);
     if app.agent_workspace_mode() {
         app.status.motion = motion;
         app.hits.status = status_hits;
+        app.hits.status_buttons = button_hits;
+        app.hits.plugin_status = plugin_hits;
         super::agent::draw(app, frame, bar, right);
         return;
     }
-    let plugin_hits = crate::view::plugin_buttons::draw_status_buttons(app, frame, bar, &mut right);
+    draw_debug_status(app, frame, bar, &mut right, &mut status_hits);
 
-    // 只读开关位于远程按钮左侧；文档因自身的状态而只读时不显示。
-    // 只看 Markdown 预览时没有文本，同一个开关锁定预览里的编辑。
-    let lock_doc = (shown.filter(|doc| doc.can_lock()))
-        .or_else(|| doc.filter(|doc| doc.preview_lockable() && !combined));
-    if let Some(doc) = lock_doc {
+    // 只读开关位于远程/插件按钮左侧；文档因自身的状态而只读时不显示。
+    // 只看 Markdown 预览时没有文本，同一个开关也显示（包括开启「全部只读」时，便于关闭）。
+    let markdown_preview = doc.filter(|doc| {
+        doc.preview_mode() == winc_editor::PreviewMode::Preview
+            && doc.preview_kind() == Some(winc_editor::PreviewKind::Markdown)
+            && doc.can_lock()
+            && !combined
+    });
+    let lock_doc = shown.filter(|doc| doc.can_lock()).or(markdown_preview);
+    if let Some(doc) = lock_doc
+        && let Some((pill, center)) = icon_slot(bar, &mut right, 1.0)
+    {
         let item = StatusItem::ReadOnly;
-        let (pill, center) = icon_slot(bar, &mut right, LOCK_INK, 1.0);
         let locked = doc.readonly_reason().is_some();
         let hovered = app.pointer.hover == Hover::Status(item);
         let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
@@ -163,8 +80,12 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             p.text_muted
         };
         icons::status_lock(frame, center, !locked, color, bar);
-        status_hits.push((pill, item));
+        status_hits.push((pill.intersect(bar), item));
     }
+
+    // 图标区已扣完 `ITEM_GAP`，文字项绘制时 pill 向右扩 `CRUMB_PAD`，这里先让出 `CRUMB_PAD`
+    // 使图标区与左侧文字区之间的 pill 间距同样为 `ITEM_GAP`。
+    right -= CRUMB_PAD;
 
     // 后台检查更新找到了新版本：在终端开关左边放一个更新按钮（见 [`update_button`]）。
     let mut items = Vec::new();
@@ -328,17 +249,6 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         let clickable = |item| doc.title.is_none().then_some(item);
 
         items = vec![(StatusKey::Position, position, Some(StatusItem::Position))];
-        if let Some((total, selected)) = app.word_count() {
-            let words = match selected {
-                0 => t!("workspace-status-words", count = total),
-                n => t!(
-                    "workspace-status-words-selected",
-                    selected = n,
-                    count = total
-                ),
-            };
-            items.insert(0, (StatusKey::Words, words, None));
-        }
         items.extend([
             (
                 StatusKey::LineEnding,
@@ -371,6 +281,10 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             (StatusKey::Encoding, hex, Some(StatusItem::Encoding)),
         ];
     }
+    // 字数在源码和 Markdown 预览中都显示，合并差异标签没有。
+    if !combined && let Some((total, selected)) = app.word_count() {
+        items.insert(0, (StatusKey::Words, words_label(total, selected), None));
+    }
     if let Some(label) = app.lsp_status() {
         let label = lsp_label(label, app.lsp_counts());
         items.push((StatusKey::Lsp, label, Some(StatusItem::Lsp)));
@@ -394,12 +308,15 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             (doc.readonly, t!("workspace-status-readonly"), true),
             (doc.is_large(), t!("workspace-status-large-file"), false),
         ];
-
+        let mut chip_right = right + CRUMB_PAD;
         for (_, text, locked) in flags.into_iter().filter(|(on, ..)| *on) {
             let icon_w = if locked { 13.0 } else { 0.0 };
             let w = frame.measure(Font::ui(app.fonts.ui_small), text) + icon_w + 16.0;
-            let chip = Rect::new(right + 8.0 - w, bar.y + 4.0, w, bar.h - 8.0);
-            frame.rounded(chip, chip.h / 2.0, p.selected_inactive);
+            let chip = Rect::new(chip_right - w, bar.y + 4.0, w, bar.h - 8.0);
+            if chip.x < bar.x + MIN_RIGHT_X {
+                break;
+            }
+            frame.rect_clipped(chip, chip.h / 2.0, p.selected_inactive, bar);
 
             if locked {
                 let cy = icon_center_y(app, chip, app.fonts.ui_small);
@@ -408,7 +325,8 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
             let x = chip.x + 8.0 + icon_w;
             ui_text_small(frame, app, x, chip, text, p.text_muted, bar);
-            right = chip.x - 10.0;
+            chip_right = chip.x - ITEM_GAP;
+            right = chip_right - CRUMB_PAD;
         }
     }
 
@@ -521,6 +439,7 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     app.status.motion = motion;
     app.hits.crumbs = hits;
     app.hits.status = status_hits;
+    app.hits.status_buttons = button_hits;
     // 状态栏的插件按钮在绘制时才排好，排布变化时插件设置页「按钮与命令」一组随之更新。
     if app.hits.plugin_status != plugin_hits {
         app.hits.plugin_status = plugin_hits;

@@ -13,16 +13,16 @@ use unicode_segmentation::UnicodeSegmentation;
 use winc_agent::acp::ToolDiff;
 
 use crate::app::App;
-use crate::theme::{Palette, RADIUS_ROW};
+use winc_theme::{Palette, RADIUS_ROW};
 use crate::view::workspace::panel::over;
 use crate::view::{truncate_end, ui_text_small};
 
 /// 悬浮输入台与用户气泡圆角半径（与 Winc 全局 `RADIUS_CARD = 12` 保持一致）。
-pub(super) const RADIUS_COMPOSER: f32 = crate::theme::RADIUS_CARD;
+pub(super) const RADIUS_COMPOSER: f32 = winc_theme::RADIUS_CARD;
 /// 浮层、抽屉与补全卡片圆角半径（逻辑像素）。
-pub(super) const RADIUS_PANEL: f32 = crate::theme::RADIUS_CARD;
+pub(super) const RADIUS_PANEL: f32 = winc_theme::RADIUS_CARD;
 /// 改动文件汇总卡与代码块卡片圆角半径（逻辑像素）。
-pub(super) const RADIUS_SURFACE: f32 = crate::theme::RADIUS_CARD;
+pub(super) const RADIUS_SURFACE: f32 = winc_theme::RADIUS_CARD;
 
 /// 计算主工作区中居中对齐的内容列水平范围 `(left_x, content_w)`。
 ///

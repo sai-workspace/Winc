@@ -16,7 +16,7 @@ use super::{ToolViewArgs, is_tool_open};
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::RADIUS_ROW;
+use winc_theme::RADIUS_ROW;
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::markdown::wrap_font_lines;
 use crate::view::agent::tool_card::{

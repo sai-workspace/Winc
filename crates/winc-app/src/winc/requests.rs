@@ -8,13 +8,13 @@ pub enum SettingsTarget {
     /// 打开设置（如已打开则切到前台）。
     Default,
     /// 打开并切到指定分类页。
-    Page(crate::layout::SettingsPage),
+    Page(winc_layout::SettingsPage),
     /// 打开并定位到指定设置项。
-    Setting(crate::layout::Setting),
+    Setting(winc_layout::Setting),
     /// 打开并切到指定插件详情页。
     Plugin(usize),
     /// 打开「快捷键」页并直接开始编辑指定命令的快捷键。
-    Shortcut(crate::keymap::RowId),
+    Shortcut(winc_keymap::RowId),
 }
 
 /// 窗口要本层代做的事：新建窗口、切换到其他窗口等窗口自身无法完成的操作，先记录下来，
@@ -39,6 +39,10 @@ pub enum Request {
     OpenOutside(PathBuf),
     /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
     MoveToNewWindow(WindowKey, Handoff),
+    /// 在来源窗口列出可接收所选文档的其他编辑器窗口。
+    PickTabWindow(WindowKey, Vec<winc_editor::DocumentId>),
+    /// 将来源窗口中仍然打开的文档移入目标窗口。
+    MoveTabs(WindowKey, WindowKey, Vec<MovingTab>),
     /// 启动时为上次开着的目录新建窗口：用该目录记下的大小和位置，不相对当前窗口错开。
     RestoreWindow(PathBuf),
     /// 把窗口 `.0` 切到前台（它开着要打开的目录）；有激活令牌 `.1` 时凭它切换（Wayland）。

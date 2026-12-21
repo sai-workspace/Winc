@@ -23,13 +23,13 @@ use super::*;
 use crate::app::DialogCache;
 use crate::app::Focus;
 use crate::icons::Direction;
-use crate::layout::{
+use winc_config::ThemeChoice;
+use winc_i18n::t;
+use winc_layout::{
     ActionButton, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl, SettingRow,
     SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES, settings_thumb,
     theme_segment,
 };
-use winc_config::ThemeChoice;
-use winc_i18n::t;
 
 /// 返回设置浮层的布局：绘制期间渲染器不在 `App` 中，文字改用 `frame` 量宽度。
 fn layout(app: &App, frame: &mut Frame<'_>) -> SettingsLayout {
@@ -214,7 +214,7 @@ fn draw_search_box(
 /// 绘制分类栏：每项一个图标加名称，行样式与文件树的行相同：当前页铺选中底色，悬停的项铺淡底色。
 fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     for &(page, row) in &layout.pages {
-        // 「语言服务器」「Git」「终端」「远程」四项随各自的模块淡入淡出（`App::track_modules`），
+        // 「语言服务器」「Git」「终端」「调试」「远程」五项随各自的模块淡入淡出（`App::track_modules`），
         // 高度在布局中按显示比例收放；图标和文字仍按整行的高度居中，不随高度挤压。
         let opacity = match page {
             SettingsPage::Terminal => app
@@ -225,6 +225,7 @@ fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             SettingsPage::Git => app.motion.module_fx.git.opacity(app.git_enabled()),
             SettingsPage::Remote => app.motion.module_fx.remote.opacity(app.remote_enabled()),
             SettingsPage::LanguageServices => app.motion.module_fx.lsp.opacity(app.lsp_enabled()),
+            SettingsPage::Debug => app.motion.module_fx.debug.opacity(app.debug_enabled()),
             _ => 1.0,
         };
         let full = Rect::new(row.x, row.y, row.w, SETTINGS_NAV_ROW);
@@ -266,6 +267,7 @@ fn draw_nav_row(
         SettingsPage::Plugins => icons::package(frame, icon, p.text, layout.nav),
         SettingsPage::Git => icons::git(frame, icon, 1.0, p.text, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, p.text, layout.nav),
+        SettingsPage::Debug => icons::bug_scaled(frame, icon, 1.0, p.text, layout.nav),
         SettingsPage::Remote => icons::remote(frame, icon, p.text, layout.nav),
         SettingsPage::Ai => icons::stroke(frame, icons::Icon::Cpu, icon, p.text, layout.nav),
         SettingsPage::Modules => icons::modules(frame, icon, p.text, layout.nav),
@@ -375,7 +377,7 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     // 「关于」页最下方的版权与许可声明：小号淡色，居中；放不下时在末尾截短。
     if let Some(line) = layout.footer {
         let size = app.fonts.ui_small;
-        let text = crate::layout::legal_line();
+        let text = winc_layout::legal_line();
         let text = ellipsize(frame, &text, size, line.w);
         let w = frame.measure(Font::ui(size), &text);
         let x = (line.x + (line.w - w) / 2.0).round();
@@ -423,12 +425,12 @@ fn draw_product(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Re
 
     // 名称比界面文字大 7 点，随界面字号一同缩放。
     let name_size = app.fonts.ui + 7.0;
-    let name = crate::layout::PRODUCT_NAME;
+    let name = winc_layout::PRODUCT_NAME;
     let w = frame.measure(Font::ui(name_size), name);
     let x = (parts.name.x + (parts.name.w - w) / 2.0).round();
     label(frame, app, name_size, (x, parts.name), name, p.text, clip);
 
-    let text = crate::layout::version_line();
+    let text = winc_layout::version_line();
     let w = frame.measure(Font::ui(app.fonts.ui), &text);
     let area = parts.version_area(w);
     if app.settings.hover == Some(SettingsPart::Copy(row.setting)) {

@@ -60,7 +60,7 @@ fn provider_search_and_model_checklist_are_keyboard_accessible() {
     assert!(app.handle_agent_connect_escape());
     assert!(!path.exists());
     // 3. 全局保存只写入供应商配置；保存后列表可反查模型，预设网格保留已添加绿点标示
-    assert!(app.try_run_agent_focus_action(crate::app::AgentFocus::Modal, crate::keymap::Action::Save));
+    assert!(app.try_run_agent_focus_action(crate::app::AgentFocus::Modal, winc_keymap::Action::Save));
     let snapshot = load_local_providers_snapshot(Some(&path));
     assert_eq!(snapshot.providers[0].models.len(), 2);
     let Some(AgentModal::Connect(st)) = &mut app.agent.modal else { unreachable!() };
@@ -143,7 +143,7 @@ fn model_catalog_preserves_active_and_searches_beyond_shortcuts() {
     }
 
     // 2. 切换「按厂商」分组，验证 Anthropic / OpenAI / DeepSeek / 其他 顺序与暗色视觉效果
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     app.handle_agent_hit_click(
         AgentHit::ModelPicker(ModelPickerHit::GroupBy(ModelGroupBy::Maker)),
         0.0,
@@ -460,7 +460,7 @@ fn local_providers_magpie_crud_and_acp_dual_routing() {
     // 模拟当前正运行在外部 ACP（codex）上：此时顶栏应出现「切回本地供应商」快捷按钮
     app.agent.active_backend = "codex".into();
     app.agent.active_backend_spec = "codex".into();
-    app.palette = Arc::new(crate::theme::DARK.clone());
+    app.palette = Arc::new(winc_theme::DARK.clone());
     maybe_save_shot(&mut app, "06-providers-list-dark-on-acp");
     assert!(
         app.hits

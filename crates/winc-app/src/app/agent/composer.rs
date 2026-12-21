@@ -775,7 +775,7 @@ impl App {
             return Some(Focus::Agent(super::AgentFocus::Composer));
         }
         if ((self.panels.sidebar.visible
-            && self.panels.sidebar.view == crate::layout::SidebarView::Agent)
+            && self.panels.sidebar.view == winc_layout::SidebarView::Agent)
             || (self.agent.open && self.agent.maximized))
             && self.agent.sidebar_filter.view.area.contains(x, y)
         {

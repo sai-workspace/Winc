@@ -9,7 +9,7 @@ use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::RADIUS_ROW;
+use winc_theme::RADIUS_ROW;
 use crate::view::{truncate_end, ui_text_small};
 
 /// 悬浮胶囊条目描述。

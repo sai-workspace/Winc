@@ -6,7 +6,7 @@ use crate::app::agent::codemode_panel::CodeModeHit;
 use crate::app::agent::{
     AgentHit, AgentModal, ConnectHit, RouteHubTab, SettingsAgentSubpage,
 };
-use crate::layout::{Setting, SettingsPage, SettingsPart};
+use winc_layout::{Setting, SettingsPage, SettingsPart};
 use winc_agent::acp::SystemPromptSnapshot;
 use winc_agent::kernel::tools::exposure::ToolMode;
 

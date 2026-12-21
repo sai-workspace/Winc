@@ -1,4 +1,5 @@
-//! 状态栏右侧可点击的项：缩进、行尾、编码、语言、工作树、分支、终端开关和设置。
+//! 状态栏右侧可点击的文字项：缩进、行尾、编码、语言、工作树、分支等。图标按钮见
+//! [`super::super::bar_buttons`]。
 //!
 //! 点击缩进、行尾、编码、语言、工作树、分支时，在该项处弹出系统菜单；文档的几项由
 //! [`App::run_status_command`] 执行。
@@ -32,6 +33,8 @@ pub enum StatusItem {
     Worktree,
     /// Git 的当前分支：点击弹出系统菜单切换。
     Branch,
+    /// 调试会话活跃或构建中时的状态入口：点击重新呼出调试面板。
+    Debug,
     /// 终端面板的开关（终端模块开着时在设置按钮左边）。
     Terminal,
     /// 另一侧终端面板的开关（该面板中有终端时在终端面板的开关左边）。
@@ -64,7 +67,7 @@ pub fn indent_label(indent: Indent, tab_width: usize) -> String {
 }
 
 impl App {
-    /// 响应状态栏上 `item` 的点击：在该项处弹出菜单；终端开关直接开关面板，设置按钮直接打开设置。
+    /// 响应状态栏上 `item` 的点击：在该项处弹出菜单或执行该项的操作。
     ///
     /// 分支名弹出的是提交视图里同一个分支选择器（往上展开），不另做一套菜单：切换、新建、同步都
     /// 在一处。
@@ -87,12 +90,19 @@ impl App {
         if item == StatusItem::Notices {
             return self.open_notice_history();
         }
+        if item == StatusItem::Debug {
+            return self.show_debug_tab();
+        }
         // 面板开着时点在面板外先关掉它（`click_picker`），再点击一次才展开：点分支名就是开和关。
         if item == StatusItem::Branch {
             return self.open_branch_picker(crate::app::GitAnchor::Status);
         }
         if item == StatusItem::Settings {
             return self.open_settings();
+        }
+        // 工作树多时菜单太长：和分支名一样展开可搜索的选择器，再点一次收起。
+        if item == StatusItem::Worktree && self.status_opens_worktree_picker() {
+            return self.open_status_worktree_picker();
         }
         if item == StatusItem::Position {
             return self.open_goto();
@@ -111,12 +121,6 @@ impl App {
         {
             return;
         }
-        // 只看 Markdown 预览时，开关直接锁定或恢复预览里的编辑。
-        if item == StatusItem::ReadOnly
-            && self.editor.active().is_some_and(|d| d.preview_lockable())
-        {
-            return self.toggle_read_only();
-        }
         let Some(&(rect, _)) = self.hits.status.iter().find(|&&(_, i)| i == item) else {
             return;
         };
@@ -133,6 +137,7 @@ impl App {
             (
                 StatusItem::Position
                 | StatusItem::Branch
+                | StatusItem::Debug
                 | StatusItem::Terminal
                 | StatusItem::OtherTerminal
                 | StatusItem::GitPanel
@@ -160,7 +165,20 @@ impl App {
             return;
         }
         match command {
-            MenuCommand::ReadOnly(on) => self.set_read_only(id, on),
+            MenuCommand::ReadOnly(on) => {
+                if self
+                    .editor
+                    .document(id)
+                    .is_some_and(|doc| doc.preview_lockable())
+                {
+                    if let Some(doc) = self.editor.document_mut(id) {
+                        doc.set_preview_locked(on);
+                    }
+                    self.request_redraw();
+                } else {
+                    self.set_read_only(id, on);
+                }
+            }
             MenuCommand::ReadOnlyAll(on) => self.set_read_only_all(on),
             MenuCommand::IndentUsingSpaces => self.use_indent(false),
             MenuCommand::IndentUsingTabs => self.use_indent(true),
@@ -198,6 +216,7 @@ impl App {
                 self.use_language(winc_syntax::detect(""));
                 self.set_extension_language(None);
             }
+            MenuCommand::SearchLanguage => self.open_language_menu(),
             MenuCommand::DetectLanguage => {
                 // 先取消扩展名所用的语言，再按文件名识别。
                 self.set_extension_language(None);

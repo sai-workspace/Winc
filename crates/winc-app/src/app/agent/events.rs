@@ -79,7 +79,7 @@ impl App {
             }
         }
         let sidebar_agent = self.panels.sidebar.visible
-            && self.panels.sidebar.view == crate::layout::SidebarView::Agent;
+            && self.panels.sidebar.view == winc_layout::SidebarView::Agent;
         let visible = self.agent.open
             || sidebar_agent
             || self.agent.modal.is_some()

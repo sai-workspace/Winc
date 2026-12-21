@@ -137,7 +137,7 @@ fn composer_model_logo_renders_models_dev_svg_and_activity_row_renders_cleanly()
 
     // 6. 开启思考流光态与暗色主题下重新着色光栅化并验证无崩溃
     app.agent.busy = true;
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     app.relayout();
     shoot_v17(&mut app, "agent-v17-model-logo-dark");
 

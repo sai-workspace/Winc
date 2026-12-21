@@ -12,7 +12,7 @@ use super::{draw_modal_header, draw_modal_scrollbar};
 use crate::app::agent::prompt_config_panel::{PromptConfigField, PromptConfigHit};
 use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Focus, Hover};
-use crate::theme::SCROLLBAR_THUMB;
+use winc_theme::SCROLLBAR_THUMB;
 use crate::view::agent::ui;
 use crate::view::{
     AREA_LINE, ButtonRole, draw_action_button, draw_area_field, draw_bar_field, truncate_end,

@@ -5,7 +5,7 @@
 use super::AgentModal;
 use crate::app::{App, Focus};
 use crate::field::TextField;
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 /// Agent 工作区细分键盘焦点。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

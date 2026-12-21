@@ -173,7 +173,7 @@ fn finished_turn_collapses_pre_answer_work_into_worked_bar_and_toggles_cleanly()
     // 4. 再次点击 `worked 22s` 恢复收起并输出暗色主题折叠快照
     app.handle_agent_hit_click(AgentHit::TurnWorkToggle(final_asst_id), 0.0, 0.0);
     assert!(!app.agent.fold_state.is_turn_work_expanded(final_asst_id));
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     app.relayout();
     shoot_work(&mut app, "agent-v5-turn-work-collapsed-dark");
 

@@ -121,7 +121,7 @@ fn skills_panel_opens_via_slash_persists_overrides_and_filters_cleanly() {
         "应绘制重新扫描按钮"
     );
 
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     app.relayout();
     shoot_v8(&mut app, "agent-v8-skills-dark");
 
@@ -191,7 +191,7 @@ fn jev_panel_opens_via_slash_validates_bounds_and_persists_to_models_json() {
     assert!(app.hits.agent.hit_rect(AgentHit::JevSave).is_some());
     assert!(app.hits.agent.hit_rect(AgentHit::JevResetDefaults).is_some());
 
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     app.relayout();
     shoot_v8(&mut app, "agent-v8-jev-dark");
 
@@ -359,7 +359,7 @@ fn prompt_config_modal_renders_edits_saves_via_ctrl_s_and_isolates_system_prompt
     use winc_agent::kernel::config_store::{PromptConfig, load_prompt_config};
 
     use crate::app::agent::prompt_config_panel::PromptConfigHit;
-    use crate::keymap::Action;
+    use winc_keymap::Action;
 
     let (mut app, dir) = build_v8_app("agent-v8-prompt-config", false);
     let models_path = dir.join("prompt-models.json");
@@ -450,7 +450,7 @@ fn prompt_config_modal_renders_edits_saves_via_ctrl_s_and_isolates_system_prompt
 
 #[test]
 fn ai_settings_hosts_api_connect_and_prompt_entries_without_header_buttons() {
-    use crate::layout::{Setting, SettingsPage};
+    use winc_layout::{Setting, SettingsPage};
 
     let (mut app, dir) = build_v8_app("agent-v8-ai-settings-entries", false);
 
@@ -573,7 +573,7 @@ fn attached_file_context_and_inline_mentions_render_rich_user_bubbles_and_open_f
     );
 
     // 4. 暗色主题完整绘制验证
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     app.relayout();
     shoot_v8(&mut app, "agent-v8-user-rich-dark");
 

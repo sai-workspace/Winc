@@ -211,7 +211,7 @@ fn image_viewer_opens_from_composer_and_user_bubble_with_drag_zoom_and_rotate() 
     }
 
     // 暗色主题下无报错完整绘制后关闭
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     shoot_v13(&mut app, "09-image-viewer-enlarged-dark");
     assert!(app.close_agent_modal());
 

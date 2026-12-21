@@ -22,8 +22,8 @@ use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::layout::scrollbar_thumb;
-use crate::theme::{RADIUS_ROW, SCROLLBAR_THUMB};
+use winc_layout::scrollbar_thumb;
+use winc_theme::{RADIUS_ROW, SCROLLBAR_THUMB};
 use crate::view::{center, draw_button, truncate_end, ui_text, ui_text_small};
 
 /// 底部「快捷开始」无边框静谧动作列表。

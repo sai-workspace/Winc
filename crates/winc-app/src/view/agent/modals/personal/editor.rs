@@ -51,7 +51,7 @@ fn field(pane: &mut Pane<'_, '_>, page: &mut ProfilePage, second: bool, label: &
         pane.app.ime.cursor = caret;
     }
     let track = Rect::new(r.right() - 8.0, area.y, 5.0, area.h);
-    if let Some(thumb) = crate::layout::scrollbar_thumb(track, f.view.scroll, content) {
+    if let Some(thumb) = winc_layout::scrollbar_thumb(track, f.view.scroll, content) {
         pane.frame.rect_clipped(thumb, 2.5, p.scrollbar, pane.clip);
     }
     pane.hit(r, hit);

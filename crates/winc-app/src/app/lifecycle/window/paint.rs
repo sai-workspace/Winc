@@ -55,7 +55,13 @@ impl App {
     /// 返回是否画成。
     pub(in crate::app) fn draw_scrolled(&mut self, renderer: &mut FrameRenderer) -> bool {
         let scrolled = self.begin_scroll_frame();
+        let damage = std::mem::replace(
+            &mut self.frame.incremental.damage,
+            crate::app::lifecycle::damage::FrameDamage::Full,
+        );
+        self.frame.incremental.partial = self.begin_frame_damage(renderer, damage);
         let drawn = renderer.draw(|frame| view::draw(self, frame));
+        self.end_frame_damage();
         self.end_scroll_frame(scrolled);
         drawn
     }
@@ -126,12 +132,6 @@ impl App {
         };
         let started = Instant::now();
         self.declare_base(&mut renderer);
-        // Wayland 上随本帧向合成器请求帧回调：之后的重画在合成器发出帧回调后进行，动画跟随
-        // 合成器的刷新，而不是计时器。本帧在 `renderer.draw` 中绘制并提交，因此在调用它之前请求。
-        #[cfg(all(unix, not(target_os = "macos")))]
-        if let Some(window) = &self.window.handle {
-            window.pre_present_notify();
-        }
         let drawn = self.draw_scrolled(&mut renderer);
         let elapsed = started.elapsed();
         self.frame.renderer = Some(renderer);

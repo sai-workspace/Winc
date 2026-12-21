@@ -1,6 +1,6 @@
 //! 【Winc Agent】【设置】工作区常用配置与完整设置导航。
 use super::*;
-use crate::layout::Setting;
+use winc_layout::Setting;
 
 /// 【Winc Agent】【偏好设置】按当前实际配置将分组开关和高级入口绘制到 pane，无返回值。
 pub(super) fn draw(pane: &mut Pane<'_, '_>) {

@@ -125,7 +125,7 @@ fn connect_magpie_maker_chips_filter_expand_and_curl_smart_paste() {
     );
 
     // 5. 切深色主题保存多原厂模型芯片快照
-    app.palette = Arc::new(crate::theme::DARK.clone());
+    app.palette = Arc::new(winc_theme::DARK.clone());
     maybe_save_shot(&mut app, "09-provider-editor-multi-maker-dark");
 
     // 6. 验证超过 80 个未选模型时折叠并支持一键展开

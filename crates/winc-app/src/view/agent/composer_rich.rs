@@ -19,7 +19,7 @@ use crate::app::agent::composer_atoms::ComposerAtomKind;
 use crate::app::agent::ide_bridge::AttachedContextKind;
 use crate::app::{App, Hover};
 use crate::icons;
-use crate::theme::Palette;
+use winc_theme::Palette;
 use crate::view::{FieldHighlight, draw_file_icon, truncate_end, ui_text_small};
 
 /// 为主对话输入框或历史消息编辑框构建 `@file`、`#skill`、`[图片 #N]` 与 `[已粘贴 #N · M行]` 的内联高亮列表。

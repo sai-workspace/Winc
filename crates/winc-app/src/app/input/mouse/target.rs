@@ -98,9 +98,7 @@ impl App {
             Target::NewTab => Hover::NewTab,
             Target::TabList => Hover::TabList,
             Target::Preview(mode) => Hover::Preview(mode),
-            Target::Browser => Hover::Browser,
-            Target::RunFile => Hover::RunFile,
-            Target::PluginButton(bar, index) => Hover::PluginButton(bar, index),
+            Target::BarButton(id) => Hover::BarButton(id),
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
@@ -147,7 +145,7 @@ impl App {
             },
             Target::ChangeMark(hunk) => Hover::ChangeMark(hunk),
             Target::Editor if let Some(hit) = self.inlay_hit(x, y) => Hover::Inlay(hit.spot),
-            Target::Editor | Target::Gutter | Target::CombinedBody
+            Target::Editor | Target::Gutter | Target::CombinedBody | Target::Breakpoint(_)
                 if let Some(index) = self
                     .hits
                     .lsp_diagnostics
@@ -158,6 +156,7 @@ impl App {
             }
             Target::CombinedBody => Hover::None,
             Target::Gutter => Hover::Gutter,
+            Target::Breakpoint(line) => Hover::Breakpoint(line),
             Target::TerminalDivider(dock) => Hover::TerminalDivider(dock),
             Target::GitPanel(hit) => Hover::GitPanel(hit),
             Target::OutlineDivider => Hover::OutlineDivider,
@@ -178,6 +177,7 @@ impl App {
             // 遮挡下方但没有按钮的区域，以及没有悬停效果的部件：输入条、顶栏空白、编辑区文字。
             Target::Blocked
             | Target::Prompt
+            | Target::TreeFilter
             | Target::TitleBar
             | Target::LogText
             | Target::Editor
@@ -379,6 +379,8 @@ impl App {
                     | Scrollbar::GitPanel
                     | Scrollbar::Outline
                     | Scrollbar::LogBranches
+                    | Scrollbar::Debug(_)
+                    | Scrollbar::Problems
             )
         };
         if let Some((bar, grab)) = self.scrollbar_at(x, y).filter(|(bar, _)| side(*bar))
@@ -422,8 +424,9 @@ impl App {
         if l.sidebar_button.contains(x, y) {
             return Target::SidebarButton;
         }
-        if let Some((bar, index)) = self.plugin_button_at(x, y) {
-            return Target::PluginButton(bar, index);
+        // 不再显示的按钮在收起的动画过程中不响应点击。
+        if let Some(id) = self.bar_button_at(x, y) {
+            return Target::BarButton(id);
         }
         if self.tabs.new_tab.contains(x, y) {
             return Target::NewTab;
@@ -434,20 +437,13 @@ impl App {
         // 切换到不可预览的文件后，三段切换收起的动画过程中不响应点击。
         if l.preview.contains(x, y) && self.editor.active().is_some_and(|d| d.can_preview()) {
             use winc_editor::PreviewMode::*;
-            let segments = crate::layout::preview_segments(l.preview);
+            let segments = winc_layout::preview_segments(l.preview);
             // 按钮之间的空隙归属于距离较近的一段，否则点击空隙时没有响应。
             let gap = |s: &cpui_render::Rect| (s.x - x).max(x - s.right()).max(0.0);
             let at = (0..3)
                 .min_by(|&a, &b| gap(&segments[a]).total_cmp(&gap(&segments[b])))
                 .unwrap_or(0);
             return Target::Preview([Source, Split, Preview][at]);
-        }
-        // 切换到非网页文件后，按钮收起的动画过程中不响应点击。
-        if l.browser.contains(x, y) && self.browser_page().is_some() {
-            return Target::Browser;
-        }
-        if l.run_file.contains(x, y) && self.may_run_active_file() {
-            return Target::RunFile;
         }
         if l.terminal_return.contains(x, y) && self.editor.active().is_some_and(|doc| doc.terminal)
         {
@@ -560,6 +556,9 @@ impl App {
                 Some(hit) => Target::TerminalBlock(hit),
                 None => Target::Terminal,
             };
+        }
+        if l.tree_filter.contains(x, y) {
+            return Target::TreeFilter;
         }
         if l.tree.contains(x, y) || self.in_tree_overflow(x, y) {
             return Target::Tree(self.tree_row_at(y));
@@ -699,6 +698,7 @@ impl App {
                 | Target::SearchDock(_)
                 | Target::Agent(_)
                 | Target::Prompt
+                | Target::TreeFilter
                 | Target::Search
         )
     }

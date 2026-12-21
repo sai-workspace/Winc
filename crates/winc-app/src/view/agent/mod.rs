@@ -268,7 +268,7 @@ pub(in crate::view) fn draw_settings_toast(app: &App, frame: &mut Frame<'_>) {
     if at.elapsed().as_secs_f32() >= 4.0 || modal_already_shows_note(app, msg) {
         return;
     }
-    let card = crate::layout::settings_card(app.layout.window, app.settings.offset);
+    let card = winc_layout::settings_card(app.layout.window, app.settings.offset);
     if card.w <= 120.0 || card.h <= 80.0 {
         return;
     }

@@ -166,9 +166,9 @@ impl Card {
     /// 返回卡片的圆角半径：输入条和面板用较小的 `RADIUS_BAR`，对话框和提示框用 `RADIUS_CARD`。
     pub fn radius(self) -> f32 {
         match self {
-            Card::Picker | Card::Bar => crate::theme::RADIUS_BAR,
-            Card::Dialog | Card::Alert | Card::Search | Card::Plugin => crate::theme::RADIUS_CARD,
-            Card::Menu => crate::theme::RADIUS_POPUP,
+            Card::Picker | Card::Bar => winc_theme::RADIUS_BAR,
+            Card::Dialog | Card::Alert | Card::Search | Card::Plugin => winc_theme::RADIUS_CARD,
+            Card::Menu => winc_theme::RADIUS_POPUP,
         }
     }
 

@@ -10,7 +10,7 @@ use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Focus, Hover};
 use crate::field::TextField;
 use crate::icons;
-use crate::theme::SCROLLBAR_THUMB;
+use winc_theme::SCROLLBAR_THUMB;
 use crate::view::agent::ui;
 use crate::view::{
     ButtonRole, draw_action_button, draw_bar_field, draw_button, truncate_end, ui_text_small,

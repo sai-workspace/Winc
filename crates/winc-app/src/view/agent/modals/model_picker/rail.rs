@@ -236,7 +236,7 @@ pub(super) fn draw_rail(
             RAIL_SB_W,
             (area.h - 8.0).max(0.0),
         );
-        if let Some(thumb) = crate::layout::scrollbar_thumb(track, picker.rail_scroll, total_h) {
+        if let Some(thumb) = winc_layout::scrollbar_thumb(track, picker.rail_scroll, total_h) {
             frame.rect_clipped(thumb, RAIL_SB_W / 2.0, p.scrollbar, area);
         }
     }

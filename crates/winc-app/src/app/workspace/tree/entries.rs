@@ -175,7 +175,7 @@ impl App {
     pub(in crate::app) fn name_input_rect(&self) -> Option<Rect> {
         let (index, _) = self.name_input_row()?;
         let tree = self.layout.tree;
-        let scroll = crate::layout::drawn_scroll(self.panels.tree.scroll);
+        let scroll = winc_layout::drawn_scroll(self.panels.tree.scroll);
         let y = tree.y + index as f32 * TREE_ROW - scroll;
         let rect = Rect::new(tree.x, y, tree.w, TREE_ROW);
         (rect.bottom() > tree.y && rect.y < tree.bottom()).then_some(rect)

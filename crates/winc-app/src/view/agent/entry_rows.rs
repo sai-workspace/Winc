@@ -14,7 +14,7 @@ use super::user_rich_cache::get_or_layout_user_bubble;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::RADIUS_ROW;
+use winc_theme::RADIUS_ROW;
 use crate::view::{draw_button, truncate_end, ui_text_small};
 
 /// 用户气泡单行行高（逻辑像素）。

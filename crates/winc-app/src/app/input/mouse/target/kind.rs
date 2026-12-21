@@ -43,9 +43,11 @@ pub(in crate::app) enum Target {
     LatexSource,
     /// 跳转条，或正在输入名称的行。
     Prompt,
+    /// 文件树上方的按名称筛选框。
+    TreeFilter,
     Search,
     Splitter,
-    TreeTool(crate::layout::TreeTool),
+    TreeTool(winc_layout::TreeTool),
     ProjectName,
     SidebarButton,
     NewTab,
@@ -53,11 +55,8 @@ pub(in crate::app) enum Target {
     TabList,
     /// 标签栏右端「源代码 / 分栏 / 预览」三段切换中的一段。
     Preview(winc_editor::PreviewMode),
-    /// 标签栏右端「在浏览器中打开」。
-    Browser,
-    /// 标签栏右端「运行当前文件」。
-    RunFile,
-    PluginButton(winc_config::plugin::ButtonLocation, usize),
+    /// 栏上的内置按钮或插件按钮。
+    BarButton(crate::app::BarButtonId),
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
     /// 链接地址补全列表的一行，参数为行号。
@@ -123,6 +122,8 @@ pub(in crate::app) enum Target {
     HttpRun(usize),
     /// 行号栏（包含折叠箭头）。
     Gutter,
+    /// 行号栏左侧设置断点的位置，参数是行（从 0 起）。
+    Breakpoint(usize),
     /// 日志详情中的文字。
     LogText,
     Editor,

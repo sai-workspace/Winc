@@ -40,7 +40,7 @@ pub enum StartAction {
     /// 「首次设置」：弹出当前外观的「主题」菜单。
     Theme,
     /// 「首次设置」：开启或关闭一个可选模块。
-    Module(crate::keymap::Module),
+    Module(winc_keymap::Module),
     /// 「首次设置」第一页底部的「继续」：进入快捷键一页。
     SetupNext,
     /// 「首次设置」快捷键一页底部的「返回」。
@@ -50,7 +50,7 @@ pub enum StartAction {
     /// 「首次设置」快捷键一页底部的「完成」：结束首次设置。
     FinishSetup,
     /// 欢迎页上的一项常用操作：执行该命令，同按它的快捷键。
-    Command(crate::keymap::Action),
+    Command(winc_keymap::Action),
 }
 
 impl App {
@@ -479,7 +479,7 @@ impl App {
         self.watch_folder();
         self.set_sidebar(false);
         self.set_focus(Focus::Editor);
-        self.set_window_title(crate::layout::PRODUCT_NAME);
+        self.set_window_title(winc_layout::PRODUCT_NAME);
         self.relayout();
         self.request_redraw();
     }
@@ -490,6 +490,7 @@ impl App {
     /// 已关闭标签的记录（`⇧⌘T`）以及后退前进历史。
     fn reset_folder_views(&mut self) {
         self.sync_terminal_labels();
+        self.discard_debugging();
         // 等文件树读好后要做的事（选中某一行等）属于旧目录。
         self.panels.tree.scans.forget_follow_ups();
         // 输入框和浮层中保存的行号、路径属于旧目录，在新目录中无效。
@@ -522,6 +523,7 @@ impl App {
         if self.editor.documents.is_empty() {
             self.leave_lsp();
         }
+        self.refresh_project_icon();
     }
 
     /// 把当前项目（见 [`App::session_key`]）记为上次的目录，移到最近列表的最前面，并立即写入
@@ -677,13 +679,14 @@ impl App {
                 self.run_action(action);
             }
             StartAction::Module(module) => {
-                use crate::keymap::Module;
+                use winc_keymap::Module;
                 self.settings_toggle(match module {
                     Module::Git => Setting::GitModule,
                     Module::Terminal => Setting::TerminalModule,
                     Module::Remote => Setting::RemoteModule,
                     Module::Lsp => Setting::LspModule,
                     Module::Plugins => Setting::PluginsModule,
+                    Module::Debug => Setting::DebugModule,
                 });
             }
             StartAction::Recent(index) => {

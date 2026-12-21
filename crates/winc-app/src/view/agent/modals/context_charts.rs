@@ -12,7 +12,7 @@ use crate::app::agent::context_window::{
 };
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
-use crate::theme::Palette;
+use winc_theme::Palette;
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::ui;
 use crate::view::truncate_end;

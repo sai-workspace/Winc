@@ -7,7 +7,7 @@ use cpui_render::{Color, Font, Frame, Rect};
 use super::ui;
 use crate::app::App;
 use crate::app::agent::AgentHit;
-use crate::theme::Palette;
+use winc_theme::Palette;
 use crate::view::{draw_file_icon, truncate_end, ui_text_small};
 use crate::icons;
 

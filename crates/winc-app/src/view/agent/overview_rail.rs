@@ -15,7 +15,7 @@ use super::overview_model::{
 use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
-use crate::theme::Palette;
+use winc_theme::Palette;
 use crate::view::{truncate_end, ui_text_small};
 
 /// 展示左侧概览轨道所需的最小时间线宽度（窄停靠栏自动隐藏以保留正文空间）。

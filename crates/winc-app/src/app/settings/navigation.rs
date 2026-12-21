@@ -9,12 +9,13 @@ impl App {
     }
 
     /// 各可选模块是否开启，决定设置中列出哪些页。
-    pub(crate) fn settings_modules(&self) -> crate::layout::Modules {
-        crate::layout::Modules {
+    pub(crate) fn settings_modules(&self) -> winc_layout::Modules {
+        winc_layout::Modules {
             git: self.git_enabled(),
             terminal: self.terminal_enabled(),
             remote: self.remote_enabled(),
             lsp: self.lsp_enabled(),
+            debug: self.debug_enabled(),
             plugins: self.plugins_enabled(),
         }
     }
@@ -52,7 +53,7 @@ impl App {
         listed.plugin_filter = self.settings.plugin_query.text().trim().to_lowercase();
         listed.sort_installed();
         listed.refresh_plugin_filter();
-        if listed.plugin_tab == crate::layout::PluginTab::Marketplace {
+        if listed.plugin_tab == winc_layout::PluginTab::Marketplace {
             self.ensure_market_detail();
         }
         self.settings.selected = Setting::PluginSearch;
@@ -196,10 +197,11 @@ impl App {
     pub(crate) fn keys_layout_with(&self, rows: KeyRows) -> KeysLayout {
         let query = self.settings.keys_query.text();
         let recorded = self.settings.keys_recorded;
-        let keep = |row: &keymap::Row| keymap::row_matches(row, query, Os::CURRENT, recorded);
+        let keep =
+            |row: &winc_keymap::Row| winc_keymap::row_matches(row, query, Os::CURRENT, recorded);
         let settings = self.settings_layout();
         let scroll = self.settings.scroll;
-        let source = (keymap::current_rows(), self.plugin_key_rows().page);
+        let source = (winc_keymap::current_rows(), self.plugin_key_rows().page);
         let layout = KeysLayout::compute(&settings, source.clone(), keep, rows, scroll);
         // 收起一行后列表变短，滚动量超出范围时内容贴住底部。
         let max = layout.max_scroll();
@@ -434,7 +436,11 @@ impl App {
             SettingControl::Stepper => self.settings_adjust(setting, forward),
             SettingControl::ThemeList => {
                 let dark = setting == Setting::DarkTheme;
-                let next = step_index(self.theme_slot(dark), self.themes.list(dark).len(), forward);
+                let next = step_index(
+                    self.theme_slot(dark),
+                    self.appearance.themes.list(dark).len(),
+                    forward,
+                );
                 self.set_named_theme(dark, next);
                 self.settings_scroll_into_view();
             }
@@ -450,7 +456,7 @@ impl App {
             SettingControl::Themes => {
                 let current = THEME_CHOICES
                     .iter()
-                    .position(|(c, _)| *c == self.theme_choice)
+                    .position(|(c, _)| *c == self.appearance.theme_choice)
                     .unwrap_or(0);
                 let next = step_index(current, THEME_CHOICES.len(), forward);
                 self.set_theme_choice(THEME_CHOICES[next].0);

@@ -3,7 +3,7 @@
 
 use cpui_render::Color;
 
-use crate::theme::Palette;
+use winc_theme::Palette;
 
 /// Shell 命令行词法分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

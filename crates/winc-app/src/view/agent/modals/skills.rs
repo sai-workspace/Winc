@@ -9,7 +9,7 @@ use super::{draw_modal_header, draw_modal_scrollbar};
 use crate::app::agent::skills_panel::{SKILL_EXPOSURE_OPTIONS, SkillsSourceFilter};
 use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Focus, Hover};
-use crate::theme::{Palette, SCROLLBAR_THUMB};
+use winc_theme::{Palette, SCROLLBAR_THUMB};
 use crate::view::agent::ui;
 use crate::view::{
     ButtonRole, draw_action_button, draw_bar_field, draw_button, field_box, truncate_end, ui_text,

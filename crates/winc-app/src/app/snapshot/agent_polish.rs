@@ -238,7 +238,7 @@ fn synara_polish_tooltips_reply_copy_read_branches_multi_diff_and_rail_scroll() 
     // 7. 切换深色主题核验完整场景（回底视图）
     app.agent.auto_follow = true;
     app.agent.toast = None;
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     app.relayout();
     shoot_polish(&mut app, "agent-synara-dark-full");
 
@@ -331,7 +331,7 @@ fn synara_narrow_dock_busy_error_copy_and_dark_picker_bounds() {
 
     // 3. 切换暗色主题验证窄停靠报错卡片、忙碌尾行与 96% 红色警戒环
     app.agent.toast = None;
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     app.relayout();
     shoot_polish(&mut app, "agent-synara-dark-narrow-error");
 
@@ -621,7 +621,7 @@ fn synara_adapted_tool_cards_and_anchored_popovers() {
 
     // 4. 切换暗色主题验证工具卡片矩阵与顶栏下方锚定的会话切换浮层
     let _ = app.close_agent_modal();
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     app.relayout();
     shoot_polish(&mut app, "agent-synara-tool-cards-dark");
 
@@ -688,7 +688,7 @@ fn welcome_agent_entry_left_dock_and_hide_welcome_panel() {
         app.hits
             .start
             .iter()
-            .any(|(_, a)| *a == crate::app::StartAction::Command(crate::keymap::Action::ToggleAgent)),
+            .any(|(_, a)| *a == crate::app::StartAction::Command(winc_keymap::Action::ToggleAgent)),
         "welcome menu should expose 打开 Agent entry at top"
     );
     assert!(

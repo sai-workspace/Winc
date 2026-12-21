@@ -131,7 +131,7 @@ fn project_options_cannot_replace_launch_commands_or_environment() {
     );
     assert!(launch.launches_with(servers));
     assert_eq!(
-        settings_of(servers, &launch).as_deref(),
+        settings_of(servers, &launch, || None).as_deref(),
         Some(r#"{"a":{"x":0,"y":2}}"#)
     );
     assert_eq!(launch.user_options.as_deref(), Some(r#"{"a":[4],"b":3}"#));
@@ -209,7 +209,7 @@ fn gopls_enables_semantic_tokens_by_default_and_user_settings_win() {
         Some(r#"{"semanticTokens":true}"#)
     );
     assert_eq!(
-        settings_of(&servers, &gopls).as_deref(),
+        settings_of(&servers, &gopls, || None).as_deref(),
         Some(r#"{"gopls":{"semanticTokens":true}}"#)
     );
     servers.insert(
@@ -233,7 +233,117 @@ fn gopls_enables_semantic_tokens_by_default_and_user_settings_win() {
         Some(r#"{"semanticTokens":false,"usePlaceholders":true}"#)
     );
     assert_eq!(
-        settings_of(&servers, &configured).as_deref(),
+        settings_of(&servers, &configured, || None).as_deref(),
         Some(r#"{"gopls":{"hoverKind":"NoDocumentation","semanticTokens":false}}"#)
     );
+}
+
+
+#[test]
+fn pyright_uses_default_python_path_and_merges_user_settings() {
+    let mut servers = Servers::new();
+    let pyright = key("C:\\npm\\pyright-langserver.cmd", None);
+    let python_json = |path: &str| {
+        Json::object([(
+            "python",
+            Json::object([("pythonPath", Json::String(path.to_owned()))]),
+        )])
+        .compact()
+    };
+    assert_eq!(settings_of(&servers, &pyright, || None), None);
+    assert_eq!(
+        settings_of(&servers, &pyright, || Some("/proj/.venv/bin/python".into())).as_deref(),
+        Some(python_json("/proj/.venv/bin/python").as_str())
+    );
+    assert_eq!(
+        settings_of(&servers, &key("/bin/pylsp", None), || {
+            Some("/proj/.venv/bin/python".into())
+        })
+        .as_deref(),
+        Some(r#"{"pylsp":{"plugins":{"jedi":{"environment":"/proj/.venv/bin/python"}}}}"#)
+    );
+    // 不需要解释器的服务器不触发惰性解析。
+    assert_eq!(
+        settings_of(&servers, &key("/bin/ruff", None), || {
+            panic!("non-pyright server should not resolve python")
+        }),
+        None
+    );
+    // 用户只配置 analysis 选项时，默认 pythonPath 仍保留；显式指定 pythonPath 时覆盖默认值。
+    servers.insert(
+        "pyright-langserver".into(),
+        LspServer {
+            settings: Some(
+                Json::parse(r#"{"python":{"analysis":{"typeCheckingMode":"basic"}}}"#).unwrap(),
+            ),
+            ..LspServer::default()
+        },
+    );
+    assert_eq!(
+        settings_of(&servers, &pyright, || Some("/proj/.venv/bin/python".into())).as_deref(),
+        Some(
+            r#"{"python":{"analysis":{"typeCheckingMode":"basic"},"pythonPath":"/proj/.venv/bin/python"}}"#
+        )
+    );
+    servers.insert(
+        "pyright-langserver".into(),
+        LspServer {
+            settings: Some(
+                Json::parse(r#"{"python":{"pythonPath":"/custom/python"}}"#).unwrap(),
+            ),
+            ..LspServer::default()
+        },
+    );
+    assert_eq!(
+        settings_of(&servers, &pyright, || Some("/proj/.venv/bin/python".into())).as_deref(),
+        Some(r#"{"python":{"pythonPath":"/custom/python"}}"#)
+    );
+
+    // 本地目录探测优先 .venv，其次 venv；App::lsp_settings_for 优先 chosen_python，其次子目录/工作区 .venv。
+    let root = std::env::temp_dir().join(format!("winc-lsp-venv-{}", std::process::id()));
+    let sub = root.join("pkg");
+    let rel = if cfg!(windows) {
+        PathBuf::from("Scripts").join("python.exe")
+    } else {
+        PathBuf::from("bin").join("python")
+    };
+    let venv = root.join("venv").join(&rel);
+    std::fs::create_dir_all(venv.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(&venv, "").unwrap();
+    assert_eq!(venv_python_in(&root), Some(venv.to_string_lossy().into()));
+    let dot_venv = root.join(".venv").join(&rel);
+    std::fs::create_dir_all(dot_venv.parent().unwrap()).unwrap();
+    std::fs::write(&dot_venv, "").unwrap();
+    let dot_venv_str = dot_venv.to_string_lossy().into_owned();
+    assert_eq!(
+        venv_python_in(&root).as_deref(),
+        Some(dot_venv_str.as_str())
+    );
+
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    app.editor.workspace = Some(winc_editor::Workspace::open(&root).unwrap());
+    let mut sub_pyright = key("/bin/basedpyright-langserver", None);
+    sub_pyright.root = sub;
+    let expected_venv = python_json(&dot_venv_str);
+    // 子包无 .venv 时回退到工作区根目录的 .venv。
+    assert_eq!(
+        app.lsp_settings_for(&sub_pyright).as_deref(),
+        Some(expected_venv.as_str())
+    );
+    // 用户通过「选择 Python 解释器」指定解释器时优先使用，切回自动后恢复 .venv。
+    app.choose_python(Some(PathBuf::from("/opt/conda/bin/python")));
+    assert_eq!(
+        app.lsp_settings_for(&sub_pyright).as_deref(),
+        Some(r#"{"python":{"pythonPath":"/opt/conda/bin/python"}}"#)
+    );
+    app.choose_python(None);
+    assert_eq!(
+        app.lsp_settings_for(&sub_pyright).as_deref(),
+        Some(expected_venv.as_str())
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

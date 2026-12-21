@@ -651,24 +651,73 @@ fn default_initialization_options(server: &str) -> Option<Json> {
     }
 }
 
+/// 在本机或 WSL 目录 `dir` 中查找 `.venv` / `venv` 虚拟环境的解释器，返回其主机路径。
+/// 远端目录不访问磁盘，返回 `None`。
+pub(super) fn venv_python_in(dir: &Path) -> Option<String> {
+    if winc_backend::is_remote(dir) {
+        return None;
+    }
+    let windows = cfg!(windows)
+        && winc_editor::shell::LspPlace::of(dir) == winc_editor::shell::LspPlace::Local;
+    for name in [".venv", "venv"] {
+        let env = dir.join(name);
+        let found = if windows {
+            let candidate = env.join("Scripts").join("python.exe");
+            winc_backend::fs::is_file(&candidate).then_some(candidate)
+        } else {
+            [
+                env.join("bin").join("python"),
+                env.join("bin").join("python3"),
+            ]
+            .into_iter()
+            .find(|candidate| winc_backend::fs::is_file(candidate))
+        };
+        if let Some(python) = found {
+            return Some(winc_editor::shell::lsp_native_path(&python));
+        }
+    }
+    None
+}
+
 /// 内置服务器需要默认开启的选项，用户与项目设置可以覆盖。
-fn default_settings(server: &str) -> Option<Json> {
+fn default_settings(server: &str, python: impl FnOnce() -> Option<String>) -> Option<Json> {
     match server {
         // gopls 启动后会通过 workspace/configuration 查询 gopls 节，需同步保持默认开启。
         "gopls" => Some(Json::object([(
             "gopls",
             Json::object([("semanticTokens", Json::Bool(true))]),
         )])),
+        // Pyright 系列不会自动发现项目虚拟环境，需通过 `python.pythonPath` 告知解释器路径。
+        "pyright-langserver" | "basedpyright-langserver" => python().map(|path| {
+            Json::object([("python", Json::object([("pythonPath", Json::String(path))]))])
+        }),
+        // pylsp 经 jedi 插件读取 `pylsp.plugins.jedi.environment` 使用项目解释器。
+        "pylsp" => python().map(|path| {
+            Json::object([(
+                "pylsp",
+                Json::object([(
+                    "plugins",
+                    Json::object([("jedi", Json::object([("environment", Json::String(path))]))]),
+                )]),
+            )])
+        }),
         _ => None,
     }
 }
 
 /// 返回设置 `servers` 中给服务器 `key` 的 `settings`（JSON 原文）。
-pub(super) fn settings_of(servers: &Servers, key: &ServerKey) -> Option<String> {
+///
+/// 仅对内置 Python 语言服务器（Pyright 系列、pylsp）惰性调用 `python` 解析默认解释器
+/// （主机路径），用户与项目显式配置优先。
+pub(super) fn settings_of(
+    servers: &Servers,
+    key: &ServerKey,
+    python: impl FnOnce() -> Option<String>,
+) -> Option<String> {
     let name = server_name(&key.program);
     let user = servers.get(&name).and_then(|s| s.settings.as_ref());
     let project = key.project.as_ref().and_then(|p| p.settings.as_ref());
-    let Some(mut value) = default_settings(&name) else {
+    let Some(mut value) = default_settings(&name, python) else {
         return combined(user, project);
     };
     for source in [user, project].into_iter().flatten() {

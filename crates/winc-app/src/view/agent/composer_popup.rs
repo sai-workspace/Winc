@@ -8,7 +8,7 @@ use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons;
-use crate::theme::RADIUS_ROW;
+use winc_theme::RADIUS_ROW;
 use crate::view::{draw_card, draw_file_icon, truncate_end, ui_text_small};
 
 /// 在输入台正上方绘制 Synara 风格 `/` `#` `@` 补全候选浮窗。

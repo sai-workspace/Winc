@@ -11,7 +11,7 @@ use crate::app::agent::tree_view::TreeRowTopology;
 use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::{Palette, RADIUS_ROW, SCROLLBAR_THUMB};
+use winc_theme::{Palette, RADIUS_ROW, SCROLLBAR_THUMB};
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::ui;
 use crate::view::{ButtonRole, draw_action_button, draw_button, truncate_end, ui_text_small};

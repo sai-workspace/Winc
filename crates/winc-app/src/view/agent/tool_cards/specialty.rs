@@ -10,7 +10,7 @@ use crate::app::agent::subagent_view::ChildViewHit;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::{Palette, RADIUS_ROW};
+use winc_theme::{Palette, RADIUS_ROW};
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::tool_card::{
     draw_console_output, draw_tool_images, measure_console_output_height,

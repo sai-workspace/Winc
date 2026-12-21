@@ -8,7 +8,7 @@ use winit::keyboard::{Key, NamedKey};
 use super::modals::AgentModal;
 use super::{AgentFocus, AgentHit, App, Focus};
 use crate::app::Hover;
-use crate::layout::{Setting, SettingsPage};
+use winc_layout::{Setting, SettingsPage};
 
 /// 设置卡片正文区内嵌展示的 Agent 子页面类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,7 +197,7 @@ impl App {
     pub(in crate::app) fn click_settings_agent_subpage(&mut self, x: f32, y: f32) {
         // 1. 优先命中内嵌子页自身的纵向滚动条
         if let Some((bar, grab)) =
-            self.agent_modal_scrollbar_at(x, y, crate::theme::SCROLLBAR_HIT)
+            self.agent_modal_scrollbar_at(x, y, winc_theme::SCROLLBAR_HIT)
         {
             self.grab_scrollbar(bar, grab);
             return;
@@ -257,7 +257,7 @@ impl App {
     /// 返回:
     /// - 命中的悬停状态（滚动条、内嵌控件或无悬停）
     pub(in crate::app) fn hover_settings_agent_subpage(&self, x: f32, y: f32) -> Hover {
-        if let Some((bar, _)) = self.agent_modal_scrollbar_at(x, y, crate::theme::SCROLLBAR_HIT) {
+        if let Some((bar, _)) = self.agent_modal_scrollbar_at(x, y, winc_theme::SCROLLBAR_HIT) {
             return Hover::Scrollbar(bar);
         }
         if let Some(hit) = self.hits.agent.hit_at(x, y) {

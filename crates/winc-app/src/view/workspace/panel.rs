@@ -7,7 +7,7 @@ use winc_i18n::t;
 
 use super::*;
 use crate::app::{Focus, OutlineTarget, ResultRow, SyncState};
-use crate::layout::{
+use winc_layout::{
     PANEL_CHEVRON, PANEL_LEFT, PANEL_TEXT, PanelButton, PanelParts, PanelTool, RowAction,
     SearchButton, SidebarView, row_actions,
 };
@@ -24,7 +24,6 @@ use overflow::{actions_lag, draw_text, file_text, moved_back, sync_name, text_wi
 pub(in crate::view) use overflow::{
     draw_result_overflow, draw_result_overflow_closing, result_overflow,
 };
-use terminal_tips::aux_panel_label;
 
 /// 视图切换里的图标比原大小略小（约占 13 逻辑像素，放在 22 逻辑像素的一段里四周留出 4.5）。
 const VIEW_ICON: f32 = 0.93;
@@ -292,7 +291,7 @@ fn draw_panel_inputs(
     let (query_h, replace_h) = g.settled_field_heights();
     let lines = |area: Rect, height: f32| {
         // 文字行在第一行的高度上居中。
-        let pad = (crate::layout::PANEL_FIELD - AREA_LINE) / 2.0;
+        let pad = (winc_layout::PANEL_FIELD - AREA_LINE) / 2.0;
         Rect::new(area.x, area.y + pad, area.w, height - 2.0 * pad)
     };
     let area = lines(parts.query_text_area(), query_h);

@@ -35,16 +35,18 @@ impl App {
             return false;
         }
         let (x, y) = self.pointer.mouse;
+        let target = self.target_at(x, y);
+        if let Target::BarButton(id) = target {
+            return Self::bar_button_waits(id);
+        }
         matches!(
-            self.target_at(x, y),
+            target,
             Target::NoticeButton(..)
                 | Target::NoticeClose(_)
                 | Target::TreeTool(_)
                 | Target::SidebarButton
                 | Target::NewTab
                 | Target::Preview(_)
-                | Target::Browser
-                | Target::RunFile
                 | Target::LatexStatus
                 | Target::Placeholder(_)
                 | Target::Start(_)
@@ -109,7 +111,9 @@ impl App {
                     | Scrollbar::Outline
                     | Scrollbar::CommitHistory
                     | Scrollbar::GitPanel
-                    | Scrollbar::LogBranches,
+                    | Scrollbar::LogBranches
+                    | Scrollbar::Debug(_)
+                    | Scrollbar::Problems,
                 _
             ) | Target::Panel(_)
                 | Target::Prompt
@@ -556,7 +560,7 @@ impl App {
     /// 当前点击由触摸点按产生时取 [`touch::TAP_SLOP`]，容纳两次落指之间的位置偏差；
     /// 鼠标点击取 4 逻辑像素，容纳按下与松开之间指针的轻微移动。
     pub(super) fn repeat_slop(&self) -> f32 {
-        if self.touch.tapping {
+        if self.input.touch.tapping {
             touch::TAP_SLOP
         } else {
             4.0

@@ -264,7 +264,7 @@ impl App {
     pub(crate) fn result_actions(&self, index: usize) -> (Option<Rect>, Rect) {
         match self.panels.global.overflow {
             Some(overflow) if overflow.index == index => overflow.actions,
-            _ => crate::layout::row_actions(
+            _ => winc_layout::row_actions(
                 self.result_row_rect(index),
                 self.panels.global.replace_open,
             ),

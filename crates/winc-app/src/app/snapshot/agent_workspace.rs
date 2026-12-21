@@ -43,7 +43,7 @@ fn ide_round_trip_preserves_draft_and_sidebar() {
     activate(&mut app, Action::SwitchMode);
     assert!(app.agent_workspace_mode() && app.state.agent_maximized && app.state.agent_open);
     assert!(app.layout.sidebar.right() > 0.0 && app.layout.editor.w == 0.0);
-    assert_eq!(app.panels.sidebar.view, crate::layout::SidebarView::Files);
+    assert_eq!(app.panels.sidebar.view, winc_layout::SidebarView::Files);
     assert!(app.layout.agent_navigation.w > 0.0);
     assert!(app.layout.agent_navigation.right() <= app.layout.agent.x);
     assert!(app.layout.agent.right() <= app.layout.sidebar.x);
@@ -217,7 +217,7 @@ fn narrow_ide_opens_workspace_and_restores_editor() {
 }
 
 /// 【Winc Agent】【工具侧栏】在 app 中点击 view 对应的原生页签，检查实际视图，无返回值。
-fn select_tool(app: &mut App, view: crate::layout::SidebarView) {
+fn select_tool(app: &mut App, view: winc_layout::SidebarView) {
     let (r, _) = app
         .sidebar_tabs()
         .into_iter()
@@ -232,7 +232,7 @@ fn select_tool(app: &mut App, view: crate::layout::SidebarView) {
 /// 【Winc Agent】【工作区工具】无参数，验证导航、编辑器、搜索和终端共用同一个工作区，无返回值。
 #[test]
 fn workspace_tools_keep_chat_and_file_accessible() {
-    use crate::layout::SidebarView;
+    use winc_layout::SidebarView;
     let dir = sample_folder("agent-files");
     let mut app = app_with(&dir, false);
     app.agent.open = true;
@@ -279,9 +279,9 @@ fn workspace_tools_keep_chat_and_file_accessible() {
     assert!(app.layout.terminal.h > 0.0 && app.layout.agent.bottom() <= app.layout.terminal.y);
     assert!(
         app.hits
-            .status
+            .status_buttons
             .iter()
-            .any(|(_, item)| *item == crate::app::StatusItem::Terminal)
+            .any(|(_, action)| *action == winc_keymap::Action::ToggleTerminalPanel)
     );
     assert_eq!(app.agent.composer.text(), "检查当前文件");
     app.frame.renderer = Some(offscreen(&app, (520.0, 720.0), SCALE));
@@ -317,12 +317,12 @@ fn git_commit_and_history_fit_agent_workspace() {
     app.agent.open = true;
     app.set_agent_workspace_mode(true);
     paint(&mut app);
-    select_tool(&mut app, crate::layout::SidebarView::Commit);
+    select_tool(&mut app, winc_layout::SidebarView::Commit);
     let (pill, _) = *app
         .hits
-        .status
+        .status_buttons
         .iter()
-        .find(|(_, item)| *item == crate::app::StatusItem::GitPanel)
+        .find(|(_, action)| *action == winc_keymap::Action::GitShowLog)
         .unwrap();
     click(&mut app, (pill.x + 4.0, pill.y + pill.h / 2.0));
     shoot_if_asked(&mut app, "agent-git");
@@ -481,7 +481,7 @@ fn agent_git_restores_nested_ide_repository_and_draft() {
     assert_eq!(app.git.root.as_ref(), Some(&selected));
     app.set_agent_workspace_mode(true);
     paint(&mut app);
-    select_tool(&mut app, crate::layout::SidebarView::Commit);
+    select_tool(&mut app, winc_layout::SidebarView::Commit);
     assert_eq!(app.git.repositories, std::slice::from_ref(&project));
     assert_eq!(app.git.root.as_ref(), Some(&project));
     assert!(app.git.commit.message.text().is_empty());

@@ -14,8 +14,8 @@ use winc_agent::kernel::tools::exposure::{DEFAULT_CODE_MODE_YIELD_MS, ToolMode};
 use super::*;
 use crate::app::agent::codemode_panel::CodeModeHit;
 use crate::app::agent::{AgentHit, AgentModal};
-use crate::keymap::Action;
-use crate::layout::{Setting, SettingsPage};
+use winc_keymap::Action;
+use winc_layout::{Setting, SettingsPage};
 
 fn build_v19_app(name: &str, dark: bool) -> (App, PathBuf) {
     let dir = sample_folder(name);

@@ -72,7 +72,7 @@ pub(super) fn draw_row(
         0.0
     };
     let x = row.row.x + SETTINGS_INSET + indent;
-    let room = (crate::layout::description_room(row.row, row.control) - indent).max(0.0);
+    let room = (winc_layout::description_room(row.row, row.control) - indent).max(0.0);
     let plugin_reset =
         !searching && plugin_value.is_some() && app.settings.changed.contains(&row.setting);
     let reset_room = if plugin_reset {
@@ -148,7 +148,7 @@ pub(super) fn draw_row(
                     let size = app.fonts.ui_small;
                     let mut measure = |s: &str| frame.measure(Font::ui(size), s);
                     let lines =
-                        crate::layout::description_lines(setting, &text, room, &mut measure);
+                        winc_layout::description_lines(setting, &text, room, &mut measure);
                     let last = lines.len().saturating_sub(1);
                     for (i, line) in lines.into_iter().enumerate() {
                         let line = if i == last {
@@ -238,7 +238,7 @@ pub(super) fn draw_row(
             None
         }
         SettingControl::Button if row.setting == Setting::KeyMatches => {
-            let count = crate::keymap::count_matches(app.settings.search.text());
+            let count = winc_keymap::count_matches(app.settings.search.text());
             let label = t!("settings-key-matches-show", count = count);
             let role = ButtonRole::Normal;
             draw_action_button(app, frame, row.control, &label, role, true, hovered);
@@ -248,6 +248,7 @@ pub(super) fn draw_row(
             if matches!(
                 row.setting,
                 Setting::OpenConfig
+                    | Setting::DefaultApps
                     | Setting::ExportSettings
                     | Setting::ImportSettings
                     | Setting::GitTrustedRepo(_)
@@ -261,6 +262,7 @@ pub(super) fn draw_row(
         {
             let label = match row.setting {
                 Setting::OpenConfig => t!("settings-open-config-button"),
+                Setting::DefaultApps => t!("settings-default-apps-button"),
                 Setting::ExportSettings => t!("settings-export-button"),
                 Setting::ImportSettings => t!("settings-import-button"),
                 Setting::GitTrustedRepo(_) => t!("settings-git-trust-revoke"),
@@ -351,7 +353,7 @@ fn draw_import_preview(
     frame: &mut Frame<'_>,
     row: Rect,
     clip: Rect,
-    theme: &crate::theme::vscode::Import,
+    theme: &winc_theme::vscode::Import,
 ) {
     let p = &theme.palette;
     let area = row.inset(SETTINGS_INSET, 4.0);
@@ -452,13 +454,13 @@ fn draw_reset(
 
 /// 绘制「关于」页的链接：右对齐的显示名后跟外链箭头；在应用内打开的更新日志后跟朝右的箭头。
 ///
-/// 悬停时只在内容处铺悬停底色（[`crate::layout::value_area`]），点击范围与之相同。
+/// 悬停时只在内容处铺悬停底色（[`winc_layout::value_area`]），点击范围与之相同。
 fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let p = &*app.palette;
-    let text = crate::layout::about_value(row.setting).unwrap_or_default();
+    let text = winc_layout::about_value(row.setting).unwrap_or_default();
     let text_w = frame.measure(Font::ui(app.fonts.ui), &text);
-    let icon_w = crate::layout::LINK_ICON_W;
-    let area = crate::layout::value_area(row.control, text_w + icon_w);
+    let icon_w = winc_layout::LINK_ICON_W;
+    let area = winc_layout::value_area(row.control, text_w + icon_w);
     if app.settings.hover == Some(SettingsPart::Link(row.setting)) {
         frame.rect_clipped(area, RADIUS_ROW, p.hover, clip);
     }

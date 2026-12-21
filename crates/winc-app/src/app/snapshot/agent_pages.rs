@@ -10,7 +10,7 @@ use crate::app::agent::{
     },
     workspace_mode::WorkspaceAction as W,
 };
-use crate::layout::Setting;
+use winc_layout::Setting;
 use winc_agent::kernel::personal::{BotConfig, BotStore};
 
 /// 【Winc Agent】【页面测试】按名称 name 创建隔离窗口，dark 指定暗色，返回窗口和仓储。

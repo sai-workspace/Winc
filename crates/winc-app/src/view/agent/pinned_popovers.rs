@@ -12,7 +12,7 @@ use crate::app::agent::subagent_view::{ChildViewHit, ResolvedChildTarget};
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::{Palette, RADIUS_ROW};
+use winc_theme::{Palette, RADIUS_ROW};
 use crate::view::{ButtonRole, draw_action_button, truncate_end, ui_text_small};
 
 /// 计算悬浮状态详情浮窗的水平起点：右侧留白充足时与胶囊左缘齐平（不遮挡正文列），

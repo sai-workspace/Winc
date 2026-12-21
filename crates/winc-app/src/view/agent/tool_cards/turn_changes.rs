@@ -7,7 +7,7 @@ use winc_agent::acp::ToolDiff;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::RADIUS_ROW;
+use winc_theme::RADIUS_ROW;
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::ui;
 use crate::view::{draw_file_icon, ellipsize, truncate_end, ui_text_small};

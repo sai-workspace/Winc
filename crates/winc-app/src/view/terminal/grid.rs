@@ -26,10 +26,66 @@ pub(super) fn is_shape(c: char) -> bool {
     matches!(c, '\u{2500}'..='\u{259f}' | '\u{e0b0}'..='\u{e0d7}')
 }
 
+/// 字符 `c` 是否是可向右侧空格借宽的 Unicode 私有区图标（Nerd Font 等），不含拼接图形。
+fn is_private_use(c: char) -> bool {
+    !is_shape(c)
+        && matches!(
+            c,
+            '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{ffffd}' | '\u{100000}'..='\u{10fffd}'
+        )
+}
+
+/// 私有区图标占据 1 格且紧邻的下一格为空格、背景与选区一致时，允许向右侧借用 1 格宽度。
+#[allow(clippy::too_many_arguments)]
+fn spare_cell(
+    c: char,
+    w: usize,
+    col: usize,
+    part_idx: usize,
+    after: &str,
+    parts: &[Segment<'_>],
+    styles: &[Paint],
+    marks: &[(usize, usize, Color)],
+    cell: f32,
+    row_width: f32,
+) -> usize {
+    if w != 1 || !is_private_use(c) {
+        return 0;
+    }
+    let next = col + 1;
+    if (next as f32 + 1.0) * cell > row_width + 0.5 {
+        return 0;
+    }
+    if marks
+        .iter()
+        .any(|&(s, e, _)| (s..e).contains(&col) != (s..e).contains(&next))
+    {
+        return 0;
+    }
+    if let Some((next_ch, _)) = cells(after).find(|&(_, w)| w > 0) {
+        return usize::from(next_ch == ' ');
+    }
+    let current_bg = styles[part_idx].bg;
+    if let Some((next_part, next_style)) = parts.get(part_idx + 1).zip(styles.get(part_idx + 1))
+        && next_part.start == next
+    {
+        let clean = next_style.bg == current_bg
+            && next_part.style.attrs.underline() == Underline::None
+            && !next_part.style.attrs.has(Attrs::STRIKE);
+        return usize::from(
+            clean
+                && cells(next_part.text)
+                    .find(|&(_, w)| w > 0)
+                    .is_some_and(|(ch, _)| ch == ' '),
+        );
+    }
+    usize::from(current_bg.is_none())
+}
+
 /// 把终端的颜色换成界面颜色。
 pub(super) struct Colors<'a> {
     /// 绘制用的配色。
-    pub(super) p: &'a crate::theme::Palette,
+    pub(super) p: &'a winc_theme::Palette,
     /// 整屏反色（DECSCNM）。
     pub(super) reverse: bool,
     /// 对比度保护的最低对比度（0 表示关）。
@@ -208,12 +264,8 @@ pub(super) fn draw_line(
 
     let ligatures = app.config.editor_font_ligatures == Some(true);
     let mut chars: Vec<char> = Vec::new();
-    for (part, &Paint { fg, shape, .. }) in parts.iter().zip(&styles) {
+    for (part_idx, (part, &Paint { fg, shape, .. })) in parts.iter().zip(&styles).enumerate() {
         let attrs = part.style.attrs;
-        if ligatures {
-            chars.clear();
-            chars.extend(part.text.chars());
-        }
         let mut font = Font::new(TERMINAL_FONT, size);
         if attrs.has(Attrs::BOLD) {
             font = font.bold();
@@ -228,58 +280,92 @@ pub(super) fn draw_line(
         // 当前字符在 `part.text` 中的字符序号。
         let mut index = 0;
         if !attrs.has(Attrs::HIDDEN) {
-            for (c, w) in cells(part.text) {
-                index += 1;
-                let rest = &part.text[offset..];
-                offset += c.len_utf8();
-                if offset <= joined {
-                    col += w;
-                    continue;
+            if !part.text.is_empty()
+                && part.text.bytes().all(|b| (0x20..=0x7e).contains(&b))
+                && (!ligatures || !part.text.bytes().any(|b| b.is_ascii_punctuation()))
+            {
+                frame.cell_ascii_run(
+                    font,
+                    (x_of(part.start), baseline),
+                    cell,
+                    part.text,
+                    fg,
+                    clip,
+                );
+            } else {
+                if ligatures {
+                    chars.clear();
+                    chars.extend(part.text.chars());
                 }
-                if w == 0 {
-                    if !is_emoji_tail(c) {
-                        let at = base.map(|(at, cells)| (x_of(at), cells));
-                        draw_mark(frame, (font, cell), (at, x_of(col), baseline), c, fg, clip);
-                    }
-                    continue;
-                }
-                base = Some((col, w));
-                let at = Rect::new(x_of(col), row.y, w as f32 * cell, row.h);
-                let fg = if is_shape(c) { shape } else { fg };
-                let start = (x_of(col), baseline);
-                // 连字只含单格的 ASCII 符号，字节数、字符数和格数相同，且不越出本段的样式。
-                if ligatures
-                    && let Some(end) = ligature_at(&chars, index - 1, (chars.len(), chars.len()))
-                {
-                    let len = end - (index - 1);
-                    if frame.cell_ligatures(font, start, cell, &rest[..len], fg, clip) {
-                        joined = offset - c.len_utf8() + len;
-                        base = Some((col + len - 1, 1));
+                for (c, w) in cells(part.text) {
+                    index += 1;
+                    let rest = &part.text[offset..];
+                    offset += c.len_utf8();
+                    if offset <= joined {
                         col += w;
                         continue;
                     }
-                }
-                if let Some(drawn) = draw_shaped(frame, (font, cell), start, rest, true, fg, clip) {
-                    joined = offset - c.len_utf8() + drawn;
+                    if w == 0 {
+                        if !is_emoji_tail(c) {
+                            let at = base.map(|(at, cells)| (x_of(at), cells));
+                            draw_mark(frame, (font, cell), (at, x_of(col), baseline), c, fg, clip);
+                        }
+                        continue;
+                    }
+                    base = Some((col, w));
+                    let at = Rect::new(x_of(col), row.y, w as f32 * cell, row.h);
+                    let fg = if is_shape(c) { shape } else { fg };
+                    let start = (x_of(col), baseline);
+                    // 连字只含单格的 ASCII 符号，字节数、字符数和格数相同，且不越出本段的样式。
+                    if ligatures
+                        && let Some(end) =
+                            ligature_at(&chars, index - 1, (chars.len(), chars.len()))
+                    {
+                        let len = end - (index - 1);
+                        if frame.cell_ligatures(font, start, cell, &rest[..len], fg, clip) {
+                            joined = offset - c.len_utf8() + len;
+                            base = Some((col + len - 1, 1));
+                            col += w;
+                            continue;
+                        }
+                    }
+                    if let Some(drawn) =
+                        draw_shaped(frame, (font, cell), start, rest, true, fg, clip)
+                    {
+                        joined = offset - c.len_utf8() + drawn;
+                        col += w;
+                        continue;
+                    }
+                    // 序列占其中各字符的格数之和：国旗的两个区域指示符各占一格。
+                    let whole = sequence_prefix(rest).filter(|unit| {
+                        let span = cells(unit).map(|(_, w)| w).sum();
+                        let x = x_of(col);
+                        frame.cell_sequence(size, (x, baseline), cell, span, unit, fg, clip)
+                    });
+                    if let Some(unit) = whole {
+                        joined = offset - c.len_utf8() + unit.len();
+                    } else if c != ' '
+                        && !draw_block_element(frame, c, at, fg, clip)
+                        && !super::powerline::draw_powerline(frame, c, at, fg, clip)
+                    {
+                        let at = (x_of(col), baseline);
+                        let spare = spare_cell(
+                            c,
+                            w,
+                            col,
+                            part_idx,
+                            &part.text[offset..],
+                            &parts,
+                            &styles,
+                            marks,
+                            cell,
+                            row.w,
+                        );
+                        let span = cpui_render::CellSpan::new(w).with_spare(spare);
+                        frame.cell_char_in(font, at, cell, span, c, fg, clip);
+                    }
                     col += w;
-                    continue;
                 }
-                // 序列占其中各字符的格数之和：国旗的两个区域指示符各占一格。
-                let whole = sequence_prefix(rest).filter(|unit| {
-                    let span = cells(unit).map(|(_, w)| w).sum();
-                    let x = x_of(col);
-                    frame.cell_sequence(size, (x, baseline), cell, span, unit, fg, clip)
-                });
-                if let Some(unit) = whole {
-                    joined = offset - c.len_utf8() + unit.len();
-                } else if c != ' '
-                    && !draw_block_element(frame, c, at, fg, clip)
-                    && !super::powerline::draw_powerline(frame, c, at, fg, clip)
-                {
-                    let at = (x_of(col), baseline);
-                    frame.cell_char(font, at, cell, w, c, fg, clip);
-                }
-                col += w;
             }
         }
         let span = |y: f32, h: f32| {
@@ -595,138 +681,12 @@ pub(super) fn cluster_at(line: &Line, col: usize) -> Option<Cluster> {
     found.filter(|cluster| cluster.base != ' ')
 }
 
-/// 在格子 `at` 里按样式绘制 `cluster`，颜色统一用 `color`（块光标里的字）。
-fn draw_cluster(
-    app: &App,
-    frame: &mut Frame<'_>,
-    cluster: &Cluster,
-    at: Rect,
-    color: Color,
-    clip: Rect,
-) {
-    let attrs = cluster.style.attrs;
-    if attrs.has(Attrs::HIDDEN) || draw_block_element(frame, cluster.base, at, color, clip) {
-        return;
-    }
-    let (cell, size) = (app.metrics.terminal_cell, app.fonts.terminal);
-    let mut font = Font::new(TERMINAL_FONT, size);
-    font.italic = attrs.has(Attrs::ITALIC);
-    let cells = ((at.w / cell).round() as usize).max(1);
-    let baseline = baseline_in(
-        at,
-        app.metrics.terminal.ascent,
-        app.metrics.terminal.descent,
-    );
-    if let Some(unit) = sequence_prefix(&cluster.text)
-        && frame.cell_sequence(size, (at.x, baseline), cell, cells, unit, color, clip)
-    {
-        return;
-    }
-    let text: String = std::iter::once(cluster.base)
-        .chain(cluster.marks.iter().copied())
-        .collect();
-    if draw_shaped(
-        frame,
-        (font, cell),
-        (at.x, baseline),
-        &text,
-        true,
-        color,
-        clip,
-    )
-    .is_some()
-    {
-        return;
-    }
-    frame.cell_char(
-        font,
-        (at.x, baseline),
-        cell,
-        cells,
-        cluster.base,
-        color,
-        clip,
-    );
-    if attrs.has(Attrs::BOLD) {
-        let x = at.x + 1.0 / frame.scale().max(1.0);
-        frame.cell_char(font, (x, baseline), cell, cells, cluster.base, color, clip);
-    }
-    for &mark in &cluster.marks {
-        draw_mark(
-            frame,
-            (font, cell),
-            (Some((at.x, cells)), at.right(), baseline),
-            mark,
-            color,
-            clip,
-        );
-    }
-}
-
-/// 返回组字文字的左边：从光标处 `x` 写到 `right` 外时整段左移。
-///
-/// 超过可用宽度时左端移出可见范围，保留正在输入的结尾。
-pub(super) fn preedit_x(x: f32, text: &str, cell: f32, right: f32) -> f32 {
-    let chars: Vec<char> = text.chars().collect();
-    let cells = crate::view::editor::loose_cells(&chars, 1);
-    x.min(right - cells.iter().sum::<usize>() as f32 * cell)
-}
-
-/// 输入法组字中的文字：绘制在 [`preedit_x`] 处，带强调色的下划线，遮住下面的格子；其中有
-/// 输入法的光标时一并绘制，返回光标的横坐标。
-pub(super) fn draw_preedit(
-    app: &App,
-    frame: &mut Frame<'_>,
-    (x, y): (f32, f32),
-    baseline: f32,
-    clip: Rect,
-) -> Option<f32> {
-    let p = &*app.palette;
-    let cell = app.metrics.terminal_cell;
-    let preedit = app.preedit_at(Focus::Terminal);
-    let chars: Vec<char> = preedit.chars().collect();
-    let cells = crate::view::editor::loose_cells(&chars, 1);
-    let width = cells.iter().sum::<usize>() as f32 * cell;
-    frame.surface_clipped(
-        Rect::new(x, y, width, app.fonts.terminal_line_height),
-        0.0,
-        p.editor_bg,
-        clip,
-    );
-    let mut px = x;
-    let font = (Font::new(TERMINAL_FONT, app.fonts.terminal), cell);
-    // emoji 序列随首字符整体绘制；`joined` 之前的字符已经绘制。
-    let mut joined = 0;
-    for (col, &width) in cells.iter().enumerate() {
-        if col >= joined {
-            let at = (px, baseline);
-            let drawn = crate::view::editor::draw_grid_char;
-            joined = col
-                + drawn(
-                    frame,
-                    (font.0, cell, width as f32 * cell),
-                    at,
-                    (&chars, col),
-                    p.text,
-                    clip,
-                );
-        }
-        px += width as f32 * cell;
-    }
-    frame.rect_clipped(
-        Rect::new(x, baseline + 3.0, width, 1.0),
-        0.0,
-        p.accent,
-        clip,
-    );
-    let at = crate::view::editor::preedit_cursor_x(app, preedit, &cells, x, cell)?;
-    if app.blink.visible {
-        let lh = app.fonts.terminal_line_height;
-        let bar = Rect::new(at.round(), y + 1.0, 2.0, lh - 2.0);
-        frame.rect_clipped(bar, 1.0, p.caret, clip);
-    }
-    Some(at)
-}
+mod cluster;
+use cluster::draw_cluster;
+pub(super) use cluster::{draw_preedit, preedit_x};
 
 mod images;
 pub(super) use images::draw_images;
+
+#[cfg(test)]
+mod tests;

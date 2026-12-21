@@ -20,7 +20,7 @@ use crate::app::agent::context_window::{
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons;
-use crate::theme::{Palette, SCROLLBAR_THUMB};
+use winc_theme::{Palette, SCROLLBAR_THUMB};
 use crate::view::agent::ui;
 use crate::view::{center, draw_button, truncate_end};
 

@@ -40,8 +40,8 @@ use winc_syntax::Language;
 use super::editor::format::{host_command, task_commands, task_commands_mut};
 use super::input::context_menu::{MenuTarget, menu_below, tool_setting as tool_setting_of};
 use super::*;
-use crate::keymap::{self, Os, Stroke};
-use crate::layout::{KeyRows, KeysLayout, Listed, SettingsText, SettingsView, theme_tile};
+use winc_keymap::{Os, Stroke};
+use winc_layout::{KeyRows, KeysLayout, Listed, SettingsText, SettingsView, theme_tile};
 
 /// 设置浮层的状态。
 #[derive(Debug, Default)]
@@ -49,9 +49,9 @@ pub struct SettingsState {
     /// 独立设置窗口所依据的编辑窗口和目录，用于按实际主机检查和安装语言服务器。
     pub(crate) lsp_context: Option<(crate::winc::WindowKey, PathBuf)>,
     /// 上次打开导入菜单时找到的 VS Code 配色主题。
-    pub(crate) theme_sources: Vec<crate::theme::vscode::Source>,
+    pub(crate) theme_sources: Vec<winc_theme::vscode::Source>,
     /// 保存前只在外观页绘制这套配色。
-    pub(crate) theme_preview: Option<Box<crate::theme::vscode::Import>>,
+    pub(crate) theme_preview: Option<Box<winc_theme::vscode::Import>>,
     /// 预览时允许替换的同名用户主题。
     replace_theme: Option<PathBuf>,
     /// 关闭设置或选择另一来源后丢弃前一次读取。
@@ -95,9 +95,9 @@ pub struct SettingsState {
     /// 插件右侧详情区仅正文区域的柔和淡入时钟（切子标签或文档加载完成时使用，不重刷顶部标题栏）。
     pub(crate) plugin_body_fade: Option<super::animation::Clock>,
     /// 插件页顶部分段标签切换时的滑块过渡。
-    pub(crate) plugin_tab_slide: Option<(crate::layout::PluginTab, super::animation::Clock)>,
+    pub(crate) plugin_tab_slide: Option<(winc_layout::PluginTab, super::animation::Clock)>,
     /// 插件页右侧详情子标签切换时的滑块过渡。
-    pub(crate) plugin_subtab_slide: Option<(crate::layout::SettingsPart, super::animation::Clock)>,
+    pub(crate) plugin_subtab_slide: Option<(winc_layout::SettingsPart, super::animation::Clock)>,
     /// 插件说明和仓库说明按各自的固定来源缓存。
     pub(in crate::app) community_readme_cache:
         std::collections::HashMap<plugins::MarketDoc, CommunityInlineReadme>,
@@ -154,11 +154,11 @@ pub struct SettingsState {
     /// 「快捷键」页中正在修改的一行。
     pub(crate) key_edit: Option<shortcuts::KeyEdit>,
     /// 「快捷键」页中一行展开、收起的过渡：同时收起的另一行和时钟；展开的是 `key_edit` 的一行。
-    pub key_slide: Option<(Option<keymap::RowId>, super::animation::Clock)>,
+    pub key_slide: Option<(Option<winc_keymap::RowId>, super::animation::Clock)>,
     /// 从插件设置页跳到「快捷键」页时标出的一行，修改搜索、点击或修改快捷键后取消。
-    pub key_spot: Option<keymap::RowId>,
+    pub key_spot: Option<winc_keymap::RowId>,
     /// 「导入…」菜单列出的来源，打开菜单时查找。
-    pub(crate) import_sources: Vec<crate::keymap::import::Source>,
+    pub(crate) import_sources: Vec<winc_keymap::import::Source>,
     /// 浮层正在出现（`true`）或消失（`false`）的动画：出现时遮罩淡入，卡片整张淡入、从 95%
     /// 放大到原大；消失时整张淡出、略微缩小。
     ///
@@ -224,17 +224,15 @@ pub struct FormatRow {
     pub removal: Option<crate::app::input::context_menu::MenuCommand>,
 }
 
-impl Listed {
+impl SettingsState {
     /// 返回 `task`（格式化或修复）那一组列出的语言。
-    fn of(&mut self, task: Task) -> &mut Vec<&'static str> {
+    fn listed_of(&mut self, task: Task) -> &mut Vec<&'static str> {
         match task {
-            Task::Format => &mut self.format,
-            Task::Fix => &mut self.fix,
+            Task::Format => &mut self.listed.format,
+            Task::Fix => &mut self.listed.fix,
         }
     }
-}
 
-impl SettingsState {
     /// 返回设置项 `setting`（`FormatCommand`、`FixCommand` 或 `LspCommand`）那一行上显示的内容。
     pub fn tool_row(&self, setting: Setting) -> Option<&FormatRow> {
         self.tool_rows
@@ -276,7 +274,7 @@ impl App {
         let in_plugins = (self.settings.open || self.is_settings_window())
             && self.settings.selected.page() == SettingsPage::Plugins
             && self.settings.listed.plugin_page.is_none();
-        if !in_plugins || self.settings.listed.plugin_tab != crate::layout::PluginTab::Marketplace {
+        if !in_plugins || self.settings.listed.plugin_tab != winc_layout::PluginTab::Marketplace {
             return false;
         }
         if self.community_loading() {
@@ -386,6 +384,13 @@ impl App {
             self.settings.cache = None;
             self.settings.error = None;
             self.refresh_host_rows();
+            if self.settings.open {
+                self.format.formatter.forget_tools();
+                self.settings.listed.format.clear();
+                self.settings.listed.fix.clear();
+                self.settings.tool_plans.restart(self.format_dir());
+                self.refresh_format_rows(true);
+            }
             self.reset_lsp_settings();
         }
     }

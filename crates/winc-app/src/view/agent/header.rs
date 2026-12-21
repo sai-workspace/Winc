@@ -11,7 +11,7 @@ use crate::app::agent::sessions::ThreadStatusKind;
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::{BAR_HEIGHT, BUTTON_SMALL, RADIUS_ROW, TAB_GAP, TAB_HEIGHT, TAB_INSET};
+use winc_theme::{BAR_HEIGHT, BUTTON_SMALL, RADIUS_ROW, TAB_GAP, TAB_HEIGHT, TAB_INSET};
 use crate::view::workspace::top_bar::{draw_tab_close, draw_tab_fill, tab_close};
 use crate::view::{center, draw_button, ellipsize, truncate_end, ui_text, ui_text_small};
 
@@ -519,12 +519,12 @@ fn draw_single_title_switcher(
         p.tab_fill
     };
     if session_open {
-        frame.rect_clipped(pill, crate::theme::RADIUS_TAB, pill_surface, bar);
+        frame.rect_clipped(pill, winc_theme::RADIUS_TAB, pill_surface, bar);
     } else {
         draw_tab_fill(frame, p, pill, true, switcher_hov, bar);
     }
     if switcher_hov {
-        frame.rect_clipped(pill, crate::theme::RADIUS_TAB, p.hover, bar);
+        frame.rect_clipped(pill, winc_theme::RADIUS_TAB, p.hover, bar);
     }
 
     // 2. 【Winc Agent】【单会话】保留 Bot 身份与运行提醒，空闲时让出标题空间

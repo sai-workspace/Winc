@@ -3,7 +3,7 @@
 use super::bot_overview::{BotOverview, BotSection};
 use super::personal_panel::PersonalHubTab;
 use super::{AgentFocus, App, Focus, MIN_AGENT_WIDTH};
-use crate::layout::SidebarView;
+use winc_layout::SidebarView;
 
 #[derive(Default)]
 pub(crate) struct WorkspaceUi {
@@ -125,7 +125,7 @@ impl App {
             ui.tools.unwrap_or(width >= 1000.0) && !(bot && ui.overview.shown(width - flank));
         // 3. 【Winc Agent】【并排阅读】空间不足时优先收起自动显示的侧栏，保留显式打开的工具
         let split = super::MIN_AGENT_WIDTH + super::AGENT_EDITOR_MIN_WIDTH
-            + crate::theme::ISLAND_GAP + 2.0 * crate::theme::ISLAND_MARGIN;
+            + winc_theme::ISLAND_GAP + 2.0 * winc_theme::ISLAND_MARGIN;
         let tools = tools && (!ui.editor || ui.tools == Some(true) || width >= flank + split);
         let nav_room = width - if tools { flank } else { 0.0 };
         let nav = ui.navigation.unwrap_or(!compact && (!ui.editor || nav_room >= flank + split))
@@ -137,12 +137,12 @@ impl App {
         } else {
             flank
         };
-        let reserve = if ui.editor && width - left >= split + crate::theme::MIN_PANEL_WIDTH {
+        let reserve = if ui.editor && width - left >= split + winc_theme::MIN_PANEL_WIDTH {
             split
         } else {
             336.0
         };
-        let max = (width - left - reserve).max(crate::theme::MIN_PANEL_WIDTH);
+        let max = (width - left - reserve).max(winc_theme::MIN_PANEL_WIDTH);
         side.width = ui.tool_width.unwrap_or(flank).min(max);
         side.visible = tools;
         let right = if !tools {
@@ -266,8 +266,8 @@ impl App {
             };
             let room = self.layout.window.w
                 - reserved
-                - 2.0 * crate::theme::ISLAND_MARGIN
-                - crate::theme::ISLAND_GAP;
+                - 2.0 * winc_theme::ISLAND_MARGIN
+                - winc_theme::ISLAND_GAP;
             self.agent.open = self.agent.workspace_ui.return_docked
                 && room >= MIN_AGENT_WIDTH + super::AGENT_EDITOR_MIN_WIDTH;
             self.focus = Focus::Editor;
@@ -355,7 +355,7 @@ impl App {
             A::GitTab => {
                 // 1. 【Winc Agent】【版本管理】仅在主动点击 Git 后启用模块，沿用原生扫描和仓库选择
                 if !self.git_enabled() {
-                    self.settings_toggle(crate::layout::Setting::GitModule);
+                    self.settings_toggle(winc_layout::Setting::GitModule);
                 }
                 self.set_agent_tools(true);
                 self.show_commit();

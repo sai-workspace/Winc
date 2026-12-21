@@ -8,7 +8,7 @@ use super::{draw_modal_header, draw_modal_scrollbar};
 use crate::app::agent::subagent_view::ChildViewHit;
 use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Hover};
-use crate::theme::{Palette, RADIUS_ROW, SCROLLBAR_THUMB};
+use winc_theme::{Palette, RADIUS_ROW, SCROLLBAR_THUMB};
 use crate::view::agent::markdown::wrap_text_lines;
 use crate::view::agent::ui;
 use crate::view::{ButtonRole, draw_action_button, truncate_end, ui_text_small};

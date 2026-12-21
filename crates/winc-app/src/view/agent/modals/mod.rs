@@ -138,24 +138,24 @@ pub(super) fn draw_modal_scrollbar(
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let active = app.agent_modal_dragging()
-        || app.pointer.hover == Hover::Scrollbar(crate::layout::Scrollbar::AgentModal);
+        || app.pointer.hover == Hover::Scrollbar(winc_layout::Scrollbar::AgentModal);
 
     app.hits.agent.modal_scrollbar_track = track;
     app.hits.agent.modal_scroll_content = content_px;
     app.hits.agent.modal_scroll_viewport = viewport_px;
     app.hits.agent.modal_scroll_row_h = row_h;
 
-    if let Some(thumb) = crate::layout::scrollbar_thumb(track, scroll_px, content_px) {
+    if let Some(thumb) = winc_layout::scrollbar_thumb(track, scroll_px, content_px) {
         if active {
             frame.rect_clipped(
                 track,
-                crate::theme::SCROLLBAR_THUMB / 2.0,
+                winc_theme::SCROLLBAR_THUMB / 2.0,
                 ui::soft_divider(p),
                 clip,
             );
         }
         let col = if active { p.scrollbar_active } else { p.scrollbar };
-        frame.rect_clipped(thumb, crate::theme::SCROLLBAR_THUMB / 2.0, col, clip);
+        frame.rect_clipped(thumb, winc_theme::SCROLLBAR_THUMB / 2.0, col, clip);
         app.hits.agent.modal_scrollbar_thumb = thumb;
     }
 }

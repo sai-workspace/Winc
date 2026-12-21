@@ -13,6 +13,8 @@ mod quit;
 mod requests;
 mod settings;
 pub use settings::{EditorRequest, LspSettingsAction};
+mod tab_windows;
+pub use tab_windows::MovingTab;
 mod theme_watch;
 
 use std::cell::{Cell, RefCell};
@@ -34,9 +36,9 @@ use crate::app::{App, UserEvent, font_set};
 use crate::bench::Bench;
 use crate::cli::Target;
 use crate::instance::{AppLock, Listener};
-use crate::theme::Themes;
 use quit::Quitting;
 pub use requests::{Handoff, Request, SettingsTarget};
+use winc_theme::Themes;
 
 /// 窗口在本进程里的编号：建 [`App`] 时就定下（那时系统窗口还没建，没有 [`WindowId`]），
 /// 后台任务送回的事件靠它找回自己的窗口。
@@ -607,7 +609,24 @@ impl ApplicationHandler<Envelope> for Winc {
                 }
             }
             UserEvent::UpdateState(state) => {
+                let failed = match &state {
+                    UpdateState::InstallFailed(error) => Some(error.clone()),
+                    _ => None,
+                };
+                let already_failed = matches!(
+                    *self.shared.update_state.borrow(),
+                    UpdateState::InstallFailed(_)
+                );
                 *self.shared.update_state.borrow_mut() = state;
+                if let Some(error) = failed
+                    && !already_failed
+                    && let Some(app) = self.active_editor_key().and_then(|key| self.by_key(key))
+                {
+                    app.notify(
+                        crate::app::NoticeKind::Error,
+                        winc_i18n::t!("settings-updates-install-failed", error = error.as_str()),
+                    );
+                }
                 for slot in &mut self.windows {
                     slot.app.request_redraw();
                 }
@@ -657,7 +676,12 @@ impl ApplicationHandler<Envelope> for Winc {
                     crate::macos::check_for_updates(false);
                 }
                 #[cfg(not(target_os = "macos"))]
-                if on {
+                if on
+                    && !matches!(
+                        *self.shared.update_state.borrow(),
+                        UpdateState::InstallFailed(_)
+                    )
+                {
                     crate::updates::check();
                 }
             }

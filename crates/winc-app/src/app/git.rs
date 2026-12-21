@@ -37,7 +37,7 @@ pub(crate) mod worktree;
 
 use crate::app::NoticeAction;
 use crate::app::scroll::set_scroll_line;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -57,13 +57,15 @@ pub(crate) use diffs::DiffKind;
 // Git 的测试（只在 Unix 上编译）按 `crate::app::git::Target` 打开差异。
 use super::{App, Focus, UserEvent};
 use crate::app::NoticeKind;
-use crate::layout::SidebarView;
 #[cfg(all(test, unix))]
 pub(super) use diffs::Target;
 use diffs::{DiffTab, Prepared};
+use winc_layout::SidebarView;
 
 /// Git 视图可见时补查本地状态的间隔；系统漏发通知时定期重新读取（取自调参）。
 const STATUS_RECHECK: Duration = Duration::from_secs(5);
+/// Git 视图可见时补查远端状态的间隔，减少监视范围不足时的远端请求。
+const REMOTE_STATUS_RECHECK: Duration = Duration::from_secs(15);
 /// 文件监视触发的后台刷新合并等待时长：多 Agent 密集写工作树时把连续事件合并为一次，避免进程风暴。
 const WATCH_COALESCE: Duration = Duration::from_millis(350);
 /// 后台其他分支/标签变动触发的日志重拉合并等待时长：避免多 Agent 连续提交时提交图反复清空重建。
@@ -160,13 +162,20 @@ struct Refs {
     history: Option<winc_editor::git::RecentHistory>,
 }
 
-/// 读取分支和改动数的位置数上限（个）。
+/// 读取各位置的分支和改动数时，每读完多少个位置写入一次结果（个）。
 ///
-/// 每个位置运行一次 `git status`；该上限避免包含大量仓库的目录在后台占用过多进程。
-const SUMMARY_REPOSITORIES: usize = 32;
+/// 各位置逐个读取，同时只运行一个 `git` 进程。仓库很多时先读完的位置不必等待其余位置。
+const SUMMARY_BATCH: usize = 32;
 
-/// 后台深层查找的结果：（查找的目录，找到的仓库）。
-type ScannedRepositories = (PathBuf, Vec<PathBuf>);
+/// 后台仓库扫描的结果。
+struct ScannedRepositories {
+    /// 查找的根目录。
+    dir: PathBuf,
+    /// 找到的仓库列表。
+    found: Vec<PathBuf>,
+    /// 确认已不存在的已知仓库列表。
+    missing: Vec<PathBuf>,
+}
 /// 等着确认的推送：要做的推送、推送的源、会送出的提交和实际推到的目标。
 pub struct PushPreview {
     pub intent: commit::PushIntent,
@@ -290,14 +299,18 @@ pub(crate) struct GitState {
     places: std::cell::RefCell<Option<location_picker::PlacesCache>>,
     /// 当前仓库各工作树相对当前 `HEAD` 的差异，与 `summaries` 一起读取。
     summary_divergence: Arc<Mutex<HashMap<PathBuf, location_picker::Divergence>>>,
-    /// 正在运行的读取；重新读取时取消。
+    /// 正在运行的读取；重新读取全部仓库时取消。
     summaries_running: Option<Cancel>,
+    /// 正在运行的读取尚未读到的仓库，读取结束后为 `None`。
+    summaries_queue: Arc<Mutex<Option<VecDeque<PathBuf>>>>,
+    /// 当前仓库的状态刷新后是否重读其他仓库：变化可能不只发生在当前仓库时为 `true`。
+    pub(in crate::app) others_wanted: bool,
     /// 后台深层查找（[`App::git_scan_repositories`]）的结果。
     scanned: Arc<Mutex<Option<ScannedRepositories>>>,
     /// 正在运行的深层查找；重新查找时取消。
     scan_running: Option<Cancel>,
-    /// 没有当前仓库时，查找进行期间是否又报告了 `.git` 的出现或重新扫描；查找结束后再查找一次。
-    scan_again: bool,
+    /// 查找期间收到的新仓库变化通知：`Some(true)` 表示需要完整重扫，`Some(false)` 表示仅核对已知仓库。
+    scan_again: Option<bool>,
     /// 共用的 `git`（[`SharedGit`]），第一次使用时在后台查找。
     pub(super) tool: SharedGit,
     /// 最近一次成功的 `git status`。
@@ -343,7 +356,7 @@ pub(crate) struct GitState {
     ignored_paths: HashSet<PathBuf>,
     /// 正在运行的刷新；`None` 表示没有在运行。
     running: Option<Cancel>,
-    /// 下一次补查本地状态的时刻；Git 视图不可见时不安排。
+    /// 下一次补查状态的时刻，Git 视图不可见或正在刷新时不安排。
     recheck_due: Option<Instant>,
     /// 文件监视合并刷新到期时刻：在窗口期内吸收连续事件，到期后合并执行一次刷新。
     pub(super) refresh_due: Option<Instant>,
@@ -453,9 +466,11 @@ impl Default for GitState {
             places: std::cell::RefCell::new(None),
             summary_divergence: Arc::default(),
             summaries_running: None,
+            summaries_queue: Arc::default(),
+            others_wanted: false,
             scanned: Arc::default(),
             scan_running: None,
-            scan_again: false,
+            scan_again: None,
             tool: SharedGit::default(),
             status: None,
             branches: Vec::new(),
@@ -571,6 +586,7 @@ impl GitState {
         self.conflict_preview = None;
         self.recheck_due = None;
         self.refs_wanted = false;
+        self.others_wanted = false;
         self.root = None;
         self.push_preview = Arc::default();
         self.transfer_commits = Arc::default();

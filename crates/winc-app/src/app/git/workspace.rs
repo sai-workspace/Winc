@@ -64,7 +64,7 @@ impl App {
         scope.folder = target;
         self.git.scanned = Arc::default();
         self.git.added = Arc::default();
-        self.git.scan_again = false;
+        self.git.scan_again = None;
     }
 
     /// 返回 Agent 模式下独立于 IDE 的会话目录。

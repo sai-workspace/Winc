@@ -9,7 +9,7 @@ use super::ui;
 use crate::app::App;
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::icons::{self, Direction};
-use crate::theme::RADIUS_ROW;
+use winc_theme::RADIUS_ROW;
 use crate::view::{center, truncate_end, ui_text_small};
 
 const ACTION: f32 = 32.0;

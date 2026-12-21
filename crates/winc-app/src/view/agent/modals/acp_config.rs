@@ -13,7 +13,7 @@ use crate::app::agent::acp_panel::{AcpConfigHit, AcpFormField, AcpPanelRow};
 use crate::app::agent::{AgentHit, AgentModal, ConnectHit, RouteHubTab};
 use crate::app::{App, Focus, Hover};
 use crate::field::TextField;
-use crate::theme::SCROLLBAR_THUMB;
+use winc_theme::SCROLLBAR_THUMB;
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::ui;
 use crate::view::{

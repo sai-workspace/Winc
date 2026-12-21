@@ -78,7 +78,7 @@ pub(super) fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelPa
     if let Some(motion) = &shared.panels.global.motion {
         let (block, hidden) = (motion.block(), motion.hidden());
         for (v, &kind) in motion.rows.iter().enumerate() {
-            let (row, clip) = crate::layout::tree_row_slot(area, scroll, v, Some(block), hidden);
+            let (row, clip) = winc_layout::tree_row_slot(area, scroll, v, Some(block), hidden);
             let clip = clip.intersect(area);
             if clip.h <= 0.0 || row.bottom() < area.y || row.y > area.bottom() {
                 continue;

@@ -11,7 +11,7 @@ use super::read_parse::{ReadGroupSummary, summarize_read_group};
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::{Palette, RADIUS_ROW};
+use winc_theme::{Palette, RADIUS_ROW};
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::ui;
 use crate::view::{truncate_end, ui_text_small};

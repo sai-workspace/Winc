@@ -5,8 +5,8 @@ use cpui_render::Rect;
 
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
-use crate::keymap::Action;
-use crate::layout::with_key;
+use winc_keymap::Action;
+use winc_layout::with_key;
 
 /// 返回鼠标当前悬停的 Agent 控件定位框与提示文案；无对应提示时返回 `None`。
 ///

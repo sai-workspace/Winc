@@ -308,7 +308,7 @@ fn user_bubble_renders_attached_images_and_supports_click_to_view() {
     assert!(app.close_agent_modal());
 
     // 5. 暗色主题用户气泡附图快照
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     app.relayout();
     shoot_v7(&mut app, "agent-v7-user-bubble-images-dark");
 

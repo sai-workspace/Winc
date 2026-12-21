@@ -7,7 +7,7 @@ use crate::app::agent::{
 };
 use crate::app::{App, Hover};
 use crate::icons;
-use crate::theme::RADIUS_ROW;
+use winc_theme::RADIUS_ROW;
 use crate::view::{center, truncate_end, ui_text, ui_text_small};
 use cpui_render::{Font, Frame, Rect};
 use winc_agent::kernel::personal::items::Status;

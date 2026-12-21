@@ -11,8 +11,8 @@ use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Focus, Hover};
 use crate::icons;
-use crate::layout::Scrollbar;
-use crate::theme::SCROLLBAR_THUMB;
+use winc_layout::Scrollbar;
+use winc_theme::SCROLLBAR_THUMB;
 use crate::view::{
     AREA_LINE, center, draw_area_field_highlighted, truncate_end, ui_text_small, wrap_with_images,
 };

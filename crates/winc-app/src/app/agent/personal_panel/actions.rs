@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::agent::sessions::{ThreadListRow, ThreadStatusKind};
-use crate::layout::Setting;
+use winc_layout::Setting;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HubField {

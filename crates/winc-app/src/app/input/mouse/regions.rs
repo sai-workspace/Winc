@@ -3,15 +3,21 @@
 mod settings;
 
 use super::*;
-use crate::layout::PanelButton;
+use winc_layout::PanelButton;
 
 impl App {
-    /// 返回侧栏顶部切换按钮、搜索面板和大纲（含编辑区右侧的大纲）中的悬停目标；不在这些位置
-    /// 时返回 `None`。
+    /// 返回侧栏顶部切换按钮、搜索面板、大纲（含编辑区右侧的大纲）、调试面板和问题面板中的
+    /// 悬停目标。不在这些位置时返回 `None`。
     pub(super) fn panel_hover_at(&self, x: f32, y: f32) -> Option<Hover> {
         let sidebar = self.layout.sidebar;
         if self.outline_tab_shown() && self.layout.outline.contains(x, y) {
             return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
+        }
+        if self.debug_tab_shown() && self.debug_parts().body.contains(x, y) {
+            return Some(hit(&self.hits.debug, x, y).map_or(Hover::None, Hover::Debug));
+        }
+        if self.problems_tab_shown() && self.problems_list().contains(x, y) {
+            return Some(hit(&self.hits.problems, x, y).map_or(Hover::None, Hover::Problem));
         }
 
         let spilled = self.in_commit_overflow(x, y) || self.in_result_overflow(x, y);
@@ -171,11 +177,20 @@ impl App {
         self.request_redraw();
     }
 
-    /// 是否已处理对侧栏顶部切换按钮、搜索面板或大纲（含编辑区右侧的大纲）的点击。
+    /// 是否已处理对侧栏顶部切换按钮、搜索面板、大纲（含编辑区右侧的大纲）、调试面板或问题
+    /// 面板的点击。
     pub(super) fn click_panel(&mut self, x: f32, y: f32) -> bool {
         let sidebar = self.layout.sidebar;
         if self.outline_tab_shown() && self.layout.outline.contains(x, y) {
             self.click_outline(x, y);
+            return true;
+        }
+        if self.debug_tab_shown() && self.debug_parts().body.contains(x, y) {
+            self.press_debug(x, y);
+            return true;
+        }
+        if self.problems_tab_shown() && self.problems_list().contains(x, y) {
+            self.press_problem(x, y);
             return true;
         }
 
@@ -487,10 +502,15 @@ impl App {
             return;
         }
         if jump && !l.gutter.contains(x, y) {
+            let beside = self.pointer.modifiers.alt_key();
             self.select(pos, pos);
-            // 链接先于名字：不在链接上时转到定义。
+            // 链接先于名字：不在链接上时转到定义；按住 Alt/Option 时在旁边窗格打开定义。
             if !self.open_link_at_caret() {
-                self.go_to_definition();
+                if beside {
+                    self.go_to_definition_beside();
+                } else {
+                    self.go_to_definition();
+                }
             }
             return;
         }

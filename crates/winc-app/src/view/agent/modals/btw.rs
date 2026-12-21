@@ -9,7 +9,7 @@ use crate::app::agent::btw_panel::BtwHit;
 use crate::app::agent::{AgentFocus, AgentHit, AgentModal};
 use crate::app::{App, Focus, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::{RADIUS_ROW, SCROLLBAR_THUMB};
+use winc_theme::{RADIUS_ROW, SCROLLBAR_THUMB};
 use crate::view::agent::markdown::wrap_text_lines;
 use crate::view::agent::ui;
 use crate::view::{

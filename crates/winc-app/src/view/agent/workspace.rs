@@ -6,7 +6,7 @@ use super::{bot_overview, navigation, sidebar, ui};
 use crate::app::agent::{AgentHit, workspace_mode::WorkspaceAction as Action};
 use crate::app::{App, Hover};
 use crate::icons;
-use crate::theme::{BUTTON_SMALL, RADIUS_ROW};
+use winc_theme::{BUTTON_SMALL, RADIUS_ROW};
 use crate::view::{center, ui_text_small};
 
 /// 【Winc Agent】【顶栏】在 frame 的 bar 内从 right 向 left 安排模式和辅助操作，登记到 app 并返回剩余右边界。
@@ -162,7 +162,7 @@ pub(super) fn draw_sides(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 【Winc Agent】【版本管理】当 app 的仓库尚未就绪时，在 frame 的 tools 标签行保留 Git 入口，无返回值。
 fn draw_git_entry(app: &mut App, frame: &mut Frame<'_>, tools: Rect) {
-    use crate::layout::SidebarView;
+    use winc_layout::SidebarView;
     let tabs = app.sidebar_tabs();
     let Some((last, _)) = tabs.last() else { return };
     if tabs.iter().any(|(_, tab)| *tab == SidebarView::Commit) {

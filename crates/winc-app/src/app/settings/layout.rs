@@ -46,7 +46,7 @@ impl App {
                 && split.detail.contains(x, y)
                 && !split.detail_body().contains(x, y)
             {
-                return crate::layout::hit(&split.detail_actions, x, y);
+                return winc_layout::hit(&split.detail_actions, x, y);
             }
             let part = self.plugin_settings_part_at(&layout, x, y);
             if part.is_some()
@@ -74,7 +74,7 @@ impl App {
         {
             return Some(SettingsPart::Reset(setting));
         }
-        match layout.part_at(x, y, &self.themes)? {
+        match layout.part_at(x, y, &self.appearance.themes)? {
             // 版本号和链接只有文字那一块可点，与悬停底色一致。
             part @ (SettingsPart::Copy(setting) | SettingsPart::Link(setting)) => {
                 let area = self.settings_value_area(&layout, setting)?;
@@ -117,12 +117,12 @@ impl App {
             })
         };
         Some(if setting == Setting::Version {
-            let text_w = measure(&crate::layout::version_line());
-            crate::layout::ProductParts::new(row.row).version_area(text_w)
+            let text_w = measure(&winc_layout::version_line());
+            winc_layout::ProductParts::new(row.row).version_area(text_w)
         } else {
-            let text = crate::layout::about_value(setting).unwrap_or_default();
-            let content = measure(&text) + crate::layout::LINK_ICON_W;
-            crate::layout::value_area(row.control, content)
+            let text = winc_layout::about_value(setting).unwrap_or_default();
+            let content = measure(&text) + winc_layout::LINK_ICON_W;
+            winc_layout::value_area(row.control, content)
         })
     }
 
@@ -163,6 +163,7 @@ impl App {
             git: self.motion.module_fx.git.share(self.git_enabled()),
             remote: self.motion.module_fx.remote.share(self.remote_enabled()),
             lsp: self.motion.module_fx.lsp.share(self.lsp_enabled()),
+            debug: self.motion.module_fx.debug.share(self.debug_enabled()),
             plugins: self.plugins_enabled(),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             nav_scroll: self.settings.nav_scroll,
@@ -174,9 +175,9 @@ impl App {
             nav_top: if !self.is_settings_window() || self.window.fullscreen {
                 0.0
             } else if self.layout.controls_left.w > 0.0 {
-                crate::theme::SETTINGS_HEADER
+                winc_theme::SETTINGS_HEADER
             } else if cfg!(target_os = "macos") {
-                crate::theme::SETTINGS_STANDALONE_HEADER
+                winc_theme::SETTINGS_STANDALONE_HEADER
             } else {
                 0.0
             },
@@ -185,7 +186,7 @@ impl App {
             self.layout.window,
             self.window.controls && !self.window.fullscreen && self.window.buttons.close_on_left(),
             &view,
-            &self.themes,
+            &self.appearance.themes,
             measure,
         )
     }

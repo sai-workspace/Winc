@@ -11,7 +11,7 @@ use crate::app::agent::connect::{ConnectModalState, PresetSection};
 use crate::app::agent::{AgentHit, ConnectHit};
 use crate::app::{App, Focus, Hover};
 use crate::icons;
-use crate::theme::SCROLLBAR_THUMB;
+use winc_theme::SCROLLBAR_THUMB;
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::model_logo::draw_provider_icon;
 use crate::view::agent::ui;

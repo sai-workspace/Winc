@@ -10,8 +10,8 @@ use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::layout::Scrollbar;
-use crate::theme::SCROLLBAR_THUMB;
+use winc_layout::Scrollbar;
+use winc_theme::SCROLLBAR_THUMB;
 use crate::view::{AREA_LINE, ui_text_small};
 
 /// 多行输入台右侧预留给展开按钮与滚动条的窄轨道宽度（仅在内容溢出或展开态时生效）。

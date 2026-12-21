@@ -10,7 +10,7 @@ use crate::app::agent::modals::AgentPickerState;
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::app::{App, Focus, Hover};
 use crate::icons;
-use crate::theme::{RADIUS_ROW, SCROLLBAR_THUMB};
+use winc_theme::{RADIUS_ROW, SCROLLBAR_THUMB};
 use crate::view::agent::model_logo::draw_picker_item_logo;
 use crate::view::agent::ui;
 use crate::view::{center, draw_bar_field, draw_card, field_box, truncate_end, ui_text, ui_text_small};

@@ -84,3 +84,28 @@ fn kitty_graphics_query_chunked_transmit_and_delete() {
     }
     assert_eq!(events[1], Event::Title("ok".into()));
 }
+
+/// 临时文件介质只删除临时目录里名字合规的文件，带 `..` 的路径不得删到目录之外的文件。
+#[test]
+fn temp_medium_deletes_only_named_temp_files() {
+    let dir = std::env::temp_dir().join(format!("winc-medium-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("tty-graphics-protocol")).unwrap();
+    let victim = dir.join("victim.txt");
+    std::fs::write(&victim, b"keep").unwrap();
+    let image = dir.join("x-tty-graphics-protocol.png");
+    std::fs::write(&image, b"data").unwrap();
+
+    let escape = dir
+        .join("tty-graphics-protocol")
+        .join("..")
+        .join("victim.txt");
+    let escape = escape.to_str().unwrap().as_bytes();
+    assert!(read_medium_file(escape, 0, None, true).is_err());
+    assert!(victim.exists());
+
+    let named = image.to_str().unwrap().as_bytes();
+    assert_eq!(read_medium_file(named, 0, None, true).unwrap(), b"data");
+    assert!(!image.exists());
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

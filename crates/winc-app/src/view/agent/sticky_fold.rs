@@ -21,7 +21,7 @@ use crate::app::agent::AgentHit;
 use crate::app::agent::fold_state::{StickyFoldAction, StickyFoldTarget};
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::Palette;
+use winc_theme::Palette;
 use crate::view::{truncate_end, ui_text_small};
 
 /// 吸顶折叠标题栏固定逻辑高度（紧凑克制，略低于 32px 的顶部提问条以形成主次层级）。

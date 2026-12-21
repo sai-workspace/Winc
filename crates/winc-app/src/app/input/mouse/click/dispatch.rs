@@ -60,7 +60,9 @@ impl App {
                 | Scrollbar::Outline
                 | Scrollbar::CommitHistory
                 | Scrollbar::GitPanel
-                | Scrollbar::LogBranches),
+                | Scrollbar::LogBranches
+                | Scrollbar::Debug(_)
+                | Scrollbar::Problems),
                 grab,
             ) => {
                 self.grab_scrollbar(bar, grab);
@@ -75,6 +77,10 @@ impl App {
                     Focus::Prompt
                 };
                 self.set_focus(focus);
+                self.click_field(x, y);
+            }
+            Target::TreeFilter => {
+                self.set_focus(Focus::TreeFilter);
                 self.click_field(x, y);
             }
             Target::Search => self.click_search(x, y),
@@ -101,9 +107,7 @@ impl App {
             Target::NewTab => self.press_new_tab(),
             Target::TabList => self.open_tab_list_menu(),
             Target::Preview(mode) => self.choose_preview_mode(mode),
-            Target::Browser => self.open_in_browser(),
-            Target::RunFile => self.run_active_file(),
-            Target::PluginButton(bar, index) => self.press_plugin_button(bar, index),
+            Target::BarButton(id) => self.click_bar_button(id),
             Target::MarkdownLink(link) => self.open_markdown_link(link),
             Target::MarkdownToc(target) => self.press_toc(target),
             Target::MarkdownText(_) => self.click_markdown(x, y),
@@ -290,6 +294,7 @@ impl App {
                 self.show_whole_line(line);
             }
             Target::Blame(line) => self.click_blame(line),
+            Target::Breakpoint(line) => self.toggle_breakpoint(Some(line)),
             // 行尾标注只在按住主修饰键时查看提交，普通点击与点行尾空白相同。
             Target::InlineBlame(line) if self.command_held() => self.click_blame(line),
             Target::ChangeMark(_) => {

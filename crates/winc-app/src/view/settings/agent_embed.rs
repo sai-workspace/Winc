@@ -9,8 +9,8 @@ use winc_i18n::t;
 use crate::app::agent::{AgentHit, SettingsAgentSubpage};
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::layout::{SettingsLayout, SettingsPage, SettingsPart};
-use crate::theme::{RADIUS_CARD, RADIUS_ROW, SETTINGS_PAD};
+use winc_layout::{SettingsLayout, SettingsPage, SettingsPart};
+use winc_theme::{RADIUS_CARD, RADIUS_ROW, SETTINGS_PAD};
 use crate::view::agent::ui as agent_ui;
 use crate::view::{
     ButtonRole, center, draw_action_button, draw_button, truncate_end, ui_text, ui_text_small,

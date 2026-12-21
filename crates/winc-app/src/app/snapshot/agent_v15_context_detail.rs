@@ -364,7 +364,7 @@ fn context_detail_prompt_and_tools_drilldown_and_copy() {
     }
 
     // 5. 暗色主题下钻工具定义快照
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     app.handle_agent_hit_click(AgentHit::ContextRow(tools_idx), 0.0, 0.0);
     shoot_detail(&mut app, "agent-v15-context-detail-tools-dark");
 

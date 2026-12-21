@@ -95,8 +95,7 @@ impl App {
             // 离开窗口时关掉窗口内画出来的菜单：回来时它已经不对应当前看到的位置。
             self.dismiss_popup();
             self.close_tab_switch();
-            let ids: Vec<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
-            self.auto_save(&ids);
+            self.auto_save_all();
             #[cfg(target_os = "macos")]
             self.withdraw_selection();
             // Vim 的历史与大写标记随之写入状态文件，进程意外中止时不丢失本次运行的内容。
@@ -127,6 +126,7 @@ impl App {
         match event {
             UserEvent::ThemeImportReady => self.finish_theme_import(),
             UserEvent::Picked(kind, path) => self.on_picked(kind, path),
+            UserEvent::ProjectIconSaved(result) => self.project_icon_saved(result),
             UserEvent::BrowserOpened(result, dirty) => self.browser_opened(result, dirty),
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
@@ -176,6 +176,8 @@ impl App {
             | UserEvent::TreeScanned
             | UserEvent::RunConfigsLoaded
             | UserEvent::ProjectConfigRead
+            | UserEvent::ProjectIconRead
+            | UserEvent::TabsResolved(..)
             | UserEvent::TabsPrepared
             | UserEvent::Saved
             | UserEvent::Loaded
@@ -218,6 +220,11 @@ impl App {
             UserEvent::GitUndoCommit => self.undo_last_commit(),
             UserEvent::ReplaceAllConfirmed(total) => self.replace_all_confirmed(total),
             UserEvent::RunApproved(config) => self.approved_run(*config),
+            UserEvent::Debug => self.poll_debug(),
+            UserEvent::DebugApproved(entry) => self.approved_debug(*entry),
+            UserEvent::DebugDrafted(drafted) => self.debug_drafted(&drafted),
+            UserEvent::DebugDraftApproved(draft) => self.add_debug_draft(*draft),
+            UserEvent::DebugDraftAdded(added) => self.debug_draft_added(&added),
             UserEvent::TerminalClose(id, whole) => self.confirmed_terminal_close(id, whole),
             UserEvent::TerminalRestart(id) => self.confirmed_terminal_restart(id),
             UserEvent::PythonEnvironment(venv, load) => {
@@ -282,6 +289,15 @@ impl App {
                     }
                 }
             },
+            #[cfg(windows)]
+            UserEvent::TitleBarNewFile => {
+                if self.config.new_file_on_double_click == Some(true)
+                    && !self.settings.open
+                    && !self.touch_intercepted()
+                {
+                    self.new_file();
+                }
+            }
             UserEvent::FolderItem(path) => self.open_path(&path),
             // 提示框对应的窗口可能已经关闭：找不到目标窗口时不打开。
             UserEvent::FocusFolder(path) => _ = self.focus_window_with(&path),
@@ -450,6 +466,7 @@ impl App {
         self.track_navigation();
         self.enforce_tab_limit();
         self.check_lsp_rename();
+        self.sync_debug_breakpoints();
         self.discover_tick();
 
         if self.status.until.is_some_and(|t| now >= t) {
@@ -537,7 +554,7 @@ impl App {
         if let Some(since) = self.preview.markdown.toc_rest
             && !self.preview.markdown.toc_shown
         {
-            let at = since + crate::theme::TOC_HOVER_DELAY;
+            let at = since + winc_theme::TOC_HOVER_DELAY;
             if now >= at {
                 self.preview.markdown.toc_shown = true;
                 self.preview.markdown.toc_close = None;
@@ -611,7 +628,7 @@ impl App {
 
             if visible != self.blink.visible {
                 self.blink.visible = visible;
-                self.request_redraw();
+                self.request_blink_redraw();
             }
 
             earliest(
@@ -624,10 +641,13 @@ impl App {
         }
 
         earliest(&mut wake, self.tree_drag_tick(now));
+        #[cfg(all(unix, not(target_os = "macos")))]
+        earliest(&mut wake, self.xim_tick(now));
 
         earliest(&mut wake, self.file_hover_tick(now));
 
         earliest(&mut wake, self.window_frame_tick(now));
+        earliest(&mut wake, self.window_resize_tick(now));
 
         earliest(&mut wake, self.backup_tick(now));
 
@@ -706,6 +726,7 @@ impl App {
         self.remember_window();
         self.vim_persist();
         self.save_session();
+        self.shutdown_debugging();
     }
 
     /// 退出前是否需要询问用户：开了关闭前确认，存在退出时不会写入备份的未保存文档

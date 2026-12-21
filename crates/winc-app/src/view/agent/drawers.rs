@@ -9,7 +9,7 @@ use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons;
-use crate::theme::RADIUS_ROW;
+use winc_theme::RADIUS_ROW;
 use crate::view::{
     ButtonRole, draw_action_button, draw_button,
     ui_text, ui_text_small,

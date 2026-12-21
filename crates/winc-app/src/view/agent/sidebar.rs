@@ -13,8 +13,8 @@ use crate::app::agent::AgentHit;
 use crate::app::agent::sessions::{ThreadListRow, ThreadStatusKind};
 use crate::app::{App, Focus, Hover};
 use crate::icons::{self, Direction};
-use crate::layout::scrollbar_thumb;
-use crate::theme::{RADIUS_ROW, SCROLLBAR_THUMB};
+use winc_layout::scrollbar_thumb;
+use winc_theme::{RADIUS_ROW, SCROLLBAR_THUMB};
 use crate::view::{
     center, draw_bar_field, draw_button, field_box, truncate_end, ui_text, ui_text_small,
 };
@@ -555,7 +555,7 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
             if let Some(thumb) = scrollbar_thumb(track, scroll, total_h) {
                 let active = app.agent_sidebar_dragging()
                     || app.pointer.hover
-                        == Hover::Scrollbar(crate::layout::Scrollbar::AgentSidebar);
+                        == Hover::Scrollbar(winc_layout::Scrollbar::AgentSidebar);
                 let col = if active {
                     p.scrollbar_active
                 } else {

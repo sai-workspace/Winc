@@ -15,7 +15,7 @@ use super::editor_models::{compute_models_panel_layout, draw_models_panel};
 use crate::app::agent::connect::{ConnectModalState, ProvidersView};
 use crate::app::agent::{AgentHit, ConnectFormField, ConnectHit};
 use crate::app::{App, Hover};
-use crate::theme::SCROLLBAR_THUMB;
+use winc_theme::SCROLLBAR_THUMB;
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::model_logo::draw_provider_icon;
 use crate::view::agent::ui;

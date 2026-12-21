@@ -434,7 +434,7 @@ fn fix4_tree_visual_branches_and_navigation_replays_updates_without_blank() {
     }
     shoot_v6(&mut app, "agent-v6-tree-branched-light");
 
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     app.relayout();
     shoot_v6(&mut app, "agent-v6-tree-branched-dark");
 

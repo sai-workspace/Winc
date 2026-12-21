@@ -5,11 +5,11 @@ use super::*;
 /// 返回面板内按钮的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::app::{CommitTarget, DiffTarget};
-    use crate::keymap::Action;
-    use crate::layout::with_key;
+    use winc_keymap::Action;
+    use winc_layout::with_key;
     match app.pointer.hover {
         Hover::TerminalHeader(hit) => terminal_tips::header_tip(app, hit),
-        Hover::PluginButton(bar, index) => app.plugin_button_tooltip(bar, index),
+        Hover::BarButton(id) => app.bar_button_tooltip(id),
         Hover::Status(item @ crate::app::StatusItem::Notices) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let tip = match app.notices.missed() {
@@ -25,13 +25,13 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Status(item @ crate::app::StatusItem::Terminal) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let dock = crate::app::terminal::Dock::Primary;
-            let label = aux_panel_label(app, dock, app.terminal.primary.open);
+            let label = app.aux_panel_label(dock, app.terminal.primary.open);
             Some((rect, with_key(label, Some(Action::ToggleTerminalPanel))))
         }
         Hover::Status(item @ crate::app::StatusItem::OtherTerminal) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let dock = crate::app::terminal::Dock::Other;
-            let label = aux_panel_label(app, dock, app.terminal.other.open);
+            let label = app.aux_panel_label(dock, app.terminal.other.open);
             let action = Some(Action::ToggleOtherTerminalPanel);
             Some((rect, with_key(label, action)))
         }
@@ -83,12 +83,26 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::Status(item @ crate::app::StatusItem::ReadOnly) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let tip = match app.editor.active().filter(|d| d.preview_lockable()) {
-                Some(doc) if doc.is_preview_locked() => t!("editor-unlock-preview"),
-                Some(_) => t!("editor-lock-preview"),
-                None => t!("cmd-toggle-read-only"),
+            let (tip, action) = if app.editor.all_locked() {
+                (t!("editor-readonly-all"), Action::ToggleReadOnlyAll)
+            } else {
+                match app.editor.active().filter(|d| d.preview_lockable()) {
+                    Some(doc) if doc.is_preview_locked() => {
+                        (t!("editor-unlock-preview"), Action::ToggleReadOnly)
+                    }
+                    Some(_) => (t!("editor-lock-preview"), Action::ToggleReadOnly),
+                    None => (t!("cmd-toggle-read-only"), Action::ToggleReadOnly),
+                }
             };
-            Some((rect, with_key(tip, Some(Action::ToggleReadOnly))))
+            Some((rect, with_key(tip, Some(action))))
+        }
+        Hover::Status(item @ crate::app::StatusItem::Debug) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            let label = app.debug_name().map_or_else(
+                || t!("debug-title").to_owned(),
+                |name| format!("{} · {name}", t!("debug-title")),
+            );
+            Some((rect, label))
         }
         Hover::Status(item @ crate::app::StatusItem::Update) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
@@ -157,7 +171,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((
                 parts.commit,
-                format!("{name}{}{key}", crate::layout::TIP_KEY),
+                format!("{name}{}{key}", winc_layout::TIP_KEY),
             ))
         }
         Hover::Commit(
@@ -269,6 +283,14 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 t!("workspace-outline-tool-expand-all")
             };
             Some((rect, label.to_owned()))
+        }
+        Hover::Debug(target) => {
+            let rect = app.hits.debug.iter().find(|(_, t)| *t == target)?.0;
+            Some((rect, app.debug_tip(target)?))
+        }
+        Hover::Problem(index) => {
+            let rect = app.hits.problems.iter().find(|(_, i)| *i == index)?.0;
+            Some((rect, app.problem_tip(index)?))
         }
         // 工作树一组收起时各行不可见：其他工作树有更改时在标题上提示。
         Hover::Commit(target @ CommitTarget::Worktrees) if !app.git.commit.worktrees.open => {

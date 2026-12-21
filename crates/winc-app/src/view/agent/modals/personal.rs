@@ -17,7 +17,7 @@ use crate::app::agent::personal_panel::{
 use crate::app::agent::{AgentFocus, AgentHit, AgentModal};
 use crate::app::{App, Focus, Hover};
 use crate::field::TextField;
-use crate::theme::Palette;
+use winc_theme::Palette;
 use crate::view::agent::ui;
 use crate::view::{
     ButtonRole, draw_action_button, draw_bar_field, truncate_end, ui_text, ui_text_small,

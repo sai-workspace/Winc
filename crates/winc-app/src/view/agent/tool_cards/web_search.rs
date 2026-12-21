@@ -16,7 +16,7 @@ use super::{ToolViewArgs, draw_status_mark, is_tool_open, status_reserve};
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::RADIUS_ROW;
+use winc_theme::RADIUS_ROW;
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::markdown::wrap_text_lines;
 use crate::view::agent::tool_card::{
@@ -399,7 +399,7 @@ pub(super) fn draw(
 fn draw_filter_strip(
     app: &App,
     frame: &mut Frame<'_>,
-    p: &crate::theme::Palette,
+    p: &winc_theme::Palette,
     rect: Rect,
     y: f32,
     filters: &[String],
@@ -427,7 +427,7 @@ fn draw_filter_strip(
 fn draw_result_row(
     app: &mut App,
     frame: &mut Frame<'_>,
-    p: &crate::theme::Palette,
+    p: &winc_theme::Palette,
     rank: usize,
     item: &ParsedSearchResult,
     row_rect: Rect,
@@ -558,7 +558,7 @@ fn draw_result_row(
 fn draw_expand_footer(
     app: &mut App,
     frame: &mut Frame<'_>,
-    p: &crate::theme::Palette,
+    p: &winc_theme::Palette,
     entry_id: u64,
     total_count: usize,
     show_all: bool,
@@ -635,7 +635,7 @@ fn measure_result_row_height(
 /// 绘制卡片内部 1px 柔和横向分隔线。
 fn draw_divider(
     frame: &mut Frame<'_>,
-    p: &crate::theme::Palette,
+    p: &winc_theme::Palette,
     rect: Rect,
     y: f32,
     clip: Rect,

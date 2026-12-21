@@ -66,6 +66,12 @@ pub(super) fn draw_field(
         Setting::AddAiHeader => (None, t!("settings-ai-header-placeholder")),
         Setting::GitPath => (app.config.git_path.clone(), t!("settings-git-path-auto")),
         Setting::LatexPath => (app.config.latex_path.clone(), latex_auto.as_str()),
+        Setting::DebugAdapter(name) => (
+            app.config.debug_adapters.get(name).cloned(),
+            (winc_lsp::dap::ADAPTERS.iter())
+                .find(|adapter| adapter.name == name)
+                .map_or("", |adapter| adapter.commands[0]),
+        ),
         Setting::TerminalStartFolder => (
             app.config.terminal_start_folder.clone(),
             t!("settings-terminal-start-folder-default"),
@@ -108,7 +114,7 @@ pub(super) fn draw_field(
     };
     // 字体和路径输入框的文字不进入右端的按钮。
     let area = if font || browse {
-        let button = crate::layout::font_menu_button(rect);
+        let button = winc_layout::font_menu_button(rect);
         Rect::new(
             rect.x + 10.0,
             rect.y,
@@ -127,7 +133,7 @@ pub(super) fn draw_field(
             icons::up_down(frame, arrows, app.palette.text_dim, clip);
         }
         if browse {
-            let button = crate::layout::font_menu_button(rect);
+            let button = winc_layout::font_menu_button(rect);
             let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
             icons::more(frame, center, app.palette.text_dim, clip);
         }
@@ -152,7 +158,7 @@ pub(super) fn draw_field(
         };
         app.settings.editing = Some((setting, field));
         if on_menu {
-            let button = crate::layout::font_menu_button(rect);
+            let button = winc_layout::font_menu_button(rect);
             frame.rect_clipped(button, RADIUS_ROW, p.hover, clip);
         }
         draw_arrows(app, frame);
@@ -265,7 +271,7 @@ pub(super) fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip
     let track = row.control;
     // 凸起的那一段：换了模式时从原来那一段滑过来（宽度也跟着变），先绘制，字压在上面。
     let index = |choice: ThemeChoice| THEME_CHOICES.iter().position(|c| c.0 == choice);
-    let slot = index(app.theme_choice)
+    let slot = index(app.appearance.theme_choice)
         .map(|i| theme_segment(track, i))
         .map(|to| match app.settings.mode_slide {
             Some((from, clock)) => match index(from).map(|i| theme_segment(track, i)) {
@@ -283,7 +289,7 @@ pub(super) fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip
     for (i, &(choice, label)) in THEME_CHOICES.iter().enumerate() {
         let label = label();
         let segment = theme_segment(track, i);
-        let selected = app.theme_choice == choice;
+        let selected = app.appearance.theme_choice == choice;
         let hovered = app.settings.hover == Some(SettingsPart::Theme(choice));
         if hovered && !selected {
             frame.rect_clipped(segment, RADIUS_ROW, p.hover, clip);

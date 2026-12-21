@@ -18,7 +18,7 @@ use super::*;
 use crate::app::agent::personal_panel::{PersonalHit, PersonalHubTab};
 use crate::app::agent::subagent_view::ChildViewHit;
 use crate::app::agent::{AgentHit, AgentModal, SettingsAgentSubpage};
-use crate::layout::{Setting, SettingsPage};
+use winc_layout::{Setting, SettingsPage};
 
 fn build_v30_app(name: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);

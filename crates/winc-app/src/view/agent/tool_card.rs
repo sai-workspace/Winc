@@ -10,7 +10,7 @@ use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::RADIUS_ROW;
+use winc_theme::RADIUS_ROW;
 use crate::view::{truncate_end, ui_text_small};
 
 /// 控制台/终端输出区最多直接展示的折叠行数。
@@ -178,7 +178,7 @@ enum ConsoleSegment<'a> {
 fn draw_console_line_with_paths(
     app: &mut App,
     frame: &mut Frame<'_>,
-    p: &crate::theme::Palette,
+    p: &winc_theme::Palette,
     font: Font,
     line: &str,
     row: Rect,

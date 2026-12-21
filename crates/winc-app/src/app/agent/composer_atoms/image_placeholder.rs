@@ -7,7 +7,6 @@ fn image_name(locale: Locale) -> &'static str {
     match locale {
         Locale::EnUs => "Image",
         Locale::ZhCn => "图片",
-        Locale::ZhHant => "圖片",
     }
 }
 
@@ -51,13 +50,13 @@ mod tests {
     fn image_placeholders_round_trip_without_changing_the_ui_locale() {
         for (locale, label) in [
             (Locale::ZhCn, "[图片 #1]"),
-            (Locale::ZhHant, "[圖片 #1]"),
             (Locale::EnUs, "[Image #1]"),
         ] {
             assert_eq!(placeholder_for(locale, 1), label);
             assert_eq!(parse_image_placeholder_seq(label), Some(1));
             assert!(is_image_placeholder_label(label));
         }
+        assert_eq!(parse_image_placeholder_seq("[圖片 #1]"), Some(1));
         assert!(is_image_placeholder_label("[图片 1]"));
         assert!(!is_image_placeholder_label("[Image one]"));
     }

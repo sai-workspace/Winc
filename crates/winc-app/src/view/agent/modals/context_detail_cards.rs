@@ -12,7 +12,7 @@ use crate::app::agent::context_window::{ContextBreakdownItem, format_ctx_tokens}
 use crate::app::agent::AgentHit;
 use crate::app::App;
 use crate::icons;
-use crate::theme::Palette;
+use winc_theme::Palette;
 use crate::view::agent::markdown::wrap_font_lines;
 use crate::view::agent::ui;
 use crate::view::{center, draw_button, truncate_end};

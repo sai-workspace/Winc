@@ -9,7 +9,7 @@ use super::memory::scope_accent;
 use crate::app::agent::AgentHit;
 use crate::app::agent::memory_panel::{MemoryFocusField, MemoryModalHit, MemoryModalState};
 use crate::app::App;
-use crate::theme::{Palette, SCROLLBAR_THUMB};
+use winc_theme::{Palette, SCROLLBAR_THUMB};
 use crate::view::agent::ui;
 use crate::view::{
     AREA_LINE, ButtonRole, draw_action_button, draw_area_field, draw_bar_field, truncate_end,

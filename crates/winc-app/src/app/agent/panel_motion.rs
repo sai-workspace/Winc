@@ -45,7 +45,7 @@ impl App {
         matches!(
             self.pointer.drag,
             crate::app::Drag::Scrollbar {
-                bar: crate::layout::Scrollbar::AgentTimeline,
+                bar: winc_layout::Scrollbar::AgentTimeline,
                 ..
             }
         )
@@ -56,7 +56,7 @@ impl App {
         matches!(
             self.pointer.drag,
             crate::app::Drag::Scrollbar {
-                bar: crate::layout::Scrollbar::AgentSidebar,
+                bar: winc_layout::Scrollbar::AgentSidebar,
                 ..
             }
         )
@@ -67,14 +67,14 @@ impl App {
         matches!(
             self.pointer.drag,
             crate::app::Drag::Scrollbar {
-                bar: crate::layout::Scrollbar::AgentModal,
+                bar: winc_layout::Scrollbar::AgentModal,
                 ..
             }
         )
     }
 
     /// Agent 底部多行输入台或历史消息编辑框滚动条是否处于悬停或拖动状态。
-    pub(crate) fn agent_input_scrollbar_active(&self, bar: crate::layout::Scrollbar) -> bool {
+    pub(crate) fn agent_input_scrollbar_active(&self, bar: winc_layout::Scrollbar) -> bool {
         self.pointer.hover == crate::app::Hover::Scrollbar(bar)
             || matches!(
                 self.pointer.drag,
@@ -94,7 +94,7 @@ impl App {
         if self.agent.recent_sessions.is_empty() {
             self.request_async_session_discovery(false);
         }
-        self.set_sidebar_view(crate::layout::SidebarView::Agent);
+        self.set_sidebar_view(winc_layout::SidebarView::Agent);
         self.request_redraw();
     }
 

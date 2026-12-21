@@ -10,7 +10,7 @@ use crate::app::App;
 use crate::app::agent::codemode_panel::composer_codemode_badge;
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::icons;
-use crate::theme::RADIUS_ROW;
+use winc_theme::RADIUS_ROW;
 use crate::view::{center, truncate_end, ui_text_small};
 use winc_agent::transcript::TokenSpeedState;
 

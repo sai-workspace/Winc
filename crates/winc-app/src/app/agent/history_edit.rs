@@ -198,7 +198,7 @@ impl App {
         if matches!(
             target,
             crate::app::input::mouse::Target::Scrollbar(
-                crate::layout::Scrollbar::AgentHistoryEdit,
+                winc_layout::Scrollbar::AgentHistoryEdit,
                 _
             )
         ) {

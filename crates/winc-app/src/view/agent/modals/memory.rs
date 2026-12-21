@@ -14,7 +14,7 @@ use crate::app::agent::memory_panel::{
 };
 use crate::app::agent::{AgentHit, AgentModal};
 use crate::app::{App, Focus, Hover};
-use crate::theme::{Palette, SCROLLBAR_THUMB};
+use winc_theme::{Palette, SCROLLBAR_THUMB};
 use crate::view::agent::ui;
 use crate::view::{ButtonRole, draw_action_button, draw_bar_field, truncate_end, ui_text_small};
 

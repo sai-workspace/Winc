@@ -9,7 +9,7 @@ use super::{ToolViewArgs, is_tool_open};
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::{Palette, RADIUS_ROW};
+use winc_theme::{Palette, RADIUS_ROW};
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::markdown::wrap_text_lines;
 use crate::view::agent::ui;

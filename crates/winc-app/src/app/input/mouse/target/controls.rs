@@ -9,7 +9,7 @@ impl App {
     /// 不会与应用状态的借用冲突。
     #[cfg(windows)]
     pub(crate) fn sync_window_input(&self) {
-        if let Some(input) = &self.touch.window_input {
+        if let Some(input) = &self.input.touch.window_input {
             input.update(self.window_hit_test());
         }
     }
@@ -20,7 +20,7 @@ impl App {
     /// 独立设置窗口只交给系统处理边框，标题栏的搜索框、按钮和拖动仍由设置页处理。
     #[cfg(windows)]
     pub(in crate::app) fn window_hit_test(&self) -> crate::windows::WindowHitTest {
-        if self.touch_intercepted() || self.touch.active() {
+        if self.touch_intercepted() || self.input.touch.active() {
             return Default::default();
         }
         // 窗口过程只除以系统 DPI；布局区域需先乘应用缩放，与其输入坐标保持一致。
@@ -32,6 +32,10 @@ impl App {
                 ..Default::default()
             };
         }
+        let new_file_area = (self.config.new_file_on_double_click == Some(true))
+            .then_some(self.layout.tabs)
+            .filter(|r| r.w > 0.0 && r.h > 0.0)
+            .map(|r| cpui_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom));
         crate::windows::WindowHitTest {
             caption_height: TOP_BAR_END * zoom,
             resize_border,
@@ -41,6 +45,7 @@ impl App {
                 .into_iter()
                 .map(|r| cpui_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom))
                 .collect(),
+            new_file_area,
         }
     }
 
@@ -51,10 +56,10 @@ impl App {
 
     /// 是否在双击顶栏空白处横坐标 `x`（逻辑像素）的位置时切换窗口的最大化。
     ///
-    /// 位于某个控件所在的列时不切换，见 [`in_control_column`](crate::layout::in_control_column)；
+    /// 位于某个控件所在的列时不切换，见 [`in_control_column`](winc_layout::in_control_column)；
     /// 相邻控件的间距不超过 `TAB_GAP`，按该宽度把间隙并入两侧的列。
     pub(in crate::app) fn title_bar_double_click_zooms(&self, x: f32) -> bool {
-        !crate::layout::in_control_column(&self.caption_controls(), TAB_GAP, x)
+        !winc_layout::in_control_column(&self.caption_controls(), TAB_GAP, x)
     }
 
     /// 返回 Git 面板及其上沿的间距中 (`x`, `y`) 处的目标：上沿、标题行的按钮和标签、日志的滚动条
@@ -125,6 +130,7 @@ impl App {
         client.extend(self.hits.merge.iter().map(|(r, _)| *r));
         client.extend(self.hits.crumbs.iter().map(|(r, _)| *r));
         client.extend(self.hits.status.iter().map(|(r, _)| *r));
+        client.extend(self.hits.plugin_sidebar.iter().map(|(r, _)| *r));
         client.extend(self.hits.notices.iter().map(|hit| hit.card));
         client.extend(
             [
@@ -148,7 +154,7 @@ impl App {
         let l = &self.layout;
         let mut controls = vec![self.tabs.new_tab];
         controls.extend(self.tabs.list);
-        controls.extend(self.plugin_button_rects(TabBar).iter().map(|&(r, _)| r));
+        controls.extend(self.bar_button_rects());
         controls.extend(
             self.hits
                 .tabs
@@ -158,12 +164,6 @@ impl App {
         if self.editor.active().is_some_and(|d| d.can_preview()) {
             controls.push(l.preview);
         }
-        if self.may_run_active_file() {
-            controls.push(l.run_file);
-        }
-        if self.browser_page().is_some() {
-            controls.push(l.browser);
-        }
         if l.terminal_return.w > 0.0 {
             controls.push(l.terminal_return);
         }
@@ -171,7 +171,7 @@ impl App {
     }
 
     /// 是否有对话框、弹出菜单等浮层打开；此时触摸由浮层接收，不开始窗口操作或控件拖动。
-    pub(super) fn touch_intercepted(&self) -> bool {
+    pub(in crate::app) fn touch_intercepted(&self) -> bool {
         self.overlays.alert.is_some()
             || self.popup().is_some()
             || self.overlays.has_dialog()

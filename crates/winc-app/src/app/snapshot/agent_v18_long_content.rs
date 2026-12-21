@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::app::agent::AgentHit;
-use crate::layout::Scrollbar;
+use winc_layout::Scrollbar;
 
 /// 构造最大化 Agent 离屏测试实例。
 fn build_v18_app(name: &str, dark: bool) -> (App, PathBuf) {

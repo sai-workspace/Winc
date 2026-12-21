@@ -289,14 +289,14 @@ fn v2_full_workspace_tabs_hud_shell_diff_composer_acp_picker_and_inspector() {
     );
 
     // 8. 切换暗色主题验证完整工作区与模型浮层
-    app.palette = std::sync::Arc::new(crate::theme::DARK.clone());
+    app.palette = std::sync::Arc::new(winc_theme::DARK.clone());
     app.relayout();
     shoot_v2(&mut app, "agent-v2-model-acp-hub-dark");
     let _ = app.close_agent_modal();
     shoot_v2(&mut app, "agent-v2-workspace-dark");
 
     // 9. 验证重构后的 `/system-prompt` 双标签审查工作台（浅色，6 枚长胶囊完整换行不丢「固定前缀 toks」）
-    app.palette = std::sync::Arc::new(crate::theme::LIGHT.clone());
+    app.palette = std::sync::Arc::new(winc_theme::LIGHT.clone());
     app.agent.modal = Some(AgentModal::Inspector(InspectorModalState {
         snapshot: SystemPromptSnapshot {
             session_id: "tab-active".into(),
@@ -654,7 +654,7 @@ fn v3_output_expand_minimal_diff_plan_delta_thought_preview_workspaces_and_scope
     let sb = app
         .agent_modal_scrollbar_at(track.x + 1.0, track.y + 4.0, 12.0)
         .expect("clicking tree scrollbar track should hit AgentModal scrollbar");
-    assert_eq!(sb.0, crate::layout::Scrollbar::AgentModal);
+    assert_eq!(sb.0, winc_layout::Scrollbar::AgentModal);
     app.drag_agent_modal_scrollbar(track.y + 4.0, sb.1);
     if let Some(AgentModal::Tree(t)) = app.agent.modal.as_ref() {
         assert_eq!(t.scroll, 0, "dragging scrollbar to top should jump scroll to 0");

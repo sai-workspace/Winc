@@ -8,7 +8,7 @@ use winc_agent::transcript::ToolLabelStyle;
 use crate::app::agent::AgentHit;
 use crate::app::agent::fold_state::{INITIAL_READ_PREVIEW_LINES, READ_REVEAL_STEP};
 use crate::app::App;
-use crate::theme::Palette;
+use winc_theme::Palette;
 use crate::view::ui_text_small;
 
 /// 绘制借鉴 `agy-tui/src/ui/rows/fold.rs` 的多按钮行内操作条：

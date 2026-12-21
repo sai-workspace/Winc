@@ -22,7 +22,7 @@ use crate::app::agent::{
 };
 use crate::app::Focus;
 use crate::field::TextField;
-use crate::layout::SidebarView;
+use winc_layout::SidebarView;
 
 fn sample_png_base64() -> String {
     let (w, h) = (16u32, 16u32);

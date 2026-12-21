@@ -142,8 +142,8 @@ fn draw_single_line_field(
         ui_text(frame, app, area.x, area, &shown, p.text_dim, area);
 
         // 没有文本时，光标绘制在占位文本左侧，不覆盖占位文本的第一个字符。
-        if focused && app.blink.visible {
-            draw_field_caret(frame, p, area.x - 3.0, area, area.inset(-3.0, 0.0));
+        if focused {
+            draw_field_caret(app, frame, p, area.x - 3.0, area, area.inset(-3.0, 0.0));
         }
 
         return focused.then(|| caret_rect(area.x));
@@ -202,8 +202,8 @@ fn draw_single_line_field(
     }
 
     // 有选区时不显示光标，选区本身已指示位置。
-    if let Some(caret) = caret.filter(|_| focused && app.blink.visible && from == to) {
-        draw_field_caret(frame, p, caret, area, area.inset(-3.0, 0.0));
+    if let Some(caret) = caret.filter(|_| focused && from == to) {
+        draw_field_caret(app, frame, p, caret, area, area.inset(-3.0, 0.0));
     }
 
     focused.then(|| caret_rect(caret.unwrap_or(x)))

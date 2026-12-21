@@ -6,7 +6,7 @@ use super::ui;
 use crate::app::App;
 use crate::app::agent::{AgentHit, workspace_mode::WorkspaceAction as Action};
 use crate::icons;
-use crate::theme::RADIUS_ROW;
+use winc_theme::RADIUS_ROW;
 use crate::view::{center, ui_text, ui_text_small};
 use cpui_render::{Font, Frame, Rect};
 

@@ -10,7 +10,7 @@ use crate::app::agent::subagent_view::{ChildAgentViewSource, ChildViewHit};
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use crate::theme::Palette;
+use winc_theme::Palette;
 use crate::view::{ButtonRole, draw_action_button, truncate_end, ui_text_small};
 
 /// 估算子 Agent 视图顶部横幅（含可选多子代理切换行）占据的总高度。

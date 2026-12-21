@@ -238,7 +238,7 @@ fn multi_acp_tabs_survive_backend_switch_and_isolate_background_events() {
         "header '+' button must sit beside the left tabs/switcher and left of right-side tools"
     );
 
-    app.palette = Arc::new(crate::theme::DARK.clone());
+    app.palette = Arc::new(winc_theme::DARK.clone());
     app.relayout();
     shoot_v4(&mut app, "agent-v4-multi-acp-tabs-dark");
 
@@ -392,12 +392,12 @@ fn assistant_reply_removes_copy_icon_and_supports_drag_select_copy() {
 
     // 4. 亮色与暗色选区高亮视觉回归截图
     shoot_v4(&mut app, "agent-v4-reply-selection-light");
-    app.palette = Arc::new(crate::theme::DARK.clone());
+    app.palette = Arc::new(winc_theme::DARK.clone());
     app.relayout();
     shoot_v4(&mut app, "agent-v4-reply-selection-dark");
 
     // 5. 执行 Action::Copy 复制选中内容并校验右键菜单可用
-    assert!(app.run_action(crate::keymap::Action::Copy));
+    assert!(app.run_action(winc_keymap::Action::Copy));
     assert_eq!(app.clipboard.copied.as_deref(), Some(selected.as_str()));
 
     right_click(&mut app, (text_box.rect.x + 40.0, text_box.rect.y + 10.0));
@@ -409,7 +409,7 @@ fn assistant_reply_removes_copy_icon_and_supports_drag_select_copy() {
     app.overlays.context_menu = None;
 
     // 6. Action::SelectAll 全选整条回复；点击面板空白处清空选区
-    assert!(app.run_action(crate::keymap::Action::SelectAll));
+    assert!(app.run_action(winc_keymap::Action::SelectAll));
     let full = app.agent_selected_text().expect("full reply selected");
     assert!(full.contains("第一段") && full.contains("右键复制"));
 

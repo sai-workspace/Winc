@@ -13,7 +13,7 @@ use crate::app::agent::model_picker::{
 use crate::app::agent::AgentHit;
 use crate::app::App;
 use crate::icons::{self, Direction};
-use crate::theme::SCROLLBAR_THUMB;
+use winc_theme::SCROLLBAR_THUMB;
 use crate::view::agent::modals::draw_modal_scrollbar;
 use crate::view::agent::{model_logo, ui};
 use crate::view::{center, truncate_end, ui_text, ui_text_small};

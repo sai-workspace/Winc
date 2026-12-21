@@ -6,7 +6,7 @@ use cpui_render::{Color, Font, Frame, Rect};
 use super::ui;
 use crate::app::App;
 use crate::app::agent::AgentHit;
-use crate::theme::RADIUS_ROW;
+use winc_theme::RADIUS_ROW;
 use crate::view::{truncate_end, ui_text_small};
 
 /// 侧栏 Bots 单行高度（逻辑像素）。
