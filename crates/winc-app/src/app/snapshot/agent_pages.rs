@@ -151,6 +151,13 @@ fn use_rail_and_return_to_draft() {
     let (mut app, _) = fixture("agent-page-rail", true);
     press(&mut app, AgentHit::Workspace(W::Settings));
     assert_eq!(app.hub_page(), Some(Tab::Settings));
+    let context = Setting::AgentAutoAttachActive;
+    let toggle = AgentHit::Personal(H::Action(A::Setting(SettingKey(context))));
+    assert!(app.switch_on(context));
+    press(&mut app, toggle);
+    assert_eq!(app.config.agent_auto_attach_active, Some(false));
+    press(&mut app, toggle);
+    assert!(app.switch_on(context));
     let key = Setting::AgentSubmitWithEnter;
     let old = app.switch_on(key);
     press(

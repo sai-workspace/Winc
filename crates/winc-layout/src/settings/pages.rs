@@ -508,6 +508,7 @@ impl SettingsPage {
                         vec![
                             S::AgentEnabled,
                             S::AgentSubmitWithEnter,
+                            S::AgentAutoAttachActive,
                             S::AgentBridgeWincAi,
                             S::AgentConnect,
                             S::AgentPromptConfig,

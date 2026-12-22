@@ -485,10 +485,6 @@ impl App {
             AgentHit::ComposerExpandPaste(idx) => self.expand_composer_pasted_block(idx),
             AgentHit::ComposerRemovePaste(idx) => self.remove_composer_pasted_block(idx),
             AgentHit::ComposerAttachContext => self.pick_agent_attachment(),
-            AgentHit::ComposerToggleAutoAttach => {
-                self.agent.auto_attach_active = !self.agent.auto_attach_active;
-                self.request_redraw();
-            }
             AgentHit::ComposerRemoveContext(idx) => {
                 if idx < self.agent.attached_contexts.len() {
                     self.agent.attached_contexts.remove(idx);

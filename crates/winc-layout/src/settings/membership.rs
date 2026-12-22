@@ -174,6 +174,7 @@ impl Setting {
             | S::AiVerifyCertificate
             | S::AgentEnabled
             | S::AgentSubmitWithEnter
+            | S::AgentAutoAttachActive
             | S::AgentBridgeWincAi
             | S::AgentConnect
             | S::AgentPromptConfig

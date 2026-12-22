@@ -576,6 +576,8 @@ pub struct Config {
     pub agent_enabled: Option<bool>,
     /// Agent 输入框是否用 Enter 直接发送（Shift+Enter 换行），默认为是。
     pub agent_submit_with_enter: Option<bool>,
+    /// 发送消息时是否自动附加焦点文件路径和光标行号，默认开启。
+    pub agent_auto_attach_active: Option<bool>,
     /// 是否将 `ai.*` 配置自动桥接为 Agent 的默认供应商，默认为是。
     pub agent_bridge_winc_ai: Option<bool>,
     /// Agent 默认后端（如 `builtin` / `agy` / `codex` / `claude`）。

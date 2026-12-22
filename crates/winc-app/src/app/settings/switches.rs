@@ -92,6 +92,7 @@ impl App {
             Setting::AiVerifyCertificate => self.config.ai_verify_certificate != Some(false),
             Setting::AgentEnabled => self.config.agent_enabled == Some(true),
             Setting::AgentSubmitWithEnter => self.config.agent_submit_with_enter != Some(false),
+            Setting::AgentAutoAttachActive => self.config.auto_attach_active_editor(),
             Setting::AgentBridgeWincAi => self.config.agent_bridge_winc_ai != Some(false),
             Setting::SystemTitleBar => self.config.ui_native_title_bar == Some(true),
             Setting::GitModule => self.git_enabled(),
@@ -317,6 +318,7 @@ impl App {
             Setting::LspModule => self.config.lsp_enabled = Some(on),
             Setting::AgentEnabled => self.config.agent_enabled = Some(on),
             Setting::AgentSubmitWithEnter => self.config.agent_submit_with_enter = Some(on),
+            Setting::AgentAutoAttachActive => self.config.agent_auto_attach_active = Some(on),
             Setting::AgentBridgeWincAi => self.config.agent_bridge_winc_ai = Some(on),
             Setting::PluginsModule => self.config.plugins_enabled = Some(on),
             Setting::DebugModule => {

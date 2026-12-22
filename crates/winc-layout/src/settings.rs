@@ -462,6 +462,8 @@ pub enum Setting {
     AgentEnabled,
     /// 在 Agent 对话框按 Enter 直接发送消息（`agent.submitWithEnter`）。
     AgentSubmitWithEnter,
+    /// 发送消息时自动附加焦点文件路径和光标行号。
+    AgentAutoAttachActive,
     /// 将 Winc AI 接口、密钥与模型共享给内置 Agent 内核（`agent.bridgeWincAi`）。
     AgentBridgeWincAi,
     /// 打开 Agent API 供应商接入与 ACP 路由管理面板（`/connect`）。

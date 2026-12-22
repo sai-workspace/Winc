@@ -111,6 +111,7 @@ impl Setting {
             | Setting::AiVerifyCertificate
             | Setting::AgentEnabled
             | Setting::AgentSubmitWithEnter
+            | Setting::AgentAutoAttachActive
             | Setting::AgentBridgeWincAi
             | Setting::TrimTrailingWhitespace
             | Setting::InsertFinalNewline

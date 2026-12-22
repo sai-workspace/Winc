@@ -91,7 +91,7 @@ pub(super) fn build_composer_field_highlights(
         .collect()
 }
 
-/// 在输入台卡片上方绘制当前焦点文件胶囊与手动附加的文件、选区与诊断上下文胶囊条。
+/// 在输入台卡片上方绘制手动附加的文件、选区与诊断上下文胶囊条。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -118,89 +118,6 @@ pub(super) fn draw_attached_context_chips(
     };
     let font = Font::ui(app.fonts.ui_small);
     let mut cx = card.x + 12.0;
-
-    // 1. 当前焦点编辑器文件自动附带胶囊（点击切换是否随消息自动附带）
-    if app.agent.child_view.is_none()
-        && let Some((badge, diag_count)) = app.active_editor_context_badge()
-    {
-        let avail = card.right() - cx - 12.0;
-        if avail >= 64.0 {
-            let on = app.agent.auto_attach_active;
-            let hov = hover == Some(AgentHit::ComposerToggleAutoAttach);
-            let (clean_path, _, line_suffix) = split_path_and_line_range(&badge);
-            let icon_name = if clean_path.is_empty() {
-                badge.split(':').next().unwrap_or(&badge)
-            } else {
-                &clean_path
-            };
-            let base_name = compact_file_display_name(icon_name);
-            let diag_suffix = (diag_count > 0).then(|| format!(" · {diag_count}"));
-            let line_w = line_suffix.as_deref().map_or(0.0, |s| frame.measure(font, s));
-            let diag_w = diag_suffix.as_deref().map_or(0.0, |s| frame.measure(font, s));
-            let lbl = truncate_end(
-                frame,
-                &base_name,
-                app.fonts.ui_small,
-                (avail - 44.0 - line_w - diag_w).clamp(18.0, 168.0),
-            );
-            let w = (24.0 + frame.measure(font, &lbl) + line_w + diag_w + 20.0).min(avail);
-            let cr = Rect::new(cx, y, w, 22.0);
-            let tint = if diag_count > 0 { p.warning } else { p.accent };
-            let (bg, bd) = if on {
-                let bg = ui::tinted_surface(
-                    surface,
-                    tint,
-                    if hov {
-                        if p.dark { 0.22 } else { 0.14 }
-                    } else if p.dark {
-                        0.14
-                    } else {
-                        0.08
-                    },
-                );
-                let bd = if hov {
-                    tint
-                } else {
-                    ui::tinted_surface(surface, tint, if p.dark { 0.34 } else { 0.24 })
-                };
-                (bg, bd)
-            } else {
-                let bg = if hov { p.hover } else { ui::soft_surface(p) };
-                let bd = if hov { p.text_dim } else { ui::hairline(p) };
-                (bg, bd)
-            };
-            ui::draw_bordered_card(frame, cr, 6.0, bd, bg, card);
-
-            let cy = cr.y + cr.h / 2.0;
-            let tx = draw_file_icon(frame, p, (cr.x + 6.0, cy), icon_name, card) + 4.0;
-            let text_ink = if hov || on {
-                p.text
-            } else if diag_count > 0 {
-                p.warning
-            } else {
-                p.text_dim
-            };
-            let mut next_x = ui_text_small(frame, app, tx, cr, &lbl, text_ink, card);
-            if let Some(suf) = line_suffix.as_deref() {
-                let suf_ink = if on { p.accent } else { p.text_dim };
-                next_x = ui_text_small(frame, app, next_x, cr, suf, suf_ink, card);
-            }
-            if let Some(diag) = diag_suffix.as_deref() {
-                ui_text_small(frame, app, next_x, cr, diag, p.warning, card);
-            }
-            icons::checkbox(
-                frame,
-                (cr.right() - 10.0, cy),
-                on.then_some(true),
-                p.accent_fill,
-                p.text_dim.alpha(0.58),
-                p.text_on_accent,
-                card,
-            );
-            app.hits.agent.push(cr.intersect(outer_clip), AgentHit::ComposerToggleAutoAttach);
-            cx = cr.right() + 6.0;
-        }
-    }
 
     for (idx, ctx) in app.agent.attached_contexts.iter().enumerate() {
         let avail = card.right() - cx - 12.0;

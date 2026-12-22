@@ -547,7 +547,7 @@ impl App {
                 item(Cmd::AttachFile, true),
                 item(
                     Cmd::AttachActiveEditor,
-                    self.active_editor_context_badge().is_some(),
+                    self.editor.active().is_some_and(|doc| doc.shows_text()),
                 ),
                 item(Cmd::ToggleComposerExpand, true),
             ]);

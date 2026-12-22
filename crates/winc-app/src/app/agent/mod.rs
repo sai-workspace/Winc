@@ -204,8 +204,6 @@ pub struct AgentState {
     pub(crate) input_history: Vec<String>,
     /// 输入器附加的编辑器上下文胶囊（文件、选区、LSP 诊断）。
     pub(crate) attached_contexts: Vec<AttachedContext>,
-    /// 是否自动附加当前焦点编辑器选区或文件摘要。
-    pub(crate) auto_attach_active: bool,
     /// 输入器附加的待发截图列表。
     pub(crate) attached_images: Vec<AttachedImage>,
     /// 本草稿内单调递增的图片占位编号（生成 `[图片 #1]`、`[图片 #2]`）。
@@ -441,7 +439,6 @@ impl Default for AgentState {
             composer,
             input_history,
             attached_contexts: Vec::new(),
-            auto_attach_active: true,
             attached_images: Vec::new(),
             next_image_seq: 0,
             composer_committed_atoms: Vec::new(),

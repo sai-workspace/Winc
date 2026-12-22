@@ -27,6 +27,7 @@ impl Setting {
         let text = match self {
             Setting::AgentEnabled => Some(t!("settings-agent-enabled-desc")),
             Setting::AgentSubmitWithEnter => Some(t!("settings-agent-submit-enter-desc")),
+            Setting::AgentAutoAttachActive => Some(t!("settings-agent-auto-attach-active-desc")),
             Setting::AgentBridgeWincAi => Some(t!("settings-agent-bridge-winc-ai-desc")),
             Setting::AgentConnect => Some(t!("settings-agent-connect-desc")),
             Setting::AgentPromptConfig => Some(t!("settings-agent-prompt-config-desc")),

@@ -28,6 +28,13 @@ pub(super) fn draw(pane: &mut Pane<'_, '_>) {
         "按 Enter 发送",
         "关闭后使用 Shift + Enter 发送",
     );
+    let context = Setting::AgentAutoAttachActive;
+    switch(
+        pane,
+        context,
+        context.label(),
+        context.description().as_deref().unwrap_or_default(),
+    );
     switch(
         pane,
         Setting::AgentBridgeWincAi,

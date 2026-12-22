@@ -18,6 +18,18 @@ use super::App;
 use crate::app::Focus;
 use crate::field::TextField;
 
+/// 【Winc Agent】【消息回放】识别 text 开头的自动位置标记，返回去掉标记和分隔空行的正文。
+pub(crate) fn strip_active_editor_tag(text: &str) -> Option<&str> {
+    let (header, body) = text.strip_prefix("<active_editor ")?.split_once("/>")?;
+    let (_, file) = header.split_once("file=\"")?;
+    file.split_once('"')?;
+    Some(
+        body.strip_prefix("\n\n")
+            .or_else(|| body.strip_prefix("\r\n\r\n"))
+            .unwrap_or(body),
+    )
+}
+
 /// 对话输入器中用户或编辑器附加的结构化上下文胶囊。
 #[derive(Debug, Clone)]
 pub(crate) struct AttachedContext {
@@ -56,35 +68,6 @@ pub(crate) struct InlineEditState {
 }
 
 impl App {
-    /// 读取当前焦点的活跃文件名称与选区行范围摘要，用于输入栏自适应上下文芯片。
-    pub(crate) fn active_editor_context_badge(&self) -> Option<(String, usize)> {
-        let doc = self.editor.active()?;
-        if !doc.shows_text() {
-            return None;
-        }
-        let name = doc
-            .path
-            .as_deref()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .unwrap_or("未命名")
-            .to_string();
-        let text = doc.text();
-        let (from, to) = (doc.selection.from(), doc.selection.to());
-        let l1 = text.line_of(from) + 1;
-        let l2 = text.line_of(to) + 1;
-        let diag_count = doc
-            .lsp_diagnostics(0..usize::MAX)
-            .filter(|(_, d)| matches!(d.severity, Some(Severity::Error | Severity::Warning)))
-            .count();
-        let label = if from != to {
-            format!("{name}:{l1}-{l2}")
-        } else {
-            format!("{name}:{l1}")
-        };
-        Some((label, diag_count))
-    }
-
     /// 将当前活跃文档或选区捕获为可删除的上下文胶囊并加入输入器。
     pub(crate) fn attach_active_editor_context(&mut self) {
         let Some(doc) = self.editor.active() else {
@@ -243,9 +226,9 @@ impl App {
             }
         }
 
-        // 2. 若未手动附加胶囊且开启自动附带当前文件，向后端补充光标位置上下文（不污染用户展示气泡）
+        // 2. 【Winc Agent】【焦点文件】仅在没有手动上下文时向模型附加文件位置，保留原始显示文本
         if blocks.is_empty()
-            && self.agent.auto_attach_active
+            && self.config.auto_attach_active_editor()
             && let Some(doc) = self.editor.active()
             && doc.shows_text()
             && let Some(path) = doc.path.as_deref()

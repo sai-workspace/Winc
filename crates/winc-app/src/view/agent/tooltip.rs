@@ -425,13 +425,6 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             }
             crate::app::agent::image_viewer::ImageViewerHit::Stage => String::new(),
         },
-        AgentHit::ComposerToggleAutoAttach => {
-            if app.agent.auto_attach_active {
-                "已开启：自动附带当前编辑器文件与诊断（点击关闭）".to_owned()
-            } else {
-                "已关闭：点击恢复自动附带当前编辑器上下文".to_owned()
-            }
-        }
         AgentHit::ComposerPickMode => {
             let label = app.agent_mode_label();
             format!("切换执行权限模式（当前：{label}）")

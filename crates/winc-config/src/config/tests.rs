@@ -141,6 +141,7 @@ fn agent_config_round_trip() {
     let config = Config {
         agent_enabled: Some(true),
         agent_submit_with_enter: Some(false),
+        agent_auto_attach_active: Some(false),
         agent_bridge_winc_ai: Some(false),
         agent_backend: Some("builtin".to_string()),
         ..Config::default()
@@ -148,6 +149,11 @@ fn agent_config_round_trip() {
     let (parsed, problems) = Config::parse(&config.to_json());
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(parsed, config);
+    assert!(!parsed.auto_attach_active_editor());
+    let mut restored = parsed;
+    restored.unset("agent.autoAttachActive");
+    assert!(restored.auto_attach_active_editor());
+    assert!(!restored.is_set("agent.autoAttachActive"));
 }
 
 /// 代理地址：协议省略时补上 HTTP 并且必须写端口，末尾可以带 `/`；无效的地址留在配置中供修改，

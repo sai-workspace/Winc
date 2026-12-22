@@ -1,12 +1,13 @@
 //! 【Winc Agent】【用户消息富文本与附件引用解析器】
 //! 专职解析用户输入与会话回放中的结构化上下文引用和内联语义令牌：
-//! 1. 提取会话恢复/发包中的 `<selection>`、`<file_context>`、`<lsp_diagnostics>` 与 `<active_editor>` XML 块为干净胶囊；
+//! 1. 将选区、文件与诊断转换为附件胶囊，隐藏自动附加的编辑器位置；
 //! 2. 切分正文内的 `@file`（含 `:line` / `:start-end` 与带空格引号 `@"..."`）、`#skill`、`[LSP 诊断 (...)]` 与 `[图片 #N]`；
 //! 3. 提供输入台实时内联高亮区间扫描（`find_composer_highlight_spans`）与吸顶条/概览轨道单行净化摘要（`summarize_user_text`）。
 
 use crate::app::agent::composer_atoms::{
     ComposerAtomKind, ComposerAtomSpan, find_composer_atom_spans,
 };
+use crate::app::agent::ide_bridge::strip_active_editor_tag;
 
 /// 顶部上下文附件胶囊类别（源自 `<selection>` / `<file_context>` / `<lsp_diagnostics>` 回放块）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +85,6 @@ pub(super) struct ParsedUserMessage {
 /// - 结构化 [`ParsedUserMessage`]
 pub(super) fn parse_user_message(raw: &str) -> ParsedUserMessage {
     let mut attachments: Vec<UserAttachmentChip> = Vec::new();
-    let mut active_editor_chip: Option<UserAttachmentChip> = None;
     let mut rest = raw;
 
     // 1. 循环剥离消息头部成对或自闭合的内置上下文 XML 标签块
@@ -112,21 +112,12 @@ pub(super) fn parse_user_message(raw: &str) -> ParsedUserMessage {
             rest = after;
             continue;
         }
-        if let Some((chip, after)) = consume_active_editor_tag(trimmed) {
-            active_editor_chip = Some(chip);
+        if let Some(after) = strip_active_editor_tag(trimmed) {
             rest = after;
             continue;
         }
         rest = trimmed;
         break;
-    }
-
-    // 2. 若仅有自动附带的 `<active_editor>` 且正文为空，保留其为参考文件胶囊
-    if attachments.is_empty()
-        && rest.trim().is_empty()
-        && let Some(chip) = active_editor_chip
-    {
-        attachments.push(chip);
     }
 
     ParsedUserMessage {
@@ -390,24 +381,6 @@ fn consume_paired_xml_block<'a>(
     Some((chip, after))
 }
 
-fn consume_active_editor_tag(input: &str) -> Option<(UserAttachmentChip, &str)> {
-    if !input.starts_with("<active_editor ") {
-        return None;
-    }
-    let end = input.find("/>")?;
-    let header = &input["<active_editor ".len()..end];
-    let file = extract_xml_attr(header, "file")?;
-    let line = extract_xml_attr(header, "cursor_line").and_then(|s| s.parse::<usize>().ok());
-    let chip = UserAttachmentChip {
-        kind: UserAttachmentKind::File,
-        label: compact_file_display_name(&file),
-        line_suffix: line.map(|l| format!(":{l}")),
-        open_path: Some(file),
-        open_line: line,
-    };
-    Some((chip, &input[end + 2..]))
-}
-
 fn extract_xml_attr(header: &str, key: &str) -> Option<String> {
     let needle = format!("{key}=\"");
     let start = header.find(&needle)? + needle.len();
@@ -602,6 +575,23 @@ fn is_mention_stop_punct(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 【Winc Agent】【消息回放】无参数，验证自动上下文在有无正文时均不生成可见附件，无返回值。
+    #[test]
+    fn active_editor_is_hidden_even_without_message_text() {
+        let tag = r#"<active_editor file="src/main.rs" cursor_line="7" />"#;
+        for body in ["", "解释这段代码"] {
+            let raw = format!("{tag}\n\n{body}");
+            let parsed = parse_user_message(&raw);
+            assert!(parsed.attachments.is_empty());
+            assert_eq!(parsed.body, body);
+            assert_eq!(summarize_user_text(&raw), body);
+        }
+        let legacy = "<active_editor file=\"a b.rs\"/>\r\n\r\n正文";
+        assert_eq!(strip_active_editor_tag(legacy), Some("正文"));
+        assert_eq!(strip_active_editor_tag("正文中的 <active_editor />"), None);
+        assert_eq!(strip_active_editor_tag("<active_editor />"), None);
+    }
 
     /// 【Winc Agent】【图片引用】验证繁体标记对应的缩略图及越界处理，无参数和返回值。
     #[test]

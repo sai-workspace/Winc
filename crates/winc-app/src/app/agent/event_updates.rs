@@ -9,6 +9,24 @@ use winc_agent::transcript::short_id;
 
 use super::App;
 use super::async_turn::is_terminal_tool_status;
+use super::ide_bridge::strip_active_editor_tag;
+
+/// 【Winc Agent】【消息回放】按原时间 `sent_at_ms` 将 `text` 与 `images` 合并至 `transcript`，隐藏自动附加的文件位置，无返回值。
+fn append_user_chunk(
+    transcript: &mut winc_agent::Transcript,
+    text: &str,
+    images: Vec<winc_agent::acp::ToolImage>,
+    sent_at_ms: Option<i64>,
+) {
+    // 1. 【Winc Agent】【消息回放】先合并分段，兼容标记与正文分开发送
+    transcript.append_user_chunk_at(text, images, sent_at_ms);
+    // 2. 【Winc Agent】【消息回放】复制、编辑与复用消息均读取同一份展示文本
+    if let Some(entry) = transcript.entries.last_mut()
+        && let Some(body) = strip_active_editor_tag(&entry.text)
+    {
+        entry.text.drain(..entry.text.len() - body.len());
+    }
+}
 
 impl App {
     /// 将单条流式 `SessionUpdate` 写入当前前台标签的对话流、计划与改动文件状态。
@@ -17,8 +35,12 @@ impl App {
     /// - `update`: ACP 会话增量更新载荷
     pub(super) fn handle_foreground_agent_update(&mut self, update: SessionUpdate) {
         match update {
-            SessionUpdate::UserMessageChunk { text, images, sent_at_ms } => {
-                self.agent.transcript.append_user_chunk_at(&text, images, sent_at_ms);
+            SessionUpdate::UserMessageChunk {
+                text,
+                images,
+                sent_at_ms,
+            } => {
+                append_user_chunk(&mut self.agent.transcript, &text, images, sent_at_ms);
             }
             SessionUpdate::AgentThoughtChunk(text) => {
                 if !self.agent.connecting && !text.is_empty() {
@@ -290,8 +312,12 @@ impl App {
         };
         slot.last_activity = Instant::now();
         match update {
-            SessionUpdate::UserMessageChunk { text, images, sent_at_ms } => {
-                slot.transcript.append_user_chunk_at(&text, images, sent_at_ms);
+            SessionUpdate::UserMessageChunk {
+                text,
+                images,
+                sent_at_ms,
+            } => {
+                append_user_chunk(&mut slot.transcript, &text, images, sent_at_ms);
             }
             SessionUpdate::AgentThoughtChunk(text) => {
                 if !slot.connecting && !text.is_empty() {

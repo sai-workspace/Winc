@@ -4,7 +4,100 @@ use super::*;
 use crate::app::agent::{AgentDropTarget, AgentFocus};
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::app::{DropZone, Focus};
-use winc_agent::acp::{ConfigChoice, ConfigOption};
+use winc_agent::acp::{AcpEvent, ConfigChoice, ConfigOption, SessionUpdate};
+
+/// 【Winc Agent】【焦点文件】无参数，验证设置保存、静默附加和手动引用互不干扰，无返回值。
+#[test]
+fn active_editor_context_follows_settings_and_keeps_manual_attachments_visible() {
+    let dir = sample_folder("composer-active-context");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let path = dir.join("config.json");
+    app.store.config_path = Some(path.clone());
+    let key = Setting::AgentAutoAttachActive;
+    let text = "检查当前代码";
+
+    // 1. 【Winc Agent】【焦点文件】默认只向模型补充位置，正文已经包含路径时跳过
+    assert!(app.switch_on(key));
+    let (prompt, display) = app.build_prompt_and_display_with_attachments(text);
+    assert_eq!(
+        prompt,
+        format!("<active_editor file=\"short.rs\" cursor_line=\"1\" />\n\n{text}")
+    );
+    assert_eq!(display, text);
+    let (prompt, _) = app.build_prompt_and_display_with_attachments("检查 short.rs");
+    assert_eq!(prompt, "检查 short.rs");
+
+    // 2. 【Winc Agent】【焦点文件】通过设置页关闭后，当前窗口和磁盘配置立即生效
+    app.open_settings();
+    app.settings.motion = None;
+    app.settings_show_page(SettingsPage::Ai);
+    shoot_if_asked(&mut app, "settings-active-editor");
+    let control = app.settings_layout().row(key).unwrap().control;
+    click(
+        &mut app,
+        (control.x + control.w / 2.0, control.y + control.h / 2.0),
+    );
+    assert!(!app.switch_on(key));
+    assert!(app.settings.changed.contains(&key));
+    let (saved, problems) = Config::load_from(&path);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(saved.agent_auto_attach_active, Some(false));
+    let (prompt, display) = app.build_prompt_and_display_with_attachments(text);
+    assert_eq!(prompt, text);
+    assert_eq!(display, text);
+
+    // 3. 【Winc Agent】【焦点文件】关闭自动附加仍可手动添加文件，恢复默认后不重复附加
+    app.close_settings();
+    app.settings.motion = None;
+    app.attach_active_editor_context();
+    app.agent.motion = None;
+    paint(&mut app);
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::ComposerRemoveContext(0))
+            .is_some()
+    );
+    app.settings_reset(key);
+    assert!(app.switch_on(key));
+    let (prompt, display) = app.build_prompt_and_display_with_attachments(text);
+    assert!(prompt.starts_with("<file_context "));
+    assert!(!prompt.contains("<active_editor "));
+    assert_eq!(display, format!("@short.rs:1\n{text}"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 【Winc Agent】【焦点文件】无参数，验证分段回放后复制和编辑使用原始正文，无返回值。
+#[test]
+fn active_editor_replay_keeps_user_text_and_manual_references() {
+    let mut app = blank_app(false);
+    app.agent.active_backend = "builtin".into();
+    app.agent.transcript.session_id = Some("editor-replay".into());
+    app.agent.connecting = false;
+    let body = "  对比 @src/lib.rs";
+    for part in [
+        "<active_editor file=\"src/main.rs\"",
+        " cursor_line=\"12\" />\n\n",
+        body,
+    ] {
+        app.handle_agent_acp_event(
+            "builtin",
+            AcpEvent::Update {
+                session_id: "editor-replay".into(),
+                update: SessionUpdate::UserMessageChunk {
+                    text: part.into(),
+                    images: Vec::new(),
+                    sent_at_ms: Some(123),
+                },
+            },
+        );
+    }
+    let entry = app.agent.transcript.entries.last().unwrap();
+    assert_eq!(entry.text, body);
+    assert_eq!(app.agent.transcript.user_sent_at(entry.id), Some(123));
+    app.begin_agent_history_edit(entry.id);
+    assert_eq!(app.agent.history_edit.as_ref().unwrap().field.text(), body);
+}
 
 /// 【Winc Agent】【显示宽度】验证宽度选择器与直接命令，并检查短对话的逐轮刻度和权限名称空间。
 #[test]
@@ -86,17 +179,15 @@ fn composer_keeps_workspace_below_card_and_actions_separate() {
         let card = hits.composer_card.unwrap();
         let workspace = hits.hit_rect(AgentHit::ComposerPickWorkspace).unwrap();
         let input = hits.hit_rect(AgentHit::ComposerInput).unwrap();
+        assert!(input.y > card.y && input.y - card.y <= 14.0);
         if dark {
             assert!(card.w <= 340.0, "expected a docked panel, got {card:?}");
-            let auto_chip = hits.hit_rect(AgentHit::ComposerToggleAutoAttach).unwrap();
-            assert!(auto_chip.y > card.y && auto_chip.bottom() <= input.y);
             let meter = hits.hit_rect(AgentHit::ComposerContextMeter).unwrap();
             assert!(meter.y >= card.bottom() && meter.right() <= card.right());
         } else {
             assert!(card.w >= 700.0);
             assert!(hits.hit_rect(AgentHit::ComposerPickModel).unwrap().w > 150.0);
             assert!(hits.hit_rect(AgentHit::ComposerPickEffort).unwrap().w > 40.0);
-            assert!(input.y > card.y && input.y - card.y <= 14.0);
         }
         assert!(workspace.y >= card.bottom());
         assert!(input.h >= 40.0);

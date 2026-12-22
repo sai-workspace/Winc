@@ -160,8 +160,6 @@ pub enum AgentHit {
     ComposerRemovePaste(usize),
     /// 点击输入台 `+` 打开系统文件选择器上传文件或图片。
     ComposerAttachContext,
-    /// 切换「自动附带当前文件选区与诊断」。
-    ComposerToggleAutoAttach,
     /// 移除第 `idx` 个已附加编辑器上下文胶囊。
     ComposerRemoveContext(usize),
     /// 点击输入台第 `idx` 张待发送图片缩略图打开查看原图。
@@ -471,7 +469,6 @@ impl AgentHit {
                 | Self::HistoryEditRemoveImage(_)
                 | Self::HistoryEditCancel
                 | Self::HistoryEditSubmit
-                | Self::ComposerToggleAutoAttach
                 | Self::ComposerPickMode
                 | Self::ComposerPickModel
                 | Self::ComposerPickEffort

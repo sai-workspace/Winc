@@ -219,7 +219,6 @@ fn composer_unified_winc_design_light_and_dark() {
     app.agent.maximized = true;
     app.relayout();
     app.agent.current_mode = "yolo".into();
-    app.agent.auto_attach_active = false;
     app.agent.transcript.context_used = 40_000;
     app.agent.transcript.context_window = 1_000_000;
     app.agent.config_options = vec![
@@ -254,12 +253,11 @@ fn composer_unified_winc_design_light_and_dark() {
         .finish_turn("DeepSeek-V4.1-Flash (Max)", "end_turn", None);
     app.focus = Focus::Agent(crate::app::AgentFocus::Composer);
 
-    // 1. 亮色聚焦空态（对应用户截图场景：完全放行 + 4% + 模型 + Max + 自动附带开关）
+    // 1. 亮色聚焦空态，打开文件时输入区不为自动上下文预留空间
     shoot_v18(&mut app, "agent-v18-composer-redesign-light-empty");
 
     // 2. 亮色聚焦就绪态（输入文案，主发送键呈现 Winc 品牌强调色）
     app.agent.composer.set_text("帮我补充单元测试并验证边界条件");
-    app.agent.auto_attach_active = true;
     shoot_v18(&mut app, "agent-v18-composer-redesign-light-ready");
 
     // 3. 暗色聚焦就绪态
