@@ -790,6 +790,8 @@ pub(super) const VSCODE: &[PresetRow] = &[
         &["shift+alt+i"],
     ),
     row(CursorUndo, Editor, &["cmd+u"], &["ctrl+u"]),
+    row(ScrollLineUp, Editor, &[], &["ctrl+up"]),
+    row(ScrollLineDown, Editor, &[], &["ctrl+down"]),
     row(
         ColumnSelectUp,
         Editor,

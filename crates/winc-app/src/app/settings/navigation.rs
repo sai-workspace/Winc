@@ -95,6 +95,7 @@ impl App {
                 self.settings.selected = first;
                 self.settings.before_search = Some((before, first));
             }
+            self.look_up_found_secrets();
         } else if let Some((before, first)) = self.settings.before_search.take()
             && self.settings.selected == first
         {
@@ -113,6 +114,17 @@ impl App {
             }
         }
         self.request_redraw();
+    }
+
+    /// 搜索结果中有系统凭据存储中的密钥时，查找它们是否已保存：结果不属于当前页时，打开页面时
+    /// 的查找没有覆盖到。
+    fn look_up_found_secrets(&mut self) {
+        let items = self.settings_items();
+        for secret in crate::credentials::AppSecret::ALL {
+            if items.contains(&secret.setting()) {
+                self.look_up_app_secret(secret);
+            }
+        }
     }
 
     /// 从搜索框进入结果列表：键盘焦点回到浮层，选中第一条结果；没有结果时不处理。搜索框为空时
@@ -179,7 +191,10 @@ impl App {
             self.settings.listed.refresh_plugin_filter();
             self.community_page_opened();
             self.plugin_updates_page_opened();
-            self.look_up_github_token();
+            self.look_up_app_secret(crate::credentials::AppSecret::GithubToken);
+        }
+        if page == SettingsPage::Ai {
+            self.look_up_app_secret(crate::credentials::AppSecret::AiApiKey);
         }
     }
 

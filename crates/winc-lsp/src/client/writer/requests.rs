@@ -9,6 +9,12 @@ pub(super) fn encode_request(out: &mut String, id: RequestId, uri: &str, request
             interactive::encode(out, id, uri, request);
             return;
         }
+        Request::Raw { method, params } => {
+            let _ = write!(out, r#"{{"jsonrpc":"2.0","id":{id},"method":"#);
+            json::string(out, method);
+            let _ = write!(out, r#","params":{params}}}"#);
+            return;
+        }
         Request::Hover(pos) => ("textDocument/hover", *pos),
         Request::Definition(pos) => ("textDocument/definition", *pos),
         Request::Navigate(kind, pos) => match kind.method() {

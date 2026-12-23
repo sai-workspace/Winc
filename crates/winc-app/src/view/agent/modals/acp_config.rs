@@ -17,7 +17,7 @@ use winc_theme::SCROLLBAR_THUMB;
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::ui;
 use crate::view::{
-    AREA_LINE, ButtonRole, draw_action_button, draw_area_field, draw_bar_field, truncate_end,
+    AREA_LINE, ButtonRole, draw_action_button, draw_ui_area, draw_bar_field, truncate_end,
     ui_text_small, wrap_area_field,
 };
 use winc_agent::acp::is_builtin_preset_id;
@@ -118,7 +118,7 @@ fn draw_acp_env_field(
             (box_r.h - 10.0).max(AREA_LINE),
         );
         let wrap = wrap_area_field(app, frame, text_area.w, tf, is_focus);
-        let caret = draw_area_field(
+        let caret = draw_ui_area(
             app,
             frame,
             text_area.intersect(clip),

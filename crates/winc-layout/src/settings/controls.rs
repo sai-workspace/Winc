@@ -86,6 +86,7 @@ impl Setting {
             | Setting::DiffIndentHeuristic
             | Setting::StatusBar
             | Setting::FullTabNames
+            | Setting::TabBarNavigation
             | Setting::CloseTabOnDoubleClick
             | Setting::RenameOnTabClick
             | Setting::NewFileOnDoubleClick
@@ -145,6 +146,7 @@ impl Setting {
             | Setting::PluginCheckUpdates
             | Setting::Plugin(_)
             | Setting::PluginHeader(_)
+            | Setting::PluginFilePage(..)
             | Setting::RemoteRememberPasswords
             | Setting::RemoteGitIdentity
             | Setting::TerminalCursorBlinking

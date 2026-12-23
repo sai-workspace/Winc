@@ -163,7 +163,7 @@ pub(super) fn draw_sides(app: &mut App, frame: &mut Frame<'_>) {
 /// 【Winc Agent】【版本管理】当 app 的仓库尚未就绪时，在 frame 的 tools 标签行保留 Git 入口，无返回值。
 fn draw_git_entry(app: &mut App, frame: &mut Frame<'_>, tools: Rect) {
     use winc_layout::SidebarView;
-    let tabs = app.sidebar_tabs();
+    let tabs: Vec<_> = app.sidebar_tabs().collect();
     let Some((last, _)) = tabs.last() else { return };
     if tabs.iter().any(|(_, tab)| *tab == SidebarView::Commit) {
         if app.commit_shown() {

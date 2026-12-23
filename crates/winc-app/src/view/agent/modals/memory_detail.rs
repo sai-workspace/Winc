@@ -12,7 +12,7 @@ use crate::app::App;
 use winc_theme::{Palette, SCROLLBAR_THUMB};
 use crate::view::agent::ui;
 use crate::view::{
-    AREA_LINE, ButtonRole, draw_action_button, draw_area_field, draw_bar_field, truncate_end,
+    AREA_LINE, ButtonRole, draw_action_button, draw_ui_area, draw_bar_field, truncate_end,
     ui_text_small, wrap_area_field,
 };
 
@@ -357,7 +357,7 @@ pub(super) fn draw_memory_editor_pane(
     );
     let wrap = wrap_area_field(app, frame, text_area.w, &mut ed.body, body_focus);
     let content_px = wrap.lines().max(1) as f32 * AREA_LINE;
-    let body_caret = draw_area_field(
+    let body_caret = draw_ui_area(
         app,
         frame,
         text_area,

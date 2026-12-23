@@ -25,7 +25,7 @@ const ITEM_GAP: f32 = STATUS_GAP - 2.0 * CRUMB_PAD;
 /// 状态栏右侧图标按钮的统一宽度（逻辑像素）。
 const ICON_BUTTON_W: f32 = icons::SIDEBAR_WIDTH + 2.0 * CRUMB_PAD;
 /// 状态栏右侧元素允许贴近左边界的最小留白（逻辑像素）；窄窗口下放不下的项直接隐藏。
-pub(super) const MIN_RIGHT_X: f32 = 6.0;
+const MIN_RIGHT_X: f32 = 6.0;
 /// 提示种类图标的墨迹宽度（逻辑像素），与图标的绘制大小 11×11 相同。
 const MARK_INK: f32 = 11.0;
 
@@ -86,6 +86,61 @@ const WARNING_MARK: char = '\u{E001}';
 /// 一个图标记号所占的宽度（逻辑像素）：与前文的间距 8、图标 11、图标与条数的间距 3。
 const MARK_ADVANCE: f32 = 22.0;
 
+/// 返回状态栏一组文字项按稳定数字宽度计的预留宽度（含项间距），用于窄窗口下优先保留内置状态。
+fn group_reserve(
+    frame: &mut Frame<'_>,
+    size: f32,
+    entries: &[(StatusKey, String, Option<StatusItem>)],
+) -> f32 {
+    if entries.is_empty() {
+        return 0.0;
+    }
+    let widest = widest_digit(frame, size);
+    entries
+        .iter()
+        .map(|(key, text, item)| entry_width(frame, size, widest, *key, text, *item).1 + STATUS_GAP)
+        .sum()
+}
+
+fn widest_digit(frame: &mut Frame<'_>, size: f32) -> char {
+    ('0'..='9')
+        .map(|digit| {
+            (
+                frame.measure(Font::ui(size), digit.encode_utf8(&mut [0; 4])),
+                digit,
+            )
+        })
+        .fold((0.0, '0'), |a, b| if b.0 > a.0 { b } else { a })
+        .1
+}
+
+fn entry_width(
+    frame: &mut Frame<'_>,
+    size: f32,
+    widest: char,
+    key: StatusKey,
+    text: &str,
+    item: Option<StatusItem>,
+) -> (f32, f32) {
+    let extra = match item {
+        Some(StatusItem::Branch | StatusItem::Worktree) => BRANCH_ICON + BRANCH_ARROW,
+        Some(StatusItem::Update) => UPDATE_ICON,
+        _ => 0.0,
+    };
+    // 下载的百分比按「100%」计宽：从个位数涨到 100 时按钮不变宽。
+    let stable: String = if key == StatusKey::Update && text.ends_with('%') {
+        format!("{widest}{widest}{widest}%")
+    } else {
+        text.chars()
+            .map(|c| if c.is_ascii_digit() { widest } else { c })
+            .collect()
+    };
+    (
+        measure_marked(frame, size, text) + extra,
+        measure_marked(frame, size, &stable) + extra,
+    )
+}
+
 /// 从 `right` 起向左绘制状态栏右侧的一组项，并把可点击项的命中区域追加到 `hits`。
 ///
 /// `group` 列出该组可能出现的全部项，`entries` 是本帧要显示的项，宽度与不透明度由 `motion`
@@ -106,35 +161,15 @@ fn draw_group(
 ) {
     let size = app.fonts.ui_small;
     // 占用宽度按最宽的数字计算每一位数字：光标移动时位数不变，宽度也不变。
-    let widest = ('0'..='9')
-        .map(|digit| {
-            (
-                frame.measure(Font::ui(size), digit.encode_utf8(&mut [0; 4])),
-                digit,
-            )
-        })
-        .fold((0.0, '0'), |a, b| if b.0 > a.0 { b } else { a })
-        .1;
+    let widest = widest_digit(frame, size);
     let entries = entries
         .into_iter()
         .map(|(key, text, item)| {
-            let extra = match item {
-                Some(StatusItem::Branch | StatusItem::Worktree) => BRANCH_ICON + BRANCH_ARROW,
-                Some(StatusItem::Update) => UPDATE_ICON,
-                _ => 0.0,
-            };
-            // 下载的百分比按「100%」计宽：从个位数涨到 100 时按钮不变宽。
-            let stable: String = if key == StatusKey::Update && text.ends_with('%') {
-                format!("{widest}{widest}{widest}%")
-            } else {
-                text.chars()
-                    .map(|c| if c.is_ascii_digit() { widest } else { c })
-                    .collect()
-            };
+            let (content, width) = entry_width(frame, size, widest, key, &text, item);
             StatusEntry {
                 key,
-                content: measure_marked(frame, size, &text) + extra,
-                width: measure_marked(frame, size, &stable) + extra,
+                content,
+                width,
                 text,
                 item,
             }
@@ -484,11 +519,19 @@ fn branch_parts(text: &str) -> (&str, Vec<git::track::Count>, &str) {
 /// 在 `right` 左边排一个统一宽度的图标按钮，`right` 左移按钮宽度与 [`ITEM_GAP`]（乘以
 /// `share`：开关模块时左边各项跟着滑动）；窄窗口下放不下时返回 `None`。
 pub(super) fn icon_slot(bar: Rect, right: &mut f32, share: f32) -> Option<(Rect, (f32, f32))> {
+    icon_slot_min(bar, right, share, bar.x + MIN_RIGHT_X)
+}
+
+/// 同 [`icon_slot`]，允许指定最左边界 `min_x`。
+fn icon_slot_min(bar: Rect, right: &mut f32, share: f32, min_x: f32) -> Option<(Rect, (f32, f32))> {
     let w = ICON_BUTTON_W;
     let x = *right - w;
     let pill = Rect::new(x, bar.y + 4.0, w, bar.h - 8.0);
+    if pill.x < min_x {
+        return None;
+    }
     *right -= (w + ITEM_GAP) * share;
-    (pill.x >= bar.x + MIN_RIGHT_X).then_some((pill, (x + w / 2.0, bar.y + bar.h / 2.0)))
+    Some((pill, (x + w / 2.0, bar.y + bar.h / 2.0)))
 }
 
 /// 调试会话进行中或正在构建时，在状态栏绘制紧凑的状态胶囊；点击重新呼出调试面板。
@@ -574,5 +617,31 @@ fn draw_agent_toggle(
     }
     if enabled {
         hits.push((pill, item));
+    }
+}
+
+/// 绘制状态栏上插件面板页面的开关：每个面板页面一个，从左到右按插件和页面的顺序排列。图标是
+/// 页面自己的图标，页面显示在面板中时亮，否则灰。`right` 是左边剩下的右沿，画完后左移，位置
+/// 记入 `hits`。
+fn draw_plugin_panel_toggles(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    right: &mut f32,
+    min_x: f32,
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
+    let p = &*app.palette;
+    for at in (0..app.plugin_panel_page_count()).rev() {
+        let Some((pill, center)) = icon_slot_min(bar, right, 1.0, min_x) else {
+            break;
+        };
+        let item = StatusItem::PluginPanel(at);
+        let hovered = app.pointer.hover == Hover::Status(item);
+        draw_button(frame, p, pill, bar, hovered, false);
+        let lit = app.plugin_panel_page_shown(at) || hovered;
+        let color = if lit { p.text } else { p.text_muted };
+        app.draw_panel_page_icon(frame, at, center, color, bar);
+        hits.push((pill.intersect(bar), item));
     }
 }

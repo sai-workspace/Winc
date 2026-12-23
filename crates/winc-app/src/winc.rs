@@ -148,6 +148,23 @@ impl RemoteCopy {
     }
 }
 
+type PluginFsOp = (
+    Option<WindowKey>,
+    String,
+    Box<dyn FnOnce() -> Result<crate::app::plugins::PluginOperation, String> + Send>,
+);
+
+#[derive(Default)]
+struct PendingPluginFs(RefCell<Vec<PluginFsOp>>);
+
+impl std::fmt::Debug for PendingPluginFs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PendingPluginFs")
+            .field(&self.0.borrow().len())
+            .finish()
+    }
+}
+
 /// 各窗口共用的一点状态：窗口通过它知道别的窗口开着什么、请本层做事、共用剪切的文件。
 ///
 /// 只在界面线程上用。配置、主题、最近列表不在这里：每个窗口各存一个副本，由 [`Winc`]
@@ -171,6 +188,11 @@ pub struct Shared {
     /// 各窗口已打开文档的路径（各窗口文档记录的写法，见 `Editor::document_path`）；每处理完
     /// 一个事件刷新一次。
     documents: RefCell<Vec<(WindowKey, PathBuf)>>,
+    /// 各窗口中尚未保存的插件文件页面所属插件；每处理完一个事件刷新一次。
+    dirty_plugin_pages: RefCell<Vec<(WindowKey, String)>>,
+    pending_plugin_fs: PendingPluginFs,
+    /// 正在执行目录替换/删除的插件及其引用计数，期间禁止重新启动进程。
+    fs_locked_plugins: RefCell<std::collections::HashMap<String, usize>>,
     /// 窗口的个数（含关着、等着从程序坞叫回来的窗口）。
     count: Cell<usize>,
     requests: RefCell<Vec<Request>>,
@@ -318,6 +340,31 @@ impl Shared {
     /// 是否还有别的窗口。
     pub fn others(&self) -> bool {
         self.count.get() > 1
+    }
+
+    /// 除 `except` 以外是否有窗口持有指定插件（`None` 表示任意插件）的未保存文件页面。
+    pub(crate) fn has_other_dirty_plugin_page(
+        &self,
+        except: Option<WindowKey>,
+        plugin: Option<&str>,
+    ) -> bool {
+        self.dirty_plugin_pages
+            .borrow()
+            .iter()
+            .any(|(key, id)| Some(*key) != except && plugin.is_none_or(|p| p == id))
+    }
+
+    /// 登记一个须先在所有窗口停止指定插件进程再执行的安装或移除操作。
+    pub(crate) fn queue_plugin_fs_op(
+        &self,
+        from: Option<WindowKey>,
+        plugin: String,
+        work: Box<dyn FnOnce() -> Result<crate::app::plugins::PluginOperation, String> + Send>,
+    ) {
+        self.pending_plugin_fs
+            .0
+            .borrow_mut()
+            .push((from, plugin, work));
     }
 
     /// 记录请求 `request`，由 [`Winc`] 在处理完当前事件后执行。
@@ -653,11 +700,18 @@ impl ApplicationHandler<Envelope> for Winc {
             UserEvent::PluginCommandFinished(done) => {
                 self.plugin_command_finished(event_loop, envelope.to, done);
             }
-            UserEvent::PluginsLoaded(started, catalog) => self.apply_plugins(started, catalog),
+            UserEvent::PluginsLoaded(started, seq, catalog) => {
+                self.apply_plugins(started, seq, catalog)
+            }
             UserEvent::RefreshPlugins => self.refresh_plugin_watch(),
+            UserEvent::PluginOperation(result) => {
+                self.deliver_plugin_operation(envelope.to, None, *result);
+            }
+            UserEvent::PluginFsOperation(plugin, result) => {
+                self.deliver_plugin_operation(envelope.to, Some(&plugin), *result);
+            }
             UserEvent::ThemesLoaded(started, loaded) => {
-                let (themes, problems) = *loaded;
-                self.apply_theme_reload(started, themes, problems);
+                self.apply_theme_reload(started, loaded.0, loaded.1);
             }
             // 连接由各窗口共用，每个窗口都处理。
             UserEvent::RemoteShells => {
@@ -685,6 +739,7 @@ impl ApplicationHandler<Envelope> for Winc {
                     crate::updates::check();
                 }
             }
+            UserEvent::PluginSecrets(done) => self.secrets_done(event_loop, envelope.to, done),
             event => {
                 // 发出事件的窗口已经关掉了：后台任务的结果没有窗口接收，直接丢弃。
                 if let Some(app) = self.recipient(envelope.to) {

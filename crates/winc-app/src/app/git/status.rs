@@ -9,7 +9,11 @@ impl App {
     /// 是否被忽略以 `git` 上次给出的忽略列表为准（[`GitState::is_ignored`]）。该列表只含未跟踪的
     /// 路径，因此已跟踪的文件即使匹配忽略规则，其改动仍然触发刷新。不在列表中的新文件触发一次
     /// 刷新，之后即出现在列表中；`.gitignore` 自身不被忽略，其改动触发的刷新会得到新的列表。
-    pub(in crate::app) fn git_paths_changed(&mut self, changes: &winc_editor::Changes) {
+    pub(in crate::app) fn git_paths_changed(
+        &mut self,
+        changes: &winc_editor::Changes,
+        origin: Option<&Path>,
+    ) {
         let winc_editor::Changes {
             ref paths,
             rescan,
@@ -29,25 +33,42 @@ impl App {
             }
             return;
         }
-        if self.git_repositories_changed(changes) {
+        if self.git_repositories_changed(changes, origin) {
             self.git_rediscover_with(rescan || repository);
         }
         let Some(root) = self.git.root.as_deref() else {
             return;
         };
-        let others = self.git.other_repositories_of(paths, root);
-        if rescan || git {
-            self.git.others_wanted = true;
+        let overlaps = |repo: &Path, dir: &Path| repo.starts_with(dir) || dir.starts_with(repo);
+        let mut others = self.git.other_repositories_of(paths, root);
+        let refresh = if rescan || git {
+            if let Some(dir) = origin {
+                for repo in &self.git.repositories {
+                    if repo != root && overlaps(repo, dir) && !others.contains(repo) {
+                        others.push(repo.clone());
+                    }
+                }
+                overlaps(root, dir)
+            } else {
+                self.git.others_wanted = true;
+                true
+            }
+        } else {
+            false
+        };
+        if refresh {
             self.git.refs_wanted |= rescan || !git_index_only;
             self.git.config_wanted |= rescan || git_config;
             self.schedule_git_refresh();
-        } else if paths
-            .iter()
-            .any(|p| p.starts_with(root) && !self.git.is_ignored(p))
+        } else if !rescan
+            && !git
+            && paths
+                .iter()
+                .any(|p| p.starts_with(root) && !self.git.is_ignored(p))
         {
             self.schedule_git_refresh();
         }
-        // 其他仓库里的文件变了：重新读取它们的状态，文件树里的标记随之更新。
+        // 其他仓库里的文件变了：重新读取这些仓库的状态，文件树里的标记随之更新。
         self.git_reread_summaries(others);
     }
 
@@ -415,6 +436,7 @@ impl App {
             }
             if refreshed {
                 self.refresh_git_diffs();
+                self.refresh_git_blame();
                 self.refresh_combined();
                 self.sync_index_texts();
                 self.prefill_merge_message();
@@ -459,6 +481,7 @@ impl App {
     /// 没有其他标签打开同一文件时，同时释放该文件在 `HEAD` 中的内容（基准）；日志都已关闭时，日志
     /// 的位置回到设置（见 [`App::settle_log_placement`]）。
     pub(in crate::app) fn forget_git_document(&mut self, id: DocumentId, path: Option<&Path>) {
+        self.git.output_shown = self.git.output_shown.filter(|&(doc, _)| doc != id);
         self.git.blame.forget(id);
         self.git.log.forget(id);
         self.settle_log_placement();

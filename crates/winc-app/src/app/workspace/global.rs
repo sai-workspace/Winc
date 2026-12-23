@@ -62,7 +62,6 @@ impl ResultRow {
 
 /// 单个未打开文件的后台替换任务：记录文件路径与完成通知通道。
 type RowReplace = (PathBuf, mpsc::Receiver<(PathBuf, Result<usize, String>)>);
-
 /// 全局搜索面板的状态。
 pub struct GlobalSearch {
     /// 后台项目搜索引擎，同时保存搜索结果。

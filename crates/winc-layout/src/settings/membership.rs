@@ -70,6 +70,7 @@ impl Setting {
             | S::CloseTabOnDoubleClick
             | S::RenameOnTabClick
             | S::NewFileOnDoubleClick
+            | S::TabBarNavigation
             | S::MaxTabs
             | S::HttpResponseBeside => SettingsPage::Files,
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
@@ -205,6 +206,7 @@ impl Setting {
             | S::PluginRun(..)
             | S::PluginLog(_)
             | S::PluginShown(..)
+            | S::PluginFilePage(..)
             | S::PluginValue(..)
             | S::PluginRememberedEmpty(_)
             | S::PluginRememberedValue(..)

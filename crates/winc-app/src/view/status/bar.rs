@@ -35,30 +35,10 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let combined = app.combined_active();
     let shown = doc.filter(|d| d.shows_text() && !d.is_pending() && !combined);
     let mut right = bar.right() - 14.0;
-    let mut status_hits = Vec::new();
+    let mut status_hits = std::mem::take(&mut app.hits.status);
+    status_hits.clear();
 
-    // 图标按钮在最右边：内置按钮的顺序见 `STATUS`，其后是插件按钮。
-    let button_hits = super::super::bar_buttons::draw_status_builtins(app, frame, bar, &mut right);
-    let plugin_hits =
-        super::super::bar_buttons::draw_status_buttons(app, frame, bar, &mut right, ITEM_GAP);
-    draw_agent_toggle(app, frame, bar, &mut right, &mut status_hits);
-    if !app.agent.open && app.config.agent_enabled != Some(false) && right > 280.0 {
-        let (entry, hit) = super::agent::entry(app, frame, bar, right);
-        app.hits.agent.push(entry, hit);
-        right = entry.x - 8.0;
-    }
-    if app.agent_workspace_mode() {
-        app.status.motion = motion;
-        app.hits.status = status_hits;
-        app.hits.status_buttons = button_hits;
-        app.hits.plugin_status = plugin_hits;
-        super::agent::draw(app, frame, bar, right);
-        return;
-    }
-    draw_debug_status(app, frame, bar, &mut right, &mut status_hits);
-
-    // 只读开关位于远程/插件按钮左侧；文档因自身的状态而只读时不显示。
-    // 只看 Markdown 预览时没有文本，同一个开关也显示（包括开启「全部只读」时，便于关闭）。
+    let small = app.fonts.ui_small;
     let markdown_preview = doc.filter(|doc| {
         doc.preview_mode() == winc_editor::PreviewMode::Preview
             && doc.preview_kind() == Some(winc_editor::PreviewKind::Markdown)
@@ -66,49 +46,10 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             && !combined
     });
     let lock_doc = shown.filter(|doc| doc.can_lock()).or(markdown_preview);
-    if let Some(doc) = lock_doc
-        && let Some((pill, center)) = icon_slot(bar, &mut right, 1.0)
-    {
-        let item = StatusItem::ReadOnly;
-        let locked = doc.readonly_reason().is_some();
-        let hovered = app.pointer.hover == Hover::Status(item);
-        let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
-        draw_button(frame, p, pill, bar, hovered || locked, pressed);
-        let color = if locked || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        icons::status_lock(frame, center, !locked, color, bar);
-        status_hits.push((pill.intersect(bar), item));
-    }
-
-    // 图标区已扣完 `ITEM_GAP`，文字项绘制时 pill 向右扩 `CRUMB_PAD`，这里先让出 `CRUMB_PAD`
-    // 使图标区与左侧文字区之间的 pill 间距同样为 `ITEM_GAP`。
-    right -= CRUMB_PAD;
-
-    // 后台检查更新找到了新版本：在终端开关左边放一个更新按钮（见 [`update_button`]）。
-    let mut items = Vec::new();
+    let mut update_items = Vec::new();
     if let Some(button) = update_button(app) {
-        items.push((StatusKey::Update, button.label, Some(StatusItem::Update)));
+        update_items.push((StatusKey::Update, button.label, Some(StatusItem::Update)));
     }
-    draw_group(
-        frame,
-        app,
-        &mut motion,
-        animate,
-        &[StatusKey::Update],
-        items,
-        1.0,
-        bar,
-        &mut right,
-        &mut status_hits,
-    );
-
-    // Git 模块开着、目录在仓库里时是工作树（有多个位置时）和分支名，分支名有上游时跟着领先落后的
-    // 提交数，有分支操作在跑时跟着在做什么。点击弹出系统菜单。开关模块、换仓库时淡入淡出
-    // （`App::track_modules`），消失途中用最后绘制的分支名。排在文档信息右侧：光标位置、选区和字数
-    // 改变宽度时不移动分支名。
     let live = app
         .git
         .status
@@ -136,80 +77,44 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     if live.is_some() {
         app.motion.module_fx.branch_label.clone_from(&live);
     }
-    if let Some(label) = live.or_else(|| app.motion.module_fx.branch_label.clone())
+    let mut branch_items = Vec::new();
+    if live
+        .or_else(|| app.motion.module_fx.branch_label.clone())
+        .is_some()
         && share > 0.0
     {
-        let start = right;
-        let mut items = Vec::new();
         if app.git.status.is_some() && app.git_has_locations() {
             let (name, worktree) = app.git_location_label();
             let name = worktree.map_or(name.clone(), |worktree| format!("{name} › {worktree}"));
-            items.push((StatusKey::Worktree, name, Some(StatusItem::Worktree)));
+            branch_items.push((StatusKey::Worktree, name, Some(StatusItem::Worktree)));
         }
-        items.push((StatusKey::Branch, label, Some(StatusItem::Branch)));
-        draw_group(
-            frame,
-            app,
-            &mut motion,
-            animate,
-            &[StatusKey::Worktree, StatusKey::Branch],
-            items,
-            opacity,
-            bar,
-            &mut right,
-            &mut status_hits,
-        );
-        right = start - (start - right) * share;
+        let label = app
+            .motion
+            .module_fx
+            .branch_label
+            .clone()
+            .unwrap_or_default();
+        branch_items.push((StatusKey::Branch, label, Some(StatusItem::Branch)));
     }
-
-    // 图片、SVG 预览：依次显示图片大小（像素）、文件大小、格式，以及 SVG 中未能绘制的特性。
-    // 切换源代码与预览的按钮在标签栏右端（`Layout::preview`）。
-    let mut items = Vec::new();
+    let mut picture_items = Vec::new();
     if let Some(picture) = doc.and_then(|d| d.picture()) {
         if !picture.missing().is_empty() {
             let features = picture.missing().join(t!("workspace-list-separator"));
             let text = t!("workspace-status-not-shown", features = features);
-            items.push((StatusKey::PictureMissing, text, None));
+            picture_items.push((StatusKey::PictureMissing, text, None));
         }
         let size = format!("{} × {}", picture.width, picture.height);
-        items.push((StatusKey::PictureSize, size, None));
+        picture_items.push((StatusKey::PictureSize, size, None));
         let file = winc_preview::image::size_label(picture.file_size);
-        items.push((StatusKey::PictureFile, file, None));
-        items.push((StatusKey::PictureFormat, picture.format.to_owned(), None));
+        picture_items.push((StatusKey::PictureFile, file, None));
+        picture_items.push((StatusKey::PictureFormat, picture.format.to_owned(), None));
     }
-    draw_group(
-        frame,
-        app,
-        &mut motion,
-        animate,
-        PICTURE,
-        items,
-        1.0,
-        bar,
-        &mut right,
-        &mut status_hits,
-    );
-
-    // PDF 预览：视口中线所在的页和总页数。
-    let mut items = Vec::new();
+    let mut pdf_items = Vec::new();
     if let Some((page, total)) = app.preview.pdf.page {
         let text = t!("preview-pdf-page", page = page + 1, total = total);
-        items.push((StatusKey::PdfPage, text, None));
+        pdf_items.push((StatusKey::PdfPage, text, None));
     }
-    draw_group(
-        frame,
-        app,
-        &mut motion,
-        animate,
-        PDF,
-        items,
-        1.0,
-        bar,
-        &mut right,
-        &mut status_hits,
-    );
-
-    let mut items = Vec::new();
+    let mut doc_items = Vec::new();
     if let Some(doc) = shown {
         let (line, col) = doc.text().pos_to_line_col(doc.selection.head);
         let selected = doc.selection.to() - doc.selection.from();
@@ -247,9 +152,8 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         let indent = indent_label(doc.indent(), doc.tab_width(app.editor.tab_width));
         // 仅供查看的标签（格式化输出）没有可修改的缩进、行尾和编码。
         let clickable = |item| doc.title.is_none().then_some(item);
-
-        items = vec![(StatusKey::Position, position, Some(StatusItem::Position))];
-        items.extend([
+        doc_items = vec![
+            (StatusKey::Position, position, Some(StatusItem::Position)),
             (
                 StatusKey::LineEnding,
                 doc.line_ending.label().to_owned(),
@@ -266,7 +170,7 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
                 language.name.to_owned(),
                 clickable(StatusItem::Language),
             ),
-        ]);
+        ];
     } else if let Some(view) = doc.and_then(|d| d.hex.as_deref()) {
         // 十六进制视图：光标所在的偏移和选中的字节数；编码一项可以切回文本。
         let range = view.selection();
@@ -276,40 +180,196 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             n => t!("hex-status-selected", offset = offset, count = n),
         };
         let hex = t!("editor-encoding-hex").to_owned();
-        items = vec![
+        doc_items = vec![
             (StatusKey::Position, position, Some(StatusItem::Position)),
             (StatusKey::Encoding, hex, Some(StatusItem::Encoding)),
         ];
     }
     // 字数在源码和 Markdown 预览中都显示，合并差异标签没有。
     if !combined && let Some((total, selected)) = app.word_count() {
-        items.insert(0, (StatusKey::Words, words_label(total, selected), None));
+        doc_items.insert(0, (StatusKey::Words, words_label(total, selected), None));
     }
     if let Some(label) = app.lsp_status() {
         let label = lsp_label(label, app.lsp_counts());
-        items.push((StatusKey::Lsp, label, Some(StatusItem::Lsp)));
+        doc_items.push((StatusKey::Lsp, label, Some(StatusItem::Lsp)));
     }
+    let flags: Vec<(&'static str, bool)> = shown
+        .map(|doc| {
+            [
+                (doc.readonly, t!("workspace-status-readonly"), true),
+                (doc.is_large(), t!("workspace-status-large-file"), false),
+            ]
+            .into_iter()
+            .filter(|(on, ..)| *on)
+            .map(|(_, text, locked)| (text, locked))
+            .collect()
+        })
+        .unwrap_or_default();
+
+    // 窄窗口下先收起插件项，为 Winc 自身的状态项保留空间。
+    let mut builtin_reserve = CRUMB_PAD;
+    if let Some((label, ..)) = super::super::terminal::debug_status_badge(app) {
+        builtin_reserve +=
+            frame.measure(Font::ui(small), &label) + super::super::terminal::STATUS_CHROME + 6.0;
+    }
+    if lock_doc.is_some() {
+        builtin_reserve += ICON_BUTTON_W + ITEM_GAP;
+    }
+    builtin_reserve += group_reserve(frame, small, &update_items);
+    builtin_reserve += group_reserve(frame, small, &branch_items) * share;
+    builtin_reserve += group_reserve(frame, small, &picture_items);
+    builtin_reserve += group_reserve(frame, small, &pdf_items);
+    builtin_reserve += group_reserve(frame, small, &doc_items);
+    for (text, locked) in &flags {
+        let icon_w = if *locked { 13.0 } else { 0.0 };
+        builtin_reserve += frame.measure(Font::ui(small), text) + icon_w + 16.0 + ITEM_GAP;
+    }
+    let plugin_min_x = bar.x + MIN_RIGHT_X + builtin_reserve;
+
+    // 图标按钮在最右边：内置按钮的顺序见 `STATUS`，其后是插件面板开关和插件按钮。
+    let button_hits = super::super::bar_buttons::draw_status_builtins(app, frame, bar, &mut right);
+    draw_plugin_panel_toggles(app, frame, bar, &mut right, plugin_min_x, &mut status_hits);
+    let mut plugin_hits = std::mem::take(&mut app.hits.plugin_status);
+    let changed = super::super::bar_buttons::draw_status_buttons(
+        app,
+        frame,
+        bar,
+        &mut right,
+        ITEM_GAP,
+        plugin_min_x,
+        &mut plugin_hits,
+    );
+    // 代码插件的文字项默认紧挨着插件按钮，左对齐的排在右侧一组的开头（见下方）。
+    super::super::bar_buttons::draw_status_texts(
+        app,
+        frame,
+        bar,
+        &mut right,
+        ITEM_GAP,
+        plugin_min_x,
+        false,
+        &mut status_hits,
+    );
+    draw_agent_toggle(app, frame, bar, &mut right, &mut status_hits);
+    if !app.agent.open && app.config.agent_enabled != Some(false) && right > 280.0 {
+        let (entry, hit) = super::agent::entry(app, frame, bar, right);
+        app.hits.agent.push(entry, hit);
+        right = entry.x - 8.0;
+    }
+    if app.agent_workspace_mode() {
+        app.status.motion = motion;
+        app.hits.status = status_hits;
+        app.hits.status_buttons = button_hits;
+        app.hits.plugin_status = plugin_hits;
+        super::agent::draw(app, frame, bar, right);
+        return;
+    }
+    draw_debug_status(app, frame, bar, &mut right, &mut status_hits);
+
+    // 只读开关位于远程/插件按钮左侧；文档因自身的状态而只读时不显示。
+    // 只看 Markdown 预览时没有文本，同一个开关也显示（包括开启「全部只读」时，便于关闭）。
+    if let Some(doc) = lock_doc
+        && let Some((pill, center)) = icon_slot(bar, &mut right, 1.0)
+    {
+        let item = StatusItem::ReadOnly;
+        let locked = doc.readonly_reason().is_some();
+        let hovered = app.pointer.hover == Hover::Status(item);
+        let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
+        draw_button(frame, p, pill, bar, hovered || locked, pressed);
+        let color = if locked || hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        icons::status_lock(frame, center, !locked, color, bar);
+        status_hits.push((pill.intersect(bar), item));
+    }
+
+    // 图标区已扣完 `ITEM_GAP`，文字项绘制时 pill 向右扩 `CRUMB_PAD`，这里先让出 `CRUMB_PAD`
+    // 使图标区与左侧文字区之间的 pill 间距同样为 `ITEM_GAP`。
+    right -= CRUMB_PAD;
+
+    // 后台检查更新找到了新版本：在终端开关左边放一个更新按钮（见 [`update_button`]）。
     draw_group(
         frame,
         app,
         &mut motion,
         animate,
-        DOCUMENT,
-        items,
+        &[StatusKey::Update],
+        update_items,
         1.0,
         bar,
         &mut right,
         &mut status_hits,
     );
 
-    if let Some(doc) = shown {
+    // Git 模块开着、目录在仓库里时是工作树（有多个位置时）和分支名，分支名有上游时跟着领先落后的
+    // 提交数，有分支操作在跑时跟着在做什么。点击弹出系统菜单。开关模块、换仓库时淡入淡出
+    // （`App::track_modules`），消失途中用最后绘制的分支名。排在文档信息右侧：光标位置、选区和字数
+    // 改变宽度时不移动分支名。
+    if !branch_items.is_empty() {
+        let start = right;
+        draw_group(
+            frame,
+            app,
+            &mut motion,
+            animate,
+            &[StatusKey::Worktree, StatusKey::Branch],
+            branch_items,
+            opacity,
+            bar,
+            &mut right,
+            &mut status_hits,
+        );
+        right = start - (start - right) * share;
+    }
+
+    // 图片、SVG 预览：依次显示图片大小（像素）、文件大小、格式，以及 SVG 中未能绘制的特性。
+    // 切换源代码与预览的按钮在标签栏右端（`Layout::preview`）。
+    draw_group(
+        frame,
+        app,
+        &mut motion,
+        animate,
+        PICTURE,
+        picture_items,
+        1.0,
+        bar,
+        &mut right,
+        &mut status_hits,
+    );
+
+    // PDF 预览：视口中线所在的页和总页数。
+    draw_group(
+        frame,
+        app,
+        &mut motion,
+        animate,
+        PDF,
+        pdf_items,
+        1.0,
+        bar,
+        &mut right,
+        &mut status_hits,
+    );
+
+    draw_group(
+        frame,
+        app,
+        &mut motion,
+        animate,
+        DOCUMENT,
+        doc_items,
+        1.0,
+        bar,
+        &mut right,
+        &mut status_hits,
+    );
+
+    if !flags.is_empty() {
         // 只读和大文件是需要留意的状态，用带底色的小胶囊排在右侧一组的最左边。
-        let flags = [
-            (doc.readonly, t!("workspace-status-readonly"), true),
-            (doc.is_large(), t!("workspace-status-large-file"), false),
-        ];
         let mut chip_right = right + CRUMB_PAD;
-        for (_, text, locked) in flags.into_iter().filter(|(on, ..)| *on) {
+        for (text, locked) in flags {
             let icon_w = if locked { 13.0 } else { 0.0 };
             let w = frame.measure(Font::ui(app.fonts.ui_small), text) + icon_w + 16.0;
             let chip = Rect::new(chip_right - w, bar.y + 4.0, w, bar.h - 8.0);
@@ -329,10 +389,23 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             right = chip_right - CRUMB_PAD;
         }
     }
+    let mut pill_right = right + CRUMB_PAD;
+    super::super::bar_buttons::draw_status_texts(
+        app,
+        frame,
+        bar,
+        &mut pill_right,
+        ITEM_GAP,
+        bar.x + MIN_RIGHT_X,
+        true,
+        &mut status_hits,
+    );
+    right = pill_right - CRUMB_PAD;
 
     let left = Rect::new(bar.x, bar.y, (right - 16.0 - bar.x).max(0.0), bar.h);
     let mut x = bar.x + 14.0;
-    let mut hits = Vec::new();
+    let mut hits = std::mem::take(&mut app.hits.crumbs);
+    hits.clear();
 
     // 消息和 Vim 模式的状态先占位，消息最多占左侧的一半；路径和键路径排在余下的宽度内。
     let size = app.fonts.ui_small;
@@ -441,8 +514,8 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.status = status_hits;
     app.hits.status_buttons = button_hits;
     // 状态栏的插件按钮在绘制时才排好，排布变化时插件设置页「按钮与命令」一组随之更新。
-    if app.hits.plugin_status != plugin_hits {
-        app.hits.plugin_status = plugin_hits;
+    app.hits.plugin_status = plugin_hits;
+    if changed {
         app.refresh_plugin_shown();
     }
 }

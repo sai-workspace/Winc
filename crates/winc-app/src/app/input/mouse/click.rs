@@ -14,8 +14,13 @@ impl App {
         self.dismiss_tooltip();
         // 上一次按下没有收到松开：不再等它。
         self.pointer.deferred_press = None;
-        if button == MouseButton::Left && self.defers_press() {
-            self.pointer.deferred_press = Some(self.pointer.mouse);
+        if self.plugins.is_some() {
+            self.page_interaction(None);
+        }
+        if button == MouseButton::Left
+            && let Some(press) = self.deferred_target(self.pointer.mouse)
+        {
+            self.pointer.deferred_press = Some(press);
             return;
         }
         self.mouse_pressed(button);
@@ -24,9 +29,9 @@ impl App {
 
     /// 鼠标下是否是一个按钮或状态栏项，其操作应在松开时才执行。
     ///
-    /// 可以拖动的部件（标签、文件树、滚动条、分隔条、文字）按下就开始响应；
-    /// 菜单已打开时按下直接交由菜单收起，不延迟。
-    fn defers_press(&self) -> bool {
+    /// 只包括点一下就完成的按钮或状态栏项；打开菜单的按钮、可以拖动的部件（标签、文件树、
+    /// 滚动条、分隔条、文字）按下就开始响应；菜单已打开时按下直接交由菜单收起，不延迟。
+    fn deferred_target(&self, at: (f32, f32)) -> Option<DeferredPress> {
         if self.settings.open
             || self.overlays.has_dialog()
             || self.overlays.picker.open
@@ -34,19 +39,26 @@ impl App {
             || self.lsp_renaming()
             || self.pointer.modifiers.control_key() && cfg!(target_os = "macos")
         {
-            return false;
+            return None;
         }
-        let (x, y) = self.pointer.mouse;
-        let target = self.target_at(x, y);
-        if let Target::BarButton(id) = target {
-            return Self::bar_button_waits(id);
-        }
-        matches!(
+        let target = self.target_at(at.0, at.1);
+        let page = if let Target::PluginPage(index) = target {
+            if self.page_press_immediate(index) {
+                return None;
+            }
+            Some(self.page_hit_at(index, at)?)
+        } else if let Target::BarButton(id) = target {
+            if !Self::bar_button_waits(id) {
+                return None;
+            }
+            None
+        } else if matches!(
             target,
             Target::NoticeButton(..)
                 | Target::NoticeClose(_)
                 | Target::TreeTool(_)
                 | Target::SidebarButton
+                | Target::TabNav(_)
                 | Target::NewTab
                 | Target::Preview(_)
                 | Target::LatexStatus
@@ -54,17 +66,30 @@ impl App {
                 | Target::Start(_)
                 | Target::HttpRun(_)
                 | Target::Status(_)
-        )
+        ) {
+            None
+        } else {
+            return None;
+        };
+        Some(DeferredPress { at, target, page })
     }
 
     /// 左键松开：按下时留待松开的按钮，鼠标仍在同一个按钮上才执行。
     pub(in crate::app) fn release_button(&mut self) {
         self.release_color_picker();
-        let Some((px, py)) = self.pointer.deferred_press.take() else {
+        let Some(press) = self.pointer.deferred_press.take() else {
             return;
         };
-        let (x, y) = self.pointer.mouse;
-        if self.target_at(px, py) == self.target_at(x, y) {
+        let same = |at| {
+            self.deferred_target(at).is_some_and(|now| {
+                if press.page.is_some() {
+                    now.page == press.page
+                } else {
+                    now.target == press.target
+                }
+            })
+        };
+        if same(press.at) && same(self.pointer.mouse) {
             self.mouse_pressed(MouseButton::Left);
             self.settle_tree();
         }
@@ -197,6 +222,7 @@ impl App {
         let (x, y) = self.pointer.mouse;
         if button == MouseButton::Left
             && !self.picker_chooses_form_base()
+            && !self.overlays.has_dialog()
             && self
                 .hits
                 .lsp_actions
@@ -218,6 +244,16 @@ impl App {
             || self.popup_mouse_down(button)
             || self.tab_switch_mouse_down(button)
         {
+            return;
+        }
+        // 项目图标选择弹窗为模态对话框：在窗格、终端、差异与鼠标快捷键之前拦截全部点击。
+        if self.overlays.project_icon_dialog.is_some() {
+            if button == MouseButton::Left {
+                let double = self.click_count(x, y) >= 2;
+                self.press_project_icon_dialog(x, y, double);
+            } else {
+                self.close_project_icon_dialog();
+            }
             return;
         }
 
@@ -472,6 +508,41 @@ impl App {
             }
             target => target,
         };
+        if self.preview_page().is_some() && (l.editor.contains(x, y) || l.split.contains(x, y)) {
+            self.focus_preview(self.preview_page_area().contains(x, y));
+        }
+        if self.plugins.is_some()
+            && matches!(
+                target,
+                Target::None
+                    | Target::Editor
+                    | Target::Tree(_)
+                    | Target::Scrollbar(Scrollbar::Page(_), _)
+            )
+            && let Some(doc) = self.page_at(x, y).or_else(|| self.docked_page_at(x, y))
+        {
+            self.page_interaction(Some(doc));
+            if !matches!(target, Target::Scrollbar(..)) {
+                if self.overlays.picker.open || self.panels.name_input.is_some() {
+                    self.settle_outside_press();
+                }
+                if self.press_page_text(doc) {
+                    self.report_page_focus();
+                    return;
+                }
+                if self.focus == Focus::PageField {
+                    return;
+                }
+                self.set_focus(self.page_home_focus(doc));
+                if let Some(page) = self.plugin_page_mut(doc) {
+                    page.focus = None;
+                    page.view.selection = None;
+                }
+                self.report_page_focus();
+                self.request_redraw();
+                return;
+            }
+        }
         // 点在快速打开、名字输入框以外：先收尾，再按点到的部件处理这次按下。
         if self.settles_outside_press(&target) {
             self.settle_outside_press();

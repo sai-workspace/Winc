@@ -318,6 +318,7 @@ impl SettingsPage {
                         S::RenameOnTabClick,
                         S::NewFileOnDoubleClick,
                         S::FullTabNames,
+                        S::TabBarNavigation,
                         S::MaxTabs,
                         S::HttpResponseBeside,
                     ],
@@ -484,7 +485,7 @@ impl SettingsPage {
                         ],
                     ),
                 ];
-                // 放在 Git 设置页最底部，避免已信任仓库较多时把「更改 / 差异 / 远程」等常用设置挤到下方。
+                // 放在常用设置之后，避免已信任仓库较多时把「更改」「差异」「远程」挤到下方。
                 if !listed.git_trusted_repos.is_empty() {
                     let mut rows: Vec<Setting> = (0..listed.git_trusted_repos.len())
                         .map(S::GitTrustedRepo)

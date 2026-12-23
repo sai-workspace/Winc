@@ -50,9 +50,13 @@ pub(in crate::app) enum Target {
     TreeTool(winc_layout::TreeTool),
     ProjectName,
     SidebarButton,
+    /// 标签栏最左端的「后退」（`false`）或「前进」（`true`）按钮。
+    TabNav(bool),
     NewTab,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」。
     TabList,
+    /// 打开预览提供者列表。
+    PreviewProviders,
     /// 标签栏右端「源代码 / 分栏 / 预览」三段切换中的一段。
     Preview(winc_editor::PreviewMode),
     /// 栏上的内置按钮或插件按钮。
@@ -100,6 +104,8 @@ pub(in crate::app) enum Target {
     /// 文件树（含向右展开显示全名的区域），参数为鼠标所在的行。
     Tree(Option<usize>),
     Placeholder(crate::app::PlaceholderAction),
+    /// 插件页面中的按钮，参数是按钮在本帧命中范围中的序号。
+    PluginPage(usize),
     Diff(crate::app::DiffTarget),
     Log(crate::app::git::log::LogTarget),
     Start(crate::app::StartAction),
@@ -135,6 +141,8 @@ pub(in crate::app) enum Target {
     Terminal,
     /// 编辑区与指定停靠面板之间的间距。
     TerminalDivider(crate::app::terminal::Dock),
+    /// 编辑区与插件面板之间的间距。
+    PluginPanelDivider,
     /// Git 面板中可点击的位置。
     GitPanel(crate::app::git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿。

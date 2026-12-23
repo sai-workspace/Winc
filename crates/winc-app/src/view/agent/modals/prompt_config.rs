@@ -2,7 +2,7 @@
 //! 提供紧凑克制的双卡配置视图（与 `sai-tui` 共享 `agent.json`）：
 //! 1. 顶部状态条：展示「已自定义 / 内核默认」状态胶囊与 KV 缓存无损热重载说明；
 //! 2. 卡片 1（外部指令文件路径）：单行输入 + `AGENTS.md` / `CLAUDE.md` / `清空` 快捷按钮 + 实时磁盘存在性与字符数预览；
-//! 3. 卡片 2（开头内置系统提示词）：多行可滚动编辑器（`draw_area_field` + 原生滚动条）+ 字符数统计；
+//! 3. 卡片 2（开头内置系统提示词）：多行可滚动编辑器（`draw_ui_area` + 原生滚动条）+ 字符数统计；
 //! 4. 固定底栏：「恢复默认」「取消」与主操作「保存并热重载 (Ctrl/Cmd+S)」。
 
 use cpui_render::{Color, Font, Frame, Rect};
@@ -15,7 +15,7 @@ use crate::app::{App, Focus, Hover};
 use winc_theme::SCROLLBAR_THUMB;
 use crate::view::agent::ui;
 use crate::view::{
-    AREA_LINE, ButtonRole, draw_action_button, draw_area_field, draw_bar_field, truncate_end,
+    AREA_LINE, ButtonRole, draw_action_button, draw_ui_area, draw_bar_field, truncate_end,
     ui_text_small, wrap_area_field,
 };
 
@@ -330,7 +330,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         );
         let wrap = wrap_area_field(app, frame, text_area.w, &mut st.base_prompt, base_focus);
         let content_px = wrap.lines().max(1) as f32 * AREA_LINE;
-        let base_caret = draw_area_field(
+        let base_caret = draw_ui_area(
             app,
             frame,
             text_area,

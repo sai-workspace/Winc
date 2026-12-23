@@ -10,6 +10,11 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     match app.pointer.hover {
         Hover::TerminalHeader(hit) => terminal_tips::header_tip(app, hit),
         Hover::BarButton(id) => app.bar_button_tooltip(id),
+        Hover::Status(crate::app::StatusItem::Plugin(serial)) => app.code_status_tooltip(serial),
+        Hover::Status(item @ crate::app::StatusItem::PluginPanel(at)) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, app.plugin_panel_page_title(at)?))
+        }
         Hover::Status(item @ crate::app::StatusItem::Notices) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let tip = match app.notices.missed() {
@@ -457,11 +462,13 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 ));
             }
             let title = doc.name();
-            let path = (doc.path.as_deref()).or_else(|| {
-                doc.diff
-                    .as_deref()
-                    .and_then(winc_editor::diff_view::DiffView::file_path)
-            });
+            let path = (doc.path.as_deref())
+                .or_else(|| {
+                    doc.diff
+                        .as_deref()
+                        .and_then(winc_editor::diff_view::DiffView::file_path)
+                })
+                .or_else(|| app.plugin_page_file(doc.id));
             let label = match path.and_then(std::path::Path::parent) {
                 Some(dir) => format!("{title}\n{}", winc_editor::display_path(dir, None)),
                 // 没有对应文件的标签（未命名文件、日志等）只在名称被截短时提示完整名称。
@@ -470,14 +477,24 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((hit.tab, label))
         }
+        Hover::TabNav(forward) => {
+            let [back, fwd] = app.tabs.nav?;
+            let (rect, action) = if forward {
+                (fwd, Action::GoForward)
+            } else {
+                (back, Action::GoBack)
+            };
+            Some((rect, with_key(action.title(), Some(action))))
+        }
         Hover::TabList => Some((app.tabs.list?, t!("workspace-tip-all-tabs").to_owned())),
         Hover::ViewTab(view) => {
-            let rect = app.sidebar_tabs().into_iter().find(|(_, v)| *v == view)?.0;
+            let rect = app.sidebar_tabs().find(|(_, v)| *v == view)?.0;
             let label = match (view, app.commit_count_text()) {
                 (SidebarView::Commit, Some(count)) => {
                     let name = t!("workspace-tip-commit-changes", count = count);
                     with_key(&name, Some(Action::ShowCommit))
                 }
+                (SidebarView::Plugin(id), _) => app.plugin_view_title(id),
                 _ => view.label(),
             };
             Some((rect, label))

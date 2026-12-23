@@ -104,6 +104,8 @@ impl App {
         let l = &self.layout;
         let mut client = vec![
             l.sidebar_button,
+            l.plugin_panel,
+            l.plugin_panel_divider,
             l.terminal_divider,
             l.other_terminal_divider,
             l.agent_divider,
@@ -119,7 +121,7 @@ impl App {
         client.extend(self.tab_bar_controls());
         client.extend(self.background_tab_controls());
         client.extend(self.pane_divider_grips());
-        client.extend(self.sidebar_tabs().iter().map(|(r, _)| *r));
+        client.extend(self.sidebar_tabs().map(|(r, _)| r));
         client.extend(self.hits.tree_tools.iter().map(|(r, _)| *r));
         client.extend(self.hits.terminal.iter().map(|(r, _)| *r));
         client.extend(self.hits.terminal_groups.iter().flatten().map(|(r, _)| *r));
@@ -153,6 +155,7 @@ impl App {
     pub(in crate::app) fn tab_bar_controls(&self) -> Vec<cpui_render::Rect> {
         let l = &self.layout;
         let mut controls = vec![self.tabs.new_tab];
+        controls.extend(self.tabs.nav.into_iter().flatten());
         controls.extend(self.tabs.list);
         controls.extend(self.bar_button_rects());
         controls.extend(
@@ -161,7 +164,7 @@ impl App {
                 .iter()
                 .map(|h| h.tab.intersect(self.tabs.view)),
         );
-        if self.editor.active().is_some_and(|d| d.can_preview()) {
+        if self.can_show_preview() {
             controls.push(l.preview);
         }
         if l.terminal_return.w > 0.0 {
@@ -235,6 +238,7 @@ impl App {
                 | Target::Minimap
                 | Target::Splitter
                 | Target::TerminalDivider(_)
+                | Target::PluginPanelDivider
                 | Target::Agent(AgentPointerTarget::Divider)
                 | Target::GitPanel(crate::app::git::panel::PanelHit::Divider)
                 | Target::OutlineDivider

@@ -51,12 +51,16 @@ pub enum Request {
     Recent(Option<WindowKey>, crate::app::RecentChange),
     /// 通知其他窗口更新语言服务器项目的自动启动例外。
     LspProjectsExcluded(Option<WindowKey>, Vec<PathBuf>),
+    /// 窗口 `.0` 修改了插件权限批准或来源记录，立即同步到其他窗口。
+    PluginGrantsChanged(Option<WindowKey>),
+    /// 独立设置窗口请求所有编辑窗口重启指定代码插件。
+    RestartCodePlugin(String),
     /// 窗口 `.0` 中的安装命令在目录 `.1` 所在的主机上运行结束：其他窗口刷新查找程序所用的
     /// `PATH`，并重新查找插件页的程序。
     ProgramsInstalled(Option<WindowKey>, PathBuf),
     /// 文件或目录从 `.0` 移到了 `.1`（在一个窗口剪切、到另一个窗口粘贴）：各窗口里打开的
     /// 文件、最近的文件、文件树跟着更新。
-    Moved(PathBuf, PathBuf),
+    Moved(PathBuf, winc_backend::fs::Destination),
     /// 文件树中拖动的各项 `.1` 此刻经过窗口 `.0`，`.2` 为是否按着 `⌥` 复制：该窗口标出落点。
     /// `.0` 为 `None` 时不在任何其他窗口上，之前经过的窗口不再标出落点。
     DragOver(Option<WindowKey>, Vec<PathBuf>, bool),

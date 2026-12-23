@@ -104,8 +104,10 @@ impl App {
             Target::TreeMore => self.open_tree_tools_menu(),
             Target::ProjectName => self.open_project_menu(),
             Target::SidebarButton => self.toggle_sidebar(),
+            Target::TabNav(forward) => self.navigate_history(forward),
             Target::NewTab => self.press_new_tab(),
             Target::TabList => self.open_tab_list_menu(),
+            Target::PreviewProviders => self.preview_menu(),
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::BarButton(id) => self.click_bar_button(id),
             Target::MarkdownLink(link) => self.open_markdown_link(link),
@@ -157,6 +159,9 @@ impl App {
                     self.tabs.rename_pending = can_rename.then_some(id).flatten();
                     self.pointer.pressed_tab = id;
                     self.press_tab(index, (x, y));
+                    if self.plugins.is_some() && self.editor.active == Some(index) {
+                        self.page_interaction(id);
+                    }
                     if double && preview {
                         self.keep_tab(index);
                     } else if double
@@ -179,6 +184,10 @@ impl App {
             Target::ResizeEdge(direction) => self.start_resize(direction),
             Target::Tree(_) => self.click_tree(x, y),
             Target::Placeholder(action) => self.run_placeholder_action(action),
+            Target::PluginPage(index) => {
+                self.click_page_button(index);
+                self.report_page_focus();
+            }
             Target::Suggest(row) => self.accept_suggest(row),
             Target::SelectionTool(tool) => self.run_selection_tool(tool),
             // 文件栏的右边缘：双击恢复默认宽度，否则开始拖动。
@@ -473,6 +482,10 @@ impl App {
                 self.pointer.drag = Drag::GitPanelDivider { start: y, size };
             }
             Target::GitPanel(hit) => self.press_git_panel(hit),
+            Target::PluginPanelDivider => {
+                let size = self.layout.plugin_panel.w;
+                self.pointer.drag = Drag::PluginPanelDivider { start: x, size };
+            }
             Target::Agent(target) => self.press_agent_target(target, x, y),
             Target::TerminalDivider(dock) => {
                 // 最大化、还原途中按下时停在终点，从当前大小开始拖。

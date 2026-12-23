@@ -40,6 +40,18 @@ impl Winc {
                 }
                 false
             }
+            Request::PluginGrantsChanged(from) => {
+                self.sync_plugin_grants(*from);
+                false
+            }
+            Request::RestartCodePlugin(plugin) => {
+                for slot in &mut self.windows {
+                    if !slot.app.is_settings_window() {
+                        slot.app.code_restart(plugin);
+                    }
+                }
+                false
+            }
             Request::ProgramsInstalled(from, folder) => {
                 for slot in &mut self.windows {
                     if Some(slot.key) != *from {
@@ -77,6 +89,7 @@ impl Winc {
             _ => true,
         });
         requests.extend(dropped.map(|key| Request::Focus(key, None)));
+        self.flush_plugin_fs_ops();
         // 启动时恢复的窗口经请求建立：请求都做完后再记，不会只记下一部分窗口。
         if requests.is_empty() && !exit {
             self.record_windows();
@@ -226,8 +239,9 @@ impl Winc {
         // 逐项比较，没有变化时不分配内存；耗时与各窗口打开的文档数成正比。
         let documents = || {
             self.windows.iter().flat_map(|slot| {
-                let paths = slot.app.editor.documents.iter();
-                paths.filter_map(|doc| Some((slot.key, doc.path.as_deref()?)))
+                let text = (slot.app.editor.documents.iter()).filter_map(|doc| doc.path.as_deref());
+                let pages = slot.app.open_page_files();
+                text.chain(pages).map(move |path| (slot.key, path))
             })
         };
         let same = {
@@ -239,6 +253,17 @@ impl Winc {
         if !same {
             let fresh = documents().map(|(key, path)| (key, path.to_path_buf()));
             *self.shared.documents.borrow_mut() = fresh.collect();
+        }
+        let same = {
+            let known = self.shared.dirty_plugin_pages.borrow();
+            let mut cur = (self.windows.iter())
+                .flat_map(|s| s.app.dirty_plugin_pages().map(move |id| (s.key, id)));
+            known.iter().all(|(k, p)| cur.next() == Some((*k, p))) && cur.next().is_none()
+        };
+        if !same {
+            *self.shared.dirty_plugin_pages.borrow_mut() = (self.windows.iter())
+                .flat_map(|s| s.app.dirty_plugin_pages().map(move |id| (s.key, id.into())))
+                .collect();
         }
     }
 
@@ -291,7 +316,13 @@ impl Winc {
                     }
                     Request::InEditor(request) => self.in_editor(event_loop, request),
                     Request::OpenOutside(file) => {
-                        self.open_targets(event_loop, &[Target::path(file)], (&[], &[]), None);
+                        self.open_targets(
+                            event_loop,
+                            &[Target::path(file)],
+                            (&[], &[]),
+                            None,
+                            None,
+                        );
                     }
                     Request::MoveToNewWindow(from, documents) => {
                         self.move_to_new_window(event_loop, from, documents);
@@ -313,6 +344,8 @@ impl Winc {
                     // 已在 `settle` 里处理。
                     Request::Recent(..)
                     | Request::LspProjectsExcluded(..)
+                    | Request::PluginGrantsChanged(..)
+                    | Request::RestartCodePlugin(..)
                     | Request::ProgramsInstalled(..)
                     | Request::Moved(..)
                     | Request::DragOver(..)

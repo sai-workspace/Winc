@@ -26,8 +26,17 @@ impl App {
     /// - `(悬停目标, 可选已解析的底层命中 Target)`
     pub(in crate::app) fn hover_at_with_target(&self, x: f32, y: f32) -> (Hover, Option<Target>) {
         let l = &self.layout;
-        // 窗口内的提示框和菜单位于最上层，打开期间下方的部件不产生悬停。
-        if self.modal_open() {
+        // 窗口内的提示框、菜单和项目图标弹窗位于最上层，打开期间下方的部件不产生悬停。
+        if self.modal_open() || self.overlays.project_icon_dialog.is_some() {
+            return (Hover::None, None);
+        }
+        // 颜色选择器浮窗覆盖在编辑区上方，指针位于浮窗内时不触发下方部件悬停。
+        if self
+            .overlays
+            .color_picker
+            .as_ref()
+            .is_some_and(|p| p.parts(l.window.w, l.window.h).panel.contains(x, y))
+        {
             return (Hover::None, None);
         }
         // 提交完整引用弹窗覆盖在日志列表上方，指针位于弹窗内时不触发下方行与提示框悬停。
@@ -95,8 +104,10 @@ impl App {
             Target::TreeTool(tool) => Hover::TreeTool(tool),
             Target::ProjectName => Hover::ProjectName,
             Target::SidebarButton => Hover::SidebarButton,
+            Target::TabNav(forward) => Hover::TabNav(forward),
             Target::NewTab => Hover::NewTab,
             Target::TabList => Hover::TabList,
+            Target::PreviewProviders => Hover::Preview(winc_editor::PreviewMode::Preview),
             Target::Preview(mode) => Hover::Preview(mode),
             Target::BarButton(id) => Hover::BarButton(id),
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
@@ -128,6 +139,7 @@ impl App {
             Target::StatusMessage => Hover::StatusMessage,
             Target::Tree(row) => row.map_or(Hover::None, Hover::TreeRow),
             Target::Placeholder(action) => Hover::Placeholder(action),
+            Target::PluginPage(index) => Hover::PluginPage(index),
             Target::Diff(target) => Hover::Diff(target),
             Target::Combined(target) => Hover::Combined(target),
             Target::Log(target) => Hover::Log(target),
@@ -158,6 +170,7 @@ impl App {
             Target::Gutter => Hover::Gutter,
             Target::Breakpoint(line) => Hover::Breakpoint(line),
             Target::TerminalDivider(dock) => Hover::TerminalDivider(dock),
+            Target::PluginPanelDivider => Hover::PluginPanelDivider,
             Target::GitPanel(hit) => Hover::GitPanel(hit),
             Target::OutlineDivider => Hover::OutlineDivider,
             Target::CommitDrawerDivider(drawer) => Hover::CommitDrawerDivider(drawer),
@@ -428,6 +441,14 @@ impl App {
         if let Some(id) = self.bar_button_at(x, y) {
             return Target::BarButton(id);
         }
+        if let Some([back, forward]) = self.tabs.nav {
+            if back.contains(x, y) {
+                return Target::TabNav(false);
+            }
+            if forward.contains(x, y) {
+                return Target::TabNav(true);
+            }
+        }
         if self.tabs.new_tab.contains(x, y) {
             return Target::NewTab;
         }
@@ -435,9 +456,14 @@ impl App {
             return Target::TabList;
         }
         // 切换到不可预览的文件后，三段切换收起的动画过程中不响应点击。
-        if l.preview.contains(x, y) && self.editor.active().is_some_and(|d| d.can_preview()) {
+        if l.preview.contains(x, y) && self.can_show_preview() {
             use winc_editor::PreviewMode::*;
-            let segments = winc_layout::preview_segments(l.preview);
+            let mut group = l.preview;
+            group.w = (group.w - self.provider_width()).max(0.);
+            if x >= group.right() && self.provider_width() > 0. {
+                return Target::PreviewProviders;
+            }
+            let segments = winc_layout::preview_segments(group);
             // 按钮之间的空隙归属于距离较近的一段，否则点击空隙时没有响应。
             let gap = |s: &cpui_render::Rect| (s.x - x).max(x - s.right()).max(0.0);
             let at = (0..3)
@@ -504,6 +530,9 @@ impl App {
         if l.other_terminal_divider.contains(x, y) {
             return Target::TerminalDivider(crate::app::terminal::Dock::Other);
         }
+        if l.plugin_panel_divider.contains(x, y) {
+            return Target::PluginPanelDivider;
+        }
         if l.split_divider.contains(x, y) {
             return Target::SplitDivider;
         }
@@ -532,7 +561,8 @@ impl App {
         if let Some(target) = self.agent_pointer_target_at(x, y) {
             return Target::Agent(target);
         }
-        if y < TOP_BAR_END {
+        // 插件面板在顶栏所在的一行里也不拖动窗口。
+        if y < TOP_BAR_END && !l.plugin_panel.contains(x, y) {
             // 前台以外窗格的标签栏控件：按下时先切换到该窗格（见 `on_mouse_down`）。
             if self.background_tab_controls().any(|r| r.contains(x, y)) {
                 return Target::Blocked;
@@ -565,6 +595,17 @@ impl App {
         }
         if let Some(action) = hit(&self.hits.placeholder, x, y) {
             return Target::Placeholder(action);
+        }
+        if let Some(index) = self
+            .hits
+            .plugin_page
+            .iter()
+            .enumerate()
+            .find_map(|(i, (rect, _))| {
+                (rect.contains(x, y) && self.page_hit_at(i, (x, y)).is_some()).then_some(i)
+            })
+        {
+            return Target::PluginPage(index);
         }
         if let Some(target) = hit(&self.hits.diff, x, y) {
             return Target::Diff(target);
@@ -621,7 +662,11 @@ impl App {
         if self.active_shows_text() && self.table_at(x, y) {
             return Target::Table;
         }
-        if l.editor.contains(x, y) && self.editor.active.is_some() {
+        if (l.editor.contains(x, y)
+            || (self.merge_panes_placed()
+                && self.git.merge.pane_rects.iter().any(|r| r.contains(x, y))))
+            && self.editor.active.is_some()
+        {
             return Target::Editor;
         }
         Target::None

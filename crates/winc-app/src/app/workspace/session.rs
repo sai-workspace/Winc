@@ -61,6 +61,20 @@ impl App {
     /// `path` 可以是项目文件（见 [`super::project`]），按其第一个目录判断；该目录位于未连接的
     /// 远端主机时先连接，再打开项目。
     pub(in crate::app) fn open_folder(&mut self, path: &Path) {
+        if let Some((target, folder, virtual_root)) = self.wsl_remote_folder(path) {
+            if winc_backend::remote::is_connected(&target)
+                || self
+                    .link
+                    .shared
+                    .window_with(&virtual_root, self.link.key)
+                    .is_some()
+            {
+                self.open_folder(&virtual_root);
+            } else {
+                self.remote_open(target, folder, crate::app::remote::After::Open);
+            }
+            return;
+        }
         let Some((root, project)) = self.folder_target(path) else {
             return;
         };
@@ -216,10 +230,16 @@ impl App {
             self.switch_folder(target);
             return;
         }
-        if self.terminals_untouched() {
-            self.close_all_terminal_tabs();
-        }
-        self.open_folder_now(target);
+        let target = target.to_path_buf();
+        self.after_page_messages(None, None, move |app| {
+            if app.editor.root().is_some() || app.keep_editing_pages(None) {
+                return;
+            }
+            if app.terminals_untouched() {
+                app.close_all_terminal_tabs();
+            }
+            app.open_folder_now(&target);
+        });
     }
 
     /// 询问是否把窗口里的未命名文档移入要打开的目录 `target`。
@@ -262,6 +282,14 @@ impl App {
     ///
     /// 不处理当前已打开的目录和其他标签，调用方须先完成这些处理。`path` 为项目文件时打开项目。
     pub(crate) fn open_folder_now(&mut self, path: &Path) {
+        if let Some((target, folder, virtual_root)) = self.wsl_remote_folder(path) {
+            if winc_backend::remote::is_connected(&target) {
+                self.open_folder_now(&virtual_root);
+            } else {
+                self.remote_open(target, folder, crate::app::remote::After::Open);
+            }
+            return;
+        }
         let Some((folder, project)) = self.folder_target(path) else {
             return;
         };
@@ -298,6 +326,7 @@ impl App {
             return;
         }
 
+        self.code_watch_host();
         self.apply_compact_folders();
         self.apply_tree_sort_order();
         self.apply_tree_details();
@@ -318,6 +347,7 @@ impl App {
             SidebarView::Search => Focus::GlobalQuery,
             SidebarView::Commit => self.commit_view_focus(),
             SidebarView::Agent => Focus::Agent(crate::app::AgentFocus::Panel),
+            SidebarView::Plugin(_) => Focus::SidebarPage,
         };
         self.set_focus(focus);
 
@@ -407,7 +437,8 @@ impl App {
         };
         self.disk.restoring = None;
         // 恢复期间打开的文件排在恢复的标签之后，仍是当前标签（见 `restore_prepared`）。
-        let restored = restore_prepared(&mut self.editor, session.as_ref(), prepared);
+        let plugins = self.plugins_enabled();
+        let restored = restore_prepared(&mut self.editor, session.as_ref(), prepared, plugins);
         self.reveal_restored();
         self.adopt_restored(restored);
         self.restore_session_extras(session.as_ref());
@@ -483,6 +514,7 @@ impl App {
         }
         self.editor.workspace = None;
         self.prune_config_problems();
+        self.code_watch_host();
         self.disk.restoring = None;
         // 放开这个目录的备份锁（见 `release_folder_lock`）。留下的未命名文档之后备份到没有目录的
         // 窗口名下。
@@ -693,8 +725,8 @@ impl App {
         match action {
             StartAction::Settings => self.open_settings(),
             StartAction::NewFile => self.new_file(),
-            StartAction::Open => self.pick(Pick::Open),
-            StartAction::OpenFolder => self.pick(Pick::OpenFolder),
+            StartAction::Open => self.choose_remote_or_pick(Pick::Open),
+            StartAction::OpenFolder => self.choose_folder_to_open(),
             StartAction::CloneRepository => self.open_clone_dialog(),
             StartAction::Remote => self.open_remote_picker(),
             StartAction::Language | StartAction::Theme => {

@@ -196,8 +196,12 @@ impl App {
                     self.mark_foreground_async_turn_activity();
                 }
             }
-            SessionUpdate::ToolCallArgumentDelta { chunk, .. } => {
-                self.agent.transcript.append_tool_argument_delta(&chunk);
+            SessionUpdate::ToolCallPreparing { call_id, name } => {
+                self.agent.transcript.mark_tool_call_preparing(&call_id, &name);
+                self.mark_foreground_async_turn_activity();
+            }
+            SessionUpdate::ToolCallArgumentDelta { call_id, chunk } => {
+                self.agent.transcript.append_tool_argument_delta(&call_id, &chunk);
                 self.mark_foreground_async_turn_activity();
             }
             SessionUpdate::Plan(items) => {
@@ -471,8 +475,12 @@ impl App {
                     Self::mark_slot_async_turn_activity(slot);
                 }
             }
-            SessionUpdate::ToolCallArgumentDelta { chunk, .. } => {
-                slot.transcript.append_tool_argument_delta(&chunk);
+            SessionUpdate::ToolCallPreparing { call_id, name } => {
+                slot.transcript.mark_tool_call_preparing(&call_id, &name);
+                Self::mark_slot_async_turn_activity(slot);
+            }
+            SessionUpdate::ToolCallArgumentDelta { call_id, chunk } => {
+                slot.transcript.append_tool_argument_delta(&call_id, &chunk);
                 Self::mark_slot_async_turn_activity(slot);
             }
             SessionUpdate::Plan(items) => {

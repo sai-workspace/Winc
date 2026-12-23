@@ -4,7 +4,7 @@ use super::controls::Row;
 use super::*;
 use crate::app::agent::personal_panel::ProfilePage;
 use crate::icons::Icon as I;
-use crate::view::{AREA_LINE, draw_area_field, wrap_area_field};
+use crate::view::{AREA_LINE, draw_ui_area, wrap_area_field};
 use winc_agent::kernel::personal::{
     BotPermissionMode as Mode, BotRoleMode, effective_coordinator_self_deny,
 };
@@ -46,7 +46,7 @@ fn field(pane: &mut Pane<'_, '_>, page: &mut ProfilePage, second: bool, label: &
     let wrap = wrap_area_field(pane.app, pane.frame, area.w, f, focused);
     let content = wrap.lines().max(1) as f32 * AREA_LINE;
     page.max_scroll = (content - area.h).max(0.0);
-    let caret = draw_area_field(pane.app, pane.frame, area, f, wrap, hint, focused);
+    let caret = draw_ui_area(pane.app, pane.frame, area, f, wrap, hint, focused);
     if focused {
         pane.app.ime.cursor = caret;
     }

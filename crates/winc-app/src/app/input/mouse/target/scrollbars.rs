@@ -30,6 +30,17 @@ impl App {
     /// 只在区域内判断，区域外的标签和状态栏不受影响。内容无需滚动、没有滑块时返回 `None`。
     pub(super) fn scrollbar_at(&self, x: f32, y: f32) -> Option<(Scrollbar, f32)> {
         let grab = scrollbar_grab;
+        if self.plugins.is_some()
+            && let Some(doc) = self.page_at(x, y).or_else(|| self.docked_page_at(x, y))
+        {
+            let (revision, view, ..) = self.page_hit_stamp(doc);
+            return self
+                .preview
+                .pages
+                .bars(doc, revision, view)
+                .find(|b| b.clip.contains(x, y) && x >= b.track.right() - SCROLLBAR_HIT)
+                .map(|b| (b.bar, grab(y, b.thumb.y, b.thumb.h)));
+        }
         // 搜索视图的结果列表与文件树占用侧栏中的同一区域，先判断结果列表。
         if self.panel_shown() {
             let results = self.panel_parts().results;
@@ -223,6 +234,20 @@ impl App {
                     (track.contains(x, y) && y >= track.bottom() - SCROLLBAR_HIT)
                         .then(|| (bar, grab(x, thumb.x, thumb.w)))
                 });
+        }
+
+        if self.merge_panes_placed()
+            && let Some(found) = DIFF_HSCROLL
+                .iter()
+                .enumerate()
+                .find_map(|(side, &(_, bar))| {
+                    let (track, scroll_x, max_x) = self.merge_side_hscroll(side)?;
+                    let thumb = hscrollbar_thumb(track, scroll_x, track.w + max_x)?;
+                    (track.contains(x, y) && y >= track.bottom() - SCROLLBAR_HIT)
+                        .then(|| (bar, grab(x, thumb.x, thumb.w)))
+                })
+        {
+            return Some(found);
         }
 
         let track = self.text_hscroll_track();

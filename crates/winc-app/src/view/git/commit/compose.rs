@@ -64,7 +64,7 @@ fn draw_card(
         t!("git-commit-message-placeholder", key = key)
     };
     let caret = frame.within(rect, |frame| {
-        draw_area_field(app, frame, area, &mut field, wrap, &placeholder, focused)
+        draw_ui_area(app, frame, area, &mut field, wrap, &placeholder, focused)
     });
     app.git.commit.message = field;
     let clip = panel.intersect(card);

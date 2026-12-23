@@ -38,12 +38,14 @@ impl App {
             active: tabs.active,
             languages: tabs.languages,
             encodings: tabs.encodings,
+            page_tabs: tabs.pages,
             ..Session::default()
         })
     }
 
     /// 返回记入现场的标签（见 [`Self::session_tab`]）、当前标签在其中的位置、各文档对应的
-    /// 位置，以及标签上手动选过的语言和编码；`remote` 为假时不含远端主机上的文件。
+    /// 位置、标签上手动选过的语言和编码，以及其中的文件页面标签。`remote` 为假时不含远端主机上
+    /// 的文件。
     fn session_tabs(&self, remote: bool) -> SessionTabs {
         let mut out = SessionTabs::default();
         for (i, doc) in self.editor.documents.iter().enumerate() {
@@ -53,6 +55,10 @@ impl App {
             if let winc_config::Tab::File(path) = &tab {
                 if !remote && winc_backend::is_remote(path) {
                     continue;
+                }
+                if let Some((plugin, page)) = self.session_page(doc.id) {
+                    let tab = out.tabs.len();
+                    out.pages.push(winc_config::PageTab { tab, plugin, page });
                 }
                 // 未命名文档的语言记在备份中。
                 if let Some(language) = doc.chosen_language() {
@@ -107,6 +113,7 @@ impl App {
             slots,
             languages,
             encodings,
+            pages: page_tabs,
         } = self.session_tabs(true);
         let panes = self.session_panes(&slots);
 
@@ -133,7 +140,12 @@ impl App {
         let readonly_all = self.editor.all_locked();
         let pinned = (self.editor.documents.iter())
             .filter(|doc| doc.is_pinned())
-            .filter_map(|doc| doc.path.clone())
+            .filter_map(|doc| {
+                doc.path
+                    .as_deref()
+                    .or_else(|| self.plugin_page_file(doc.id))
+            })
+            .map(Path::to_path_buf)
             .collect();
         let marks = self.editor.all_bookmarks();
         let marked = |lines: fn(&winc_editor::Bookmarks) -> &[usize]| {
@@ -201,6 +213,7 @@ impl App {
                 panes,
                 repositories,
                 aux,
+                page_tabs,
                 lsp_origins,
                 recent_files,
             });
@@ -294,15 +307,14 @@ impl App {
     }
 
     /// 在后台重新读出状态文件：其他 winc 进程可能修改了最近列表。读不出来时保留内存中的状态。
-    pub(in crate::app) fn reload_state(&mut self) {
+    pub(crate) fn reload_state(&mut self) {
         let Some(path) = self.store.state_path.clone() else {
             return;
         };
         let ticket = self.link.shared.lsp_policy.ticket();
         let Some(proxy) = self.link.proxy.clone() else {
             if let Ok(Some(state)) = State::read(&path) {
-                self.observe_lsp_state(ticket, &state.lsp);
-                self.state = state;
+                self.state_stored(self.store.state_requests, state, Some(ticket));
             }
             return;
         };
@@ -352,6 +364,12 @@ impl App {
         self.request_redraw();
     }
 
+    /// 同步另一窗口的插件授权与视图开关，并作废先于本次同步发出的旧回读请求。
+    pub(crate) fn adopt_plugin_approvals(&mut self, source: &State) {
+        self.store.state_requests += 1;
+        self.state.adopt_plugin_approvals(source);
+    }
+
     /// 把最近打开的目录和文件交给系统：macOS 的最近文档列表（程序坞菜单）、Windows 的任务栏
     /// 跳转列表。没有状态文件（测试、测量）时不做任何事，其他平台没有对应的入口。
     pub(in crate::app) fn sync_system_recents(&self) {
@@ -393,8 +411,29 @@ fn report_state_error(result: &std::io::Result<()>) {
 struct SessionTabs {
     tabs: Vec<winc_config::Tab>,
     active: Option<usize>,
-    /// 各文档对应 `tabs` 中的位置。
+    /// 各个文档对应 `tabs` 中的位置。
     slots: Vec<(DocumentId, usize)>,
     languages: Vec<(PathBuf, String)>,
     encodings: Vec<(PathBuf, String)>,
+    pages: Vec<winc_config::PageTab>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adopt_plugin_approvals_copies_file_pages_off_and_ignores_stale_reload() {
+        let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+        let stale = app.state.clone();
+        let stale_req = app.store.state_requests;
+
+        let mut source = app.state.clone();
+        source.set_file_page_on("acme.csv", "grid", false);
+        app.adopt_plugin_approvals(&source);
+        assert!(!app.state.file_page_on("acme.csv", "grid"));
+
+        app.state_stored(stale_req, stale, None);
+        assert!(!app.state.file_page_on("acme.csv", "grid"));
+    }
 }

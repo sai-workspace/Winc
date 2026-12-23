@@ -256,6 +256,13 @@ fn pyright_uses_default_python_path_and_merges_user_settings() {
         Some(python_json("/proj/.venv/bin/python").as_str())
     );
     assert_eq!(
+        settings_of(&servers, &key("/bin/ty", None), || {
+            Some("/proj/.venv/bin/python".into())
+        })
+        .as_deref(),
+        Some(r#"{"ty":{"configuration":{"environment":{"python":"/proj/.venv/bin/python"}}}}"#)
+    );
+    assert_eq!(
         settings_of(&servers, &key("/bin/pylsp", None), || {
             Some("/proj/.venv/bin/python".into())
         })

@@ -164,11 +164,12 @@ fn search_dialog_preview_horizontal_scrollbar_drags_to_scroll() {
 
     let scrolled = app
         .search_dialog
-        .preview_x
-        .expect("dragging preview scrollbar should update preview_x");
+        .preview
+        .x
+        .expect("dragging preview scrollbar should update the preview scroll");
     assert!(
         scrolled > preview.max * 0.5,
-        "expected preview_x near right end, got {scrolled} (max={})",
+        "expected the preview scroll near right end, got {scrolled} (max={})",
         preview.max
     );
 
@@ -296,4 +297,70 @@ fn open_files_scope_refreshes_on_reopen_only_when_documents_change() {
     assert_eq!(app.search_dialog.hits.len(), 4);
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 侧栏的目录和「仅搜索打开的文件」开关决定对话框的搜索范围，即使查询文字未变。
+#[test]
+fn search_dialog_tracks_the_sidebar_directory_and_open_files_scope() {
+    let dir = search_folder("panel-open-files");
+    std::fs::create_dir(dir.join("other")).unwrap();
+    for name in ["src/open.txt", "src/closed.txt", "other/open.txt"] {
+        std::fs::write(dir.join(name), format!("needle {name}")).unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("src/open.txt"));
+    app.open_path(&dir.join("other/open.txt"));
+    app.panels.global.query.set_text("needle");
+
+    let mut search = |folder: &str, open_only| {
+        app.panels.global.include.set_text(folder);
+        app.panels.global.open_only = open_only;
+        app.open_search_dialog_from_panel();
+        app.search_dialog.engine.wait();
+        app.poll_search_dialog(Instant::now());
+        let lines = app.collect_engine_lines(&app.search_dialog.engine);
+        app.close_search_dialog();
+        lines
+    };
+    assert_eq!(search("./src", false).lines().count(), 2);
+    assert_eq!(search("./other", false), "needle other/open.txt");
+    assert_eq!(search("./src", true), "needle src/open.txt");
+    assert_eq!(search("./src", false).lines().count(), 2);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 拆分编辑器后打开全局搜索对话框且鼠标位于后台窗格上时，绘制帧不应重入借用字体系统导致崩溃。
+#[test]
+fn split_pane_search_dialog_draw_does_not_reborrow_font_system() {
+    let dir = search_folder("split-search-draw");
+    let a = dir.join("a.txt");
+    std::fs::write(&a, "needle alpha\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.open_path(&a);
+    app.run_action(winc_keymap::Action::SplitRight);
+    paint(&mut app);
+
+    let bg_id = app
+        .background_panes()
+        .into_iter()
+        .next()
+        .expect("split should produce a background pane");
+    let bg = app
+        .panes
+        .rects
+        .iter()
+        .find(|pane| pane.id == bg_id)
+        .expect("background pane should be laid out")
+        .editor;
+    app.pointer.mouse = (bg.x + bg.w / 2.0, bg.y + bg.h / 2.0);
+    app.open_search_dialog();
+    app.search_dialog.query.set_text("needle");
+    app.search_dialog_changed(true);
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+    paint(&mut app);
+
+    std::fs::remove_dir_all(dir).unwrap();
 }
