@@ -94,10 +94,7 @@ pub(super) fn draw_row(
     let tall = row.row.h >= SETTINGS_ROW_TALL;
     match row.setting.control() {
         // 主题的缩略图排满整行，名称是上面的组标题。
-        SettingControl::ThemeList
-        | SettingControl::AppIcons
-        | SettingControl::Product
-        | SettingControl::Preview => {}
+        SettingControl::ThemeList | SettingControl::Product | SettingControl::Preview => {}
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
             let end = ui_text(frame, app, x, top, &label, p.text, clip);
@@ -308,10 +305,6 @@ pub(super) fn draw_row(
         }
         SettingControl::ThemeList => {
             draw_theme_grid(app, frame, row, clip);
-            None
-        }
-        SettingControl::AppIcons => {
-            draw_icon_grid(app, frame, row, clip);
             None
         }
     }

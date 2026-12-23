@@ -126,6 +126,7 @@ impl App {
         }
         let sidebar_hidden = !self.ide_sidebar_visible();
         let outline_open = self.panels.outline.open;
+        let open_editors = self.panels.open_editors.visible;
         let outline_height = self.panels.outline.height;
         let locked = (self.editor.documents.iter()).filter(|doc| doc.is_locked());
         let readonly = locked.filter_map(|doc| doc.path.clone()).collect();
@@ -147,6 +148,17 @@ impl App {
         let folds = self.editor.all_folds().into_iter().collect();
         let earlier = self.state.session_for(&folder).and_then(|s| s.window);
         let window = self.window_frame_now().or(earlier);
+        let lsp_origins = self.lsp.session_origins(&self.editor);
+        let recent_files = if self.records_recent_files() {
+            self.history
+                .files
+                .iter()
+                .filter(|path| self.folder_root(path).is_some())
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.update_state(move |state| {
             places::record(state, &places);
             state.remember_files(&files);
@@ -183,11 +195,14 @@ impl App {
                 readonly_all,
                 sidebar_hidden,
                 outline_open,
+                open_editors,
                 outline_height,
                 window,
                 panes,
                 repositories,
                 aux,
+                lsp_origins,
+                recent_files,
             });
         });
     }

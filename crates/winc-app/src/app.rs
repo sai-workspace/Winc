@@ -58,14 +58,14 @@ pub(crate) use git::commit::{
     ActionStrip, COMMIT_ROW, CardState, CommitDrawer, CommitGroup, CommitLabels, CommitName,
     CommitOverflow, CommitParts, CommitRow, CommitRows, CommitScope, CommitSort, CommitTarget,
     DRAWER_TOP, HistoryLine, HistoryTarget, MESSAGE_LINE, MESSAGE_PAD, OtherGroup, OtherRow,
-    PeekView, StashLine, SyncState, WorktreeLine,
+    OtherRows, PeekView, StashLine, SyncState, WorktreeLine,
 };
 pub use hover::Hover;
 #[cfg(test)]
 pub(crate) use input::context_menu::MenuLabel;
 pub(crate) use input::context_menu::{
-    CHECK_COLUMN, GRID_COLS, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupCell, PopupLevel, PopupMenu,
-    PopupRow, folder_level, grid_below, grid_from_below,
+    CHECK_COLUMN, FontSample, FontSamples, GRID_COLS, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupCell,
+    PopupLevel, PopupMenu, PopupRow, folder_level, grid_below, grid_from_below,
 };
 pub use input::context_menu::{ContextMenu, MenuButton, MenuCommand};
 pub use input::palette::palette;
@@ -102,6 +102,7 @@ pub use workspace::file_drop::DropZone;
 pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
 pub(crate) use workspace::global::ResultOverflow;
 pub use workspace::global::{GlobalSearch, ResultRow};
+pub use workspace::open_editors::OpenEditorTarget;
 pub(crate) use workspace::outline::{
     OUTLINE_GAP, OUTLINE_TOP, has_children as outline_has_children,
 };
@@ -293,6 +294,8 @@ pub enum UserEvent {
     PluginDoc(Box<plugins::PluginDocEvent>),
     /// 已读取导入主题的扩展清单或配色文件。
     ThemeImportReady,
+    /// 字体菜单中的一批字体名已读出字形。
+    FontSamplesRead,
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MenuCommand(isize),
@@ -712,7 +715,8 @@ enum Drag {
         by_word: bool,
         origin: (usize, usize),
     },
-    /// 无修饰键的单击拖选：按住 `⇧⌥` 时改为从按下处框选一列，松开后回到普通拖选。
+    /// 无修饰键的单击拖选：按住 `⇧⌥`（IDEA 方案中也可以只按 `⌥`）时改为从按下处框选一列，松开后
+    /// 回到普通拖选。
     ///
     /// `origin` 是按下处的字符偏移，`units` 是按下处的（行，显示列），`columns` 表示当前是否
     /// 处于列选择。
@@ -729,7 +733,8 @@ enum Drag {
     Columns {
         anchor: (usize, usize),
     },
-    /// `⇧⌥` 单击已框出列，若继续拖动则转为从按下处 `anchor` 开始框选一列。
+    /// `⇧⌥` 单击已框出列，或 IDEA 方案中 `⌥` 单击已添加光标，若继续拖动则转为从按下处 `anchor`
+    /// 开始框选一列。
     ColumnClick {
         origin: (f32, f32),
         anchor: (usize, usize),
@@ -795,7 +800,8 @@ enum Drag {
         start: f32,
         size: f32,
     },
-    /// 拖动提交视图中工作树或储藏区域的上沿分隔线：区域、按下时纵坐标、区域当时的高度（逻辑像素）。
+    /// 拖动提交视图中提交历史、工作树或储藏区域的上沿分隔线：区域、按下时纵坐标、区域当时的高度
+    /// （逻辑像素）。
     CommitDrawerDivider {
         drawer: git::commit::CommitDrawer,
         start: f32,
@@ -880,6 +886,11 @@ enum Drag {
     },
     /// 在差异右侧进行列选择（`⇧⌥` 拖动、中键拖动）；`anchor` 是按下处的（行，显示列）。
     DiffColumns {
+        anchor: (usize, usize),
+    },
+    /// 同 [`Drag::ColumnClick`]，在差异右侧按下，继续拖动时转为 [`Drag::DiffColumns`]。
+    DiffColumnClick {
+        origin: (f32, f32),
         anchor: (usize, usize),
     },
     /// 在差异的只读一侧拖选；`unit`、`origin` 的含义同 [`Drag::DiffSelect`]，
@@ -1240,6 +1251,7 @@ impl App {
             UserEvent::FormatPlanned => self.poll_formatting(),
             UserEvent::ToolsPlanned => self.poll_tool_plans(),
             UserEvent::ThemeImportReady => self.finish_theme_import(),
+            UserEvent::FontSamplesRead => self.request_redraw(),
             UserEvent::FileWorked => self.poll_file_work(),
             UserEvent::GitMergeSides => self.poll_merge_sides(),
             UserEvent::GitLog => self.poll_log(),
@@ -1363,6 +1375,13 @@ impl App {
         self.overlays.tooltip.pointer_x = self.mouse().0;
         self.overlays.tooltip.shown = false;
         self.request_redraw();
+    }
+
+    /// 立即取消待显示和已显示的悬停提示（点击鼠标、弹出菜单等交互时调用）。
+    pub(in crate::app) fn dismiss_tooltip(&mut self) {
+        self.overlays.tooltip.since = None;
+        self.overlays.tooltip.shown = false;
+        self.overlays.tooltip.leaving = None;
     }
 
     /// 结束所有进行中的拖动。

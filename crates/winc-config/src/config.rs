@@ -218,6 +218,8 @@ pub struct Config {
     pub bracket_pair_colorization: Option<bool>,
     /// 自定义按词移动与双击选词的分词符集合；未设置或为空时使用内置规则。
     pub word_separators: Option<String>,
+    /// 编辑区缩进参考线：`true` 显示全部，`"active"` 只显示光标所在块，`false` 不显示；默认为全部。
+    pub indent_guides: Option<BracketGuides>,
     /// 竖向括号对引导线：`false` 不显示，`"active"` 只显示光标所在的括号对，`true` 显示所有
     /// 括号对；默认为不显示。
     pub bracket_pair_guides: Option<BracketGuides>,
@@ -251,8 +253,6 @@ pub struct Config {
     pub restore_window: Option<bool>,
     /// 配色：`auto` 跟随系统，`dark` 或 `light` 强制指定。
     pub theme: Option<ThemeChoice>,
-    /// 应用图标，默认为 [`AppIcon::GraphiteBlue`]。
-    pub app_icon: Option<AppIcon>,
     /// 浅色外观时用的主题（主题的名字，如 `paper`）；没写时用默认的。
     pub light_theme: Option<String>,
     /// 深色外观时用的主题（主题的名字，如 `ember`）；没写时用默认的。

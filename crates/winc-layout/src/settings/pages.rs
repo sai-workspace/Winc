@@ -214,7 +214,6 @@ impl SettingsPage {
                         t!("settings-dark-theme"),
                         vec![S::DarkTheme, S::NewTheme(true)],
                     ),
-                    group(t!("settings-app-icon"), vec![S::AppIcon]),
                     group(
                         t!("settings-group-font"),
                         vec![S::UiFont, S::UiSize, S::FontWeight],
@@ -273,6 +272,7 @@ impl SettingsPage {
                     t!("settings-group-brackets"),
                     vec![
                         S::BracketColorization,
+                        S::IndentGuides,
                         S::BracketGuides,
                         S::BracketGuidesHorizontal,
                         S::HighlightActiveBracketPair,

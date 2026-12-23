@@ -230,6 +230,13 @@ impl App {
                 self.drag_diff_select(x, y, unit, origin, add);
             }
             Drag::DiffColumns { anchor } => self.drag_diff_columns(x, y, anchor),
+            Drag::DiffColumnClick { origin, anchor } => {
+                let slop = self.repeat_slop();
+                if (x - origin.0).abs() >= slop || (y - origin.1).abs() >= slop {
+                    self.pointer.drag = Drag::DiffColumns { anchor };
+                    self.drag_diff_columns(x, y, anchor);
+                }
+            }
             Drag::DiffSelectRead { side, unit, origin } => {
                 self.drag_diff_select_read(x, y, side, unit, origin);
             }

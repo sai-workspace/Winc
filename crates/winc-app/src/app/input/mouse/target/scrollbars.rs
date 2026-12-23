@@ -90,7 +90,7 @@ impl App {
             && x >= rows.right() - SCROLLBAR_HIT
         {
             let content = self.history_max_scroll() + rows.h;
-            let thumb = scrollbar_thumb(rows, self.git.commit.history.scroll, content)?;
+            let thumb = scrollbar_thumb(rows, self.git.commit.history.drawer.scroll, content)?;
             return Some((Scrollbar::CommitHistory, grab(y, thumb.y, thumb.h)));
         }
         // Git 侧栏里正在显示的改动列表。

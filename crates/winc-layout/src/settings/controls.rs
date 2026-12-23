@@ -35,7 +35,6 @@ impl Setting {
             | Setting::AiTimeout => SettingControl::Stepper,
             Setting::Theme => SettingControl::Themes,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::ThemeList,
-            Setting::AppIcon => SettingControl::AppIcons,
             Setting::SystemTitleBar
             | Setting::HotExit
             | Setting::CloseWithoutSaving
@@ -193,6 +192,7 @@ impl Setting {
             | Setting::DefaultLanguage
             | Setting::Zoom
             | Setting::RenderWhitespace
+            | Setting::IndentGuides
             | Setting::BracketGuides
             | Setting::BracketGuidesHorizontal
             | Setting::VimClipboard
@@ -297,8 +297,6 @@ pub enum SettingControl {
     Themes,
     /// 一排主题缩略图，在名称下面。
     ThemeList,
-    /// 应用图标的各个款式，在名称下面。
-    AppIcons,
     /// 开关。
     Switch,
     /// 默认 shell、代理及工具命令的菜单，选择自定义项后显示输入框。
@@ -453,9 +451,6 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
         SettingControl::ThemeList => {
             return row.inset(SETTINGS_INSET, THEME_GRID_PAD);
         }
-        SettingControl::AppIcons => {
-            return row.inset(SETTINGS_INSET, icons::ICON_GRID_PAD);
-        }
         SettingControl::Themes => (segmented_width(), SETTINGS_CONTROL_H),
     };
     // 控件宽度不超过行宽减去左右内边距，并给左侧名称至少留出 80 像素。
@@ -569,10 +564,6 @@ pub fn theme_thumb(tile: Rect) -> Rect {
     Rect::new(tile.x, tile.y, tile.w, tile.h - THEME_NAME_H)
 }
 
-mod icons;
-pub use icons::{ICON_MARGIN, icon_thumb, icon_tile};
-pub(super) use icons::{icon_grid_height, icon_part};
-
 /// 返回「模式」分段控件 `control` 里第 `index` 段的区域；底槽四周留 2 像素，相邻两段隔
 /// `SEGMENT_SPACING`。
 ///
@@ -635,7 +626,6 @@ pub(super) fn row_height(
             let count = themes.list(setting == Setting::DarkTheme).len();
             theme_grid_height(count, (row.w - SETTINGS_INSET * 2.0).max(0.0))
         }
-        SettingControl::AppIcons => icon_grid_height(),
         SettingControl::Command
             if !matches!(setting, Setting::TerminalShell | Setting::HostShell)
                 && !setting.is_text_field() =>

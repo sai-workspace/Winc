@@ -26,7 +26,6 @@ impl Setting {
             S::Theme
             | S::LightTheme
             | S::DarkTheme
-            | S::AppIcon
             | S::UiFont
             | S::UiSize
             | S::FontWeight => SettingsPage::Appearance,
@@ -59,6 +58,7 @@ impl Setting {
             | S::RenderLineEndings
             | S::RenderControlCharacters => SettingsPage::Editor,
             S::BracketColorization
+            | S::IndentGuides
             | S::BracketGuides
             | S::BracketGuidesHorizontal
             | S::HighlightActiveBracketPair => SettingsPage::Editor,

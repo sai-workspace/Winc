@@ -444,15 +444,6 @@ impl App {
                 self.set_named_theme(dark, next);
                 self.settings_scroll_into_view();
             }
-            SettingControl::AppIcons => {
-                let current = winc_config::AppIcon::ALL
-                    .iter()
-                    .position(|&icon| icon == self.app_icon())
-                    .unwrap_or(0);
-                let next = step_index(current, winc_config::AppIcon::ALL.len(), forward);
-                self.set_app_icon(winc_config::AppIcon::ALL[next]);
-                self.settings_scroll_into_view();
-            }
             SettingControl::Themes => {
                 let current = THEME_CHOICES
                     .iter()
@@ -520,10 +511,9 @@ impl App {
             SettingControl::Product => self.settings_copy_value(setting),
             SettingControl::Preview => {}
             SettingControl::Link => self.settings_open_link(setting),
-            SettingControl::Stepper
-            | SettingControl::Themes
-            | SettingControl::ThemeList
-            | SettingControl::AppIcons => self.settings_step(true),
+            SettingControl::Stepper | SettingControl::Themes | SettingControl::ThemeList => {
+                self.settings_step(true)
+            }
             SettingControl::Search => self.set_focus(Focus::KeySearch),
             SettingControl::Checks => self.toggle_plugin_check(setting, self.plugin_check_focus()),
         }

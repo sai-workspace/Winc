@@ -13,7 +13,7 @@ mod plugins;
 mod themes;
 
 pub(crate) use plugins::CachedMdLayout;
-use themes::{draw_icon_grid, draw_theme_grid};
+use themes::draw_theme_grid;
 
 use std::borrow::Cow;
 
@@ -416,7 +416,7 @@ fn draw_product(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Re
     let built;
     let pixels: &[u8] = match app.about_logo_build() {
         Some(build) if build < 1.0 => {
-            built = crate::app::setup::logo_frame(app.app_icon(), size, build);
+            built = crate::app::setup::logo_frame(size, build);
             &built
         }
         _ => app.product_logo(size),

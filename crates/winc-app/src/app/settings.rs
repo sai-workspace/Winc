@@ -5,7 +5,6 @@
 
 pub(crate) mod about;
 mod adopt;
-pub(in crate::app) mod app_icon;
 mod card;
 mod choices;
 pub(in crate::app) mod diagnostics;
@@ -140,9 +139,6 @@ pub struct SettingsState {
     ///
     /// 渲染失败时像素为空，不再重试，图标不显示。
     pub logo: Option<(u32, Vec<u8>)>,
-    /// 「应用图标」一组各款式的缩略图：渲染时的边长（物理像素）和各款式的 RGBA 像素，按
-    /// [`winc_config::AppIcon::ALL`] 的顺序；关闭浮层时释放。
-    pub icons: Option<(u32, Vec<Vec<u8>>)>,
     /// 这次显示「关于」页是否已经播放过图标的动画；离开该页或重新打开设置后再播放一次。
     pub logo_played: bool,
     /// 快捷键页的搜索框：按命令名或按键搜索。
@@ -548,7 +544,6 @@ impl App {
         self.settings.error = None;
         self.settings.hover = None;
         self.settings.logo = None;
-        self.settings.icons = None;
         self.ime.field_preedit.clear();
 
         self.set_recording(false);
@@ -647,6 +642,8 @@ impl App {
 pub(crate) struct Store {
     /// 用户配置和当前工作区各配置文件最近一次读到的问题。
     pub(in crate::app) problems: Vec<winc_config::ConfigProblem>,
+    /// 本窗口可用的语言的 id，包括插件提供的。插件尚未加载时为 `None`。
+    pub(in crate::app) languages: Option<Vec<&'static str>>,
     /// 配置文件当前的内容，即上次读入或写出时的配置。
     ///
     /// 写回时只写入 `config` 中与本字段不同的项，

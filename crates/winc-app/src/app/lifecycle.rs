@@ -29,7 +29,7 @@ pub(super) mod title_bar;
 pub(super) mod wallpaper;
 pub(super) mod window;
 #[cfg(all(unix, not(target_os = "macos")))]
-pub(in crate::app) mod window_icon;
+mod window_icon;
 
 /// 下一帧画好以后执行的操作，见 [`App::paint_then`]。
 pub(in crate::app) type AfterPaint = Box<dyn FnOnce(&mut App)>;
@@ -177,7 +177,7 @@ pub(crate) struct Opening {
     #[cfg(all(unix, not(target_os = "macos")))]
     activation: Option<winit::window::ActivationToken>,
     /// 向合成器申请的激活令牌的编号，和令牌发来后要切到前台的窗口（见
-    /// [`App::focus_window_with`]）。
+    /// [`App::request_focus`]）。
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(crate) handoff: Option<(
         winit::event_loop::AsyncRequestSerial,
