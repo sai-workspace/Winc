@@ -126,6 +126,8 @@ pub(in crate::app) enum Target {
     ChangeMark(usize),
     /// `.http` 文件行号栏中发送请求的按钮，参数为请求行的行号（从 0 起）。
     HttpRun(usize),
+    /// 插件在行尾或行号栏显示的标注。
+    PluginNote(crate::app::plugins::code::NoteKey),
     /// 行号栏（包含折叠箭头）。
     Gutter,
     /// 行号栏左侧设置断点的位置，参数是行（从 0 起）。
@@ -147,6 +149,8 @@ pub(in crate::app) enum Target {
     GitPanel(crate::app::git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿。
     OutlineDivider,
+    /// 文件树下方第几个插件收缩栏的上沿。
+    SectionDivider(usize),
     /// 提交视图中工作树或储藏区域的上沿分隔线。
     CommitDrawerDivider(crate::app::git::commit::CommitDrawer),
     /// 分栏预览中间的分隔线。

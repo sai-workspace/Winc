@@ -107,7 +107,12 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
                 app.draw_plugin_view_icon(frame, id, center(rect), color, clip)
             }
         }
-        if view == SidebarView::Commit && share >= 1.0 && app.commit_count_text().is_some() {
+        let changed = match view {
+            SidebarView::Commit => share >= 1.0 && app.commit_count_text().is_some(),
+            SidebarView::Plugin(id) => app.plugin_view_badge(id),
+            _ => false,
+        };
+        if changed {
             draw_change_dot(frame, p, rect, base, clip);
         }
     }

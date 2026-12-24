@@ -32,10 +32,13 @@ impl App {
                     .is_some_and(|ws| ws.folder_of(p).is_some())
             });
         self.show_files();
-        if let Some(path) = active {
-            self.reveal_path(&path);
+        match active {
+            Some(path) => {
+                self.reveal_path_then(&path, path.parent().map(Path::to_path_buf));
+                self.request_redraw();
+            }
+            None => self.start_new_entry(false),
         }
-        self.start_new_entry(false);
     }
 
     /// 在当前目录树所属的工作区根目录中新建文件。
@@ -109,8 +112,9 @@ impl App {
             None => (None, explicit_dir.unwrap_or_else(|| ws.target_dir())),
         };
         let at = (dir != ws.root).then(|| ws.row_of(&dir)).flatten();
-        // 目标目录来自选中的那一行（它自己或它的上一级），一定在文件树中。
+        // 目标目录被排除或过滤掉时在文件树中没有行，输入行无处插入。
         if at.is_none() && dir != ws.root {
+            self.flash(winc_i18n::t!("workspace-tree-folder-hidden"));
             return;
         }
 
@@ -210,8 +214,19 @@ impl App {
             Some(_) => EntryKind::File,
             None => entry.kind,
         };
+        let saves = entry.save.is_some();
         let create = move || {
-            winc_editor::create_at(&root, &dir, &name, kind, contents.as_deref().unwrap_or(&[]))
+            let contents = contents.as_deref().unwrap_or(&[]);
+            let path = winc_editor::create_at(&root, &dir, &name, kind, contents)?;
+            // 远端的文件由后台的保存写入文档的内容，保存之前要核对文件的信息并取得适用的设置。
+            let (found, config) = match saves && winc_backend::is_remote(&path) {
+                true => (
+                    winc_backend::fs::metadata(&path).ok(),
+                    editorconfig::lookup(&path),
+                ),
+                false => Default::default(),
+            };
+            Ok((path, found, config))
         };
         let at = entry.dir.clone();
         self.file_work(&at, create, move |app, created| {
@@ -224,10 +239,10 @@ impl App {
         &mut self,
         mut entry: NameInput,
         input: &str,
-        created: std::io::Result<PathBuf>,
+        created: std::io::Result<(PathBuf, Option<winc_backend::fs::Metadata>, FileConfig)>,
     ) {
         match created {
-            Ok(path) => {
+            Ok((path, found, config)) => {
                 if let Some(ws) = &mut self.editor.workspace {
                     ws.created(&path);
                     if let Some(index) = ws.selected {
@@ -247,9 +262,11 @@ impl App {
 
                 if let Some(id) = entry.save {
                     // 新建的空文件由文档的内容写入：新建时已确认名字没有被占用。
-                    if self.save_document(id, Some(path.clone()))
-                        && let Some(index) = self.editor.index_of(id)
-                    {
+                    let saved = match winc_backend::is_remote(&path) {
+                        true => self.save_to_remote(id, path.clone(), found.as_ref(), config),
+                        false => self.save_document(id, Some(path.clone())),
+                    };
+                    if saved && let Some(index) = self.editor.index_of(id) {
                         self.activate_tab(index);
                     }
                 } else if entry.kind == EntryKind::File {

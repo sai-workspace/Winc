@@ -450,7 +450,7 @@ fn draw_expanded_diff_card(
                     frame.rect_clipped(row, RADIUS_ROW, p.hover, clip);
                 }
                 let rcy = row.y + row.h / 2.0;
-                let fx = draw_file_icon(frame, p, (row.x + 10.0, rcy), &diff.path, clip) + 6.0;
+                let fx = draw_file_icon(frame, app, (row.x + 10.0, rcy), &diff.path, clip) + 6.0;
                 icons::chevron(
                     frame,
                     (row.right() - 9.0, rcy),

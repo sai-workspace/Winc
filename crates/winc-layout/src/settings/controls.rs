@@ -31,6 +31,7 @@ impl Setting {
             | Setting::TabWidth
             | Setting::MaxTabs
             | Setting::GitScanDepth
+            | Setting::GitInlineBlameHoverDelay
             | Setting::LspInitializeTimeout
             | Setting::AiTimeout => SettingControl::Stepper,
             Setting::Theme => SettingControl::Themes,
@@ -265,6 +266,7 @@ impl Setting {
             Setting::Updates
             | Setting::KeyMatches
             | Setting::InstallPlugin
+            | Setting::PluginCategory
             | Setting::CommunityLoad
             | Setting::CommunityRefresh
             | Setting::CommunityRetry

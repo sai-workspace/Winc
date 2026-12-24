@@ -6,6 +6,7 @@
 mod entries;
 mod rows;
 
+use winc_editor::editorconfig::{self, FileConfig};
 use winc_editor::{EXPAND_DIRS, Workspace};
 use winc_i18n::t;
 
@@ -134,23 +135,6 @@ impl App {
         motion.clock.between(motion.from, target)
     }
 
-    /// 用状态文件里记下的侧栏宽度（启动、新开窗口时）。
-    pub(crate) fn restore_panel_width(&mut self) {
-        if let Some(width) = self.state.panel_width {
-            self.panels.sidebar.width = width.max(winc_theme::MIN_PANEL_WIDTH);
-        }
-    }
-
-    /// 把侧栏宽度记进状态文件：以后打开的窗口、下次启动都用这个宽度。
-    pub(in crate::app) fn remember_panel_width(&mut self) {
-        if self.agent_workspace_mode() {
-            self.remember_agent_tool_width();
-            return;
-        }
-        let width = self.panels.sidebar.width.round();
-        self.update_state(move |state| state.panel_width = Some(width));
-    }
-
     /// 侧栏是否处于显示状态（动画的目标状态）。
     pub(crate) fn sidebar_open(&self) -> bool {
         if self.agent_workspace_mode() {
@@ -190,16 +174,14 @@ impl App {
         let Some(session) = self.current_session() else {
             return;
         };
-        let (hidden, outline_open, outline_height) = (
-            session.sidebar_hidden,
-            session.outline_open,
-            session.outline_height,
-        );
+        let sections = session.sections.clone();
+        let (hidden, outline_open) = (session.sidebar_hidden, session.outline_open);
         if hidden {
             self.panels.sidebar.visible = false;
             self.panels.sidebar.motion = None;
         }
-        self.panels.outline.restore(outline_open, outline_height);
+        self.panels.outline.restore(outline_open);
+        self.panels.sections.restore(&sections);
     }
 
     /// 焦点是否在侧栏里（文件树、搜索面板、提交视图或插件的侧栏页面）。
@@ -215,10 +197,12 @@ impl App {
                 | Focus::CommitMessage
                 | Focus::CommitList
                 | Focus::SidebarPage
+                | Focus::SectionPage(_)
         ) || (self.focus == Focus::PageField
-            && self
-                .keyboard_page()
-                .is_some_and(|doc| self.page_home_focus(doc) == Focus::SidebarPage))
+            && self.keyboard_page().is_some_and(|doc| {
+                let home = self.page_home_focus(doc);
+                matches!(home, Focus::SidebarPage | Focus::SectionPage(_))
+            }))
     }
 
     /// 展开或收起文件树里第 `index` 行的目录，带动画。
@@ -527,7 +511,15 @@ impl App {
     ///
     /// 它的上级目录里有还没有读过的时先在后台读好；期间又定位了别的路径时不再定位它。
     pub(in crate::app) fn reveal_path(&mut self, path: &Path) {
+        self.reveal_path_then(path, None);
+    }
+
+    /// 同 [`Self::reveal_path`]，选中之后在目录 `new_file` 中新建文件。
+    fn reveal_path_then(&mut self, path: &Path, new_file: Option<PathBuf>) {
         let reveal = self.next_reveal();
+        if let Some(dir) = new_file {
+            self.new_file_once_revealed(dir);
+        }
         let workspace = self.editor.workspace.as_ref();
         match workspace.and_then(|ws| ws.fetch_to_reveal(path)) {
             Some(fetch) => {
@@ -548,10 +540,23 @@ impl App {
             return;
         };
         ws.reveal(path);
-        if ws.awaits_reveal() {
+        let waiting = ws.awaits_reveal();
+        if waiting {
             self.scroll_once_revealed();
         }
         self.scroll_to_selected_row();
+        if !waiting {
+            self.start_revealed_new_file();
+        }
+    }
+
+    /// 定位完成后插入 [`Self::reveal_path_then`] 要求的新建文件的输入行。等待期间焦点已离开
+    /// 文件树时不插入。
+    pub(in crate::app) fn start_revealed_new_file(&mut self) {
+        let dir = self.take_revealed_new_file();
+        if dir.is_some() && self.focus == Focus::Tree {
+            self.open_new_entry(EntryKind::File, TextField::default(), None, None, dir);
+        }
     }
 
     /// 把文件树滚到能看见选中的那一行，横向也是；没有选中时不动。

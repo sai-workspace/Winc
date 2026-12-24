@@ -61,7 +61,7 @@ pub(super) fn draw_file_chip(
 
     let inner_clip = rect.intersect(clip);
     let cy = rect.y + rect.h / 2.0;
-    let tx = draw_file_icon(frame, p, (rect.x + 6.0, cy), path, inner_clip) + 4.0;
+    let tx = draw_file_icon(frame, app, (rect.x + 6.0, cy), path, inner_clip) + 4.0;
     let font = Font::ui(app.fonts.ui_small);
     let suf_w = line_suffix.map_or(0.0, |s| frame.measure(font, s));
     let name_room = (rect.right() - 6.0 - tx - suf_w).max(12.0);

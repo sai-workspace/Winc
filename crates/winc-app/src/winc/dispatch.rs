@@ -44,6 +44,10 @@ impl Winc {
                 self.sync_plugin_grants(*from);
                 false
             }
+            Request::PluginMessage(message) => {
+                self.deliver_plugin_message(message);
+                false
+            }
             Request::RestartCodePlugin(plugin) => {
                 for slot in &mut self.windows {
                     if !slot.app.is_settings_window() {
@@ -229,13 +233,7 @@ impl Winc {
             let fresh = extra().map(|(key, folder)| (key, folder.clone()));
             *self.shared.extra.borrow_mut() = fresh.collect();
         }
-        let projects = || {
-            (self.windows.iter()).filter_map(|slot| slot.app.editor.workspace.as_ref()?.project())
-        };
-        if !(self.shared.projects.borrow().iter()).eq(projects()) {
-            let fresh = projects().map(Path::to_path_buf);
-            *self.shared.projects.borrow_mut() = fresh.collect();
-        }
+        self.refresh_projects();
         // 逐项比较，没有变化时不分配内存；耗时与各窗口打开的文档数成正比。
         let documents = || {
             self.windows.iter().flat_map(|slot| {
@@ -348,6 +346,7 @@ impl Winc {
                     | Request::RestartCodePlugin(..)
                     | Request::ProgramsInstalled(..)
                     | Request::Moved(..)
+                    | Request::PluginMessage(..)
                     | Request::DragOver(..)
                     | Request::DropOn(..) => {}
                 }

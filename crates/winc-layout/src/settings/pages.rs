@@ -473,6 +473,7 @@ impl SettingsPage {
                             S::DiffCollapse,
                             S::DiffIndentHeuristic,
                             S::GitInlineBlame,
+                            S::GitInlineBlameHoverDelay,
                         ],
                     ),
                     group(

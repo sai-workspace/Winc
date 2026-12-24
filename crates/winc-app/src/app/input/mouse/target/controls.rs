@@ -114,6 +114,7 @@ impl App {
             self.hits.project,
             self.outline_divider(),
         ];
+        client.extend((0..self.panels.sections.placed.len()).map(|i| self.section_divider(i)));
         // 不由应用绘制标题栏时没有窗口按钮，`window_control_areas` 返回的矩形不对应任何控件。
         if self.window.controls {
             client.extend(self.window_control_areas().map(|(r, _)| r));
@@ -222,13 +223,7 @@ impl App {
                 && (self.settings_scrollbar_at(x, y).is_some()
                     || layout.title_strip().contains(x, y));
         }
-        if self
-            .preview
-            .markdown
-            .diagram
-            .as_ref()
-            .is_some_and(|v| v.area.contains(x, y))
-        {
+        if self.on_diagram_view(x, y) {
             return false;
         }
         matches!(
@@ -242,6 +237,7 @@ impl App {
                 | Target::Agent(AgentPointerTarget::Divider)
                 | Target::GitPanel(crate::app::git::panel::PanelHit::Divider)
                 | Target::OutlineDivider
+                | Target::SectionDivider(_)
                 | Target::CommitDrawerDivider(_)
                 | Target::SplitDivider
                 | Target::PaneDivider(_)

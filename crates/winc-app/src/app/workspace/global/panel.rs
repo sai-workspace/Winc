@@ -227,15 +227,21 @@ impl App {
     pub(in crate::app) fn poll_global(&mut self) {
         let selected = self.panels.global.selected_row();
         if self.panels.global.engine.poll() {
-            self.sync_result_rows();
-            if let Some(index) = selected
-                && self.panels.global.selected_row().is_none()
-            {
-                self.after_results_changed(index);
-            }
-            self.clamp_results_scroll();
-            self.request_redraw();
+            self.engine_results_changed(selected);
         }
+    }
+
+    /// 引擎中的结果变化后重新生成结果行。`selected` 是变化之前选中的行，它已不存在时改选同一位置
+    /// 的行。
+    pub(in crate::app) fn engine_results_changed(&mut self, selected: Option<usize>) {
+        self.sync_result_rows();
+        if let Some(index) = selected
+            && self.panels.global.selected_row().is_none()
+        {
+            self.after_results_changed(index);
+        }
+        self.clamp_results_scroll();
+        self.request_redraw();
     }
 
     /// 返回结果列表的最大滚动位置（逻辑像素）；末尾多留一行（`TREE_ROW`）空白。

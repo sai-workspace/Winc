@@ -3,7 +3,7 @@
 use super::*;
 
 /// 打开独立设置窗口时的目标位置。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsTarget {
     /// 打开设置（如已打开则切到前台）。
     Default,
@@ -13,6 +13,8 @@ pub enum SettingsTarget {
     Setting(winc_layout::Setting),
     /// 打开并切到指定插件详情页。
     Plugin(usize),
+    /// 打开插件市场，并以给出的文字搜索。
+    Marketplace(String),
     /// 打开「快捷键」页并直接开始编辑指定命令的快捷键。
     Shortcut(winc_keymap::RowId),
 }
@@ -67,22 +69,30 @@ pub enum Request {
     /// 在窗口 `.0` 上松开了文件树中拖动的各项 `.1`，`.2` 为是否按着 `⌥` 复制：由该窗口按落点
     /// 放下（见 [`App::drop_dragged_in`]）。
     DropOn(WindowKey, Vec<PathBuf>, bool),
+    /// 把插件的消息交给它在其他窗口中的进程。
+    PluginMessage(PluginMessage),
+}
+
+/// 移到其他窗口的一个文档，和对它的标签的 `--wait` 等待。
+pub struct MovedTab {
+    pub(crate) document: winc_editor::Document,
+    pub(crate) wait: crate::app::TabWait,
 }
 
 /// 从一个窗口移到另一个窗口的文档（见 [`Request::MoveToNewWindow`]）。
 ///
 /// 文档不能复制：各份请求共享同一批文档，由接收的窗口取走一次。两份相等当且仅当是同一批。
 #[derive(Clone)]
-pub struct Handoff(Rc<RefCell<Vec<winc_editor::Document>>>);
+pub struct Handoff(Rc<RefCell<Vec<MovedTab>>>);
 
 impl Handoff {
     /// 交出 `documents`。
-    pub fn new(documents: Vec<winc_editor::Document>) -> Handoff {
+    pub fn new(documents: Vec<MovedTab>) -> Handoff {
         Handoff(Rc::new(RefCell::new(documents)))
     }
 
     /// 取走交出的文档；再取时为空。
-    pub fn take(&self) -> Vec<winc_editor::Document> {
+    pub fn take(&self) -> Vec<MovedTab> {
         std::mem::take(&mut *self.0.borrow_mut())
     }
 }

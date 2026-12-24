@@ -120,8 +120,9 @@ impl App {
         let terminal = self.terminal_session_with_tabs(&slots);
         let aux = self.aux_session();
         let (run, run_folder) = self.session_run();
-        let mut folders = self.extra_folders();
         let workspace = self.editor.workspace.as_ref();
+        // 第 0 项是打开的目录。
+        let mut folders = workspace.map_or_else(Vec::new, |ws| ws.listed_folders().split_off(1));
         let mut project = workspace.and_then(|ws| ws.project().map(Path::to_path_buf));
         // 单独打开着一组中的打开的目录：这一组保持原样。
         if self.disk.solo
@@ -134,7 +135,7 @@ impl App {
         let sidebar_hidden = !self.ide_sidebar_visible();
         let outline_open = self.panels.outline.open;
         let open_editors = self.panels.open_editors.visible;
-        let outline_height = self.panels.outline.height;
+        let sections = self.panels.sections.session();
         let locked = (self.editor.documents.iter()).filter(|doc| doc.is_locked());
         let readonly = locked.filter_map(|doc| doc.path.clone()).collect();
         let readonly_all = self.editor.all_locked();
@@ -208,7 +209,7 @@ impl App {
                 sidebar_hidden,
                 outline_open,
                 open_editors,
-                outline_height,
+                sections,
                 window,
                 panes,
                 repositories,
@@ -351,7 +352,11 @@ impl App {
         let recent_changed = alias_changed || state.recent_display_changed(&self.state);
         let system_changed = system_recents_changed(&self.state, &state);
         let plugins_changed = self.plugins_enabled() && self.state.plugin_approvals_changed(&state);
-        self.state = state;
+        let changelists_changed = self.state.changelists != state.changelists;
+        self.adopt_state(state);
+        if changelists_changed {
+            self.sync_changelists();
+        }
         if plugins_changed {
             self.refresh_plugins();
         }

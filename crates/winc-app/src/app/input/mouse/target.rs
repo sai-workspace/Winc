@@ -45,7 +45,7 @@ impl App {
             .log
             .refs_popover
             .as_ref()
-            .is_some_and(|p| p.rect.contains(x, y))
+            .is_some_and(|p| p.rect.contains(x, y) && !self.covered_by_overlay(x, y))
         {
             return (Hover::None, None);
         }
@@ -147,6 +147,7 @@ impl App {
             Target::Sticky(row) => Hover::Sticky(row.depth),
             Target::Folded(line) => Hover::Folded(line),
             Target::HttpRun(line) => Hover::HttpRun(line),
+            Target::PluginNote(key) => Hover::PluginNote(key),
             Target::LongLine(line) => Hover::LongLine(line),
             Target::Blame(line) => Hover::Blame(line),
             Target::InlineBlame(line) => Hover::InlineBlame(line),
@@ -173,6 +174,7 @@ impl App {
             Target::PluginPanelDivider => Hover::PluginPanelDivider,
             Target::GitPanel(hit) => Hover::GitPanel(hit),
             Target::OutlineDivider => Hover::OutlineDivider,
+            Target::SectionDivider(index) => Hover::SectionDivider(index),
             Target::CommitDrawerDivider(drawer) => Hover::CommitDrawerDivider(drawer),
             Target::SplitDivider => Hover::SplitDivider,
             Target::PaneDivider(index) => Hover::PaneDivider(index),
@@ -222,6 +224,17 @@ impl App {
             && matches!(self.target_at(x, y), Target::CombinedBody | Target::Diff(_))
     }
 
+    /// `(x, y)` 是否在浮于编辑区和侧栏之上的快速打开面板或在文件中查找的对话框上。
+    pub(in crate::app) fn on_floating_panel(&self, x: f32, y: f32) -> bool {
+        (self.overlays.picker.open && self.layout.picker.contains(x, y))
+            || self.search_dialog_part_at(x, y).is_some()
+    }
+
+    /// `(x, y)` 是否在盖住窗格和终端的面板上：快速打开面板、查找对话框或最大化的 Git 面板。
+    pub(in crate::app) fn panel_covers(&self, x: f32, y: f32) -> bool {
+        (self.git.panel.full && self.in_git_panel(x, y)) || self.on_floating_panel(x, y)
+    }
+
     pub(super) fn target_at(&self, x: f32, y: f32) -> Target {
         if self.picker_chooses_form_base() {
             if let Some(target) = self.list_scrollbar_at(Scrollbar::Picker, x, y) {
@@ -267,6 +280,8 @@ impl App {
         // 最大化的 Git 面板盖住了编辑区：编辑区里的补全、选区工具、改动卡片和冲突按钮在面板下面，
         // 不响应；提示条、快速打开面板和查找对话框仍在面板上面。
         let under_panel = self.git.panel.full && self.in_git_panel(x, y);
+        // 选区工具、改动卡片和冲突标记行上的按钮还画在快速打开面板和查找对话框下面。
+        let covered = || under_panel || self.on_floating_panel(x, y);
         // 链接地址的补全列表浮在文字上。
         if let Some(card) = self.hits.suggest_card
             && card.contains(x, y)
@@ -287,7 +302,7 @@ impl App {
         }
         if let Some(card) = self.hits.selection_card
             && card.contains(x, y)
-            && !under_panel
+            && !covered()
         {
             let tool = hit(&self.hits.selection_tools, x, y);
             return tool.map_or(Target::Blocked, Target::SelectionTool);
@@ -295,7 +310,7 @@ impl App {
         // 浮于编辑区之上的卡片和提示条：只响应其中的按钮，卡片的其余区域遮挡下方的部件。
         if let Some(card) = self.hits.changes_card
             && card.contains(x, y)
-            && !under_panel
+            && !covered()
         {
             return hit(&self.hits.changes, x, y).map_or(Target::Blocked, Target::Change);
         }
@@ -345,11 +360,15 @@ impl App {
         {
             return Target::LspTip(index);
         }
-        // 合并冲突的按钮既位于卡片上，也位于冲突标记行上。
-        if let Some(target) = hit(&self.hits.merge, x, y).filter(|_| !under_panel) {
+        // 合并冲突的按钮既位于卡片上，也位于冲突标记行上。卡片画在快速打开面板和查找对话框上面。
+        let on_merge_card = self.hits.merge_card.is_some_and(|card| card.contains(x, y));
+        if let Some(target) = hit(&self.hits.merge, x, y)
+            && !under_panel
+            && (on_merge_card || !covered())
+        {
             return Target::Merge(target);
         }
-        if self.hits.merge_card.is_some_and(|card| card.contains(x, y)) && !under_panel {
+        if on_merge_card && !under_panel {
             return Target::Blocked;
         }
         if let Some((card, buttons)) = &self.hits.conflict_card
@@ -406,7 +425,10 @@ impl App {
         if self.outline_divider().contains(x, y) {
             return Target::OutlineDivider;
         }
-        // 提交视图中工作树与储藏区域的上沿分隔线，先于标题行和相邻列表判定。
+        if let Some(index) = self.section_divider_at(x, y) {
+            return Target::SectionDivider(index);
+        }
+        // 提交视图中提交历史、工作树与储藏区域的上沿分隔线，先于标题行和相邻列表判定。
         if let Some(drawer) = self.commit_drawer_divider_at(x, y) {
             return Target::CommitDrawerDivider(drawer);
         }

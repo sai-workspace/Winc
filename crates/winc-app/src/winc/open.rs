@@ -165,7 +165,11 @@ impl Winc {
         open: crate::cli::RemoteOpen,
         mut token: Option<String>,
     ) {
-        let found = self.shared.window_with(&open.folder, None);
+        let connecting = || {
+            let slot = (self.windows.iter()).find(|slot| slot.app.connecting_to(&open.folder));
+            slot.map(|slot| slot.key)
+        };
+        let found = (self.shared.window_with(&open.folder, None)).or_else(connecting);
         let key = match found.or_else(|| self.blank_window()) {
             Some(key) => key,
             None => {
@@ -258,10 +262,13 @@ impl Winc {
         recent.map(|slot| slot.key)
     }
 
-    /// 什么都没开（见 [`App::is_blank`]）的窗口，当前窗口优先；没有时返回 `None`。
+    /// 什么都没开（见 [`App::is_blank`]）、也没有在连接远端主机的窗口，当前窗口优先，没有时返回
+    /// `None`。
     fn blank_window(&self) -> Option<WindowKey> {
         let active = self.active_key();
-        let blank = |slot: &&Slot| !slot.app.is_settings_window() && slot.app.is_blank();
+        let blank = |slot: &&Slot| {
+            !slot.app.is_settings_window() && !slot.app.is_remote_window() && slot.app.is_blank()
+        };
         let blanks = self.windows.iter().filter(blank);
         blanks
             .min_by_key(|slot| Some(slot.key) != active)
@@ -353,11 +360,12 @@ impl Winc {
         app.state = (template.state_path.as_deref())
             .map(State::load_from)
             .unwrap_or_default();
+        app.load_changelists_from_state();
         app.vim_restore_history();
         app.git.commit.set_flat(!app.git_commit_tree_on());
         let sort = crate::app::CommitSort::from_key(&app.state.commit_sort);
         app.git.commit.set_sort(sort);
-        app.restore_panel_width();
+        app.restore_panel_sizes();
         app.editor.diff_unified = app.config.diff_inline == Some(true);
         (app.editor).set_align_columns(app.config.align_columns != Some(false));
         (app.editor).set_render_controls(app.render_control_characters());
@@ -372,6 +380,7 @@ impl Winc {
         self.activate(key);
         let app = self.by_key(key)?;
         match &folder {
+            Some(folder) if app.opens_remote_project(folder) => {}
             Some(folder) => app.open_folder_now(folder),
             None => app.show_startup_view(),
         }

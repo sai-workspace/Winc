@@ -7,6 +7,7 @@
 
 mod dispatch;
 mod open;
+mod plugin_messages;
 mod plugin_runs;
 mod plugin_watch;
 mod quit;
@@ -36,8 +37,9 @@ use crate::app::{App, UserEvent, font_set};
 use crate::bench::Bench;
 use crate::cli::Target;
 use crate::instance::{AppLock, Listener};
+pub(crate) use plugin_messages::PluginMessage;
 use quit::Quitting;
-pub use requests::{Handoff, Request, SettingsTarget};
+pub use requests::{Handoff, MovedTab, Request, SettingsTarget};
 use winc_theme::Themes;
 
 /// 窗口在本进程里的编号：建 [`App`] 时就定下（那时系统窗口还没建，没有 [`WindowId`]），
@@ -184,7 +186,7 @@ pub struct Shared {
     /// 各窗口加入工作区的附加目录；与 `roots` 一同刷新。
     extra: RefCell<Vec<(WindowKey, PathBuf)>>,
     /// 各窗口打开的项目文件；每处理完一个事件刷新一次。
-    projects: RefCell<Vec<PathBuf>>,
+    projects: RefCell<Vec<(WindowKey, PathBuf)>>,
     /// 各窗口已打开文档的路径（各窗口文档记录的写法，见 `Editor::document_path`）；每处理完
     /// 一个事件刷新一次。
     documents: RefCell<Vec<(WindowKey, PathBuf)>>,
@@ -286,7 +288,8 @@ impl Shared {
         let roots = roots
             .iter()
             .flat_map(|(_, root)| [Some(root.clone()), real(root)]);
-        let projects = self.projects.borrow().clone();
+        let projects = self.projects.borrow();
+        let projects = projects.iter().map(|(_, project)| project.clone());
         roots.flatten().chain(projects).collect()
     }
 
@@ -490,10 +493,11 @@ impl Winc {
     }
 
     /// 启动时把上次退出时其他窗口开着的目录 `folders` 也各开一个窗口（还在的），最后把第一个
-    /// 窗口（上次的当前窗口）切回前台。
+    /// 窗口（上次的当前窗口）切回前台。远端的目录此时没有连接，无法判断是否还在，由窗口在后台
+    /// 连接后打开。
     ///
     /// 第一个窗口在开始页上时（上次的当前窗口没开目录），第一个目录就开在它里面，不多留一个空
-    /// 窗口。新窗口在事件循环开始以后建。
+    /// 窗口。它有单独打开的文件或正在连接远端目录时不占用。新窗口在事件循环开始以后建。
     pub fn restore_windows(&mut self, folders: &[PathBuf]) {
         let Some(slot) = self.windows.first_mut() else {
             return;
@@ -503,12 +507,19 @@ impl Winc {
         let mut folders = folders
             .iter()
             .filter(|f| {
-                let opens =
-                    winc_backend::fs::is_dir(f) || crate::app::workspace::project::is_project(f);
+                let opens = match winc_backend::locate(f) {
+                    Some(at) => slot.app.target_allowed(&at.target),
+                    None => {
+                        winc_backend::fs::is_dir(f) || crate::app::workspace::project::is_project(f)
+                    }
+                };
                 opens && Some(*f) != root.as_ref()
             })
+            .collect::<Vec<_>>()
+            .into_iter()
             .peekable();
-        if root.is_none()
+        if slot.app.is_blank()
+            && !slot.app.is_remote_window()
             && let Some(folder) = folders.next()
         {
             slot.app.open_folder_now(folder);

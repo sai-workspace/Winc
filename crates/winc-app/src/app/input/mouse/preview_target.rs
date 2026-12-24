@@ -16,6 +16,9 @@ impl App {
         {
             return Some(Target::InlineBlame(line));
         }
+        if let Some(key) = hit(&self.hits.plugin_notes, x, y) {
+            return Some(Target::PluginNote(key));
+        }
         if let Some(line) = self.latex_problem_at(x, y) {
             return Some(Target::LatexProblem(line));
         }

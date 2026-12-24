@@ -135,7 +135,7 @@ pub(super) fn draw_completion_popup(
                 row.x + 26.0
             }
             winc_agent::completion::CompletionKind::File => {
-                draw_file_icon(frame, p, (row.x + 10.0, rcy), label, row) + 6.0
+                draw_file_icon(frame, app, (row.x + 10.0, rcy), label, row) + 6.0
             }
         };
 

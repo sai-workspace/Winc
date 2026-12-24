@@ -170,7 +170,7 @@ pub(super) fn draw_attached_context_chips(
             icons::warning(frame, (cr.x + 11.0, cy), p.warning, card);
             cr.x + 20.0
         } else {
-            draw_file_icon(frame, p, (cr.x + 6.0, cy), &clean_path, card) + 4.0
+            draw_file_icon(frame, app, (cr.x + 6.0, cy), &clean_path, card) + 4.0
         };
         let after = ui_text_small(
             frame,
