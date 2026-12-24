@@ -105,6 +105,12 @@ jobs:
           set -euo pipefail
           cargo build --release --locked --target "${{ matrix.watch_target }}" -p winc-watch
 
+      - name: Build WSL remote server
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo xtask server "${{ matrix.watch_target }}"
+
       - name: Fetch bundled ConPTY and OpenConsole
         shell: pwsh
         run: ./release/windows/conpty.ps1 -Destination "target/${{ matrix.target }}/release" -Target "${{ matrix.target }}"
