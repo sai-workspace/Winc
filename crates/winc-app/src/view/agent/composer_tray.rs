@@ -141,39 +141,10 @@ pub(super) fn draw_workspace_footer(
             let cm_r = Rect::new((right_edge - cm_w).round(), bar.y + 3.0, cm_w, bar.h - 6.0);
             let cm_open = matches!(app.agent.modal.as_ref(), Some(AgentModal::CodeMode(_)));
             let cm_hov = hover == Some(AgentHit::ComposerCodeMode);
-            let bg = if cm_open {
-                ui::tinted_surface(
-                    ui::soft_surface(p),
-                    p.accent,
-                    if p.dark { 0.24 } else { 0.16 },
-                )
-            } else if cm_hov {
-                ui::tinted_surface(
-                    ui::soft_surface(p),
-                    p.accent,
-                    if p.dark { 0.20 } else { 0.14 },
-                )
-            } else {
-                ui::tinted_surface(
-                    ui::soft_surface(p),
-                    p.accent,
-                    if p.dark { 0.12 } else { 0.08 },
-                )
-            };
-            let bd = ui::tinted_surface(
-                ui::soft_surface(p),
-                p.accent,
-                if cm_hov || cm_open {
-                    if p.dark { 0.48 } else { 0.38 }
-                } else if p.dark {
-                    0.34
-                } else {
-                    0.26
-                },
-            );
-            ui::draw_bordered_card(frame, cm_r, RADIUS_ROW, bd, bg, bar);
-            agent_icons::code_sandbox(frame, (cm_r.x + 9.5, cy), p.accent, cm_r);
-            ui_text_small(frame, app, cm_r.x + 18.0, cm_r, badge, p.accent, cm_r);
+            // 仅保留图标与文字的透明点击区，悬停或打开配置时提亮文字颜色
+            let ink = if cm_hov || cm_open { p.text } else { p.accent };
+            agent_icons::code_sandbox(frame, (cm_r.x + 9.5, cy), ink, cm_r);
+            ui_text_small(frame, app, cm_r.x + 18.0, cm_r, badge, ink, cm_r);
             app.hits.agent.push(cm_r, AgentHit::ComposerCodeMode);
             right_edge = cm_r.x - 6.0;
         }
