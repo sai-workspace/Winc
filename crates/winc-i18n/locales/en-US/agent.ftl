@@ -104,3 +104,11 @@ agent-menu-worker-detail = View Worker Details
 agent-menu-worker-cancel = Cancel Active Turn
 agent-menu-worker-close = Close & Clean Up Worker
 agent-menu-copy-inspector = Copy Full Inspector Tab
+
+agent-menu-delete-session = Delete Session
+agent-session-delete-confirm = Delete session "{ $title }"?
+agent-session-delete-confirm-detail = This permanently removes the local { $backend } session record ({ $id }) and cannot be undone.
+agent-session-delete-confirm-action = Delete Session
+agent-session-delete-success = Deleted session "{ $title }"
+agent-session-delete-failed = Failed to delete session: { $error }
+agent-session-delete-active-blocked = Cannot delete an active or open session; close its tab first

@@ -324,6 +324,12 @@ pub enum UserEvent {
     Delete(Vec<PathBuf>, bool),
     /// 已确认移到回收站的用户主题文件。等待确认时主题列表可能已经重新排序。
     DeleteTheme(PathBuf),
+    /// 已确认删除的本机历史会话：后端标识、会话 ID 与展示标题。
+    DeleteAgentSession {
+        backend: String,
+        session_id: String,
+        title: String,
+    },
     /// 「要保存修改吗」提示框中的一个按钮被点击。
     SaveChoice(SaveChoice),
     /// 状态栏路径的目录菜单中选中了一个文件。

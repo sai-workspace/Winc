@@ -8,6 +8,7 @@ use super::timeline_ops::{extract_tool_input_text, extract_tool_primary_path, im
 use super::{AgentImageMenuSource, AgentMenuCommand, AgentMenuTarget};
 use crate::app::agent::AgentFocus;
 use crate::app::agent::ide_bridge::AttachedContextKind;
+use crate::app::agent::sessions::ThreadStatusKind;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 use crate::app::App;
 
@@ -304,6 +305,9 @@ impl App {
                 Item(Global::Close, true),
                 Item(Global::CloseOthers, open_count > 1),
             ]);
+        } else if row.status == ThreadStatusKind::Inactive && !row.session_id.trim().is_empty() {
+            // 仅未激活的历史冷会话允许删除，已打开标签先走关闭流程
+            menu.extend([Separator, item(Cmd::DeleteSession, true)]);
         }
         menu
     }

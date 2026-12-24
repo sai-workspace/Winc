@@ -57,6 +57,37 @@ pub(crate) struct AgentPickerItem {
     pub(crate) active: bool,
 }
 
+/// 解析会话选择器历史会话条目 ID 中的后端与会话 ID。
+///
+/// 参数:
+/// - id: 选择器条目 ID（已打开标签为 tab 前缀，历史会话为 后端|会话ID 格式）
+///
+/// 返回:
+/// - 历史会话条目返回 Some((backend, `session_id`))；已打开标签或格式不合法返回 None
+pub(crate) fn session_picker_history_target(id: &str) -> Option<(&str, &str)> {
+    if id.starts_with("tab|") {
+        return None;
+    }
+    let (backend, session_id) = id.split_once('|')?;
+    let backend = backend.trim();
+    let session_id = session_id.trim();
+    (!backend.is_empty() && !session_id.is_empty()).then_some((backend, session_id))
+}
+
+/// 判断会话选择器条目是否为可删除的历史冷会话。
+///
+/// 参数:
+/// - kind: 当前选择器类别
+/// - item: 选择器候选条目
+///
+/// 返回:
+/// - 会话选择器中的未激活历史条目返回 true
+pub(crate) fn is_deletable_session_item(kind: AgentPickerKind, item: &AgentPickerItem) -> bool {
+    kind == AgentPickerKind::Session
+        && !item.active
+        && session_picker_history_target(&item.id).is_some()
+}
+
 /// 纯粹的通用单列下拉选择器浮层状态。
 pub(crate) struct AgentPickerState {
     pub(crate) kind: AgentPickerKind,
@@ -356,7 +387,7 @@ impl App {
     }
 
     /// 构造 `/sessions` 选择器候选项（已打开多内核标签使用 `tab|<tab_key>` 标识以支持直达切换与关闭）。
-    fn build_session_picker_items(&self) -> Vec<AgentPickerItem> {
+    pub(crate) fn build_session_picker_items(&self) -> Vec<AgentPickerItem> {
         self.agent_all_thread_rows()
             .into_iter()
             .map(|r| {

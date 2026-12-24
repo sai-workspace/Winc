@@ -220,6 +220,8 @@ pub enum AgentHit {
     PickerItem(usize),
     /// 会话选择器中第 `idx` 行右侧关闭按钮（关闭对应已打开的 Agent 标签）。
     PickerItemClose(usize),
+    /// 会话选择器中第 idx 行右侧删除按钮（删除对应未激活的历史会话）。
+    PickerItemDelete(usize),
     /// 选择器顶部内联搜索输入框（点击将输入焦点切回搜索栏）。
     PickerSearchField,
     /// 模型选择器：切换第 `idx` 个 ACP / 内核后端。
@@ -352,6 +354,7 @@ impl AgentHit {
                 | Self::Connect(_)
                 | Self::PickerItem(_)
                 | Self::PickerItemClose(_)
+                | Self::PickerItemDelete(_)
                 | Self::PickerSearchField
                 | Self::PickerBackendTab(_)
                 | Self::ModelPicker(_)
@@ -422,6 +425,7 @@ impl AgentHit {
                 | Self::PickerItem(_)
                 | Self::ModelPicker(_)
                 | Self::PickerItemClose(_)
+                | Self::PickerItemDelete(_)
                 | Self::PinnedHudTab(_)
                 | Self::PickerBackendTab(_)
                 | Self::PickerEffortOption(_)

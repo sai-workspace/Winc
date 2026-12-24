@@ -445,6 +445,11 @@ impl App {
             UserEvent::CommandMenu(_) => {}
             UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
             UserEvent::DeleteTheme(path) => self.delete_theme(&path),
+            UserEvent::DeleteAgentSession {
+                backend,
+                session_id,
+                title,
+            } => self.delete_agent_session(&backend, &session_id, &title),
             UserEvent::Formatted => self.poll_formatting(),
             UserEvent::HttpDone => self.poll_http(),
             UserEvent::ToolChoice(answer) => self.answer_tool_choice(*answer),

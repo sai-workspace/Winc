@@ -420,6 +420,18 @@ impl App {
                         let _ = self.close_agent_modal();
                         return;
                     }
+                    Key::Named(NamedKey::Delete)
+                        if matches!(
+                            &self.agent.modal,
+                            Some(AgentModal::Picker(picker))
+                                if picker.kind == super::modals::AgentPickerKind::Session
+                                    && picker.filter.text().is_empty()
+                        ) =>
+                    {
+                        if self.confirm_delete_agent_picker_selected() {
+                            return;
+                        }
+                    }
                     Key::Named(NamedKey::Enter)
                         if matches!(self.agent.modal, Some(AgentModal::Memory(ref st)) if st.editor.is_some()) =>
                     {

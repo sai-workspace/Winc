@@ -221,6 +221,8 @@ pub enum AgentMenuCommand {
     WorkerClose,
     /// 复制 `/system-prompt` 当前标签页全部正文。
     CopyInspector,
+    /// 删除未激活的历史会话本地记录。
+    DeleteSession,
 }
 
 impl AgentMenuCommand {
@@ -297,6 +299,7 @@ impl AgentMenuCommand {
             Self::WorkerCancel => t!("agent-menu-worker-cancel"),
             Self::WorkerClose => t!("agent-menu-worker-close"),
             Self::CopyInspector => t!("agent-menu-copy-inspector"),
+            Self::DeleteSession => t!("agent-menu-delete-session"),
         }
     }
 }

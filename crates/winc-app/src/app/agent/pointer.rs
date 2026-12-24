@@ -520,6 +520,7 @@ impl App {
                 _ => self.commit_agent_picker_selection(Some(idx)),
             },
             AgentHit::PickerItemClose(idx) => self.close_agent_picker_session_tab(idx),
+            AgentHit::PickerItemDelete(idx) => self.confirm_delete_agent_picker_session(idx),
             AgentHit::PickerAddWorkspace => {
                 let _ = self.close_agent_modal();
                 self.trigger_agent_switch_workspace_dialog();

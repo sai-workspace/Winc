@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use super::{AgentMenuCommand, AgentMenuTarget};
+use crate::app::agent::sessions::ThreadStatusKind;
 use crate::app::agent::{AgentFocus, AgentHit};
 use crate::app::input::context_menu::MenuCommand;
 use crate::app::{App, Focus};
@@ -218,6 +219,14 @@ impl App {
                 if let Some(key) = row.tab_key {
                     self.close_other_agent_tabs(&key);
                 }
+            }
+            Global::Agent(Cmd::DeleteSession)
+                if row.tab_key.is_none()
+                    && !row.is_child()
+                    && row.status == ThreadStatusKind::Inactive
+                    && !row.session_id.trim().is_empty() =>
+            {
+                self.confirm_delete_agent_session(&row.backend, &row.session_id, &row.title);
             }
             _ => {}
         }

@@ -6,7 +6,7 @@ use cpui_render::{Frame, Rect};
 
 use super::draw_modal_scrollbar;
 use super::picker_chrome::draw_workspace_header;
-use crate::app::agent::modals::AgentPickerState;
+use crate::app::agent::modals::{AgentPickerState, is_deletable_session_item};
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::app::{App, Focus, Hover};
 use crate::icons;
@@ -170,8 +170,11 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                 }
                 let hit = AgentHit::PickerItem(pos);
                 let close_hit = AgentHit::PickerItemClose(pos);
+                let delete_hit = AgentHit::PickerItemDelete(pos);
                 let is_sel = pos == picker.selected;
-                let row_hov = hover == Some(hit) || hover == Some(close_hit);
+                let can_delete = is_deletable_session_item(picker.kind, item);
+                let row_hov =
+                    hover == Some(hit) || hover == Some(close_hit) || hover == Some(delete_hit);
                 if is_sel {
                     frame.rect_clipped(
                         row,
@@ -187,6 +190,30 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                 app.hits.agent.push(row_clip, hit);
 
                 let mut right_edge = row.right() - 10.0;
+                // 历史会话行右侧常驻删除按钮，点击后经统一确认框删除本地会话
+                if can_delete {
+                    let delete_r = Rect::new(
+                        right_edge - 16.0,
+                        row.y + (row.h - 16.0) / 2.0,
+                        16.0,
+                        16.0,
+                    );
+                    let delete_clip = delete_r.intersect(row_clip);
+                    let delete_hov = hover == Some(delete_hit);
+                    if delete_hov {
+                        frame.rect_clipped(delete_r, 4.0, p.hover, row_clip);
+                    }
+                    icons::trash(
+                        frame,
+                        center(delete_r),
+                        if delete_hov { p.text } else { p.text_dim },
+                        row_clip,
+                    );
+                    if delete_clip.w > 0.5 && delete_clip.h > 0.5 {
+                        app.hits.agent.push(delete_clip, delete_hit);
+                    }
+                    right_edge = delete_r.x - 6.0;
+                }
                 let can_close = picker.kind == AgentPickerKind::Session
                     && item.id.starts_with("tab|")
                     && (row_hov || is_sel || item.active);

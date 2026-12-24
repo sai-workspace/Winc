@@ -51,6 +51,7 @@ pub mod personal_panel;
 pub mod pointer;
 pub mod prompt_config_panel;
 pub mod scroll_fx;
+mod session_delete;
 mod session_sync;
 mod steer;
 pub mod sessions;

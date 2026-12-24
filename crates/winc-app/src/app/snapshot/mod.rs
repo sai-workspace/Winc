@@ -60,6 +60,7 @@ mod agent_v29_settings_embed_and_modal_layout;
 mod agent_v30_connect_magpie;
 mod agent_v30_personal_bots_and_inbox;
 mod agent_v31_steer_fold;
+mod agent_v32_session_delete;
 mod editor;
 #[cfg(unix)]
 mod git;

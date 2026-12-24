@@ -104,3 +104,11 @@ agent-menu-worker-detail = 查看 Worker 详情
 agent-menu-worker-cancel = 取消当前回合
 agent-menu-worker-close = 关闭并清理 Worker
 agent-menu-copy-inspector = 复制当前标签页全部内容
+
+agent-menu-delete-session = 删除历史会话
+agent-session-delete-confirm = 删除历史会话「{ $title }」？
+agent-session-delete-confirm-detail = 将永久删除 { $backend } 后端会话（{ $id }）的本地记录，无法恢复。
+agent-session-delete-confirm-action = 删除会话
+agent-session-delete-success = 已删除会话「{ $title }」
+agent-session-delete-failed = 删除会话失败：{ $error }
+agent-session-delete-active-blocked = 无法删除活跃或已打开的会话，请先关闭对应标签

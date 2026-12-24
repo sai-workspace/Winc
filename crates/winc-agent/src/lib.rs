@@ -22,6 +22,7 @@ mod host_tasks;
 pub mod image_bridge;
 pub mod model_logos;
 pub mod provider_store;
+pub mod session_delete;
 pub mod session_scan;
 
 pub use sai_core::{
@@ -51,6 +52,7 @@ pub use sai_core::{
     WorkerRpcRequest, WorkerRpcResponse, WorkerRuntimeEvent, WorkerRuntimeHandle, WorkerSummary,
     WorkerTranscriptLine, decode_base64, discover_sessions_from_roots, encode_base64,
 };
+pub use session_delete::delete_local_session;
 pub use session_scan::{discover_all_backend_sessions_fast, scan_builtin_sessions_fast};
 
 /// 高速发现本机全部后端的历史会话（兼容既有无参签名，内部使用头尾截取扫描避免全量读盘）。
