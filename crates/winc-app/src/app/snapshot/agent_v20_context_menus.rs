@@ -318,7 +318,7 @@ fn agent_timeline_elements_and_blank_area_offer_rich_context_menus() {
     assert!(blank_cmds.contains(&(Global::Agent(Cmd::ExpandAllCards), true)));
     assert!(blank_cmds.contains(&(Global::Agent(Cmd::CollapseAllCards), true)));
     assert!(blank_cmds.contains(&(Global::Agent(Cmd::ToggleAutoFollow), true)));
-    assert!(!app.menu_checked(Global::Agent(Cmd::ToggleAutoFollow)));
+    assert_eq!(app.menu_check(Global::Agent(Cmd::ToggleAutoFollow)), Some(false));
     app.run_menu_command(Global::Agent(Cmd::ExpandAllCards));
     assert!(app.agent.expanded_thoughts.contains(&thought_id));
 

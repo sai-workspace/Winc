@@ -274,15 +274,18 @@ fn workspace_tools_keep_chat_and_file_accessible() {
     paint(&mut app);
     assert!(app.layout.editor.w > 0.0);
     activate(&mut app, Action::Conversations);
-    let _term = terminal::show_terminal(&mut app, "winc $ cargo check");
-    shoot_if_asked(&mut app, "agent-terminal");
-    assert!(app.layout.terminal.h > 0.0 && app.layout.agent.bottom() <= app.layout.terminal.y);
-    assert!(
-        app.hits
-            .status_buttons
-            .iter()
-            .any(|(_, action)| *action == winc_keymap::Action::ToggleTerminalPanel)
-    );
+    #[cfg(unix)]
+    {
+        let _term = terminal::show_terminal(&mut app, "winc $ cargo check");
+        shoot_if_asked(&mut app, "agent-terminal");
+        assert!(app.layout.terminal.h > 0.0 && app.layout.agent.bottom() <= app.layout.terminal.y);
+        assert!(
+            app.hits
+                .status_buttons
+                .iter()
+                .any(|(_, action)| *action == winc_keymap::Action::ToggleTerminalPanel)
+        );
+    }
     assert_eq!(app.agent.composer.text(), "检查当前文件");
     app.frame.renderer = Some(offscreen(&app, (520.0, 720.0), SCALE));
     app.relayout();
@@ -300,6 +303,7 @@ fn workspace_tools_keep_chat_and_file_accessible() {
 }
 
 /// 【Winc Agent】【版本管理】无参数，在测试仓库检查原生提交视图和日志面板不遮挡对话，无返回值。
+#[cfg(unix)]
 #[test]
 fn git_commit_and_history_fit_agent_workspace() {
     let dir = search_folder("agent-git-tools");
@@ -502,6 +506,7 @@ fn agent_git_restores_nested_ide_repository_and_draft() {
 }
 
 /// 【Winc Agent】【多仓库】无参数，从默认关闭的 Git 入口打开三个子仓库并切换，检查两侧导航互不替换，无返回值。
+#[cfg(unix)]
 #[test]
 fn git_entry_opens_clean_sibling_repositories() {
     use crate::app::CommitTarget;

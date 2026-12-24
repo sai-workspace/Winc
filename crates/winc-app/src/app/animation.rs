@@ -692,7 +692,7 @@ mod presence;
 pub use presence::*;
 
 mod tooltip;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use tooltip::TOOLTIP_FADE;
 pub(crate) use tooltip::TipPlace;
 pub use tooltip::Tooltip;
