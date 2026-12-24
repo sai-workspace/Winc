@@ -264,6 +264,9 @@ impl App {
             SessionUpdate::GoalUpdated(goal) => {
                 self.agent.current_goal = goal;
             }
+            SessionUpdate::RequestUsage(usage) => {
+                self.agent.transcript.apply_request_usage(&usage);
+            }
             SessionUpdate::TurnMetrics(metrics) => {
                 self.agent.transcript.apply_turn_metrics(metrics);
             }
@@ -511,6 +514,7 @@ impl App {
                 }
             }
             SessionUpdate::GoalUpdated(g) => slot.current_goal = g,
+            SessionUpdate::RequestUsage(usage) => slot.transcript.apply_request_usage(&usage),
             SessionUpdate::TurnMetrics(metrics) => slot.transcript.apply_turn_metrics(metrics),
             SessionUpdate::GoalTurnStarted {
                 round,
