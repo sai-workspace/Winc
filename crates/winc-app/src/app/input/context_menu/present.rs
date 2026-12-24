@@ -49,7 +49,7 @@ impl App {
             self.open_context_menu(MenuTarget::Agent(target), (x, y));
             return;
         }
-        if self.settings.open || self.overlays.picker.open || self.blocks_context_menu(x, y) {
+        if self.settings.open || self.overlays.picker.open {
             return;
         }
 
