@@ -1,5 +1,5 @@
 //! 【Winc Agent】【并发插话折叠】验证并发插话前分段即使以中间助手正文结尾也会收起，
-//! 且同一回合包含多条在途提示词时必须等全部 PromptFinished 后再闭合回合。
+//! 且同一回合包含多条在途提示词时必须等全部 `PromptFinished` 后再闭合回合。
 
 use winc_agent::acp::AcpEvent;
 

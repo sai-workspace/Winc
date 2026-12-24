@@ -568,7 +568,7 @@ fn git_entry_opens_clean_sibling_repositories() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(app.commit_shown());
-    assert_eq!(app.quiet_repositories().0, 3);
+    assert_eq!(app.quiet_repositories(), (0, true));
     shoot_if_asked(&mut app, "agent-sibling-repositories");
     activate(&mut app, Action::GitScope);
     assert!(!app.commit_shows_others());
