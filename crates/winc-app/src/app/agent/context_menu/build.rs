@@ -4,13 +4,15 @@
 use winc_agent::acp::ThreadGoalStatus;
 use winc_agent::transcript::EntryKind;
 
-use super::timeline_ops::{extract_tool_input_text, extract_tool_primary_path, image_has_local_path};
+use super::timeline_ops::{
+    extract_tool_input_text, extract_tool_primary_path, image_has_local_path,
+};
 use super::{AgentImageMenuSource, AgentMenuCommand, AgentMenuTarget};
+use crate::app::App;
 use crate::app::agent::AgentFocus;
 use crate::app::agent::ide_bridge::AttachedContextKind;
 use crate::app::agent::sessions::ThreadStatusKind;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
-use crate::app::App;
 
 /// 构造单条 Agent 专属菜单项。
 fn item(cmd: AgentMenuCommand, enabled: bool) -> MenuEntry {
@@ -102,6 +104,12 @@ impl App {
                 menu
             }
             AgentMenuTarget::Image(src) => self.build_image_menu(*src),
+            AgentMenuTarget::ConnectModel(_) => vec![
+                item(Cmd::ConnectModelSettings, true),
+                item(Cmd::TestConnectModel, true),
+                item(Cmd::CopyConnectModelId, true),
+                item(Cmd::CopyFullConnectModelId, true),
+            ],
             AgentMenuTarget::TimelineBlank => self.build_timeline_blank_menu(),
             AgentMenuTarget::InputField(af) => self.build_input_field_menu(*af),
             AgentMenuTarget::ComposerWorkspace => {
@@ -410,10 +418,7 @@ impl App {
         let Some(entry) = entry else {
             return Vec::new();
         };
-        let EntryKind::Tool {
-            output, diffs, ..
-        } = &entry.kind
-        else {
+        let EntryKind::Tool { output, diffs, .. } = &entry.kind else {
             return Vec::new();
         };
         let has_input = extract_tool_input_text(entry).is_some();
@@ -485,12 +490,12 @@ impl App {
         use MenuEntry::Separator;
 
         let has_entries = !self.agent.transcript.entries.is_empty();
-        let has_cards = self.agent.transcript.entries.iter().any(|e| {
-            matches!(
-                e.kind,
-                EntryKind::Thought { .. } | EntryKind::Tool { .. }
-            )
-        });
+        let has_cards = self
+            .agent
+            .transcript
+            .entries
+            .iter()
+            .any(|e| matches!(e.kind, EntryKind::Thought { .. } | EntryKind::Tool { .. }));
         let can_top = self.agent.timeline_scroll > 1.0;
         let can_bottom = self.agent.timeline_max_scroll > 1.0
             && self.agent.timeline_scroll < self.agent.timeline_max_scroll - 1.0;

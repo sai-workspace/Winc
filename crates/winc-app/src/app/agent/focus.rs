@@ -152,6 +152,11 @@ impl App {
 
         // 2. 焦点在 Agent 各类输入框时：优先处理弹窗 Ctrl/Cmd+S 保存、图片粘贴与跨区文本复制
         if focus == AgentFocus::Modal && action == Save {
+            if matches!(&self.agent.modal, Some(AgentModal::Connect(st)) if st.editor.as_ref().is_some_and(|ed| ed.model_settings.is_some()))
+            {
+                self.connect_save_model_settings();
+                return true;
+            }
             if matches!(&self.agent.modal, Some(AgentModal::Connect(st)) if st.editor.is_some()) {
                 self.connect_save_editor(false);
                 return true;

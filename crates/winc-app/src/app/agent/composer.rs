@@ -473,7 +473,15 @@ impl App {
                         return;
                     }
                     Key::Named(NamedKey::Enter) if cmd && matches!(&self.agent.modal, Some(AgentModal::Connect(st)) if st.editor.is_some()) => {
-                        self.connect_save_editor(true);
+                        if matches!(
+                            &self.agent.modal,
+                            Some(AgentModal::Connect(st))
+                                if st.editor.as_ref().is_some_and(|ed| ed.model_settings.is_some())
+                        ) {
+                            self.connect_save_model_settings();
+                        } else {
+                            self.connect_save_editor(true);
+                        }
                         return;
                     }
                     _ if cmd && base == "s" && matches!(&self.agent.modal, Some(AgentModal::Connect(st)) if st.editor.is_some()) => {

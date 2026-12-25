@@ -97,11 +97,25 @@ impl App {
 
     /// 解析 Agent 置顶模态浮层内的右键目标（图片查看器、审查窗与弹窗表单输入域）。
     fn resolve_agent_modal_context(&mut self, x: f32, y: f32) -> Option<AgentMenuTarget> {
-        let on_card = self
-            .hits
-            .agent
-            .modal_card
-            .is_some_and(|r| r.contains(x, y));
+        let on_card = self.hits.agent.modal_card.is_some_and(|r| r.contains(x, y));
+        if matches!(
+            &self.agent.modal,
+            Some(AgentModal::Connect(st))
+                if st.editor.as_ref().is_some_and(|ed| ed.model_settings.is_some())
+        ) {
+            return self
+                .hits
+                .agent
+                .hit_at(x, y)
+                .and_then(|hit| self.resolve_agent_hit_context(hit, x, y));
+        }
+        let is_connect = matches!(self.agent.modal.as_ref(), Some(AgentModal::Connect(_)));
+        if is_connect
+            && let Some(hit) = self.hits.agent.hit_at(x, y)
+            && let Some(target) = self.resolve_agent_hit_context(hit, x, y)
+        {
+            return Some(target);
+        }
         match self.agent.modal.as_ref()? {
             AgentModal::ImageViewer(st) => {
                 if on_card || st.stage_rect.contains(x, y) {
@@ -144,10 +158,22 @@ impl App {
                     (JevFormField::Endpoint, st.endpoint.view.area),
                     (JevFormField::ApiKey, st.api_key.view.area),
                     (JevFormField::Model, st.model.view.area),
-                    (JevFormField::RoutingThreshold, st.routing_threshold.view.area),
-                    (JevFormField::RoutingMaxTools, st.routing_max_tools.view.area),
-                    (JevFormField::RoutingMaxSkills, st.routing_max_skills.view.area),
-                    (JevFormField::RoutingMaxMemories, st.routing_max_memories.view.area),
+                    (
+                        JevFormField::RoutingThreshold,
+                        st.routing_threshold.view.area,
+                    ),
+                    (
+                        JevFormField::RoutingMaxTools,
+                        st.routing_max_tools.view.area,
+                    ),
+                    (
+                        JevFormField::RoutingMaxSkills,
+                        st.routing_max_skills.view.area,
+                    ),
+                    (
+                        JevFormField::RoutingMaxMemories,
+                        st.routing_max_memories.view.area,
+                    ),
                     (JevFormField::RoutingTimeout, st.routing_timeout.view.area),
                     (JevFormField::AuditMinProb, st.audit_min_prob.view.area),
                     (JevFormField::AuditMinConf, st.audit_min_conf.view.area),
@@ -194,12 +220,73 @@ impl App {
             }
             AgentModal::Connect(st) => {
                 if let Some(ed) = &mut st.editor {
+                    if let Some(settings) = ed.model_settings.as_ref() {
+                        let fields = [
+                            (
+                                crate::app::agent::ConnectFormField::ModelSettingsName,
+                                settings.name.view.area,
+                            ),
+                            (
+                                crate::app::agent::ConnectFormField::ModelSettingsBaseUrl,
+                                settings.base_url.view.area,
+                            ),
+                            (
+                                crate::app::agent::ConnectFormField::ModelSettingsContextWindow,
+                                settings.context_window.view.area,
+                            ),
+                            (
+                                crate::app::agent::ConnectFormField::ModelSettingsContextLimit,
+                                settings.context_limit.view.area,
+                            ),
+                            (
+                                crate::app::agent::ConnectFormField::ModelSettingsMaxTokens,
+                                settings.max_tokens.view.area,
+                            ),
+                            (
+                                crate::app::agent::ConnectFormField::ModelSettingsCostInput,
+                                settings.cost_input.view.area,
+                            ),
+                            (
+                                crate::app::agent::ConnectFormField::ModelSettingsCostOutput,
+                                settings.cost_output.view.area,
+                            ),
+                            (
+                                crate::app::agent::ConnectFormField::ModelSettingsCostCacheRead,
+                                settings.cost_cache_read.view.area,
+                            ),
+                            (
+                                crate::app::agent::ConnectFormField::ModelSettingsCostCacheWrite,
+                                settings.cost_cache_write.view.area,
+                            ),
+                        ];
+                        if let Some((field, _)) =
+                            fields.into_iter().find(|(_, rect)| rect.contains(x, y))
+                        {
+                            ed.focused = field;
+                        }
+                        return;
+                    }
                     let fields = [
-                        (crate::app::agent::ConnectFormField::ProviderId, ed.provider_id.view.area),
-                        (crate::app::agent::ConnectFormField::BaseUrl, ed.base_url.view.area),
-                        (crate::app::agent::ConnectFormField::ApiKey, ed.api_key.view.area),
-                        (crate::app::agent::ConnectFormField::ManualModelId, ed.manual_model.view.area),
-                        (crate::app::agent::ConnectFormField::ModelFilter, ed.model_filter.view.area),
+                        (
+                            crate::app::agent::ConnectFormField::ProviderId,
+                            ed.provider_id.view.area,
+                        ),
+                        (
+                            crate::app::agent::ConnectFormField::BaseUrl,
+                            ed.base_url.view.area,
+                        ),
+                        (
+                            crate::app::agent::ConnectFormField::ApiKey,
+                            ed.api_key.view.area,
+                        ),
+                        (
+                            crate::app::agent::ConnectFormField::ManualModelId,
+                            ed.manual_model.view.area,
+                        ),
+                        (
+                            crate::app::agent::ConnectFormField::ModelFilter,
+                            ed.model_filter.view.area,
+                        ),
                     ];
                     if let Some((f, _)) = fields.into_iter().find(|(_, r)| r.contains(x, y)) {
                         ed.focused = f;
@@ -215,7 +302,9 @@ impl App {
         if let Some(hit) = self.hits.agent.hit_at(x, y) {
             match hit {
                 AgentHit::WorkerDetailOpen(idx)
-                | AgentHit::ChildView(crate::app::agent::subagent_view::ChildViewHit::OpenWorker(idx)) => {
+                | AgentHit::ChildView(
+                    crate::app::agent::subagent_view::ChildViewHit::OpenWorker(idx),
+                ) => {
                     return Some(AgentMenuTarget::HudWorkers {
                         worker_idx: Some(idx),
                     });
@@ -245,6 +334,14 @@ impl App {
         y: f32,
     ) -> Option<AgentMenuTarget> {
         match hit {
+            AgentHit::Connect(crate::app::agent::ConnectHit::ToggleModel(pos))
+                if let Some(AgentModal::Connect(st)) = self.agent.modal.as_ref()
+                    && let Some(ed) = st.editor.as_ref()
+                    && let Some(index) = ed.filtered_model_indices().get(pos)
+                    && let Some(model) = ed.models.get(*index) =>
+            {
+                Some(AgentMenuTarget::ConnectModel(model.id.clone()))
+            }
             // 1. 顶栏标签页与单会话标题胶囊
             AgentHit::AgentTab(idx) | AgentHit::AgentTabClose(idx) => Some(AgentMenuTarget::Tab {
                 tab_idx: idx,
@@ -279,14 +376,12 @@ impl App {
             AgentHit::ComposerExpandPaste(idx) | AgentHit::ComposerRemovePaste(idx) => {
                 Some(AgentMenuTarget::PastedBlock(idx))
             }
-            AgentHit::ComposerPreviewImage(idx) | AgentHit::ComposerRemoveImage(idx) => Some(
-                AgentMenuTarget::Image(AgentImageMenuSource::Composer(idx)),
-            ),
-            AgentHit::HistoryEditPreviewImage(idx) | AgentHit::HistoryEditRemoveImage(idx) => {
-                Some(AgentMenuTarget::Image(AgentImageMenuSource::HistoryEdit(
-                    idx,
-                )))
+            AgentHit::ComposerPreviewImage(idx) | AgentHit::ComposerRemoveImage(idx) => {
+                Some(AgentMenuTarget::Image(AgentImageMenuSource::Composer(idx)))
             }
+            AgentHit::HistoryEditPreviewImage(idx) | AgentHit::HistoryEditRemoveImage(idx) => Some(
+                AgentMenuTarget::Image(AgentImageMenuSource::HistoryEdit(idx)),
+            ),
             AgentHit::ComposerInput => {
                 self.focus = Focus::Agent(AgentFocus::Composer);
                 Some(AgentMenuTarget::InputField(AgentFocus::Composer))
@@ -300,9 +395,9 @@ impl App {
             }
 
             // 4. 右上角悬浮 HUD 胶囊
-            AgentHit::PinnedHudTab(3)
-            | AgentHit::HeaderGoal
-            | AgentHit::GoalTurnBadge(_) => Some(AgentMenuTarget::HudGoal),
+            AgentHit::PinnedHudTab(3) | AgentHit::HeaderGoal | AgentHit::GoalTurnBadge(_) => {
+                Some(AgentMenuTarget::HudGoal)
+            }
             AgentHit::TogglePlan | AgentHit::PinnedHudTab(0) => Some(AgentMenuTarget::HudPlan),
             AgentHit::PinnedHudTab(2) => Some(AgentMenuTarget::HudWorkers { worker_idx: None }),
             AgentHit::WorkerDetailOpen(idx) => Some(AgentMenuTarget::HudWorkers {
@@ -317,9 +412,9 @@ impl App {
             AgentHit::UserImageOpen(eid, idx) => Some(AgentMenuTarget::Image(
                 AgentImageMenuSource::UserBubble(eid, idx),
             )),
-            AgentHit::ImagePreview(idx) => Some(AgentMenuTarget::Image(
-                AgentImageMenuSource::Inline(idx),
-            )),
+            AgentHit::ImagePreview(idx) => {
+                Some(AgentMenuTarget::Image(AgentImageMenuSource::Inline(idx)))
+            }
             AgentHit::ToolOpenFile(idx) => {
                 let (path, line) = self.hits.agent.file_targets.get(idx)?.clone();
                 Some(AgentMenuTarget::FileRef {

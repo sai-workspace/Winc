@@ -1,7 +1,10 @@
 //! 【Winc Agent】【本地供应商与双路由中心状态机】管理已配置供应商、预设目录与编辑草稿。
 
 pub(crate) mod actions;
+mod editor_input;
 pub(crate) mod model_groups;
+pub(crate) mod model_settings;
+mod model_settings_actions;
 mod navigation;
 pub(crate) mod presets;
 pub(crate) mod probe;
@@ -55,6 +58,24 @@ pub(crate) enum ConnectFormField {
     ModelFilter,
     /// 手动追加模型 ID 输入框（支持逗号分隔）
     ManualModelId,
+    /// 单模型高级设置中的模型名
+    ModelSettingsName,
+    /// 单模型高级设置中的独立接口地址
+    ModelSettingsBaseUrl,
+    /// 单模型高级设置中的上下文窗口
+    ModelSettingsContextWindow,
+    /// 单模型高级设置中的上下文使用上限
+    ModelSettingsContextLimit,
+    /// 单模型高级设置中的最大输出 Token 数
+    ModelSettingsMaxTokens,
+    /// 单模型高级设置中的输入 Token 单价
+    ModelSettingsCostInput,
+    /// 单模型高级设置中的输出 Token 单价
+    ModelSettingsCostOutput,
+    /// 单模型高级设置中的缓存读取单价
+    ModelSettingsCostCacheRead,
+    /// 单模型高级设置中的缓存写入单价
+    ModelSettingsCostCacheWrite,
 }
 
 /// 本地供应商与统一路由顶条的全部点击动作枚举（复用单一 `AgentHit::Connect` 槽位）。
@@ -100,6 +121,20 @@ pub(crate) enum ConnectHit {
     TestConnection,
     /// 将手填模型 ID 立即加入当前勾选清单并尝试补全元信息
     AddManualModel,
+    /// 关闭指定模型的高级设置面板并应用草稿
+    SaveModelSettings,
+    /// 切换当前单模型设置的图片输入能力
+    ToggleModelSettingsImages,
+    /// 切换当前单模型设置的推理能力
+    ToggleModelSettingsReasoning,
+    /// 切换单模型 Prompt Cache 保留策略
+    SetModelSettingsCacheRetention(Option<winc_agent::kernel::ai::CacheRetention>),
+    /// 切换当前单模型设置支持的思考等级
+    ToggleModelThinkingLevel(winc_agent::kernel::ai::ThinkingLevel),
+    /// 选择当前单模型设置的协议覆盖
+    SetModelSettingsApi(Option<winc_agent::kernel::ai::WireApi>),
+    /// 关闭单模型设置面板而不改变模型
+    CancelModelSettings,
     /// 勾选或取消勾选筛选后列表中的第 `idx` 个模型
     ToggleModel(usize),
     /// 切换「保存后设为默认模型与本地路由」开关
@@ -138,6 +173,15 @@ pub(crate) struct ProviderEditorState {
     pub(crate) enriched_count: usize,
     pub(crate) focused: ConnectFormField,
     pub(crate) error: Option<String>,
+    /// 当前通过模型胶囊右键打开的单模型高级设置。
+    pub(crate) model_settings: Option<model_settings::ModelSettingsState>,
+    /// 单模型上下文使用上限覆盖（小写模型 ID 到上限，None 表示清除覆盖）。
+    pub(crate) model_context_limits: std::collections::HashMap<String, Option<u64>>,
+    /// 单模型 Prompt Cache 策略覆盖（小写模型 ID 到设置值，None 表示继承供应商）。
+    pub(crate) model_cache_retention:
+        std::collections::HashMap<String, Option<winc_agent::kernel::ai::CacheRetention>>,
+    /// 应用过高级设置或从已保存供应商加载的模型 ID。
+    pub(crate) model_settings_overrides: std::collections::HashSet<String>,
 }
 
 impl ProviderEditorState {
@@ -190,6 +234,22 @@ impl ProviderEditorState {
                 ConnectFormField::ApiKey
             },
             error: None,
+            model_settings: None,
+            model_context_limits: rec
+                .model_context_limits
+                .iter()
+                .map(|(id, limit)| (id.clone(), Some(*limit)))
+                .collect(),
+            model_cache_retention: rec
+                .model_cache_retention
+                .iter()
+                .map(|(id, value)| (id.clone(), Some(*value)))
+                .collect(),
+            model_settings_overrides: rec
+                .models
+                .iter()
+                .map(|model| model.id.to_ascii_lowercase())
+                .collect(),
         }
     }
 
@@ -231,6 +291,10 @@ impl ProviderEditorState {
                 ConnectFormField::ApiKey
             },
             error: None,
+            model_settings: None,
+            model_context_limits: std::collections::HashMap::new(),
+            model_cache_retention: std::collections::HashMap::new(),
+            model_settings_overrides: std::collections::HashSet::new(),
         }
     }
 
@@ -260,6 +324,10 @@ impl ProviderEditorState {
             enriched_count: 0,
             focused: ConnectFormField::ProviderId,
             error: None,
+            model_settings: None,
+            model_context_limits: std::collections::HashMap::new(),
+            model_cache_retention: std::collections::HashMap::new(),
+            model_settings_overrides: std::collections::HashSet::new(),
         }
     }
 
@@ -278,7 +346,8 @@ impl ProviderEditorState {
         }
         if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
             let norm = winc_agent::kernel::discovery::normalize_base_url(trimmed);
-            let derived = winc_agent::kernel::discovery::match_score::derive_provider_id_from_url(&norm);
+            let derived =
+                winc_agent::kernel::discovery::match_score::derive_provider_id_from_url(&norm);
             ed.base_url = field_with_text(&norm, false);
             ed.provider_id = field_with_text(&derived, false);
             ed.is_local_server = is_local_server_url(&norm);
@@ -476,47 +545,6 @@ impl ProviderEditorState {
         self.test_feedback = None;
     }
 
-    /// 返回当前焦点的可变文本输入框引用。
-    pub(crate) fn focused_field_mut(&mut self) -> &mut TextField {
-        match self.focused {
-            ConnectFormField::ProviderId => &mut self.provider_id,
-            ConnectFormField::BaseUrl => &mut self.base_url,
-            ConnectFormField::ApiKey => &mut self.api_key,
-            ConnectFormField::ModelFilter => &mut self.model_filter,
-            ConnectFormField::ManualModelId => &mut self.manual_model,
-        }
-    }
-
-    /// 按 `Tab` / `Shift+Tab` 在编辑器字段间顺序切换焦点。
-    pub(crate) fn step_focus(&mut self, backward: bool) {
-        let mut order = vec![
-            ConnectFormField::ProviderId,
-            ConnectFormField::BaseUrl,
-            ConnectFormField::ApiKey,
-        ];
-        if !self.models.is_empty() {
-            order.push(ConnectFormField::ModelFilter);
-        }
-        order.push(ConnectFormField::ManualModelId);
-        let pos = order.iter().position(|f| *f == self.focused).unwrap_or(0);
-        let next = if backward {
-            (pos + order.len() - 1) % order.len()
-        } else {
-            (pos + 1) % order.len()
-        };
-        self.focused = order[next];
-        self.cursor.reveal = true;
-    }
-
-    /// 判断屏幕坐标 `(x, y)` 是否落在本编辑器的任一文本输入框内。
-    pub(crate) fn contains_field_point(&self, x: f32, y: f32) -> bool {
-        self.provider_id.view.area.contains(x, y)
-            || self.base_url.view.area.contains(x, y)
-            || self.api_key.view.area.contains(x, y)
-            || self.model_filter.view.area.contains(x, y)
-            || self.manual_model.view.area.contains(x, y)
-    }
-
     /// 解析 `manual_model` 中的逗号分隔模型 ID 并追加进 `self.models`（自动去重并勾选）。
     ///
     /// 返回:
@@ -629,7 +657,10 @@ impl ConnectModalState {
     pub(crate) fn focused_field_mut(&mut self) -> Option<&mut TextField> {
         match self.view {
             ProvidersView::List | ProvidersView::AddPreset => Some(&mut self.search),
-            ProvidersView::Editor => self.editor.as_mut().map(ProviderEditorState::focused_field_mut),
+            ProvidersView::Editor => self
+                .editor
+                .as_mut()
+                .map(ProviderEditorState::focused_field_mut),
         }
     }
 

@@ -82,6 +82,8 @@ pub enum AgentMenuTarget {
     HudWorkers { worker_idx: Option<usize> },
     /// `/system-prompt` 系统提示词审查浮窗内容区。
     InspectorCard,
+    /// 本地供应商编辑器中的单个模型胶囊。
+    ConnectModel(String),
 }
 
 /// Agent 专属右键菜单命令集合（通用剪贴板/关闭/路径/终端命令直接复用顶层 `MenuCommand`）。
@@ -223,6 +225,14 @@ pub enum AgentMenuCommand {
     CopyInspector,
     /// 删除未激活的历史会话本地记录。
     DeleteSession,
+    /// 打开本地供应商单模型高级设置。
+    ConnectModelSettings,
+    /// 测试指定的本地供应商模型。
+    TestConnectModel,
+    /// 复制本地供应商单模型 ID。
+    CopyConnectModelId,
+    /// 复制 provider/model 形式的完整模型 ID。
+    CopyFullConnectModelId,
 }
 
 impl AgentMenuCommand {
@@ -300,6 +310,10 @@ impl AgentMenuCommand {
             Self::WorkerClose => t!("agent-menu-worker-close"),
             Self::CopyInspector => t!("agent-menu-copy-inspector"),
             Self::DeleteSession => t!("agent-menu-delete-session"),
+            Self::ConnectModelSettings => t!("agent-menu-model-settings"),
+            Self::TestConnectModel => t!("agent-menu-test-model"),
+            Self::CopyConnectModelId => t!("agent-menu-copy-model-id"),
+            Self::CopyFullConnectModelId => t!("agent-menu-copy-full-model-id"),
         }
     }
 }

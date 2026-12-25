@@ -183,6 +183,7 @@ pub(super) fn draw_editor(
                 (form_top_h, 64.0)
             }
         }
+        _ => (0.0, 0.0),
     };
     ed.cursor.reveal_row(&mut st.scroll, target_y, target_h, view_r.h);
     st.scroll = st.scroll.clamp(0.0, max_scroll);

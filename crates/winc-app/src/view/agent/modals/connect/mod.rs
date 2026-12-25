@@ -5,6 +5,7 @@ mod editor;
 mod editor_fields;
 mod editor_models;
 mod list;
+mod model_settings;
 mod presets_grid;
 
 use cpui_render::{Frame, Rect};
@@ -59,6 +60,11 @@ pub(in crate::view::agent::modals) fn draw(app: &mut App, frame: &mut Frame<'_>,
             ProvidersView::List | ProvidersView::AddPreset => {
                 presets_grid::draw_presets_sheet(app, frame, content_rect, st);
             }
+        }
+        if let Some(ed) = st.editor.as_mut()
+            && ed.model_settings.is_some()
+        {
+            model_settings::draw(app, frame, content_rect, ed);
         }
 
         // 3. 绘制底部细分隔线与实时状态反馈或精简快捷键/路径提示

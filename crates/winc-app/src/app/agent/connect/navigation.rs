@@ -267,6 +267,9 @@ impl ConnectModalState {
             self.cursor.sync(self.search.text(), rows.len());
             return rows.get(self.cursor.index).copied();
         };
+        if ed.model_settings.is_some() {
+            return Some(ConnectHit::SaveModelSettings);
+        }
         match ed.focused {
             ConnectFormField::ModelFilter => {
                 let count = ed.filtered_model_indices().len();

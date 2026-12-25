@@ -1,10 +1,11 @@
 //! 【Winc Agent】【本地供应商持久化存储】基于 `sai-core` 的 `ModelsFile` 提供面向 GUI 的
 //! 供应商结构化查询、删除、默认模型/默认路由切换、API Key 脱敏展示与 Host 提取能力。
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::Result;
-use sai_core::kernel::ai::WireApi;
+use sai_core::kernel::ai::{CacheRetention, WireApi};
 use sai_core::kernel::config_store::{
     ConfigUpdate, ModelFileEntry, ProviderFileEntry, delete_provider, read_models_file,
 };
@@ -25,6 +26,10 @@ pub struct LocalProviderRecord {
     pub api_key: String,
     /// 已保存的模型完整条目列表
     pub models: Vec<DiscoveredModel>,
+    /// `models.json` 中该供应商各模型的上下文使用上限。
+    pub model_context_limits: HashMap<String, u64>,
+    /// 单模型显式设置的 Prompt Cache 保留策略。
+    pub model_cache_retention: HashMap<String, CacheRetention>,
     /// 是否为当前 `models.json` 中的 `defaultProvider`
     pub is_default_provider: bool,
     /// 若为默认供应商，记录其默认模型 ID
@@ -86,6 +91,31 @@ pub fn load_local_providers_snapshot(path: Option<&Path>) -> LocalProvidersSnaps
             let is_default_provider = def_prov
                 .as_deref()
                 .is_some_and(|d| d.eq_ignore_ascii_case(&id));
+            let model_context_limits = entry
+                .models
+                .iter()
+                .filter_map(|m| {
+                    let limit = m.context_limit.filter(|&v| v > 0).or_else(|| {
+                        let key = format!("{id}/{}", m.id);
+                        doc.context_limits
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case(&key))
+                            .map(|(_, v)| *v)
+                    });
+                    limit
+                        .filter(|&v| v > 0)
+                        .map(|v| (m.id.to_ascii_lowercase(), v))
+                })
+                .collect();
+            let model_cache_retention = entry
+                .models
+                .iter()
+                .filter_map(|model| {
+                    model
+                        .cache_retention
+                        .map(|value| (model.id.to_ascii_lowercase(), value))
+                })
+                .collect();
             let models = entry
                 .models
                 .into_iter()
@@ -98,6 +128,8 @@ pub fn load_local_providers_snapshot(path: Option<&Path>) -> LocalProvidersSnaps
                 api: entry.api,
                 api_key: entry.api_key.unwrap_or_default(),
                 models,
+                model_context_limits,
+                model_cache_retention,
                 is_default_provider,
                 default_model: is_default_provider.then(|| def_model.clone()).flatten(),
             }
@@ -158,6 +190,109 @@ pub fn save_local_provider(
     set_default_model: Option<&str>,
     set_builtin_default_route: bool,
 ) -> Result<()> {
+    save_local_provider_with_context_limits(
+        path,
+        original_id,
+        provider_id,
+        base_url,
+        api,
+        api_key,
+        selected_models,
+        set_default_model,
+        set_builtin_default_route,
+        &HashMap::new(),
+    )
+}
+
+/// 【本地供应商】【保存模型高级配置】按 [save_local_provider] 的参数更新供应商，在同一次写入中更新上限。
+///
+/// model_context_limits 以小写模型 ID 为键，缺失时沿用原值，显式传入空值时清除上限。
+///
+/// 参数:
+/// - path: 目标配置文件路径。
+/// - original_id: 原供应商 ID，新供应商为空值。
+/// - provider_id: 保存后的供应商 ID。
+/// - base_url: 供应商接口地址。
+/// - api: 默认线协议。
+/// - api_key: API Key。
+/// - selected_models: 要保存的模型列表。
+/// - set_default_model: 可选默认模型 ID。
+/// - set_builtin_default_route: 是否切换默认启动路由。
+/// - model_context_limits: 模型上下文上限覆盖。
+///
+/// 返回:
+/// - 配置文件写入结果。
+#[allow(clippy::too_many_arguments)]
+pub fn save_local_provider_with_context_limits(
+    path: &Path,
+    original_id: Option<&str>,
+    provider_id: &str,
+    base_url: &str,
+    api: WireApi,
+    api_key: Option<String>,
+    selected_models: &[DiscoveredModel],
+    set_default_model: Option<&str>,
+    set_builtin_default_route: bool,
+    model_context_limits: &HashMap<String, Option<u64>>,
+) -> Result<()> {
+    let overrides = LocalProviderModelOverrides {
+        context_limits: model_context_limits.clone(),
+        ..Default::default()
+    };
+    save_local_provider_with_overrides(
+        path,
+        original_id,
+        provider_id,
+        base_url,
+        api,
+        api_key,
+        selected_models,
+        set_default_model,
+        set_builtin_default_route,
+        &overrides,
+    )
+}
+
+/// 单供应商编辑器保存时覆盖的单模型配置项。
+#[derive(Debug, Clone, Default)]
+pub struct LocalProviderModelOverrides {
+    /// 按小写模型 ID 保存上下文使用上限，空值表示清除覆盖值。
+    pub context_limits: HashMap<String, Option<u64>>,
+    /// 按小写模型 ID 保存模型级 Prompt Cache 保留策略，空值表示继承供应商策略。
+    pub cache_retention: HashMap<String, Option<CacheRetention>>,
+}
+
+/// 【本地供应商】【保存模型配置】按保存请求更新供应商和单模型配置，使用一次原子写入。
+///
+/// overrides 中的模型 ID 使用小写形式。
+///
+/// 参数:
+/// - path: 目标配置文件路径。
+/// - original_id: 原供应商 ID，新供应商为空值。
+/// - provider_id: 保存后的供应商 ID。
+/// - base_url: 供应商接口地址。
+/// - api: 默认线协议。
+/// - api_key: API Key。
+/// - selected_models: 要保存的模型列表。
+/// - set_default_model: 可选默认模型 ID。
+/// - set_builtin_default_route: 是否切换默认启动路由。
+/// - overrides: 单模型配置覆盖值。
+///
+/// 返回:
+/// - 配置文件写入结果。
+#[allow(clippy::too_many_arguments)]
+pub fn save_local_provider_with_overrides(
+    path: &Path,
+    original_id: Option<&str>,
+    provider_id: &str,
+    base_url: &str,
+    api: WireApi,
+    api_key: Option<String>,
+    selected_models: &[DiscoveredModel],
+    set_default_model: Option<&str>,
+    set_builtin_default_route: bool,
+    overrides: &LocalProviderModelOverrides,
+) -> Result<()> {
     let mut update = ConfigUpdate::open(path)?;
     let doc = &mut update.config;
 
@@ -174,7 +309,7 @@ pub fn save_local_provider(
         .or_else(|| doc.providers.get(provider_id))
         .cloned();
     if let Some(ref ok) = old_key
-        && !ok.eq_ignore_ascii_case(provider_id)
+        && ok != provider_id
     {
         doc.providers.remove(ok);
         if doc
@@ -191,47 +326,66 @@ pub fn save_local_provider(
         .map(|p| p.headers.clone())
         .unwrap_or_default();
     let existing_cache = preserved.as_ref().and_then(|p| p.cache_retention);
-    let norm_base = base_url.trim_end_matches('/');
-
-    let model_entries: Vec<ModelFileEntry> = selected_models
-        .iter()
-        .map(|m| {
-            let existing_limit = preserved
-                .as_ref()
-                .and_then(|p| {
-                    p.models
-                        .iter()
-                        .find(|em| em.id.eq_ignore_ascii_case(&m.id))
-                        .and_then(|em| em.context_limit)
-                })
-                .filter(|&v| v > 0);
-            let input = if m.supports_images {
-                vec!["text".into(), "image".into()]
-            } else {
-                vec!["text".into()]
-            };
-            let per_model_base = m
-                .base_url
-                .as_deref()
-                .map(|u| u.trim().trim_end_matches('/'))
-                .filter(|u| !u.is_empty() && *u != norm_base)
-                .map(String::from);
-            ModelFileEntry {
-                id: m.id.clone(),
-                name: (m.name != m.id && !m.name.is_empty()).then(|| m.name.clone()),
-                api: m.api.filter(|&a| a != api),
-                base_url: per_model_base,
-                reasoning: m.reasoning,
-                thinking_levels: m.thinking_levels.clone(),
-                input,
-                context_window: Some(m.context_window.max(4_096)),
-                context_limit: existing_limit,
-                max_tokens: Some(m.max_tokens.max(1_024)),
-                cost: m.cost,
-                cache_retention: None,
-            }
+    // 2. 【本地供应商】【保存模型高级配置】将历史根级上限迁移到对应模型条目，保留其他供应商的配置
+    let previous_id = old_key.as_deref().unwrap_or(provider_id);
+    let mut inherited_limits = HashMap::new();
+    for (key, value) in &doc.context_limits {
+        let Some((owner, model_id)) = key.split_once('/') else {
+            continue;
+        };
+        if owner.eq_ignore_ascii_case(previous_id) || owner.eq_ignore_ascii_case(provider_id) {
+            inherited_limits.insert(model_id.to_ascii_lowercase(), *value);
+        }
+    }
+    doc.context_limits.retain(|key, _| {
+        key.split_once('/').is_none_or(|(owner, _)| {
+            !owner.eq_ignore_ascii_case(previous_id) && !owner.eq_ignore_ascii_case(provider_id)
         })
-        .collect();
+    });
+    let mut model_entries = Vec::with_capacity(selected_models.len());
+    for model in selected_models {
+        let previous = preserved.as_ref().and_then(|p| {
+            p.models
+                .iter()
+                .find(|m| m.id.eq_ignore_ascii_case(&model.id))
+        });
+        let old_limit = previous
+            .and_then(|m| m.context_limit)
+            .filter(|&v| v > 0)
+            .or_else(|| {
+                inherited_limits
+                    .get(&model.id.to_ascii_lowercase())
+                    .copied()
+            });
+        let limit = overrides
+            .context_limits
+            .get(&model.id.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(old_limit)
+            .filter(|&v| v > 0);
+        let mut entry = model.to_file_entry(base_url, api, limit);
+        // 3. 【本地供应商】【保留模型覆盖】显式指定的协议和地址即使与供应商相同也不随供应商变更
+        entry.api = model.api;
+        entry.base_url = model
+            .base_url
+            .as_deref()
+            .map(|v| v.trim().trim_end_matches('/'))
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        entry.name = entry.name.filter(|s| !s.is_empty());
+        entry.cache_retention = overrides
+            .cache_retention
+            .get(&model.id.to_ascii_lowercase())
+            .copied()
+            .unwrap_or_else(|| previous.and_then(|m| m.cache_retention));
+        if model.context_window == 0 {
+            entry.context_window = Some(128_000);
+        }
+        if model.max_tokens == 0 {
+            entry.max_tokens = Some(8_192);
+        }
+        model_entries.push(entry);
+    }
 
     doc.providers.insert(
         provider_id.to_owned(),
@@ -318,6 +472,31 @@ pub fn mask_api_key(raw: &str) -> String {
     format!("{prefix}…{suffix}")
 }
 
+/// 【本地供应商】【校验模型地址】检查独立模型地址是否为有效的 HTTP 服务地址。
+///
+/// 参数:
+/// - raw: 待校验的地址文本。
+///
+/// 返回:
+/// - 地址有效时返回 true。
+pub fn valid_model_base_url(raw: &str) -> bool {
+    let Some(rest) = raw
+        .strip_prefix("https://")
+        .or_else(|| raw.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    !rest.starts_with('/')
+        && !raw.contains(char::is_whitespace)
+        && reqwest::Url::parse(raw).is_ok_and(|url| {
+            url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.fragment().is_none()
+                && url.query().is_none()
+        })
+}
+
 /// 从 URL 中提取不含协议与路径的简洁主机（含非默认端口），用于 Magpie 风格列表副标题。
 ///
 /// 参数:
@@ -361,15 +540,16 @@ pub fn is_local_server_url(raw: &str) -> bool {
 
 /// 将 `ModelFileEntry` 还原为带默认选中态的 `DiscoveredModel`，供单页编辑器回填与勾选。
 fn model_entry_to_discovered(entry: ModelFileEntry) -> DiscoveredModel {
-    let supports_images = entry.input.iter().any(|i| i.eq_ignore_ascii_case("image"));
+    let supports_images =
+        entry.input.is_empty() || entry.input.iter().any(|i| i.eq_ignore_ascii_case("image"));
     DiscoveredModel {
         name: entry.name.unwrap_or_else(|| entry.id.clone()),
         id: entry.id,
         api: entry.api,
         base_url: entry.base_url,
         context_window: entry.context_window.unwrap_or(128_000),
-        max_tokens: entry.max_tokens.unwrap_or(16_384),
-        reasoning: entry.reasoning,
+        max_tokens: entry.max_tokens.unwrap_or(8_192),
+        reasoning: entry.reasoning || !entry.thinking_levels.is_empty(),
         thinking_levels: entry.thinking_levels,
         supports_images,
         cost: entry.cost,
@@ -379,135 +559,4 @@ fn model_entry_to_discovered(entry: ModelFileEntry) -> DiscoveredModel {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 【本地供应商】【路由切换回归】验证清除默认后端时保留 ACP 命令、环境变量和独立行为配置。
-    #[test]
-    fn switching_to_local_keeps_separate_backend_and_agent_settings() {
-        let dir =
-            std::env::temp_dir().join(format!("winc-provider-split-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("models.json");
-        let acp = dir.join("acp.json");
-        let agent = dir.join("agent.json");
-        let settings = r#"{ "basePrompt": "unchanged" }"#;
-        std::fs::write(&agent, settings).unwrap();
-        std::fs::write(
-            &acp,
-            r#"{"defaultBackend":"codex","backends":[{"id":"codex","env":{"CODEX_PATH":"/usr/bin/codex"}}]}"#,
-        ).unwrap();
-        assert_eq!(
-            load_local_providers_snapshot(Some(&path)).default_backend,
-            "codex"
-        );
-
-        set_default_route_to_local(&path, Some("local"), Some("model")).unwrap();
-        let snapshot = load_local_providers_snapshot(Some(&path));
-        assert_eq!(snapshot.default_backend, "builtin");
-        assert_eq!(snapshot.default_provider.as_deref(), Some("local"));
-        assert_eq!(snapshot.default_model.as_deref(), Some("model"));
-        let backend: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&acp).unwrap()).unwrap();
-        assert!(backend.get("defaultBackend").is_none());
-        assert_eq!(
-            backend["backends"][0]["env"]["CODEX_PATH"],
-            "/usr/bin/codex"
-        );
-        let models: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert!(models.get("acp").is_none() && models.get("basePrompt").is_none());
-        assert_eq!(std::fs::read_to_string(agent).unwrap(), settings);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn provider_crud_and_route_default_roundtrip() {
-        let dir =
-            std::env::temp_dir().join(format!("winc-provider-store-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("models.json");
-
-        let model = DiscoveredModel {
-            id: "qwen2.5-coder:32b".into(),
-            name: "Qwen 2.5 Coder 32B".into(),
-            context_window: 131_072,
-            max_tokens: 8_192,
-            selected: true,
-            ..Default::default()
-        };
-        save_local_provider(
-            &path,
-            None,
-            "ollama",
-            "http://localhost:11434/v1",
-            WireApi::OpenAiCompletions,
-            None,
-            &[model],
-            Some("qwen2.5-coder:32b"),
-            true,
-        )
-        .expect("应成功保存本地供应商");
-
-        let snap = load_local_providers_snapshot(Some(&path));
-        assert_eq!(snap.providers.len(), 1);
-        assert_eq!(snap.providers[0].id, "ollama");
-        assert_eq!(snap.providers[0].host, "localhost:11434");
-        assert!(snap.providers[0].is_default_provider);
-        assert_eq!(snap.default_backend, "builtin");
-        assert!(is_local_server_url(&snap.providers[0].base_url));
-        assert_eq!(mask_api_key("sk-1234567890abcd"), "sk-1…abcd");
-        assert_eq!(mask_api_key("$OPENAI_API_KEY"), "$OPENAI_API_KEY");
-
-        assert!(delete_local_provider(&path, "ollama").expect("删除应成功"));
-        let after = load_local_providers_snapshot(Some(&path));
-        assert!(after.providers.is_empty());
-        assert!(after.default_provider.is_none());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn creates_missing_parent_dirs_and_sets_first_provider_default_without_sai() {
-        let base = std::env::temp_dir().join(format!(
-            "winc-fresh-provider-store-test-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&base);
-        let nested_path = base
-            .join("fresh-winc")
-            .join("sai-agent")
-            .join("models.json");
-        assert!(!nested_path.exists());
-
-        let model = DiscoveredModel {
-            id: "deepseek-chat".into(),
-            name: "DeepSeek Chat".into(),
-            context_window: 128_000,
-            max_tokens: 8_192,
-            selected: true,
-            ..Default::default()
-        };
-        save_local_provider(
-            &nested_path,
-            None,
-            "deepseek",
-            "https://api.deepseek.com/v1",
-            WireApi::OpenAiCompletions,
-            Some("sk-demo-key".into()),
-            &[model],
-            None,
-            true,
-        )
-        .expect("无预置目录时也应自动创建目录并写入 models.json");
-
-        assert!(nested_path.is_file(), "models.json 应真实落盘");
-        let snap = load_local_providers_snapshot(Some(&nested_path));
-        assert_eq!(snap.providers.len(), 1);
-        assert_eq!(snap.default_provider.as_deref(), Some("deepseek"));
-        assert_eq!(snap.default_model.as_deref(), Some("deepseek-chat"));
-        assert!(snap.providers[0].is_default_provider);
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-}
+mod tests;

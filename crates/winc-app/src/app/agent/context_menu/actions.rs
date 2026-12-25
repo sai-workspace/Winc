@@ -47,6 +47,49 @@ impl App {
                     self.handle_agent_hit_click(AgentHit::InspectorCopy, 0.0, 0.0);
                 }
             }
+            AgentMenuTarget::ConnectModel(model_id) => {
+                use super::AgentMenuCommand as Cmd;
+                match command {
+                    MenuCommand::Agent(Cmd::ConnectModelSettings) => {
+                        self.connect_open_model_settings(&model_id);
+                    }
+                    MenuCommand::Agent(Cmd::TestConnectModel) => {
+                        self.connect_test_model(&model_id);
+                    }
+                    MenuCommand::Agent(Cmd::CopyConnectModelId) => {
+                        self.copy_agent_text(&model_id);
+                    }
+                    MenuCommand::Agent(Cmd::CopyFullConnectModelId) => {
+                        let (provider_id, base_url) = match self.agent.modal.as_ref() {
+                            Some(crate::app::agent::AgentModal::Connect(st)) => st
+                                .editor
+                                .as_ref()
+                                .map(|ed| {
+                                    (
+                                        ed.provider_id.text().trim().to_owned(),
+                                        ed.base_url.text().trim().to_owned(),
+                                    )
+                                })
+                                .unwrap_or_default(),
+                            _ => (String::new(), String::new()),
+                        };
+                        let provider_id = if provider_id.is_empty() {
+                            winc_agent::kernel::discovery::match_score::derive_provider_id_from_url(
+                                &base_url,
+                            )
+                        } else {
+                            provider_id
+                        };
+                        let full_id = if provider_id.is_empty() {
+                            model_id
+                        } else {
+                            format!("{provider_id}/{model_id}")
+                        };
+                        self.copy_agent_text(&full_id);
+                    }
+                    _ => {}
+                }
+            }
             // 时间线正文、用户消息、工具卡片、文件引用、思考、通知、图片与空白区委托至独立模块
             other => self.run_agent_timeline_context_command(other, command),
         }
@@ -351,7 +394,13 @@ impl App {
             }
             Global::CopyPath => {
                 if let Some(ctx) = self.agent.attached_contexts.get(idx) {
-                    let path = ctx.label.split(':').next().unwrap_or(&ctx.label).trim().to_owned();
+                    let path = ctx
+                        .label
+                        .split(':')
+                        .next()
+                        .unwrap_or(&ctx.label)
+                        .trim()
+                        .to_owned();
                     self.copy_agent_text(&path);
                 }
             }

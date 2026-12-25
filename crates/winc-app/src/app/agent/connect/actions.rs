@@ -7,7 +7,8 @@ use winc_agent::acp::AcpCommand;
 use winc_agent::kernel::discovery::match_score::derive_provider_id_from_url;
 use winc_agent::kernel::discovery::normalize_base_url;
 use winc_agent::provider_store::{
-    delete_local_provider, save_local_provider, set_default_route_to_local,
+    LocalProviderModelOverrides, delete_local_provider, save_local_provider_with_overrides,
+    set_default_route_to_local,
 };
 
 use super::presets::PROVIDER_PRESETS;
@@ -44,7 +45,9 @@ impl App {
     /// 参数:
     /// - `models_path`: 目标 `models.json` 文件路径
     pub(crate) fn open_agent_connect_modal_with_path(&mut self, models_path: PathBuf) {
-        self.agent.modal = Some(AgentModal::Connect(ConnectModalState::from_path(models_path)));
+        self.agent.modal = Some(AgentModal::Connect(ConnectModalState::from_path(
+            models_path,
+        )));
         self.focus = Focus::Agent(crate::app::AgentFocus::Modal);
         self.reset_blink();
         self.request_redraw();
@@ -96,6 +99,35 @@ impl App {
     /// - `x`: 点击屏幕 X 坐标
     /// - `y`: 点击屏幕 Y 坐标
     pub(crate) fn handle_agent_connect_hit(&mut self, hit: ConnectHit, x: f32, y: f32) {
+        let settings_open = matches!(
+            &self.agent.modal,
+            Some(AgentModal::Connect(st))
+                if st.editor.as_ref().is_some_and(|ed| ed.model_settings.is_some())
+        );
+        if settings_open
+            && !matches!(
+                hit,
+                ConnectHit::EditorField(
+                    ConnectFormField::ModelSettingsName
+                        | ConnectFormField::ModelSettingsBaseUrl
+                        | ConnectFormField::ModelSettingsContextWindow
+                        | ConnectFormField::ModelSettingsContextLimit
+                        | ConnectFormField::ModelSettingsMaxTokens
+                        | ConnectFormField::ModelSettingsCostInput
+                        | ConnectFormField::ModelSettingsCostOutput
+                        | ConnectFormField::ModelSettingsCostCacheRead
+                        | ConnectFormField::ModelSettingsCostCacheWrite
+                ) | ConnectHit::SaveModelSettings
+                    | ConnectHit::CancelModelSettings
+                    | ConnectHit::ToggleModelSettingsImages
+                    | ConnectHit::ToggleModelSettingsReasoning
+                    | ConnectHit::SetModelSettingsCacheRetention(_)
+                    | ConnectHit::ToggleModelThinkingLevel(_)
+                    | ConnectHit::SetModelSettingsApi(_)
+            )
+        {
+            return;
+        }
         match hit {
             ConnectHit::SwitchRouteTab(tab) => self.switch_agent_route_hub_tab(tab),
             ConnectHit::RouteToLocalKernel => self.route_active_session_to_local_kernel(None),
@@ -153,6 +185,9 @@ impl App {
                 if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
                     && let Some(ed) = &mut st.editor
                 {
+                    if ed.model_settings.is_some() {
+                        ed.model_settings.as_mut().unwrap().focused = field;
+                    }
                     ed.focused = field;
                     ed.error = None;
                 }
@@ -203,6 +238,26 @@ impl App {
             ConnectHit::DeselectAllModels => self.connect_set_visible_models_selected(false),
             ConnectHit::TestConnection => self.connect_test_connection(),
             ConnectHit::AddManualModel => self.connect_add_manual_model(),
+            ConnectHit::SaveModelSettings => self.connect_save_model_settings(),
+            ConnectHit::CancelModelSettings => {
+                if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
+                    && let Some(ed) = &mut st.editor
+                {
+                    ed.model_settings = None;
+                    ed.error = None;
+                    ed.focused = ConnectFormField::ModelFilter;
+                }
+                self.request_redraw();
+            }
+            ConnectHit::ToggleModelSettingsImages => self.connect_toggle_model_images(),
+            ConnectHit::ToggleModelSettingsReasoning => self.connect_toggle_model_reasoning(),
+            ConnectHit::SetModelSettingsCacheRetention(retention) => {
+                self.connect_set_model_cache_retention(retention)
+            }
+            ConnectHit::ToggleModelThinkingLevel(level) => {
+                self.connect_toggle_model_thinking_level(level)
+            }
+            ConnectHit::SetModelSettingsApi(api) => self.connect_set_model_api(api),
             ConnectHit::ToggleModel(filtered_idx) => self.connect_toggle_model(filtered_idx),
             ConnectHit::ToggleSetDefault => {
                 if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
@@ -258,8 +313,15 @@ impl App {
             let affected = ed.set_visible_models_selected(selected);
             if affected > 0 {
                 let sel_n = ed.selected_model_count();
-                let verb = if selected { "已全选" } else { "已取消勾选" };
-                st.status_note = Some((format!("{verb}当前列表 {affected} 个模型（共已选 {sel_n} 个）"), false));
+                let verb = if selected {
+                    "已全选"
+                } else {
+                    "已取消勾选"
+                };
+                st.status_note = Some((
+                    format!("{verb}当前列表 {affected} 个模型（共已选 {sel_n} 个）"),
+                    false,
+                ));
             }
         }
         self.request_redraw();
@@ -291,6 +353,14 @@ impl App {
     /// 参数:
     /// - `activate`: 保存后是否关闭面板并将当前会话路由切换至该本地供应商模型
     pub(crate) fn connect_save_editor(&mut self, activate: bool) {
+        if matches!(
+            &self.agent.modal,
+            Some(AgentModal::Connect(st))
+                if st.editor.as_ref().is_some_and(|ed| ed.model_settings.is_some())
+        ) {
+            self.connect_save_model_settings();
+            return;
+        }
         let save_args = {
             let Some(AgentModal::Connect(st)) = &mut self.agent.modal else {
                 return;
@@ -334,6 +404,19 @@ impl App {
                 (!k.is_empty()).then_some(k)
             };
             let first_id = chosen[0].id.clone();
+            let mut overrides = LocalProviderModelOverrides::default();
+            overrides.context_limits = ed
+                .model_context_limits
+                .iter()
+                .filter(|(id, _)| chosen.iter().any(|m| m.id.eq_ignore_ascii_case(id)))
+                .map(|(id, limit)| (id.clone(), *limit))
+                .collect::<std::collections::HashMap<_, _>>();
+            overrides.cache_retention = ed
+                .model_cache_retention
+                .iter()
+                .filter(|(id, _)| chosen.iter().any(|m| m.id.eq_ignore_ascii_case(id)))
+                .map(|(id, retention)| (id.clone(), *retention))
+                .collect();
             let set_def = ed.set_default;
             let orig = ed.original_id.clone();
             (
@@ -346,12 +429,14 @@ impl App {
                 chosen,
                 first_id,
                 set_def,
+                overrides,
             )
         };
 
-        let (path, orig, eff_pid, norm_url, api, key_opt, chosen, first_id, set_def) = save_args;
+        let (path, orig, eff_pid, norm_url, api, key_opt, chosen, first_id, set_def, overrides) =
+            save_args;
         let def_model = set_def.then_some(first_id.as_str());
-        match save_local_provider(
+        match save_local_provider_with_overrides(
             &path,
             orig.as_deref(),
             &eff_pid,
@@ -361,6 +446,7 @@ impl App {
             &chosen,
             def_model,
             set_def || activate,
+            &overrides,
         ) {
             Ok(()) => {
                 let target_spec = format!("{eff_pid}/{first_id}");
@@ -422,7 +508,8 @@ impl App {
                 }
             }
             Ok(false) => {
-                self.agent.push_toast(format!("未找到本地供应商 `{id}`"), true);
+                self.agent
+                    .push_toast(format!("未找到本地供应商 `{id}`"), true);
             }
             Err(err) => {
                 let msg = format!("删除供应商失败：{err}");
@@ -455,9 +542,11 @@ impl App {
         let Some((path, provider_id, model_opt)) = info else {
             return;
         };
-        if let Err(err) = set_default_route_to_local(&path, Some(&provider_id), model_opt.as_deref())
+        if let Err(err) =
+            set_default_route_to_local(&path, Some(&provider_id), model_opt.as_deref())
         {
-            self.agent.push_toast(format!("更新默认路由失败：{err}"), true);
+            self.agent
+                .push_toast(format!("更新默认路由失败：{err}"), true);
             self.request_redraw();
             return;
         }
@@ -496,9 +585,7 @@ impl App {
         // 2. 收集全部存活的 builtin 会话（包含前台与后台驻留槽位）
         let mut live_sids: Vec<String> = Vec::new();
         let fg_is_builtin = self.active_agent_backend_id() == "builtin";
-        if fg_is_builtin
-            && let Some(sid) = self.agent.transcript.session_id.clone()
-        {
+        if fg_is_builtin && let Some(sid) = self.agent.transcript.session_id.clone() {
             live_sids.push(sid);
         }
         for slot in self.agent.parallel_sessions.values() {
@@ -523,7 +610,10 @@ impl App {
                         value: val.clone(),
                     },
                 );
-                if sent && fg_is_builtin && self.agent.transcript.session_id.as_deref() == Some(sid.as_str()) {
+                if sent
+                    && fg_is_builtin
+                    && self.agent.transcript.session_id.as_deref() == Some(sid.as_str())
+                {
                     dispatched_fg = true;
                 }
             }
@@ -591,7 +681,13 @@ impl App {
     pub(crate) fn handle_agent_connect_escape(&mut self) -> bool {
         if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
             if let Some(ed) = &mut st.editor
-                && ed.focused == ConnectFormField::ModelFilter && !ed.model_filter.text().is_empty()
+                && ed.model_settings.take().is_some()
+            {
+                ed.error = None;
+                ed.focused = ConnectFormField::ModelFilter;
+            } else if let Some(ed) = &mut st.editor
+                && ed.focused == ConnectFormField::ModelFilter
+                && !ed.model_filter.text().is_empty()
             {
                 ed.model_filter.set_text("");
             } else if st.editor.is_none() && !st.search.text().is_empty() {

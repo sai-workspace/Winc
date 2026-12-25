@@ -42,7 +42,12 @@ impl App {
             };
             ed.error = None;
             ed.fetching = true;
-            (eff_pid, norm_url, ed.api_key.text().trim().to_owned(), ed.protocol)
+            (
+                eff_pid,
+                norm_url,
+                ed.api_key.text().trim().to_owned(),
+                ed.protocol,
+            )
         };
 
         // 2. 确保宿主运行环境存在后派发异步探测任务
@@ -114,6 +119,15 @@ impl App {
 
     /// 【本地供应商】【发起连接测试】选取当前已勾选、手填或已探测的首个模型，异步执行一次真实推理连通测试。
     pub(crate) fn connect_test_connection(&mut self) {
+        self.connect_test_target(None);
+    }
+
+    /// 【本地供应商】【测试单个模型】直接以胶囊右键指定的模型执行连接测试。
+    pub(crate) fn connect_test_model(&mut self, model_id: &str) {
+        self.connect_test_target(Some(model_id));
+    }
+
+    fn connect_test_target(&mut self, requested_model: Option<&str>) {
         let job = {
             let Some(AgentModal::Connect(st)) = &mut self.agent.modal else {
                 return;
@@ -136,17 +150,38 @@ impl App {
             } else {
                 raw_pid
             };
-            let Some((model_id, api, target_url)) = ed.resolve_test_target(&norm_url, &eff_pid)
-            else {
+            let resolved = if let Some(requested) = requested_model {
+                ed.models.iter().find(|m| m.id == requested).map(|m| {
+                    (
+                        m.id.clone(),
+                        m.api
+                            .unwrap_or_else(|| ed.protocol.resolve(&norm_url, &eff_pid)),
+                        m.base_url
+                            .as_deref()
+                            .filter(|url| !url.trim().is_empty())
+                            .unwrap_or(&norm_url)
+                            .to_owned(),
+                    )
+                })
+            } else {
+                ed.resolve_test_target(&norm_url, &eff_pid)
+            };
+            let Some((model_id, api, target_url)) = resolved else {
                 ed.error = None;
-                ed.test_feedback = Some(("请先探测模型、勾选模型或在上方输入模型 ID 后再测试连接".into(), true));
+                ed.test_feedback = Some((
+                    "请先探测模型、勾选模型或在上方输入模型 ID 后再测试连接".into(),
+                    true,
+                ));
                 ed.focused = ConnectFormField::ManualModelId;
                 self.request_redraw();
                 return;
             };
             ed.error = None;
             ed.testing = true;
-            ed.test_feedback = Some((format!("正在测试模型 {model_id} ({})…", api.as_str()), false));
+            ed.test_feedback = Some((
+                format!("正在测试模型 {model_id} ({})…", api.as_str()),
+                false,
+            ));
             (
                 eff_pid,
                 target_url,
@@ -209,9 +244,14 @@ impl App {
                                 .iter_mut()
                                 .find(|m| m.id.eq_ignore_ascii_case(&incoming.id))
                             {
-                                let keep_sel = existing.selected;
-                                *existing = incoming;
-                                existing.selected = keep_sel;
+                                let preserve_settings = ed
+                                    .model_settings_overrides
+                                    .contains(&existing.id.to_ascii_lowercase());
+                                super::model_settings::merge_discovered_model(
+                                    existing,
+                                    incoming,
+                                    preserve_settings,
+                                );
                             } else {
                                 incoming.selected = false;
                                 ed.models.push(incoming);
@@ -257,9 +297,14 @@ impl App {
                     .iter_mut()
                     .find(|m| m.id.eq_ignore_ascii_case(&model.id))
                 {
-                    let keep_sel = existing.selected;
-                    *existing = model;
-                    existing.selected = keep_sel;
+                    let preserve_settings = ed
+                        .model_settings_overrides
+                        .contains(&existing.id.to_ascii_lowercase());
+                    super::model_settings::merge_discovered_model(
+                        existing,
+                        model,
+                        preserve_settings,
+                    );
                 } else {
                     ed.models.push(model);
                 }
