@@ -342,7 +342,8 @@ impl AgentMarkdownCache {
                 toggles: HashMap::new(),
                 bleed: (0.0, 0.0),
                 heading_number: None,
-                code_wrap: false,
+                // 【Winc Agent】【代码折行】会话没有横向滚动条，按卡片内宽折行并计入正文高度
+                code_wrap: true,
             };
             let env = Env {
                 color: text_color,

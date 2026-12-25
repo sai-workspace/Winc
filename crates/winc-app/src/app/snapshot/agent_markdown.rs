@@ -1,9 +1,10 @@
-//! 【Winc Agent】【Markdown 排版】验证会话中的图表、公式与代码回退。
+//! 【Winc Agent】【Markdown 排版】验证会话中的代码折行、图表、公式与代码回退。
 
 use super::*;
+use crate::app::agent::AgentHit;
 use winc_typeset::Item;
 
-/// 【Winc Agent】【图表测试】接收离屏窗口与最大化标记，返回已开始一轮回复的应用。
+/// 【Winc Agent】【排版测试】接收离屏窗口与最大化标记，返回已开始一轮回复的应用。
 fn conversation(mut app: App, maximized: bool) -> App {
     app.agent.open = true;
     app.agent.activated = true;
@@ -16,6 +17,54 @@ fn conversation(mut app: App, maximized: bool) -> App {
     app.agent.transcript.begin_turn();
     app.relayout();
     app
+}
+
+/// 【Winc Agent】【代码折行】无参数，验证切换到窄栏后长行仍在卡片内且保留原文，无返回值。
+#[test]
+fn long_diff_wraps_with_the_card_and_preserves_source() {
+    let mut app = conversation(blank_app(true), true);
+    let path = "src/com/android/systemui/statusbar/NotificationShadeDepthController.kt";
+    let code = format!("diff --git a/{path} b/{path}\n-old\n+new");
+    app.agent
+        .transcript
+        .append_assistant(&format!("```diff\n{code}\n```"));
+
+    // 1. 【Winc Agent】【代码折行】先按宽列排版，再停靠到侧栏，逐段核对实际文字边界
+    let mut wide_height = 0.0;
+    for (maximized, name) in [(true, "agent-diff-wide"), (false, "agent-diff-docked")] {
+        app.agent.maximized = maximized;
+        shoot_if_asked(&mut app, name);
+        let (card, _) = app.hits.agent.code_block_rects[0];
+        let cached = app.agent.markdown_cache.entries.values().next().unwrap();
+        let (_, left, block) = &cached.blocks[0];
+        let mut rendered = String::new();
+        for item in &block.items {
+            if let Item::Text { text, .. } = item {
+                let right = left + item.span_x().1;
+                assert!(right <= card.w, "文字右端 {right} 超出卡片宽度 {}", card.w);
+                rendered.push_str(text);
+            }
+        }
+        assert_eq!(rendered, code.replace('\n', ""));
+        if maximized {
+            wide_height = card.h;
+            // 【Winc Agent】【代码折行】打开文档后切换到编辑器模式，确保会话实际停靠到侧栏
+            app.editor.new_untitled();
+        } else {
+            assert!(card.w <= app.agent.width);
+            assert!(card.h > wide_height, "窄栏折行后应增加卡片高度");
+        }
+    }
+
+    // 2. 【Winc Agent】【代码折行】视觉折行不应给选区、复制或插入的源码增加换行符
+    assert!(app.select_all_agent_assistant_entry());
+    assert_eq!(app.agent_selected_text().as_deref(), Some(code.as_str()));
+    let (_, cid) = app.hits.agent.code_block_rects[0];
+    app.handle_agent_hit_click(AgentHit::CodeCopy(cid), 0.0, 0.0);
+    assert_eq!(app.clipboard.copied.as_deref(), Some(code.as_str()));
+    app.handle_agent_hit_click(AgentHit::CodeInsert(cid), 0.0, 0.0);
+    let inserted = app.editor.active().unwrap().text().rope().unwrap();
+    assert_eq!(inserted.to_string(), code);
 }
 
 /// 【Winc Agent】【图表测试】检查窗口中唯一的回复，确认图形可见、代码可复制，无返回值。

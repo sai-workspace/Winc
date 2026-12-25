@@ -35,6 +35,8 @@ pub(super) fn draw_assistant_entry(
     rect: Rect,
     clip: Rect,
 ) {
+    // 【Winc Agent】【回复绘制】时间线比阅读列宽，绘制与点击区域都应限制在本条消息内
+    let clip = clip.intersect(rect);
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let hover = match app.pointer.hover {
