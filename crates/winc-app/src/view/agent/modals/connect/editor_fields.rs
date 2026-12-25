@@ -40,11 +40,109 @@ pub(super) fn draw_editor_footer(
         Rect::new(area.x, footer_y - 4.0, area.w, 1.0),
         ui::soft_divider(&p),
     );
+
+    let has_del = ed.original_id.is_some();
+    let test_lbl = if ed.testing {
+        "测试中…"
+    } else {
+        "测试连接"
+    };
+    if area.w < 430.0 {
+        // 1. 【Winc Agent】【供应商编辑器布局】窄窗口将操作拆成两行，保持按钮各自可点
+        let gap = 6.0;
+        let row_h = 24.0;
+        let first_y = footer_y + 2.0;
+        let second_y = first_y + row_h + 5.0;
+        if has_del {
+            let width = ((area.w - gap) / 2.0).max(0.0);
+            let delete_rect = Rect::new(area.x, first_y, width, row_h);
+            let test_rect = Rect::new(delete_rect.right() + gap, first_y, width, row_h);
+            let delete_hit = AgentHit::Connect(ConnectHit::DeleteProvider);
+            draw_action_button(
+                app,
+                frame,
+                delete_rect,
+                "删除",
+                ButtonRole::Destructive,
+                true,
+                hover == Some(delete_hit) && delete_rect.contains(mouse.0, mouse.1),
+            );
+            app.hits.agent.push(delete_rect, delete_hit);
+            let test_hit = AgentHit::Connect(ConnectHit::TestConnection);
+            draw_action_button(
+                app,
+                frame,
+                test_rect,
+                test_lbl,
+                ButtonRole::Normal,
+                !ed.testing,
+                !ed.testing && hover == Some(test_hit) && test_rect.contains(mouse.0, mouse.1),
+            );
+            if !ed.testing {
+                app.hits.agent.push(test_rect, test_hit);
+            }
+        } else {
+            let test_w = ui::action_button_w(app, frame, test_lbl, 82.0).min(area.w);
+            let test_rect = Rect::new(area.x, first_y, test_w, row_h);
+            let test_hit = AgentHit::Connect(ConnectHit::TestConnection);
+            draw_action_button(
+                app,
+                frame,
+                test_rect,
+                test_lbl,
+                ButtonRole::Normal,
+                !ed.testing,
+                !ed.testing && hover == Some(test_hit) && test_rect.contains(mouse.0, mouse.1),
+            );
+            if !ed.testing {
+                app.hits.agent.push(test_rect, test_hit);
+            }
+        }
+
+        // 2. 底行保留取消、仅保存与保存并切换三个操作
+        let action_w = ((area.w - gap * 2.0) / 3.0).max(0.0);
+        let cancel_rect = Rect::new(area.x, second_y, action_w, row_h);
+        let save_rect = Rect::new(cancel_rect.right() + gap, second_y, action_w, row_h);
+        let activate_rect = Rect::new(save_rect.right() + gap, second_y, action_w, row_h);
+        for (rect, hit, label, role) in [
+            (
+                cancel_rect,
+                AgentHit::Connect(ConnectHit::BackToList),
+                "取消",
+                ButtonRole::Normal,
+            ),
+            (
+                save_rect,
+                AgentHit::Connect(ConnectHit::SaveOnly),
+                "仅保存",
+                ButtonRole::Normal,
+            ),
+            (
+                activate_rect,
+                AgentHit::Connect(ConnectHit::SaveAndActivate),
+                "保存并切换",
+                ButtonRole::Primary,
+            ),
+        ] {
+            draw_action_button(
+                app,
+                frame,
+                rect,
+                label,
+                role,
+                true,
+                hover == Some(hit) && rect.contains(mouse.0, mouse.1),
+            );
+            if rect.w > 0.0 {
+                app.hits.agent.push(rect, hit);
+            }
+        }
+        return;
+    }
+
     let btn_y = footer_y + 2.0;
     let btn_h = 28.0;
     let gap = 8.0;
-    let has_del = ed.original_id.is_some();
-    let test_lbl = if ed.testing { "测试中…" } else { "测试连接" };
 
     // 1. 统一测量全部底栏按钮自然宽度并按可用宽度等比收敛
     let mut foot_nat = Vec::with_capacity(5);
@@ -334,7 +432,15 @@ pub(super) fn draw_stacked_field(
 ) {
     let lbl_r = Rect::new(rect.x, rect.y, rect.w, 16.0);
     if lbl_r.bottom() >= clip.y && lbl_r.y <= clip.bottom() {
-        ui_text_small(frame, app, lbl_r.x, lbl_r, label, app.palette.text_muted, clip);
+        ui_text_small(
+            frame,
+            app,
+            lbl_r.x,
+            lbl_r,
+            label,
+            app.palette.text_muted,
+            clip,
+        );
     }
     draw_text_box(
         app,

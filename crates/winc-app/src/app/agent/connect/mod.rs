@@ -8,6 +8,7 @@ mod model_settings_actions;
 mod navigation;
 pub(crate) mod presets;
 pub(crate) mod probe;
+mod provider_delete;
 pub(crate) mod smart_paste;
 pub(crate) mod store_path;
 

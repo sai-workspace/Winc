@@ -432,6 +432,17 @@ fn local_providers_magpie_crud_and_acp_dual_routing() {
         0.0,
     );
     app.handle_agent_hit_click(AgentHit::Connect(ConnectHit::DeleteProvider), 0.0, 0.0);
+    assert!(app.overlays.alert.is_some(), "移除供应商前应要求确认");
+    assert_eq!(
+        load_local_providers_snapshot(Some(&models_path)).providers.len(),
+        2,
+        "确认前不得修改供应商配置"
+    );
+    app.alert_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+        false,
+    );
+    assert!(app.overlays.alert.is_none(), "确认后应关闭提示框");
     let after_del = load_local_providers_snapshot(Some(&models_path));
     assert_eq!(after_del.providers.len(), 1);
     assert_eq!(after_del.providers[0].id, "deepseek");

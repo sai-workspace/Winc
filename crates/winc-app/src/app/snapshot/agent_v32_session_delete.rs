@@ -1,7 +1,8 @@
 //! 【Winc Agent】【历史会话删除回归测试】覆盖：
 //! 1. 侧栏历史冷会话右键菜单提供删除项，已打开标签菜单不提供删除项；
 //! 2. /sessions 选择器仅对未激活历史行渲染删除按钮，点击后进入确认框；
-//! 3. 活跃会话拒绝删除并提示，冷会话删除后移除本地文件与内存缓存并给出结果提示。
+//! 3. 会话选择器支持勾选多条冷历史并发起批量确认；
+//! 4. 活跃会话拒绝删除并提示，冷会话删除后移除本地文件与内存缓存并给出结果提示。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use winc_agent::acp::SessionSummary;
 
 use super::*;
 use crate::app::agent::context_menu::{AgentMenuCommand, AgentMenuTarget};
-use crate::app::agent::{AgentHit, AgentPickerKind};
+use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 
 /// 创建测试专用唯一临时目录。
@@ -145,6 +146,66 @@ fn session_picker_renders_delete_only_for_history_rows_and_click_confirms() {
             .any(|s| s.session_id == "sid-cold"),
         "session must remain until confirmation is accepted"
     );
+}
+
+/// 【Winc Agent】【会话批量删除回归】验证会话选择器多选冷历史并显示批量确认按钮。
+///
+/// 参数:
+/// - 无。
+///
+/// 返回:
+/// - 无返回值。
+#[test]
+fn session_picker_multiselects_cold_history_and_opens_batch_confirmation() {
+    let mut app = build_delete_app("agent-v32-picker-batch-delete");
+    app.agent.recent_sessions = vec![
+        summary("sid-active", "Active Session", "builtin"),
+        summary("sid-cold-1", "Cold Session One", "builtin"),
+        summary("sid-cold-2", "Cold Session Two", "builtin"),
+    ];
+    app.agent.transcript.session_id = Some("sid-active".into());
+    app.open_agent_picker(AgentPickerKind::Session);
+    paint(&mut app);
+
+    for session_id in ["sid-cold-1", "sid-cold-2"] {
+        let row = match &app.agent.modal {
+            Some(AgentModal::Picker(picker)) => picker
+                .filtered_indices()
+                .iter()
+                .position(|&index| picker.items[index].id == format!("builtin|{session_id}"))
+                .expect("cold history row should be in the picker"),
+            _ => unreachable!(),
+        };
+        let checkbox = AgentHit::PickerItemSelect(row);
+        let rect = app
+            .hits
+            .agent
+            .hit_rect(checkbox)
+            .expect("cold history row should expose a checkbox");
+        app.handle_agent_hit_click(
+            checkbox,
+            rect.x + rect.w / 2.0,
+            rect.y + rect.h / 2.0,
+        );
+        paint(&mut app);
+    }
+
+    let Some(AgentModal::Picker(picker)) = &app.agent.modal else {
+        unreachable!()
+    };
+    assert_eq!(picker.selected_session_ids.len(), 2);
+    assert!(picker.selected_session_ids.contains("builtin|sid-cold-1"));
+    assert!(picker.selected_session_ids.contains("builtin|sid-cold-2"));
+
+    let bulk = AgentHit::PickerDeleteSelected;
+    let rect = app
+        .hits
+        .agent
+        .hit_rect(bulk)
+        .expect("selected sessions should expose a batch delete action");
+    app.handle_agent_hit_click(bulk, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    assert!(app.overlays.alert.is_some(), "batch delete should ask for confirmation");
+    assert_eq!(app.agent.recent_sessions.len(), 3, "confirmation must precede deletion");
 }
 
 #[test]

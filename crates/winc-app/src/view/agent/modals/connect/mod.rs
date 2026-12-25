@@ -61,12 +61,6 @@ pub(in crate::view::agent::modals) fn draw(app: &mut App, frame: &mut Frame<'_>,
                 presets_grid::draw_presets_sheet(app, frame, content_rect, st);
             }
         }
-        if let Some(ed) = st.editor.as_mut()
-            && ed.model_settings.is_some()
-        {
-            model_settings::draw(app, frame, content_rect, ed);
-        }
-
         // 3. 绘制底部细分隔线与实时状态反馈或精简快捷键/路径提示
         let p = &*app.palette;
         let div_y = content_rect.bottom() + 4.0;
@@ -92,6 +86,13 @@ pub(in crate::view::agent::modals) fn draw(app: &mut App, frame: &mut Frame<'_>,
             let path_tip = format!("{keys}     {}", display_models_path(&st.models_path));
             let shown = truncate_end(frame, &path_tip, app.fonts.ui_small, note_r.w);
             ui_text_small(frame, app, note_r.x, note_r, &shown, p.text_dim, body);
+        }
+
+        // 4. 高级设置覆盖底部提示栏并使用完整路由面板高度，避免操作按钮与选项重叠
+        if let Some(ed) = st.editor.as_mut()
+            && ed.model_settings.is_some()
+        {
+            model_settings::draw(app, frame, body, ed);
         }
     }
     app.agent.modal = Some(modal);

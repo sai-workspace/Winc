@@ -1,6 +1,7 @@
 //! 事件循环：处理窗口事件和后台送回的事件，并安排下一次唤醒。
 
 mod dispatch;
+mod tick;
 
 use winc_config::WindowFrame;
 

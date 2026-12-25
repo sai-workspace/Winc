@@ -13,7 +13,11 @@ use crate::icons;
 use winc_theme::{RADIUS_ROW, SCROLLBAR_THUMB};
 use crate::view::agent::model_logo::draw_picker_item_logo;
 use crate::view::agent::ui;
-use crate::view::{center, draw_bar_field, draw_card, field_box, truncate_end, ui_text, ui_text_small};
+use crate::view::{
+    ButtonRole, center, draw_action_button, draw_bar_field, draw_card, field_box, truncate_end,
+    ui_text, ui_text_small,
+};
+use winc_i18n::t;
 
 /// 绘制紧贴触发控件的 Synara 风格通用下拉选择浮层。
 ///
@@ -67,13 +71,46 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         } else {
             let head = Rect::new(card.x + 12.0, card.y + 5.0, (card.w - 24.0).max(40.0), 20.0);
             let short_title = compact_picker_title(picker.kind, &picker.title);
+            let session_picker = picker.kind == AgentPickerKind::Session;
+            let selected_count = picker.selected_session_ids.len();
+            let bulk_hit = AgentHit::PickerDeleteSelected;
+            let bulk_rect = Rect::new(head.right() - 78.0, head.y, 70.0, head.h);
             let head_lbl = if filtered.len() > visible_rows {
                 format!("{short_title} · {} 项", filtered.len())
             } else {
                 short_title.to_owned()
             };
-            ui_text_small(frame, app, head.x, head, &head_lbl, p.text_dim, card);
-            ui::draw_keycap_pill(app, frame, head.right(), head.y + 10.0, "Enter", card);
+            if session_picker && selected_count > 0 {
+                let selected_lbl = t!("agent-session-selected-count", count = selected_count);
+                let title_r = Rect::new(
+                    head.x,
+                    head.y,
+                    (bulk_rect.x - head.x - 6.0).max(40.0),
+                    head.h,
+                );
+                ui_text_small(frame, app, title_r.x, title_r, &selected_lbl, p.text_dim, card);
+                let bulk_hover = hover == Some(bulk_hit)
+                    && bulk_rect.contains(app.mouse_position().0, app.mouse_position().1);
+                draw_action_button(
+                    app,
+                    frame,
+                    bulk_rect,
+                    &t!("agent-session-delete-selected"),
+                    ButtonRole::Normal,
+                    true,
+                    bulk_hover,
+                );
+                app.hits.agent.push(bulk_rect, bulk_hit);
+            } else {
+                let title_r = Rect::new(head.x, head.y, (head.w - 34.0).max(40.0), head.h);
+                let title = if session_picker {
+                    format!("{head_lbl} · {}", t!("agent-session-select-hint"))
+                } else {
+                    head_lbl
+                };
+                ui_text_small(frame, app, title_r.x, title_r, &title, p.text_dim, card);
+                ui::draw_keycap_pill(app, frame, head.right(), head.y + 10.0, "Enter", card);
+            }
             card.y + top_bar_h
         };
 
@@ -171,10 +208,14 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                 let hit = AgentHit::PickerItem(pos);
                 let close_hit = AgentHit::PickerItemClose(pos);
                 let delete_hit = AgentHit::PickerItemDelete(pos);
+                let select_hit = AgentHit::PickerItemSelect(pos);
                 let is_sel = pos == picker.selected;
                 let can_delete = is_deletable_session_item(picker.kind, item);
-                let row_hov =
-                    hover == Some(hit) || hover == Some(close_hit) || hover == Some(delete_hit);
+                let is_batch_selected = picker.selected_session_ids.contains(&item.id);
+                let row_hov = hover == Some(hit)
+                    || hover == Some(close_hit)
+                    || hover == Some(delete_hit)
+                    || hover == Some(select_hit);
                 if is_sel {
                     frame.rect_clipped(
                         row,
@@ -188,6 +229,34 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
 
                 // 先压入裁剪后的整行命中区，再按需压入右侧关闭按钮，确保逆序命中测试优先命中关闭键
                 app.hits.agent.push(row_clip, hit);
+
+                // 1. 【Winc Agent】【会话批量删除】历史行显示独立勾选框，点击后不切换会话
+                if can_delete {
+                    let select_r = Rect::new(
+                        row.x + 8.0,
+                        row.y + (row.h - 16.0) / 2.0,
+                        16.0,
+                        16.0,
+                    );
+                    let select_clip = select_r.intersect(row_clip);
+                    let fill = if is_batch_selected {
+                        p.accent
+                    } else {
+                        ui::composer_surface(p)
+                    };
+                    let border = if is_batch_selected {
+                        p.accent
+                    } else {
+                        ui::hairline(p)
+                    };
+                    ui::draw_bordered_card(frame, select_r, 4.0, border, fill, row_clip);
+                    if is_batch_selected {
+                        icons::done(frame, center(select_r), p.popup_bg, row_clip);
+                    }
+                    if select_clip.w > 0.5 && select_clip.h > 0.5 {
+                        app.hits.agent.push(select_clip, select_hit);
+                    }
+                }
 
                 let mut right_edge = row.right() - 10.0;
                 // 历史会话行右侧常驻删除按钮，点击后经统一确认框删除本地会话
@@ -284,6 +353,8 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                         row_clip,
                     );
                     row.x + 30.0
+                } else if picker.kind == AgentPickerKind::Session {
+                    row.x + 31.0
                 } else {
                     row.x + 10.0
                 };

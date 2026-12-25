@@ -15,11 +15,11 @@ use super::editor_models::{compute_models_panel_layout, draw_models_panel};
 use crate::app::agent::connect::{ConnectModalState, ProvidersView};
 use crate::app::agent::{AgentHit, ConnectFormField, ConnectHit};
 use crate::app::{App, Hover};
-use winc_theme::SCROLLBAR_THUMB;
 use crate::view::agent::icons as agent_icons;
 use crate::view::agent::model_logo::draw_provider_icon;
 use crate::view::agent::ui;
 use crate::view::{ButtonRole, controls, draw_action_button, truncate_end, ui_text, ui_text_small};
+use winc_theme::SCROLLBAR_THUMB;
 
 const LABEL_COL_W: f32 = 66.0;
 const LABEL_GAP: f32 = 10.0;
@@ -57,7 +57,8 @@ pub(super) fn draw_editor(
     } else {
         "预设"
     };
-    let back_r = draw_editor_back_button(app, frame, area.x, area.y, back_lbl, hover, (mx, my), area);
+    let back_r =
+        draw_editor_back_button(app, frame, area.x, area.y, back_lbl, hover, (mx, my), area);
 
     let state_lbl = if ed.original_id.is_some() {
         "已配置"
@@ -131,10 +132,13 @@ pub(super) fn draw_editor(
     }
 
     let head_div_y = area.y + head_h + 2.0;
-    frame.rect(Rect::new(area.x, head_div_y, area.w, 1.0), ui::soft_divider(p));
+    frame.rect(
+        Rect::new(area.x, head_div_y, area.w, 1.0),
+        ui::soft_divider(p),
+    );
 
     // 2. 计算中间滚动视口、固定反馈条与底部操作栏几何
-    let footer_h = 34.0;
+    let footer_h = if area.w < 430.0 { 64.0 } else { 34.0 };
     let footer_y = area.bottom() - footer_h;
     let has_feedback = ed.error.is_some() || ed.test_feedback.is_some();
     let feedback_h = if has_feedback { 28.0 } else { 0.0 };
@@ -143,7 +147,7 @@ pub(super) fn draw_editor(
         area.x,
         view_top,
         area.w,
-        (footer_y - feedback_h - 6.0 - view_top).max(80.0),
+        (footer_y - feedback_h - 6.0 - view_top).max(1.0),
     );
 
     let listing = ed.model_listing();
@@ -170,7 +174,8 @@ pub(super) fn draw_editor(
     let max_scroll = (total_h - view_r.h).max(0.0);
 
     // 3. 同步键盘游标并将焦点字段或高亮模型芯片滚入视口
-    ed.cursor.sync(ed.model_filter.text(), listing.visible_indices.len());
+    ed.cursor
+        .sync(ed.model_filter.text(), listing.visible_indices.len());
     let (target_y, target_h) = match ed.focused {
         ConnectFormField::ProviderId => (0.0, 34.0),
         ConnectFormField::BaseUrl => (if wide_form { 34.0 } else { 96.0 }, 34.0),
@@ -185,7 +190,8 @@ pub(super) fn draw_editor(
         }
         _ => (0.0, 0.0),
     };
-    ed.cursor.reveal_row(&mut st.scroll, target_y, target_h, view_r.h);
+    ed.cursor
+        .reveal_row(&mut st.scroll, target_y, target_h, view_r.h);
     st.scroll = st.scroll.clamp(0.0, max_scroll);
 
     let mut y = view_r.y - st.scroll;
@@ -230,7 +236,11 @@ pub(super) fn draw_editor(
         );
         y += 34.0;
 
-        let url_lbl = if ed.is_local_server { "服务地址" } else { "接口地址" };
+        let url_lbl = if ed.is_local_server {
+            "服务地址"
+        } else {
+            "接口地址"
+        };
         let url_ph = if ed.is_local_server {
             "例如 http://localhost:11434/v1（可改端口或局域网 IP）"
         } else {
@@ -323,7 +333,11 @@ pub(super) fn draw_editor(
             app,
             frame,
             Rect::new(view_r.x, y, content_w, 46.0),
-            if ed.is_local_server { "服务地址" } else { "接口地址" },
+            if ed.is_local_server {
+                "服务地址"
+            } else {
+                "接口地址"
+            },
             "https://api.openai.com/v1",
             &mut ed.base_url,
             ConnectFormField::BaseUrl,
@@ -364,7 +378,8 @@ pub(super) fn draw_editor(
     // 5. 内联原厂分组模型芯片卡片
     let mbox = Rect::new(view_r.x, y, content_w, models_layout.total_h);
     if mbox.bottom() >= view_r.y && mbox.y <= view_r.bottom() {
-        let card_bg = ui::tinted_surface(p.popup_bg, p.text_dim, if p.dark { 0.055 } else { 0.025 });
+        let card_bg =
+            ui::tinted_surface(p.popup_bg, p.text_dim, if p.dark { 0.055 } else { 0.025 });
         ui::draw_bordered_card(frame, mbox, 10.0, ui::soft_divider(p), card_bg, view_r);
     }
     draw_models_panel(
@@ -389,7 +404,13 @@ pub(super) fn draw_editor(
             frame.rect_clipped(def_r, 7.0, p.hover, view_r);
         }
         let sw_r = Rect::new(def_r.x + 4.0, def_r.y + 6.0, 28.0, 16.0);
-        controls::switch(frame, p, sw_r, if ed.set_default { 1.0 } else { 0.0 }, view_r);
+        controls::switch(
+            frame,
+            p,
+            sw_r,
+            if ed.set_default { 1.0 } else { 0.0 },
+            view_r,
+        );
         let lbl = "保存后设为默认模型，并将默认启动路由切回本地供应商";
         let shown_lbl = truncate_end(frame, lbl, app.fonts.ui_small, (def_r.w - 42.0).max(40.0));
         ui_text_small(
@@ -398,7 +419,11 @@ pub(super) fn draw_editor(
             sw_r.right() + 9.0,
             def_r,
             &shown_lbl,
-            if def_hov || ed.set_default { p.text } else { p.text_muted },
+            if def_hov || ed.set_default {
+                p.text
+            } else {
+                p.text_muted
+            },
             view_r,
         );
         app.hits.agent.push(def_r.intersect(view_r), def_hit);
@@ -412,16 +437,26 @@ pub(super) fn draw_editor(
             SCROLLBAR_THUMB,
             (view_r.h - 4.0).max(0.0),
         );
-        draw_modal_scrollbar(app, frame, track, st.scroll, total_h, view_r.h, 36.0, view_r);
+        draw_modal_scrollbar(
+            app, frame, track, st.scroll, total_h, view_r.h, 36.0, view_r,
+        );
     }
 
     if has_feedback {
         let fb_r = Rect::new(area.x, footer_y - feedback_h - 4.0, area.w, 24.0);
         let (msg, fg, bg) = if let Some(err) = ed.error.as_deref() {
-            (err, p.error, p.error.alpha(if p.dark { 0.16 } else { 0.09 }))
+            (
+                err,
+                p.error,
+                p.error.alpha(if p.dark { 0.16 } else { 0.09 }),
+            )
         } else if let Some((msg, is_err)) = ed.test_feedback.as_ref() {
             if *is_err {
-                (msg.as_str(), p.error, p.error.alpha(if p.dark { 0.16 } else { 0.09 }))
+                (
+                    msg.as_str(),
+                    p.error,
+                    p.error.alpha(if p.dark { 0.16 } else { 0.09 }),
+                )
             } else if ed.testing {
                 (msg.as_str(), p.text_muted, ui::soft_surface(p))
             } else {

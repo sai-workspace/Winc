@@ -7,8 +7,7 @@ use winc_agent::acp::AcpCommand;
 use winc_agent::kernel::discovery::match_score::derive_provider_id_from_url;
 use winc_agent::kernel::discovery::normalize_base_url;
 use winc_agent::provider_store::{
-    LocalProviderModelOverrides, delete_local_provider, save_local_provider_with_overrides,
-    set_default_route_to_local,
+    LocalProviderModelOverrides, save_local_provider_with_overrides, set_default_route_to_local,
 };
 
 use super::presets::PROVIDER_PRESETS;
@@ -473,46 +472,6 @@ impl App {
             }
             Err(err) => {
                 let msg = format!("保存 models.json 失败：{err}");
-                if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
-                    && let Some(ed) = &mut st.editor
-                {
-                    ed.error = Some(msg.clone());
-                }
-                self.agent.push_toast(msg, true);
-            }
-        }
-        self.request_redraw();
-    }
-
-    /// 删除单页编辑器中正在编辑的已保存本地供应商并刷新快照。
-    pub(crate) fn connect_delete_current_provider(&mut self) {
-        let target = match &self.agent.modal {
-            Some(AgentModal::Connect(st)) => st
-                .editor
-                .as_ref()
-                .and_then(|ed| ed.original_id.clone())
-                .map(|id| (st.models_path.clone(), id)),
-            _ => None,
-        };
-        let Some((path, id)) = target else {
-            return;
-        };
-        match delete_local_provider(&path, &id) {
-            Ok(true) => {
-                self.notify_builtin_reload_models(None);
-                let msg = format!("已移除本地供应商 `{id}`");
-                if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
-                    st.reload_snapshot();
-                    st.show_directory(ProvidersView::List);
-                    st.status_note = Some((msg, false));
-                }
-            }
-            Ok(false) => {
-                self.agent
-                    .push_toast(format!("未找到本地供应商 `{id}`"), true);
-            }
-            Err(err) => {
-                let msg = format!("删除供应商失败：{err}");
                 if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
                     && let Some(ed) = &mut st.editor
                 {

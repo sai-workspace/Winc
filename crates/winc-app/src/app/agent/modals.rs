@@ -95,6 +95,8 @@ pub(crate) struct AgentPickerState {
     pub(crate) items: Vec<AgentPickerItem>,
     pub(crate) filter: TextField,
     pub(crate) selected: usize,
+    /// 【Winc Agent】【会话批量删除】保存会话选择器中已勾选的冷历史条目 ID。
+    pub(crate) selected_session_ids: std::collections::HashSet<String>,
     /// 列表纵向内容滚动偏移（逻辑像素；由滚轮/滚动条独立驱动，不强制切换选中条目）。
     pub(crate) scroll: f32,
     /// 上一帧绘制计算出的最大纵向可滚偏移（逻辑像素，供滚轮即刻钳位）。
@@ -119,6 +121,7 @@ impl AgentPickerState {
             items,
             filter: TextField::default(),
             selected,
+            selected_session_ids: std::collections::HashSet::new(),
             scroll: 0.0,
             max_scroll: 0.0,
             reveal_selected: true,

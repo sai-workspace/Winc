@@ -105,6 +105,24 @@ fn provider_search_and_model_checklist_are_keyboard_accessible() {
             .hit_rect(AgentHit::Connect(ConnectHit::CancelModelSettings))
             .is_some()
     );
+    let last_level = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::Connect(ConnectHit::ToggleModelThinkingLevel(
+            winc_agent::kernel::ai::ThinkingLevel::Max,
+        )))
+        .expect("最高推理等级应有独立点击区域");
+    let cancel = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::Connect(ConnectHit::CancelModelSettings))
+        .expect("取消按钮应有独立点击区域");
+    assert!(
+        last_level.bottom() + 5.0 <= cancel.y,
+        "推理等级与固定底栏至少保留 5 像素间隔，等级底边 {}，底栏顶边 {}",
+        last_level.bottom(),
+        cancel.y
+    );
     maybe_save_shot(&mut app, "agent-connect-model-settings");
     assert!(
         app.agent_context_target(
