@@ -14,7 +14,7 @@ impl App {
     ///
     /// 参数:
     /// - `origin`: 鼠标窗口坐标 `(x, y)`
-    /// - `_dx`: 横向滚动像素量
+    /// - `dx`: 横向滚动像素量
     /// - `dy`: 纵向滚动像素量（已由 `scroll_by_wheel` 归一化为逻辑像素；正值向上，负值向下）
     /// - `smooth_glide`: `true` 表示鼠标滚轮整格事件，启用平滑缓动；`false` 表示高精度触控板直推
     ///
@@ -23,15 +23,31 @@ impl App {
     pub(in crate::app) fn agent_wheel(
         &mut self,
         origin: (f32, f32),
-        _dx: f32,
+        dx: f32,
         dy: f32,
         smooth_glide: bool,
     ) -> bool {
         let (x, y) = origin;
-        if dy.abs() < 0.01 || self.covered_by_overlay(x, y) {
+        if (dx.abs() < 0.01 && dy.abs() < 0.01) || self.covered_by_overlay(x, y) {
             return false;
         }
         let smooth_glide = smooth_glide && self.smooth_scrolling() && self.animations_on();
+
+        // 0. 【Winc Agent】【顶栏标签】滚轮或触控板横向滚动多会话标签条
+        if self.hits.agent.agent_tab_strip.w > 0.0
+            && self.hits.agent.agent_tab_strip.contains(x, y)
+        {
+            let max = self.agent.agent_tabs_max_scroll;
+            if max > 0.0 {
+                let delta = if dx.abs() > dy.abs() { dx } else { dy };
+                let next = (self.agent.agent_tabs_scroll - delta).clamp(0.0, max);
+                if (next - self.agent.agent_tabs_scroll).abs() > 0.01 {
+                    self.agent.agent_tabs_scroll = next;
+                    self.request_redraw();
+                }
+            }
+            return true;
+        }
 
         // 1. 浮层/模态窗内部滚动（ImageViewer 滚轮锚点缩放；Picker/Inspector/Connect 等连续像素滚动；Tree 按行步进）
         if self.wheel_agent_modal_core(origin, dy, smooth_glide) {

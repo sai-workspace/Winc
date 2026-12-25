@@ -141,6 +141,10 @@ impl App {
         match target {
             AgentPointerTarget::Hit(hit) => {
                 self.agent.text_selection = None;
+                if self.try_toggle_sidebar_session_selection(hit) {
+                    self.request_redraw();
+                    return;
+                }
                 self.handle_agent_hit_click(hit, x, y);
             }
             AgentPointerTarget::Divider => {

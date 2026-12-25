@@ -225,6 +225,8 @@ pub enum AgentMenuCommand {
     CopyInspector,
     /// 删除未激活的历史会话本地记录。
     DeleteSession,
+    /// 将未激活的历史会话加入/移出侧栏多选。
+    SelectSession,
     /// 打开本地供应商单模型高级设置。
     ConnectModelSettings,
     /// 测试指定的本地供应商模型。
@@ -310,6 +312,7 @@ impl AgentMenuCommand {
             Self::WorkerClose => t!("agent-menu-worker-close"),
             Self::CopyInspector => t!("agent-menu-copy-inspector"),
             Self::DeleteSession => t!("agent-menu-delete-session"),
+            Self::SelectSession => t!("agent-menu-select-session"),
             Self::ConnectModelSettings => t!("agent-menu-model-settings"),
             Self::TestConnectModel => t!("agent-menu-test-model"),
             Self::CopyConnectModelId => t!("agent-menu-copy-model-id"),

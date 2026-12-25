@@ -201,33 +201,28 @@ fn draw_multi_tabs(
     let p = &*palette;
     let font = Font::ui(app.fonts.ui_small);
 
-    // 预留标签末尾的历史会话切换下拉键（v）与新建对话按钮（+），支持最多 6 枚跨内核并行标签
+    // 1. 右侧固定保留会话切换下拉键与新建对话按钮，左侧剩余宽度作为标签横向滚动视口
     let drop_w = 22.0;
     let new_gap = 2.0;
+    let new_x = (right_limit - BUTTON_SMALL).max(left_x);
+    let drop_x = (new_x - new_gap - drop_w).max(left_x);
+    let strip_right = (drop_x - 4.0).max(left_x);
+    let avail_strip = (strip_right - left_x).max(0.0);
+    let strip = Rect::new(left_x, tab_y, avail_strip, TAB_HEIGHT);
+    app.hits.agent.agent_tab_strip = strip;
+
     let min_tab_w = if tabs.len() >= 3 { 54.0_f32 } else { 64.0_f32 };
     let show_backend_badges = tabs.iter().any(|t| t.backend != "builtin")
         || tabs
             .first()
             .is_some_and(|first| tabs.iter().any(|t| t.backend != first.backend));
-    let tabs_right =
-        (right_limit - drop_w - new_gap - BUTTON_SMALL - 4.0).max(left_x + min_tab_w);
-    let avail_strip = (tabs_right - left_x).max(min_tab_w);
-    let fit_cap = (((avail_strip + 4.0) / (min_tab_w + 4.0)).floor() as usize).clamp(1, 6);
-    let visible_n = tabs.len().min(fit_cap);
-    // 若当前激活标签超出首批可视槽位，滑动可视窗口确保激活标签始终呈现在顶栏中
-    let active_idx = tabs.iter().position(|t| t.is_active).unwrap_or(0);
-    let start_idx = if active_idx >= visible_n {
-        active_idx + 1 - visible_n
-    } else {
-        0
-    };
-    let end_idx = (start_idx + visible_n).min(tabs.len());
-    let max_tab_w = (avail_strip / visible_n as f32 - 4.0)
-        .clamp(min_tab_w, if show_backend_badges { 196.0 } else { 156.0 });
-    let mut cx = left_x;
+    let max_tab_w = if show_backend_badges { 196.0_f32 } else { 156.0_f32 };
 
-    for (slot_pos, idx) in (start_idx..end_idx).enumerate() {
-        let tab = &tabs[idx];
+    // 2. 计算每个标签的宽度与累计偏移，内容超出视口时通过横向滚动浏览
+    let mut widths = Vec::with_capacity(tabs.len());
+    let mut offsets = Vec::with_capacity(tabs.len());
+    let mut total_w = 0.0_f32;
+    for tab in tabs {
         let badge_label = if show_backend_badges && !tab.is_child() {
             winc_agent::backend_display_badge(&tab.backend)
         } else {
@@ -241,20 +236,59 @@ fn draw_multi_tabs(
         let live = matches!(tab.status, ThreadStatusKind::WaitingInput | ThreadStatusKind::Running);
         let leading = if live { 16.0 } else if tab.is_child() { 21.0 } else { 9.0 };
         let desired = frame.measure(font, &tab.title) + leading + 23.0 + badge_extra;
-        let tw = desired.clamp(min_tab_w, max_tab_w);
-        if cx + min_tab_w > tabs_right && slot_pos > 0 {
-            break;
+        let width = desired.clamp(min_tab_w, max_tab_w);
+        offsets.push(total_w);
+        widths.push(width);
+        total_w += width + TAB_GAP;
+    }
+    let content_w = (total_w - TAB_GAP).max(0.0);
+    let max_scroll = (content_w - avail_strip).max(0.0);
+    app.agent.agent_tabs_max_scroll = max_scroll;
+
+    // 3. 激活标签切换或视口宽度变化时自动滚入可见区域；用户滚轮滚动后保持当前位置
+    let active_idx = tabs.iter().position(|t| t.is_active).unwrap_or(0);
+    let reveal_sig = (
+        app.agent.active_tab_key.clone(),
+        avail_strip.round(),
+        content_w.round(),
+    );
+    if app.agent.agent_tabs_reveal.as_ref() != Some(&reveal_sig) {
+        if let (Some(&start), Some(&width)) = (offsets.get(active_idx), widths.get(active_idx)) {
+            let end = start + width;
+            if start < app.agent.agent_tabs_scroll {
+                app.agent.agent_tabs_scroll = start;
+            } else if end > app.agent.agent_tabs_scroll + avail_strip {
+                app.agent.agent_tabs_scroll = end - avail_strip;
+            }
         }
-        let rem = (tabs_right - cx).max(0.0);
-        let tab_w = tw.min(rem);
-        if tab_w < 36.0 {
-            break;
+        app.agent.agent_tabs_reveal = Some(reveal_sig);
+    }
+    app.agent.agent_tabs_scroll = app.agent.agent_tabs_scroll.clamp(0.0, max_scroll);
+    let scroll = (app.agent.agent_tabs_scroll * frame.scale()).round() / frame.scale();
+
+    // 4. 仅绘制视口内的标签，命中区域裁剪到可视范围避免遮挡右侧按钮
+    for idx in 0..tabs.len() {
+        let tab = &tabs[idx];
+        let r = Rect::new(
+            left_x - scroll + offsets[idx],
+            tab_y,
+            widths[idx],
+            TAB_HEIGHT,
+        );
+        let visible = r.intersect(strip);
+        if visible.w <= 0.5 {
+            continue;
         }
-        let r = Rect::new(cx, tab_y, tab_w, TAB_HEIGHT);
+        let badge_label = if show_backend_badges && !tab.is_child() {
+            winc_agent::backend_display_badge(&tab.backend)
+        } else {
+            String::new()
+        };
+        let live = matches!(tab.status, ThreadStatusKind::WaitingInput | ThreadStatusKind::Running);
+        let leading = if live { 16.0 } else if tab.is_child() { 21.0 } else { 9.0 };
         let tab_hit = AgentHit::AgentTab(idx);
         let close_hit = AgentHit::AgentTabClose(idx);
         let hovered = hover == Some(tab_hit) || hover == Some(close_hit);
-
         let tab_surface = if tab.is_active {
             p.tab_fill
         } else if hovered {
@@ -263,25 +297,33 @@ fn draw_multi_tabs(
             p.editor_bg
         };
         // 相邻未选中标签之间绘制柔和竖线，视觉样式与左侧编辑区标签栏保持统一
-        if slot_pos > 0 && !tab.is_active && !hovered {
+        if idx > 0 && !tab.is_active && !hovered {
             let prev = &tabs[idx - 1];
             let prev_hov = hover == Some(AgentHit::AgentTab(idx - 1))
                 || hover == Some(AgentHit::AgentTabClose(idx - 1));
             if !prev.is_active && !prev_hov {
-                let div = Rect::new(cx - TAB_GAP / 2.0 - 0.5, tab_y + (TAB_HEIGHT - 14.0) / 2.0, 1.0, 14.0);
-                frame.rect_clipped(div, 0.0, p.tab_divider, bar);
+                let div = Rect::new(
+                    r.x - TAB_GAP / 2.0 - 0.5,
+                    tab_y + (TAB_HEIGHT - 14.0) / 2.0,
+                    1.0,
+                    14.0,
+                );
+                frame.rect_clipped(div, 0.0, p.tab_divider, strip);
             }
         }
-        draw_tab_fill(frame, p, r, tab.is_active, hovered, bar);
+        draw_tab_fill(frame, p, r, tab.is_active, hovered, strip);
 
-        // 先压入整枚标签命中区，再压入内嵌关闭按钮命中区，确保 `AgentHits::hit_at` 逆序优先命中关闭键
-        app.hits.agent.push(r, tab_hit);
+        // 先压入整枚标签命中区，再压入内嵌关闭按钮命中区，确保 AgentHits::hit_at 逆序优先命中关闭键
+        app.hits.agent.push(visible, tab_hit);
 
         let show_close = (tab.is_active || hovered) && r.w >= 44.0;
         let text_right = if show_close {
             let cr = tab_close(r);
-            draw_tab_close(frame, p, cr, hover == Some(close_hit), r);
-            app.hits.agent.push(cr, close_hit);
+            draw_tab_close(frame, p, cr, hover == Some(close_hit), strip);
+            let close_visible = cr.intersect(strip);
+            if close_visible.w > 0.5 {
+                app.hits.agent.push(close_visible, close_hit);
+            }
             cr.x - 4.0
         } else {
             r.right() - 6.0
@@ -295,17 +337,17 @@ fn draw_multi_tabs(
         // 1. 【Winc Agent】【会话标签】状态点和子代理标识共用一个位置，普通会话从文字开始
         if live {
             let ink = if tab.status == ThreadStatusKind::WaitingInput { p.warning } else { p.accent };
-            agent_icons::status_dot(frame, (r.x + 8.0, cy), 2.5, ink, r);
+            agent_icons::status_dot(frame, (r.x + 8.0, cy), 2.5, ink, strip);
         } else if tab.is_child() {
-            agent_icons::subagent_nodes(frame, (r.x + 10.0, cy), p.text_muted, r);
+            agent_icons::subagent_nodes(frame, (r.x + 10.0, cy), p.text_muted, strip);
         }
         let badge_x = r.x + leading;
         let tx = if badge_w > 0.0 && badge_x + badge_w + 12.0 <= text_right {
             let bh = 15.0;
             let br = Rect::new(badge_x, (cy - bh / 2.0).round(), badge_w, bh);
             let (bg, fg) = ui::backend_badge_colors(p, tab_surface, &tab.backend);
-            frame.rect_clipped(br, 4.0, bg, r);
-            ui_text_small(frame, app, br.x + 4.5, br, &badge_label, fg, r);
+            frame.rect_clipped(br, 4.0, bg, strip);
+            ui_text_small(frame, app, br.x + 4.5, br, &badge_label, fg, strip);
             br.right() + 5.0
         } else {
             badge_x
@@ -319,7 +361,7 @@ fn draw_multi_tabs(
                 } else {
                     p.text_dim
                 };
-                ui::draw_shimmer_text(app, frame, tx, r, &lbl, base, p.text, r);
+                ui::draw_shimmer_text(app, frame, tx, r, &lbl, base, p.text, strip);
             } else {
                 ui_text_small(
                     frame,
@@ -328,15 +370,14 @@ fn draw_multi_tabs(
                     r,
                     &lbl,
                     if tab.is_active { p.text } else { p.text_muted },
-                    r,
+                    strip,
                 );
             }
         }
-        cx += r.w + 4.0;
     }
 
-    // 紧随标签条末尾的会话切换下拉按钮与新建对话 `+` 按钮
-    let drop_r = Rect::new(cx, btn_y, drop_w, BUTTON_SMALL);
+    // 5. 右侧固定绘制会话切换下拉按钮与新建对话 + 按钮
+    let drop_r = Rect::new(drop_x, btn_y, drop_w, BUTTON_SMALL);
     if drop_r.right() <= right_limit {
         if session_open {
             frame.rect_clipped(drop_r, RADIUS_ROW, ui::neutral_selected(p, p.editor_bg), bar);
@@ -352,11 +393,10 @@ fn draw_multi_tabs(
         }
         icons::chevron(frame, center(drop_r), 5.2, Direction::Down, p.text_dim, bar);
         app.hits.agent.push(drop_r, AgentHit::HeaderThreadSwitcher);
-        cx = drop_r.right() + new_gap;
     }
 
-    if cx + BUTTON_SMALL <= right_limit {
-        draw_header_new_thread_btn(app, frame, bar, cx, btn_y, hover);
+    if new_x + BUTTON_SMALL <= right_limit {
+        draw_header_new_thread_btn(app, frame, bar, new_x, btn_y, hover);
     }
 }
 

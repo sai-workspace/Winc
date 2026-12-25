@@ -18,6 +18,10 @@ pub(crate) use super::tree_view::{TreeDisplayRow, TreeViewerState};
 use super::App;
 use crate::app::Focus;
 use crate::field::TextField;
+use winc_i18n::t;
+
+/// 会话选择器中折叠未打开历史会话的「更多」控制行 ID。
+pub(crate) const SESSION_PICKER_MORE_ID: &str = "__session_history_more__";
 
 /// 权限审批抽屉状态。
 pub(crate) struct PermissionModalState {
@@ -97,6 +101,8 @@ pub(crate) struct AgentPickerState {
     pub(crate) selected: usize,
     /// 【Winc Agent】【会话批量删除】保存会话选择器中已勾选的冷历史条目 ID。
     pub(crate) selected_session_ids: std::collections::HashSet<String>,
+    /// 【Winc Agent】【会话选择器】是否已展开「更多历史会话」折叠区。
+    pub(crate) session_more_expanded: bool,
     /// 列表纵向内容滚动偏移（逻辑像素；由滚轮/滚动条独立驱动，不强制切换选中条目）。
     pub(crate) scroll: f32,
     /// 上一帧绘制计算出的最大纵向可滚偏移（逻辑像素，供滚轮即刻钳位）。
@@ -122,6 +128,7 @@ impl AgentPickerState {
             filter: TextField::default(),
             selected,
             selected_session_ids: std::collections::HashSet::new(),
+            session_more_expanded: false,
             scroll: 0.0,
             max_scroll: 0.0,
             reveal_selected: true,
@@ -140,6 +147,41 @@ impl AgentPickerState {
             return (0..self.items.len()).collect();
         }
         let q = self.filter.text().trim().to_ascii_lowercase();
+        if self.kind == AgentPickerKind::Session {
+            // 1. 【Winc Agent】【会话选择器】空筛选且未展开时优先展示已打开标签，其余历史会话收入「更多」
+            if q.is_empty() && !self.session_more_expanded {
+                let mut indices: Vec<usize> = self
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, item)| item.id.starts_with("tab|"))
+                    .map(|(idx, _)| idx)
+                    .collect();
+                if let Some(more) = self
+                    .items
+                    .iter()
+                    .position(|item| item.id == SESSION_PICKER_MORE_ID)
+                {
+                    indices.push(more);
+                }
+                return indices;
+            }
+            // 2. 搜索覆盖全部真实会话，展开后展示全部真实会话，并隐藏「更多」控制行
+            return self
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.id != SESSION_PICKER_MORE_ID)
+                .filter(|(_, item)| {
+                    q.is_empty()
+                        || item.label.to_ascii_lowercase().contains(&q)
+                        || item.id.to_ascii_lowercase().contains(&q)
+                        || item.detail.to_ascii_lowercase().contains(&q)
+                        || item.badge.to_ascii_lowercase().contains(&q)
+                })
+                .map(|(idx, _)| idx)
+                .collect();
+        }
         self.items
             .iter()
             .enumerate()
@@ -358,6 +400,18 @@ impl App {
             .and_then(|&orig_idx| picker.items.get(orig_idx))
             .cloned();
         if let Some(item) = chosen {
+            if picker.kind == AgentPickerKind::Session && item.id == SESSION_PICKER_MORE_ID {
+                picker.session_more_expanded = true;
+                let filtered = picker.filtered_indices();
+                picker.selected = filtered
+                    .iter()
+                    .position(|&orig| !picker.items[orig].id.starts_with("tab|"))
+                    .unwrap_or(0);
+                picker.reveal_selected = true;
+                self.agent.modal = Some(AgentModal::Picker(picker));
+                self.request_redraw();
+                return;
+            }
             match picker.kind {
                 AgentPickerKind::Width => self.set_agent_width(&item.id),
                 AgentPickerKind::Effort => {
@@ -391,24 +445,41 @@ impl App {
 
     /// 构造 `/sessions` 选择器候选项（已打开多内核标签使用 `tab|<tab_key>` 标识以支持直达切换与关闭）。
     pub(crate) fn build_session_picker_items(&self) -> Vec<AgentPickerItem> {
-        self.agent_all_thread_rows()
-            .into_iter()
-            .map(|r| {
+        let rows = self.agent_all_thread_rows();
+        let mut items = Vec::with_capacity(rows.len() + 1);
+        let mut history_count = 0usize;
+        // 1. 【Winc Agent】【会话选择器】按已打开标签在前、历史会话在后的顺序构建候选项
+        for is_open in [true, false] {
+            for r in rows.iter().filter(|r| r.tab_key.is_some() == is_open) {
+                if !is_open {
+                    history_count += 1;
+                }
                 let b = winc_agent::backend_display_badge(&r.backend);
                 let badge = if r.is_active { format!("当前 · {b}") } else { b };
-                let id = match r.tab_key {
+                let id = match &r.tab_key {
                     Some(key) => format!("tab|{key}"),
                     None => format!("{}|{}", r.backend, r.session_id),
                 };
-                AgentPickerItem {
+                items.push(AgentPickerItem {
                     id,
-                    label: r.title,
-                    detail: r.subtitle,
+                    label: r.title.clone(),
+                    detail: r.subtitle.clone(),
                     badge,
                     active: r.is_active,
-                }
-            })
-            .collect()
+                });
+            }
+        }
+        // 2. 存在未在标签中打开的历史会话时追加折叠入口
+        if history_count > 0 {
+            items.push(AgentPickerItem {
+                id: SESSION_PICKER_MORE_ID.into(),
+                label: t!("agent-session-more-history", count = history_count),
+                detail: String::new(),
+                badge: String::new(),
+                active: false,
+            });
+        }
+        items
     }
 
     /// 在 `/sessions` 会话选择器中关闭指定筛选下标对应的已打开标签，并原地刷新列表保持浮层展开。

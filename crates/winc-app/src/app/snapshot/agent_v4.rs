@@ -49,6 +49,66 @@ fn build_v4_app(name: &str, dark: bool) -> (App, PathBuf) {
     (app, dir)
 }
 
+/// 【Winc Agent】【顶栏标签滚动】验证多标签溢出时可横向滚动，且切换标签会自动滚入可见区域。
+#[test]
+fn header_tabs_scroll_horizontally_when_overflowing() {
+    let (mut app, _dir) = build_v4_app("agent-v4-tab-scroll", false);
+    app.agent.transcript.session_id = Some("tab-active".into());
+    app.agent.transcript.title = Some("当前会话标题".into());
+    for i in 0..8 {
+        let key = format!("tab-bg-{i}");
+        let mut transcript = winc_agent::Transcript::new();
+        transcript.session_id = Some(format!("sid-bg-{i}"));
+        transcript.title = Some(format!("并行会话标签 #{i} 很长很长的标题"));
+        app.agent.parallel_sessions.insert(
+            key.clone(),
+            crate::app::agent::sessions::ThreadSlot::for_test("builtin", transcript, false),
+        );
+        app.agent.tab_order.push(key);
+    }
+    app.agent.maximized = false;
+    app.agent.width = 320.0;
+    app.relayout();
+    paint(&mut app);
+
+    let strip = app.hits.agent.agent_tab_strip;
+    assert!(strip.w > 0.0, "header should expose scrollable tab strip");
+    assert!(
+        app.agent.agent_tabs_max_scroll > 0.0,
+        "nine tabs should overflow the narrow strip"
+    );
+    assert_eq!(app.agent.agent_tabs_scroll, 0.0);
+
+    let (x, y) = (strip.x + strip.w / 2.0, strip.y + strip.h / 2.0);
+    app.on_mouse_move(x, y);
+    app.on_wheel_event(
+        winit::event::MouseScrollDelta::LineDelta(0.0, -1.0),
+        winit::event::TouchPhase::Moved,
+    );
+    paint(&mut app);
+    assert!(
+        app.agent.agent_tabs_scroll > 0.0,
+        "wheel over the tab strip should scroll tabs horizontally"
+    );
+
+    let last_key = app
+        .ordered_open_tab_keys()
+        .last()
+        .cloned()
+        .expect("open tab keys");
+    app.activate_agent_tab_by_key(&last_key);
+    paint(&mut app);
+    let active_idx = app
+        .agent_open_tabs()
+        .iter()
+        .position(|tab| tab.is_active)
+        .expect("active tab");
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::AgentTab(active_idx)).is_some(),
+        "switching to a far tab should scroll it into view"
+    );
+}
+
 /// 保存多内核标签视觉回归截图（未设 `WINC_SNAPSHOT_DIR` 时仅离屏绘制校验无崩溃）。
 fn shoot_v4(app: &mut App, name: &str) {
     if std::env::var_os("WINC_SNAPSHOT_DIR").is_some() {

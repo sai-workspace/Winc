@@ -8,20 +8,34 @@ use winc_agent::backend_id::session_timestamp_millis;
 
 /// 根据会话行 `row` 返回显示文字，并将最早的文字变化时刻写入 `refresh`
 pub(super) fn subtitle<'a>(row: &'a ThreadListRow, refresh: &mut Option<Instant>) -> Cow<'a, str> {
-    if row.status == ThreadStatusKind::Inactive
-        && let Some(updated) = session_timestamp_millis(&row.subtitle)
-        && let Ok(elapsed) = SystemTime::now().duration_since(UNIX_EPOCH)
-        && let Ok(now) = i64::try_from(elapsed.as_millis())
-    {
-        let (label, delay) = relative_time(now.saturating_sub(updated));
-        let next = Instant::now() + delay;
-        *refresh = Some(refresh.map_or(next, |current| current.min(next)));
+    if let Some(label) = history_time(row, refresh) {
         return Cow::Owned(label);
     }
     if row.subtitle.is_empty() || row.subtitle == "未选择模型" {
         return Cow::Owned(winc_agent::backend_display_badge(&row.backend));
     }
     Cow::Borrowed(&row.subtitle)
+}
+
+/// 返回历史冷会话的相对时间文字；非历史会话或副标题不含时间戳时返回 None。
+///
+/// 参数:
+/// - `row`: 侧栏线程行摘要
+/// - `refresh`: 记录最早需要刷新时刻的可变槽位
+///
+/// 返回:
+/// - 可展示的相对时间文字
+pub(super) fn history_time(row: &ThreadListRow, refresh: &mut Option<Instant>) -> Option<String> {
+    if row.status != ThreadStatusKind::Inactive {
+        return None;
+    }
+    let updated = session_timestamp_millis(&row.subtitle)?;
+    let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    let now = i64::try_from(elapsed.as_millis()).ok()?;
+    let (label, delay) = relative_time(now.saturating_sub(updated));
+    let next = Instant::now() + delay;
+    *refresh = Some(refresh.map_or(next, |current| current.min(next)));
+    Some(label)
 }
 
 /// 将会话距现在的毫秒数 `age_ms` 换算为相对时间文字与下次变化前的等待时长
@@ -119,5 +133,30 @@ mod tests {
         );
         assert_eq!(session_timestamp_millis("未选择模型"), None);
         assert_eq!(session_timestamp_millis(""), None);
+    }
+
+    /// 验证紧凑单行使用的历史相对时间仅在冷会话含时间戳时返回
+    #[test]
+    fn history_time_returns_label_only_for_inactive_timestamp_rows() {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let mut row = ThreadListRow {
+            tab_key: None,
+            session_id: "session".into(),
+            cwd: String::new(),
+            title: "项目".into(),
+            subtitle: (now.as_secs() - 2 * 3_600).to_string(),
+            backend: "builtin".into(),
+            status: ThreadStatusKind::ActiveIdle,
+            is_active: false,
+            changed_count: 0,
+            unread_activity: false,
+        };
+        let mut refresh = None;
+        assert_eq!(history_time(&row, &mut refresh), None);
+        row.status = ThreadStatusKind::Inactive;
+        assert_eq!(history_time(&row, &mut refresh).as_deref(), Some("2 小时前"));
+        assert!(refresh.is_some());
+        row.subtitle = "未选择模型".into();
+        assert_eq!(history_time(&row, &mut refresh), None);
     }
 }

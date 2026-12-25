@@ -314,8 +314,12 @@ impl App {
                 Item(Global::CloseOthers, open_count > 1),
             ]);
         } else if row.status == ThreadStatusKind::Inactive && !row.session_id.trim().is_empty() {
-            // 仅未激活的历史冷会话允许删除，已打开标签先走关闭流程
-            menu.extend([Separator, item(Cmd::DeleteSession, true)]);
+            // 仅未激活的历史冷会话允许多选与删除，已打开标签先走关闭流程
+            menu.extend([
+                Separator,
+                item(Cmd::SelectSession, true),
+                item(Cmd::DeleteSession, true),
+            ]);
         }
         menu
     }

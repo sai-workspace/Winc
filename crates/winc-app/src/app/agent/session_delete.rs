@@ -173,7 +173,7 @@ impl App {
     ///
     /// 返回:
     /// - 无返回值。
-    fn confirm_delete_agent_sessions(&mut self, targets: Vec<(String, String, String)>) {
+    pub(crate) fn confirm_delete_agent_sessions(&mut self, targets: Vec<(String, String, String)>) {
         // 1. 确认弹窗打开期间重新过滤已激活或已关闭的会话
         let targets: Vec<_> = targets
             .into_iter()
@@ -243,6 +243,11 @@ impl App {
             ) {
                 Ok(_) => {
                     deleted += 1;
+                    self.agent.sidebar_selected_sessions.remove(&format!(
+                        "{}|{}",
+                        canonical,
+                        session_id.trim()
+                    ));
                     self.remove_agent_session_from_cache(&canonical, session_id);
                 }
                 Err(_) => failed += 1,
@@ -297,6 +302,9 @@ impl App {
         match winc_agent::delete_local_session(&canonical, sid, builtin_sessions_override) {
             Ok(_) => {
                 // 3. 删除成功后清理内存缓存并刷新选择器与后台会话发现
+                self.agent
+                    .sidebar_selected_sessions
+                    .remove(&format!("{canonical}|{sid}"));
                 self.remove_agent_session_from_cache(&canonical, sid);
                 self.rebuild_recent_sessions_from_cache();
                 self.refresh_agent_picker_session_items();

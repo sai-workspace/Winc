@@ -271,6 +271,9 @@ impl App {
             {
                 self.confirm_delete_agent_session(&row.backend, &row.session_id, &row.title);
             }
+            Global::Agent(Cmd::SelectSession) => {
+                self.toggle_sidebar_session_selection_at_row(row_idx);
+            }
             _ => {}
         }
     }

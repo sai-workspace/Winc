@@ -137,6 +137,8 @@ impl App {
                 self.agent.sidebar_chats_expanded = !self.agent.sidebar_chats_expanded;
                 self.request_redraw();
             }
+            AgentHit::SidebarDeleteSelected => self.request_delete_sidebar_selected_sessions(),
+            AgentHit::SidebarClearSelection => self.clear_sidebar_session_selection(),
             AgentHit::PinnedHudTab(tab) => {
                 let next = if self.agent.pinned_hud_tab == Some(tab) {
                     None

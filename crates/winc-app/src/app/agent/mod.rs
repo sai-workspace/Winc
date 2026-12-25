@@ -55,6 +55,7 @@ pub mod scroll_fx;
 mod session_delete;
 mod session_picker_keys;
 mod session_sync;
+pub(crate) mod sidebar_selection;
 mod steer;
 pub mod sessions;
 pub mod settings_embed;
@@ -163,6 +164,12 @@ pub struct AgentState {
     pub(crate) next_tab_seq: u64,
     /// 顶栏已打开多标签的稳定左到右顺序列表。
     pub(crate) tab_order: Vec<String>,
+    /// 顶栏多会话标签条横向滚动偏移（逻辑像素）。
+    pub(crate) agent_tabs_scroll: f32,
+    /// 上一次绘制得到的顶栏标签条最大横向滚动距离（逻辑像素）。
+    pub(crate) agent_tabs_max_scroll: f32,
+    /// 已自动滚动到的激活标签键、视口宽度与内容宽度快照。
+    pub(crate) agent_tabs_reveal: Option<(String, f32, f32)>,
     /// 当前前台标签所属后端规范短标识（`builtin` / `agy` / `codex` / `claude` 等）。
     pub(crate) active_backend: String,
     /// 当前前台标签对应的完整后端启动规格串。
@@ -378,6 +385,8 @@ pub struct AgentState {
     pub(crate) pending_bot_bind: Option<String>,
     /// 左侧 Agent 侧栏独立「Bots」分区的轻量缓存快照（零每帧读盘）。
     pub(crate) sidebar_bots: Vec<daemon_bots::SidebarBotEntry>,
+    /// 左侧侧栏多选中的冷历史会话键集合（`backend|session_id`）。
+    pub(crate) sidebar_selected_sessions: HashSet<String>,
     /// 正在处理来自 `sai daemon` 的下行 `Prompt` 时置为 `true`，防止回环回声重复上报。
     pub(crate) suppress_mirror_prompt: bool,
 }
@@ -421,6 +430,9 @@ impl Default for AgentState {
             active_tab_key: "tab-1".into(),
             next_tab_seq: 2,
             tab_order: vec!["tab-1".into()],
+            agent_tabs_scroll: 0.0,
+            agent_tabs_max_scroll: 0.0,
+            agent_tabs_reveal: None,
             active_backend: "builtin".into(),
             active_backend_spec: "builtin".into(),
             initialized_backends: HashSet::new(),
@@ -526,6 +538,7 @@ impl Default for AgentState {
             active_bot: None,
             pending_bot_bind: None,
             sidebar_bots: Vec::new(),
+            sidebar_selected_sessions: HashSet::new(),
             suppress_mirror_prompt: false,
         }
     }

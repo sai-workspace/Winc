@@ -10,6 +10,7 @@ use cpui_render::{Font, Frame, Rect};
 use super::icons as agent_icons;
 use super::ui;
 use crate::app::agent::AgentHit;
+use crate::app::agent::sidebar_selection::sidebar_row_selection_key;
 use crate::app::agent::sessions::{ThreadListRow, ThreadStatusKind};
 use crate::app::{App, Focus, Hover};
 use crate::icons::{self, Direction};
@@ -128,6 +129,14 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
     };
 
     let mut rows = app.agent_thread_rows();
+    // 清理多选集合中已激活、已打开或已删除的历史会话键
+    let valid_selection_keys: std::collections::HashSet<String> = rows
+        .iter()
+        .filter_map(sidebar_row_selection_key)
+        .collect();
+    app.agent
+        .sidebar_selected_sessions
+        .retain(|key| valid_selection_keys.contains(key));
     let back = if workspace && app.agent.active_bot.is_some() {
         rows.iter()
             .position(|r| r.tab_key.as_ref() == Some(&app.agent.active_tab_key))
@@ -137,6 +146,11 @@ pub(super) fn draw_thread_rail(app: &mut App, frame: &mut Frame<'_>, area: Rect,
     // 2.6 常驻 Personal Bots 独立分区（有 Bot 配置时展示于项目树上方，单击直达常驻会话）
     let mut list_top =
         super::sidebar_bots::draw_sidebar_bots_section(app, frame, area, list_top, surface, hover);
+    if !app.agent.sidebar_selected_sessions.is_empty() {
+        list_top = super::sidebar_selection::draw_selection_bar(
+            app, frame, area, list_top, surface, hover,
+        );
+    }
 
     // 【Winc Agent】【子任务】主聊天与当前 Bot 的子任务跟随 Bot 分区，保留原有行索引
     let mut bot_rows = Vec::new();
@@ -591,11 +605,20 @@ fn draw_compact_thread_row(
         AgentHit::ThreadSelect(idx)
     };
     let hovered = hover == Some(select_hit) || hover == Some(AgentHit::ThreadClose(idx));
+    let selected = app.sidebar_row_is_selected(row);
     if row.is_active {
         frame.rect_clipped(
             item,
             RADIUS_ROW + 2.0,
             ui::neutral_selected(p, surface),
+            clip,
+        );
+    } else if selected {
+        // 【Winc Agent】【会话多选】仅使用整行强调淡底标记选中态，不额外增加勾选组件
+        frame.rect_clipped(
+            item,
+            RADIUS_ROW + 2.0,
+            ui::tinted_surface(surface, p.accent, 0.16),
             clip,
         );
     } else if hovered {
@@ -689,6 +712,18 @@ fn draw_compact_thread_row(
             right_edge = right_edge - bw - 4.0;
         }
     }
+    // 【Winc Agent】【会话列表】紧凑单行同样保留历史会话相对时间
+    if let Some(time_label) =
+        relative_time::history_time(row, &mut app.hits.agent.sidebar_time_refresh)
+    {
+        let font = Font::ui(app.fonts.ui_small);
+        let tw = frame.measure(font, &time_label);
+        if right_edge - tw > item.x + 64.0 {
+            let meta = Rect::new(right_edge - tw, item.y, tw, item.h);
+            ui_text_small(frame, app, meta.x, meta, &time_label, p.text_dim, item);
+            right_edge -= tw + 6.0;
+        }
+    }
 
     let tx = text_left;
     let max_tw = (right_edge - tx).max(12.0);
@@ -698,7 +733,7 @@ fn draw_compact_thread_row(
     } else {
         let col = if row.unread_activity {
             p.accent
-        } else if row.is_active || hovered {
+        } else if selected || row.is_active || hovered {
             p.text
         } else {
             p.text_muted

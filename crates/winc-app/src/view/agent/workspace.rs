@@ -63,25 +63,24 @@ pub(super) fn draw_switch(
     }
     if active && edge - left >= BUTTON_SMALL + 64.0 {
         let bot = app.agent.active_bot.is_some() && app.agent.child_view.is_none();
-        if !bot && !app.active_agent_is_builtin() {
-            return edge;
+        if bot || app.active_agent_is_builtin() {
+            let action = if bot {
+                AgentHit::Workspace(Action::ToggleOverview)
+            } else {
+                AgentHit::HeaderTree
+            };
+            let b = Rect::new(edge - BUTTON_SMALL, y, BUTTON_SMALL, BUTTON_SMALL);
+            if app.pointer.hover == Hover::Agent(action) {
+                frame.rect_clipped(b, RADIUS_ROW, p.hover, bar);
+            }
+            if bot {
+                icons::list_view(frame, center(b), p.text_muted, b);
+            } else {
+                super::icons::branch_tree(frame, center(b), p.text_muted, b);
+            }
+            app.hits.agent.push(b, action);
+            edge = b.x - 4.0;
         }
-        let action = if bot {
-            AgentHit::Workspace(Action::ToggleOverview)
-        } else {
-            AgentHit::HeaderTree
-        };
-        let b = Rect::new(edge - BUTTON_SMALL, y, BUTTON_SMALL, BUTTON_SMALL);
-        if app.pointer.hover == Hover::Agent(action) {
-            frame.rect_clipped(b, RADIUS_ROW, p.hover, bar);
-        }
-        if bot {
-            icons::list_view(frame, center(b), p.text_muted, b);
-        } else {
-            super::icons::branch_tree(frame, center(b), p.text_muted, b);
-        }
-        app.hits.agent.push(b, action);
-        edge = b.x - 4.0;
     }
     edge
 }

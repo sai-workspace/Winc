@@ -81,6 +81,10 @@ pub enum AgentHit {
     SidebarShowMore,
     /// 侧栏：折叠/展开「其他对话」分组。
     SidebarChatsToggle,
+    /// 侧栏多选态：删除全部选中的冷历史会话。
+    SidebarDeleteSelected,
+    /// 侧栏多选态：取消当前多选。
+    SidebarClearSelection,
     /// 右上角悬浮状态栏胶囊切换：`0`=计划、`1`=改动文件、`2`=子代理与后台任务。
     PinnedHudTab(u8),
     /// 折叠或展开置顶 Plan / Todo 任务清单条。
@@ -372,6 +376,8 @@ pub(crate) struct AgentHits {
     pub(crate) timeline_rect: Rect,
     /// 本帧 Agent 面板时间线滚动条轨道矩形。
     pub(crate) scrollbar_track: Rect,
+    /// 本帧 Agent 顶栏多会话标签条可滚动视口矩形。
+    pub(crate) agent_tab_strip: Rect,
     /// 本帧 Agent 面板时间线滚动条滑块矩形。
     pub(crate) scrollbar_thumb: Rect,
     /// 本帧 Agent 左侧对话侧栏滚动条轨道矩形。
@@ -463,6 +469,7 @@ impl AgentHits {
         self.question_scroll = None;
         self.timeline_rect = Rect::default();
         self.scrollbar_track = Rect::default();
+        self.agent_tab_strip = Rect::default();
         self.scrollbar_thumb = Rect::default();
         self.sidebar_scrollbar_track = Rect::default();
         self.sidebar_scrollbar_thumb = Rect::default();

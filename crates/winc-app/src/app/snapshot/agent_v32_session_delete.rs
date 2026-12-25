@@ -65,6 +65,25 @@ fn build_delete_app(name: &str) -> App {
     app
 }
 
+/// 展开 /sessions 选择器中被折叠的「更多历史会话」条目。
+fn expand_session_picker_history(app: &mut App) {
+    let pos = match &app.agent.modal {
+        Some(AgentModal::Picker(picker)) => picker
+            .filtered_indices()
+            .iter()
+            .position(|&orig| {
+                picker.items[orig].id == crate::app::agent::modals::SESSION_PICKER_MORE_ID
+            })
+            .expect("collapsed session picker should contain more history row"),
+        _ => panic!("expected session picker modal"),
+    };
+    app.handle_agent_hit_click(AgentHit::PickerItem(pos), 0.0, 0.0);
+    assert!(
+        matches!(&app.agent.modal, Some(AgentModal::Picker(picker)) if picker.session_more_expanded),
+        "clicking more history row should expand the picker"
+    );
+}
+
 #[test]
 fn thread_row_menu_exposes_delete_only_for_inactive_history_rows() {
     let mut app = build_delete_app("agent-v32-row-menu-delete");
@@ -99,10 +118,65 @@ fn thread_row_menu_exposes_delete_only_for_inactive_history_rows() {
         )),
         "active tab menu must not expose DeleteSession"
     );
+    assert!(
+        cold_menu.iter().any(|entry| matches!(
+            entry,
+            MenuEntry::Item(MenuCommand::Agent(AgentMenuCommand::SelectSession), true)
+        )),
+        "cold history row menu must expose SelectSession"
+    );
     assert_eq!(
         AgentMenuCommand::DeleteSession.label(),
         winc_i18n::t!("agent-menu-delete-session")
     );
+}
+
+/// 【Winc Agent】【侧栏多选回归】验证侧栏冷历史会话多选态、操作条与批量删除确认入口。
+///
+/// 参数:
+/// - 无。
+///
+/// 返回:
+/// - 无返回值。
+#[test]
+fn sidebar_cold_history_rows_support_multiselect_and_batch_delete() {
+    let mut app = build_delete_app("agent-v32-sidebar-multiselect");
+    app.agent.recent_sessions = vec![
+        summary("sid-cold-1", "Cold One", "builtin"),
+        summary("sid-cold-2", "Cold Two", "builtin"),
+    ];
+    app.agent.transcript.session_id = Some("sid-active".into());
+    paint(&mut app);
+
+    let cold_indices: Vec<usize> = app
+        .agent_thread_rows()
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.session_id == "sid-cold-1" || row.session_id == "sid-cold-2")
+        .map(|(idx, _)| idx)
+        .collect();
+    assert_eq!(cold_indices.len(), 2, "both cold sessions should be listed");
+    for idx in cold_indices {
+        app.toggle_sidebar_session_selection_at_row(idx);
+    }
+    assert_eq!(app.agent.sidebar_selected_sessions.len(), 2);
+
+    paint(&mut app);
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::SidebarDeleteSelected).is_some(),
+        "selection bar must expose batch delete action"
+    );
+    assert!(
+        app.hits.agent.hit_rect(AgentHit::SidebarClearSelection).is_some(),
+        "selection bar must expose cancel action"
+    );
+    app.handle_agent_hit_click(AgentHit::SidebarDeleteSelected, 0.0, 0.0);
+    assert!(
+        app.overlays.alert.is_some(),
+        "sidebar batch delete must ask for confirmation"
+    );
+    app.handle_agent_hit_click(AgentHit::SidebarClearSelection, 0.0, 0.0);
+    assert!(app.agent.sidebar_selected_sessions.is_empty());
 }
 
 #[test]
@@ -114,6 +188,7 @@ fn session_picker_renders_delete_only_for_history_rows_and_click_confirms() {
     ];
     app.agent.transcript.session_id = Some("sid-active".into());
     app.open_agent_picker(AgentPickerKind::Session);
+    expand_session_picker_history(&mut app);
     paint(&mut app);
 
     let del_rect = app
@@ -165,6 +240,7 @@ fn session_picker_multiselects_cold_history_and_opens_batch_confirmation() {
     ];
     app.agent.transcript.session_id = Some("sid-active".into());
     app.open_agent_picker(AgentPickerKind::Session);
+    expand_session_picker_history(&mut app);
     paint(&mut app);
 
     for session_id in ["sid-cold-1", "sid-cold-2"] {

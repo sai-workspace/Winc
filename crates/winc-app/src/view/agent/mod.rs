@@ -28,6 +28,7 @@ pub(crate) mod pinned_popovers;
 pub(crate) mod rows;
 pub(crate) mod sidebar;
 mod sidebar_bots;
+mod sidebar_selection;
 pub(crate) mod sticky_fold;
 pub(crate) mod sticky_fold_meta;
 pub(crate) mod sticky_prompt;

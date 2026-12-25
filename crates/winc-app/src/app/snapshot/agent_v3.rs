@@ -141,10 +141,25 @@ fn v3_multi_backend_sessions_filter_and_picker_render() {
     // 3. 验证 /sessions 浮层展示全部后端来源徽标并支持按后端名称搜索过滤
     app.open_agent_picker(AgentPickerKind::Session);
     if let Some(AgentModal::Picker(picker)) = &mut app.agent.modal {
-        assert_eq!(picker.items.len(), 5);
+        assert_eq!(
+            picker
+                .items
+                .iter()
+                .filter(|it| it.id != crate::app::agent::modals::SESSION_PICKER_MORE_ID)
+                .count(),
+            5
+        );
         assert!(picker.items.iter().any(|it| it.badge == "AGY"));
         assert!(picker.items.iter().any(|it| it.badge == "Codex"));
         assert!(picker.items.iter().any(|it| it.badge == "Claude"));
+        // 默认仅展示已打开标签与「更多历史会话」入口，未打开的会话收拢在更多里
+        let collapsed = picker.filtered_indices();
+        assert_eq!(collapsed.len(), 2, "collapsed picker should show tab + more row");
+        assert!(picker.items[collapsed[0]].id.starts_with("tab|"));
+        assert_eq!(
+            picker.items[*collapsed.last().unwrap()].id,
+            crate::app::agent::modals::SESSION_PICKER_MORE_ID
+        );
         picker.filter.set_text("claude");
         let filtered = picker.filtered_indices();
         assert_eq!(filtered.len(), 1);
