@@ -90,6 +90,12 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         .iter()
         .filter(|it| it.status == "completed")
         .count();
+    let plan_in_progress = app
+        .agent
+        .transcript
+        .latest_plan
+        .iter()
+        .any(|it| it.status == "in_progress");
     let (managed_total, managed_perm, active_sub, active_bg, active_tabs) = count_live_workers(app);
     let live_count = managed_total + active_sub + active_bg + active_tabs;
 
@@ -272,15 +278,42 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
             }
             0 => {
                 let frac = (plan_done as f32 / plan_total.max(1) as f32).clamp(0.05, 1.0);
-                icons::progress_ring(frame, (r.x + 11.0, rcy), frac, p.accent, ui::hairline(p), r);
+                let all_done = plan_total > 0 && plan_done == plan_total;
+                // 1. 【Winc Agent】【悬浮 HUD】收起态按计划状态区分图标与配色：全部完成、进行中、尚未开始
+                if all_done {
+                    icons::done(frame, (r.x + 11.0, rcy), p.git_added, r);
+                } else {
+                    let ring_col = if plan_in_progress {
+                        p.accent
+                    } else {
+                        p.text_dim
+                    };
+                    icons::progress_ring(
+                        frame,
+                        (r.x + 11.0, rcy),
+                        frac,
+                        ring_col,
+                        ui::hairline(p),
+                        r,
+                    );
+                }
                 let txt = truncate_end(frame, &chip.label, app.fonts.ui_small, (r.w - 22.0).max(12.0));
+                let text_col = if is_open || hovered {
+                    p.text
+                } else if all_done {
+                    p.git_added
+                } else if plan_in_progress {
+                    p.accent
+                } else {
+                    p.text_muted
+                };
                 ui_text_small(
                     frame,
                     app,
                     r.x + 21.0,
                     r,
                     &txt,
-                    if is_open || hovered { p.text } else { p.text_muted },
+                    text_col,
                     r,
                 );
             }
