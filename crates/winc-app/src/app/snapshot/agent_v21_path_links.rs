@@ -158,7 +158,8 @@ fn assistant_clickable_paths_render_open_and_support_context_menu() {
         .agent
         .hit_rect(AgentHit::ToolOpenFile(report_idx))
         .expect("报告路径应注册 ToolOpenFile 热区");
-    app.on_mouse_move(report_r.x + 12.0, report_r.y + report_r.h / 2.0);
+    let report_point = (report_r.x + report_r.w / 2.0, report_r.y + report_r.h / 2.0);
+    app.on_mouse_move(report_point.0, report_point.1);
     assert_eq!(
         app.pointer.cursor_icon,
         winit::window::CursorIcon::Pointer,
@@ -173,14 +174,15 @@ fn assistant_clickable_paths_render_open_and_support_context_menu() {
         .agent
         .hit_rect(AgentHit::ToolOpenFile(report_idx))
         .unwrap();
-    app.on_mouse_move(report_r_dark.x + 12.0, report_r_dark.y + report_r_dark.h / 2.0);
+    let report_point_dark = (
+        report_r_dark.x + report_r_dark.w / 2.0,
+        report_r_dark.y + report_r_dark.h / 2.0,
+    );
+    app.on_mouse_move(report_point_dark.0, report_point_dark.1);
     shoot_v21(&mut app, "agent-v21-path-links-hover-dark");
 
     // 3. 右键点击可点击路径弹出完整 FileRef 上下文菜单，并验证复制绝对/相对路径
-    right_click(
-        &mut app,
-        (report_r_dark.x + 12.0, report_r_dark.y + report_r_dark.h / 2.0),
-    );
+    right_click(&mut app, report_point_dark);
     assert!(matches!(
         app.overlays.context_menu.as_ref().map(|m| &m.target),
         Some(MenuTarget::Agent(AgentMenuTarget::FileRef { .. }))

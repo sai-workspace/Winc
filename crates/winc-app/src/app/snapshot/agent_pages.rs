@@ -237,7 +237,10 @@ fn profile_notes_projects_and_delivery_are_per_bot() {
         .first
         .set_text(dir.to_str().unwrap());
     act(&mut app, R::Save);
-    assert_eq!(read().config.workspaces, [dir.canonicalize().unwrap()]);
+    assert_eq!(
+        read().config.workspaces,
+        [winc_config::files::canonicalize(dir).unwrap()]
+    );
     act(&mut app, R::Open(S::Memory));
     state(&mut app).profile.first.set_text("第一行\n第二行");
     act(&mut app, R::Save);
