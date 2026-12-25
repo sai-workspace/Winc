@@ -108,8 +108,8 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         }
     }
 
-    // 3. 剩余空间允许时展示分支树高阶入口（API 接入与系统提示词已迁入「设置 -> AI」；Goal 保留在右上角悬浮 HUD）
-    if !workspace && cursor_right - left_x >= 196.0 {
+    // 3. 分支树入口仅在内置内核下展示；Personal Bots 管理入口已迁移至侧栏 Bots 分区
+    if !workspace && app.active_agent_is_builtin() && cursor_right - left_x >= 196.0 {
         let has_right_tool = cursor_right < right_edge;
         if has_right_tool {
             cursor_right -= 4.0;
@@ -126,54 +126,6 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
             agent_icons::branch_tree(frame, center(r), color, bar);
             app.hits.agent.push(r, AgentHit::HeaderTree);
             cursor_right -= step;
-        }
-        // Personal Bots / Needs You 顶栏轻量入口（若当前已绑定 Bot，展示紧凑 Bot 身份胶囊；有待办时显示计数）
-        let pending = app.agent.personal_inbox_pending;
-        let active_bot_name = app
-            .agent
-            .active_bot
-            .as_ref()
-            .map(|(_, name)| name.clone());
-        let personal_label = match (active_bot_name.as_deref(), pending) {
-            (Some(name), p_cnt) if p_cnt > 0 => Some(format!("{name} · {p_cnt}")),
-            (Some(name), _) => Some(name.to_owned()),
-            (None, p_cnt) if p_cnt > 0 => Some(format!("{p_cnt}")),
-            (None, _) => None,
-        };
-        let personal_w = match personal_label.as_deref() {
-            Some(lbl) => (frame.measure(Font::ui(app.fonts.ui_small), lbl) + 26.0)
-                .clamp(52.0, 148.0)
-                .round(),
-            None => BUTTON_SMALL,
-        };
-        if cursor_right - personal_w >= left_x + 96.0 {
-            let r = Rect::new(cursor_right - personal_w, btn_y, personal_w, BUTTON_SMALL);
-            let hovered = hover == Some(AgentHit::HeaderPersonalHub);
-            draw_button(frame, p, r, bar, hovered, false);
-            let icon_col = if pending > 0 {
-                p.warning
-            } else if active_bot_name.is_some() {
-                p.accent
-            } else if hovered {
-                p.text
-            } else {
-                p.text_dim
-            };
-            if let Some(lbl) = personal_label {
-                let at = (r.x + 11.0, r.y + r.h / 2.0);
-                if pending > 0 {
-                    icons::bell(frame, at, icon_col, r);
-                } else {
-                    agent_icons::bot(frame, at, icon_col, r);
-                }
-                let text_col = if pending > 0 { p.warning } else { p.accent };
-                let clipped = truncate_end(frame, &lbl, app.fonts.ui_small, (r.w - 24.0).max(12.0));
-                ui_text_small(frame, app, r.x + 20.0, r, &clipped, text_col, bar);
-            } else {
-                agent_icons::bot(frame, center(r), icon_col, r);
-            }
-            app.hits.agent.push(r, AgentHit::HeaderPersonalHub);
-            cursor_right -= personal_w + 4.0;
         }
         cursor_right -= 4.0;
     }

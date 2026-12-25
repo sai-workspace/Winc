@@ -63,6 +63,9 @@ pub(super) fn draw_switch(
     }
     if active && edge - left >= BUTTON_SMALL + 64.0 {
         let bot = app.agent.active_bot.is_some() && app.agent.child_view.is_none();
+        if !bot && !app.active_agent_is_builtin() {
+            return edge;
+        }
         let action = if bot {
             AgentHit::Workspace(Action::ToggleOverview)
         } else {
