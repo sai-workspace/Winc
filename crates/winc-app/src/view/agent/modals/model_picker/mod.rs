@@ -193,6 +193,7 @@ fn draw_hover_tip(app: &App, frame: &mut Frame<'_>) {
             anchor,
             label,
             crate::app::animation::TipPlace::Below,
+            None,
         )));
     }
 }

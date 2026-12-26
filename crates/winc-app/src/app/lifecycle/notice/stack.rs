@@ -37,6 +37,8 @@ pub enum NoticeKey {
     ProjectFile,
     /// 隐藏状态栏时改为提示的状态栏消息：与状态栏中一样只有一条，新消息替换旧消息。
     Flash,
+    /// 正在为本地仓库建立 Git `commit-graph` 索引。
+    GitCommitGraph,
 }
 
 /// 当前宽度和字号下各行在说明中的字节范围。
@@ -337,9 +339,14 @@ impl Notices {
         self.animating()
     }
 
-    /// 是否有动画在进行：提示出现、淡出，或显示转动图标的提示。
+    /// 是否有动画在进行：提示出现或淡出。
     pub(in crate::app) fn animating(&self) -> bool {
-        (self.cards.iter()).any(|card| card.entering.is_some() || !card.live() || card.busy())
+        (self.cards.iter()).any(|card| card.entering.is_some() || !card.live())
+    }
+
+    /// 是否有显示转动图标的提示。
+    pub(in crate::app) fn spinning(&self) -> bool {
+        self.cards.iter().any(Notice::busy)
     }
 
     /// 返回下一条提示到期的时刻；没有有期限的提示时返回 `None`。

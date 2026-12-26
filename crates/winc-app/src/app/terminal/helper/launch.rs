@@ -73,7 +73,8 @@ fn on_another_host(root: Option<&std::path::Path>, path: &std::path::Path) -> bo
 }
 
 /// 把终端中的路径 `path` 转换为编辑器使用的路径：打开的目录 `root` 在远端主机上时，`/` 开头的
-/// 路径是那台主机上的路径；位于 WSL 发行版中时属于同一发行版。其余路径原样返回。
+/// 路径是那台主机上的路径，位于 WSL 发行版中时属于同一发行版。远端为 Windows 时还转换盘符路径
+/// 和反斜杠分隔符。其余路径原样返回。
 ///
 /// 已经是远端主机上的路径时原样返回：标签记下的目录、恢复的现场都是换算过的，Unix 上这种路径
 /// 同样以 `/` 开头，再换算一次会指向错误的位置。来自终端输出的路径经 [`reported_path`] 换算。
@@ -81,11 +82,23 @@ pub(in crate::app) fn terminal_path(root: &std::path::Path, path: PathBuf) -> Pa
     if winc_backend::is_remote(&path) {
         return path;
     }
-    let bytes = os_bytes(path.as_os_str());
-    match winc_backend::locate(root) {
-        Some(at) if bytes.first() == Some(&b'/') => winc_backend::virtual_path(&at.target, &bytes),
-        _ => path,
+    let Some(at) = winc_backend::locate(root) else {
+        return path;
+    };
+    if path.as_os_str().as_encoded_bytes().starts_with(b"/") {
+        return winc_backend::virtual_path(&at.target, &os_bytes(path.as_os_str()));
     }
+    if let Some(text) = path.to_str()
+        && (text.contains('\\') || text.as_bytes().get(1) == Some(&b':'))
+        && winc_backend::remote::host(&at.target)
+            .is_some_and(winc_backend::remote::Host::is_windows)
+    {
+        if let Some(wire) = winc_backend::host_path::from_windows_text(text) {
+            return winc_backend::virtual_path(&at.target, &wire);
+        }
+        return PathBuf::from(text.replace('\\', "/"));
+    }
+    path
 }
 
 /// shell 集成脚本放在哪里（配置目录下的 `shell`）；`terminal.shellIntegration` 关了时不注入。
@@ -260,8 +273,7 @@ pub(super) fn windows_launch(
 
     let words = match command {
         Some(command) => crate::app::terminal::shells::command_words(command),
-        None if login == Shell::Cmd => vec!["cmd.exe".to_owned()],
-        None => vec!["powershell.exe".to_owned(), "-NoLogo".to_owned()],
+        None => vec!["cmd.exe".to_owned()],
     };
     let dir = winc_backend::host_path::windows_text(&at.path).map(|dir| dir.replace('/', "\\"));
     let line = if login == Shell::Cmd {
@@ -279,15 +291,21 @@ pub(super) fn windows_launch(
             None => run,
         }
     } else {
-        let quote = |word: &str| format!("'{}'", word.replace('\'', "''"));
-        let run = words
-            .iter()
-            .map(|word| quote(word))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let env = host_env::powershell_env(&at.target, &[]);
+        let quote = |word: &str| format!("'{}'", super::super::run::powershell_single(word));
+        let run = match command {
+            Some(_) => (words.iter())
+                .map(|word| quote(word))
+                .collect::<Vec<_>>()
+                .join(" "),
+            // 取登录 shell 自身的程序：它可能是 Windows PowerShell，也可能是 PowerShell。
+            None => "(Get-Process -Id $PID).Path -NoLogo".to_owned(),
+        };
+        let env = host_env::powershell_env(&at.target, &[], true);
         match dir {
-            Some(dir) => format!("{env}Set-Location -LiteralPath {}; & {run}", quote(&dir)),
+            Some(dir) => format!(
+                "{env}Set-Location -ErrorAction Stop -LiteralPath {}; & {run}",
+                quote(&dir)
+            ),
             None => format!("{env}& {run}"),
         }
     };
@@ -358,7 +376,7 @@ pub(in crate::app::terminal) fn remote_command_launch(
     if let Some(distro) = at.target.distro() {
         return Launch {
             program: Some(b"wsl.exe".to_vec()),
-            args: ["-d", distro, "--cd", "~", "--exec", "sh", "-c", &command]
+            args: ["~", "-d", distro, "--exec", "sh", "-c", &command]
                 .into_iter()
                 .map(|arg| arg.as_bytes().to_vec())
                 .collect(),
@@ -597,7 +615,7 @@ pub(super) fn apply_agent(env: &mut Vec<(Vec<u8>, Vec<u8>)>) {
 
 /// 返回让 `git` 在本应用中编辑文件的命令；取不到本程序的路径时返回 `None`。
 fn editor_command() -> Option<String> {
-    let program = std::env::current_exe().ok()?;
+    let program = crate::shell_command::current_program().ok()?;
     // `git` 经 shell 运行编辑器：Windows 上改用正斜杠，再按 shell 的写法引用。
     let program = match cfg!(windows) {
         true => PathBuf::from(program.to_str()?.replace('\\', "/")),

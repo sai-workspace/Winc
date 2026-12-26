@@ -484,6 +484,7 @@ impl App {
             UserEvent::RemoteConnected => self.poll_remote(),
             UserEvent::TerminalEnvironment => self.relayout(),
             UserEvent::RemoteListed => self.poll_remote_listings(),
+            UserEvent::VimPathsListed => self.poll_vim_paths(),
             UserEvent::FolderListed => self.poll_folder_levels(),
             UserEvent::LinkFolderListed => self.poll_link_folders(),
             UserEvent::WatcherStarted => self.poll_watchers(),

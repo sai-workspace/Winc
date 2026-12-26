@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use super::super::catalog::sample;
 use super::*;
 
 #[test]
@@ -79,6 +80,48 @@ fn launch_follows_the_settings_of_the_same_server() {
 }
 
 #[test]
+fn gopls_enables_semantic_tokens_by_default_and_user_settings_win() {
+    let mut servers = Servers::new();
+    let gopls = key("/bin/gopls", None);
+    assert_eq!(
+        gopls
+            .initialization_options(default_initialization(sample(), &gopls, || None))
+            .as_deref(),
+        Some(r#"{"semanticTokens":true}"#)
+    );
+    assert_eq!(
+        settings_of(sample(), &servers, &gopls, || None).as_deref(),
+        Some(r#"{"gopls":{"semanticTokens":true}}"#)
+    );
+    servers.insert(
+        "gopls".into(),
+        LspServer {
+            initialization_options: Some(
+                Json::parse(r#"{"semanticTokens":false,"usePlaceholders":true}"#).unwrap(),
+            ),
+            settings: Some(
+                Json::parse(
+                    r#"{"gopls":{"semanticTokens":false,"hoverKind":"NoDocumentation"}}"#,
+                )
+                .unwrap(),
+            ),
+            ..LspServer::default()
+        },
+    );
+    let configured = key("/bin/gopls", None).configured(&servers, None);
+    assert_eq!(
+        configured
+            .initialization_options(default_initialization(sample(), &configured, || None))
+            .as_deref(),
+        Some(r#"{"semanticTokens":false,"usePlaceholders":true}"#)
+    );
+    assert_eq!(
+        settings_of(sample(), &servers, &configured, || None).as_deref(),
+        Some(r#"{"gopls":{"hoverKind":"NoDocumentation","semanticTokens":false}}"#)
+    );
+}
+
+#[test]
 fn project_options_cannot_replace_launch_commands_or_environment() {
     use winc_config::Config;
     let user = Config::parse(
@@ -110,13 +153,14 @@ fn project_options_cannot_replace_launch_commands_or_environment() {
     let mut old = key("/bin/ruff", None);
     let commands = Some(user.lsp_commands["python"].as_slice());
     assert!(matches!(
-        select_command("python", "other", commands),
+        select_command(sample(), "python", "other", commands),
         ProjectSelection::Unknown(_)
     ));
-    let selected = match select_command("python", &project.lsp_select["python"], commands) {
-        ProjectSelection::Named(cmd) => cmd,
-        _ => panic!("期望 Named"),
-    };
+    let selected =
+        match select_command(sample(), "python", &project.lsp_select["python"], commands) {
+            ProjectSelection::Named(cmd) => cmd,
+            _ => panic!("期望 Named"),
+        };
     assert_eq!(selected, user.lsp_commands["python"][1]);
     old.overrides = selected.env;
     let old = old.configured(servers, None);
@@ -131,7 +175,7 @@ fn project_options_cannot_replace_launch_commands_or_environment() {
     );
     assert!(launch.launches_with(servers));
     assert_eq!(
-        settings_of(servers, &launch, || None).as_deref(),
+        settings_of(sample(), servers, &launch, || None).as_deref(),
         Some(r#"{"a":{"x":0,"y":2}}"#)
     );
     assert_eq!(launch.user_options.as_deref(), Some(r#"{"a":[4],"b":3}"#));
@@ -162,20 +206,25 @@ fn project_options_cannot_replace_launch_commands_or_environment() {
 #[test]
 fn select_command_returns_environment_for_sentinel_value() {
     assert!(matches!(
-        select_command("python", winc_config::ENVIRONMENT_SELECT, None),
+        select_command(sample(), "python", winc_config::ENVIRONMENT_SELECT, None),
         ProjectSelection::Environment
     ));
     assert!(matches!(
-        select_command("python", winc_config::ENVIRONMENT_SELECT, Some(&[])),
+        select_command(
+            sample(),
+            "python",
+            winc_config::ENVIRONMENT_SELECT,
+            Some(&[])
+        ),
         ProjectSelection::Environment
     ));
 }
 
 #[test]
 fn select_command_falls_back_with_unknown_name() {
-    // 未配置命令时，内置服务器表中不存在的名称返回 Unknown。
+    // 未配置命令时，服务器表中不存在的名称返回 Unknown。
     assert!(matches!(
-        select_command("python", "nonexistent-lsp", None),
+        select_command(sample(), "python", "nonexistent-lsp", None),
         ProjectSelection::Unknown(_)
     ));
     // 已配置命令时，名称不在列表中也返回 Unknown。
@@ -183,7 +232,7 @@ fn select_command_falls_back_with_unknown_name() {
     let user = Config::parse(r#"{"lsp":{"commands":{"python":"pylsp"}}}"#).0;
     let commands = Some(user.lsp_commands["python"].as_slice());
     assert!(matches!(
-        select_command("python", "pyright-langserver", commands),
+        select_command(sample(), "python", "pyright-langserver", commands),
         ProjectSelection::Unknown(_)
     ));
 }
@@ -192,52 +241,18 @@ fn select_command_falls_back_with_unknown_name() {
 fn user_options_are_merged_with_the_vue_plugin() {
     let own = r#"{"plugins":[{"name":"vue"}],"hostInfo":"winc"}"#;
     let mut key = key("/bin/typescript-language-server", Some(own));
-    assert_eq!(key.initialization_options().as_deref(), Some(own));
+    assert_eq!(
+        key.initialization_options(default_initialization(sample(), &key, || None))
+            .as_deref(),
+        Some(own)
+    );
     key.user_options = Some(r#"{"plugins":[{"name":"user"}],"hostInfo":"mine"}"#.into());
     assert_eq!(
-        key.initialization_options().as_deref(),
+        key.initialization_options(default_initialization(sample(), &key, || None))
+            .as_deref(),
         Some(r#"{"hostInfo":"mine","plugins":[{"name":"user"},{"name":"vue"}]}"#)
     );
 }
-
-#[test]
-fn gopls_enables_semantic_tokens_by_default_and_user_settings_win() {
-    let mut servers = Servers::new();
-    let gopls = key("/bin/gopls", None);
-    assert_eq!(
-        gopls.initialization_options().as_deref(),
-        Some(r#"{"semanticTokens":true}"#)
-    );
-    assert_eq!(
-        settings_of(&servers, &gopls, || None).as_deref(),
-        Some(r#"{"gopls":{"semanticTokens":true}}"#)
-    );
-    servers.insert(
-        "gopls".into(),
-        LspServer {
-            initialization_options: Some(
-                Json::parse(r#"{"semanticTokens":false,"usePlaceholders":true}"#).unwrap(),
-            ),
-            settings: Some(
-                Json::parse(
-                    r#"{"gopls":{"semanticTokens":false,"hoverKind":"NoDocumentation"}}"#,
-                )
-                .unwrap(),
-            ),
-            ..LspServer::default()
-        },
-    );
-    let configured = key("/bin/gopls", None).configured(&servers, None);
-    assert_eq!(
-        configured.initialization_options().as_deref(),
-        Some(r#"{"semanticTokens":false,"usePlaceholders":true}"#)
-    );
-    assert_eq!(
-        settings_of(&servers, &configured, || None).as_deref(),
-        Some(r#"{"gopls":{"hoverKind":"NoDocumentation","semanticTokens":false}}"#)
-    );
-}
-
 
 #[test]
 fn pyright_uses_default_python_path_and_merges_user_settings() {
@@ -250,20 +265,23 @@ fn pyright_uses_default_python_path_and_merges_user_settings() {
         )])
         .compact()
     };
-    assert_eq!(settings_of(&servers, &pyright, || None), None);
+    assert_eq!(settings_of(sample(), &servers, &pyright, || None), None);
     assert_eq!(
-        settings_of(&servers, &pyright, || Some("/proj/.venv/bin/python".into())).as_deref(),
+        settings_of(sample(), &servers, &pyright, || Some(
+            "/proj/.venv/bin/python".into()
+        ))
+        .as_deref(),
         Some(python_json("/proj/.venv/bin/python").as_str())
     );
     assert_eq!(
-        settings_of(&servers, &key("/bin/ty", None), || {
+        settings_of(sample(), &servers, &key("/bin/ty", None), || {
             Some("/proj/.venv/bin/python".into())
         })
         .as_deref(),
         Some(r#"{"ty":{"configuration":{"environment":{"python":"/proj/.venv/bin/python"}}}}"#)
     );
     assert_eq!(
-        settings_of(&servers, &key("/bin/pylsp", None), || {
+        settings_of(sample(), &servers, &key("/bin/pylsp", None), || {
             Some("/proj/.venv/bin/python".into())
         })
         .as_deref(),
@@ -271,7 +289,7 @@ fn pyright_uses_default_python_path_and_merges_user_settings() {
     );
     // 不需要解释器的服务器不触发惰性解析。
     assert_eq!(
-        settings_of(&servers, &key("/bin/ruff", None), || {
+        settings_of(sample(), &servers, &key("/bin/ruff", None), || {
             panic!("non-pyright server should not resolve python")
         }),
         None
@@ -287,7 +305,10 @@ fn pyright_uses_default_python_path_and_merges_user_settings() {
         },
     );
     assert_eq!(
-        settings_of(&servers, &pyright, || Some("/proj/.venv/bin/python".into())).as_deref(),
+        settings_of(sample(), &servers, &pyright, || Some(
+            "/proj/.venv/bin/python".into()
+        ))
+        .as_deref(),
         Some(
             r#"{"python":{"analysis":{"typeCheckingMode":"basic"},"pythonPath":"/proj/.venv/bin/python"}}"#
         )
@@ -302,7 +323,10 @@ fn pyright_uses_default_python_path_and_merges_user_settings() {
         },
     );
     assert_eq!(
-        settings_of(&servers, &pyright, || Some("/proj/.venv/bin/python".into())).as_deref(),
+        settings_of(sample(), &servers, &pyright, || Some(
+            "/proj/.venv/bin/python".into()
+        ))
+        .as_deref(),
         Some(r#"{"python":{"pythonPath":"/custom/python"}}"#)
     );
 

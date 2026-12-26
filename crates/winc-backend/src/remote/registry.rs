@@ -55,13 +55,13 @@ pub(super) fn connecting_to(host: &Target) -> bool {
 /// 端口转发随之停止。
 /// 返回弱引用，供只属于这条连接的后台任务使用，不延长连接的寿命。
 pub fn register(target: Target, connection: Connection) -> std::sync::Weak<Connection> {
-    forward::stop_forwards(Some(&target));
     if let Some(host) = target.ssh_target() {
         let _ = connection.link.ssh_host.set(host);
     }
     let connection = Arc::new(connection);
     let registered = Arc::downgrade(&connection);
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    forward::stop_forwards(Some(&target));
     let replaced = connections
         .get_or_insert_with(HashMap::new)
         .insert(target, connection);
@@ -78,8 +78,8 @@ pub fn register(target: Target, connection: Connection) -> std::sync::Weak<Conne
 /// 不等待断开完成。正在进行的请求随后以 [`io::ErrorKind::BrokenPipe`] 结束，远端仍在运行的
 /// 命令被强制结束。
 pub fn disconnect(target: &Target) {
-    forward::stop_forwards(Some(target));
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    forward::stop_forwards(Some(target));
     let removed = connections.as_mut().and_then(|all| all.remove(target));
     CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
     drop(connections);
@@ -90,8 +90,8 @@ pub fn disconnect(target: &Target) {
 
 /// 断开全部连接；其余同 [`disconnect`]。
 pub fn disconnect_all() {
-    forward::stop_forwards(None);
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    forward::stop_forwards(None);
     let removed = connections.take();
     CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
     drop(connections);
@@ -123,6 +123,18 @@ pub fn is_stalled(target: &Target) -> bool {
         .and_then(|all| all.get(target))
         .is_some_and(|connection| {
             !connection.link.closed() && connection.link.stalled.load(Ordering::Relaxed)
+        })
+}
+
+/// 是否有保存已把内容全部发给 `target`，而 20 秒后仍没有结果：对端的磁盘多半没有响应。连接本身
+/// 可能仍在应答其他请求，[`is_stalled`] 此时为假。保存有了结果后随即为假。
+pub fn is_save_overdue(target: &Target) -> bool {
+    let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    (connections.as_ref())
+        .and_then(|all| all.get(target))
+        .is_some_and(|connection| {
+            let waiting = connection.link.waiting.lock();
+            waiting.unwrap_or_else(PoisonError::into_inner).overdue > 0
         })
 }
 

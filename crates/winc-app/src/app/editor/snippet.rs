@@ -112,6 +112,10 @@ impl App {
                     shared.resolve_preview(doc, selection, root, name)
                 }
             });
+            if expansion.truncated {
+                self.flash(winc_i18n::t!("editor-vim-too-large"));
+                return None;
+            }
             let len = expansion.text.chars().count();
             if !expansion
                 .stops
@@ -301,9 +305,7 @@ impl App {
                         .is_none_or(|(_, _, kind)| kind == Kind::SnippetChoice) =>
             {
                 self.end_snippet();
-                if self.vim_mode() == Some(winc_vim::Mode::Insert) {
-                    self.vim_press(winc_vim::Key::named(winc_vim::Named::Esc));
-                }
+                self.vim_escape_insert();
                 true
             }
             _ => false,

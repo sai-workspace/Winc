@@ -138,3 +138,8 @@ pub fn terminal(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: R
 pub fn remote(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     framed(frame, Icon::Server, center, color, clip);
 }
+
+/// 绘制状态栏左侧远程主机胶囊里的小号服务器图标。
+pub fn remote_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::Server, center, 11.0, 1.3, color, clip);
+}

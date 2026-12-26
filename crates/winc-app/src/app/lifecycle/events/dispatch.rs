@@ -105,6 +105,7 @@ impl App {
             self.withdraw_selection();
             // Vim 的历史与大写标记随之写入状态文件，进程意外中止时不丢失本次运行的内容。
             self.vim_persist();
+            self.window.session_due = true;
             self.hand_tree_drag_out();
             self.drop_drags();
         }
@@ -135,6 +136,12 @@ impl App {
             UserEvent::PluginFiles(ask, result) => self.plugin_files_picked(&ask, result),
             UserEvent::ProjectIconSaved(result) => self.project_icon_saved(result),
             UserEvent::BrowserOpened(result, dirty) => self.browser_opened(result, dirty),
+            UserEvent::TerminalLinkResolved(path, is_dir) => {
+                self.open_terminal_resolved(path, is_dir);
+            }
+            UserEvent::ProjectConfigReady(path, result) => {
+                self.project_config_ready(path, result);
+            }
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
             UserEvent::Searched => {
@@ -153,6 +160,7 @@ impl App {
             UserEvent::LspTask(task) => self.lsp_task(*task),
             UserEvent::LspInstallChecked(result) => self.lsp_installed(&result),
             UserEvent::ConfigChecked(id, checked) => self.config_checked(id, checked, false),
+            UserEvent::ConfigReread(reread) => self.config_reread(*reread),
             UserEvent::Agent => self.poll_agent(),
             UserEvent::FilesChanged => self.files_changed(),
             UserEvent::GitQuestion => self.poll_git_questions(),
@@ -176,6 +184,7 @@ impl App {
             | UserEvent::TerminalEnvironment
             | UserEvent::RemoteConnected
             | UserEvent::RemoteListed
+            | UserEvent::VimPathsListed
             | UserEvent::FolderListed
             | UserEvent::LinkFolderListed
             | UserEvent::WatcherStarted
@@ -207,6 +216,9 @@ impl App {
             UserEvent::HexFetched => self.request_redraw(),
             UserEvent::Outline => self.poll_outline(),
             UserEvent::GitRollback(paths, to) => self.git_rollback(paths, to),
+            UserEvent::GitResolveConflicts(root, paths, side) => {
+                self.resolve_conflicts(root, paths, side);
+            }
             UserEvent::GitDiscardChecked(paths) => self.git_discard_checked(paths),
             UserEvent::GitSkip => {
                 self.run_branch_command(crate::app::input::context_menu::MenuCommand::GitSkip);
@@ -223,6 +235,7 @@ impl App {
             UserEvent::GitOutput => self.refresh_git_output(),
             UserEvent::GitProgress => self.clone_progressed(),
             UserEvent::GitCommitStageAll(ok, never) => self.stage_all_confirmed(ok, never),
+            UserEvent::GitCommitUnmarked(agreed) => self.unmarked_confirmed(agreed),
             UserEvent::GitCommitAndPush(stages) => {
                 self.agree_stage_all(stages);
                 self.git_commit_and_push();
@@ -233,7 +246,10 @@ impl App {
             }
             UserEvent::GitUndoCommit => self.undo_last_commit(),
             UserEvent::ReplaceAllConfirmed(total) => self.replace_all_confirmed(total),
-            UserEvent::RunApproved(config) => self.approved_run(*config),
+            UserEvent::RunApproved(plan) => {
+                let (entry, stages) = *plan;
+                self.approved_run(entry, stages);
+            }
             UserEvent::Debug => self.poll_debug(),
             UserEvent::DebugApproved(entry) => self.approved_debug(*entry),
             UserEvent::DebugDrafted(drafted) => self.debug_drafted(&drafted),
@@ -298,11 +314,7 @@ impl App {
             UserEvent::FileDrag(drag) => match drag {
                 crate::windows::FileDrag::Hovered => self.hover_file(),
                 crate::windows::FileDrag::Cancelled => self.end_file_hover(),
-                crate::windows::FileDrag::Dropped(paths) => {
-                    for path in &paths {
-                        self.drop_file(path);
-                    }
-                }
+                crate::windows::FileDrag::Dropped(paths, at) => self.drop_files(&paths, at),
             },
             #[cfg(windows)]
             UserEvent::TitleBarNewFile => {
@@ -331,6 +343,7 @@ impl App {
             | UserEvent::PluginsLoaded(..)
             | UserEvent::PluginOperation(..)
             | UserEvent::PluginFsOperation(..)
+            | UserEvent::OfficialPlugin(..)
             | UserEvent::RefreshPlugins => {}
             UserEvent::PluginRootEntries(entries) => self.receive_plugin_root(*entries),
             UserEvent::PluginLargeSelection(selection) => {
@@ -458,7 +471,13 @@ impl App {
             UserEvent::GitTrust(root, fingerprint, trusted) => {
                 self.answer_git_trust(&root, fingerprint, trusted);
             }
-            UserEvent::FormatterReady => self.formatter_ready(),
+            UserEvent::FormatterReady => {
+                // Windows 上打开设置时环境连同 `PATH` 一起重新读取，按旧的 `PATH` 所做的检查作废。
+                if cfg!(windows) && self.settings.open {
+                    self.reset_lsp_settings();
+                }
+                self.formatter_ready();
+            }
             UserEvent::ToolsProbed => self.tools_probed(),
             UserEvent::StdinRead => self.poll_stdin(),
             UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),

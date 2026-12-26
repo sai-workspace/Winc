@@ -254,17 +254,21 @@ fn tool_setting(setting: Setting) -> Option<(Task, &'static str)> {
 pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 200];
 
 impl App {
-    /// 插件设置页当前是否有旋转加载器、骨架脉冲、滑块或淡入过渡需要持续刷新帧。
+    /// 插件设置页当前是否有滑块或淡入过渡在进行。
     pub(in crate::app) fn plugin_settings_animating(&self) -> bool {
-        if self.settings.plugin_detail_fade.is_some()
+        self.settings.plugin_detail_fade.is_some()
             || self.settings.plugin_body_fade.is_some()
             || self.settings.plugin_tab_slide.is_some()
             || self.settings.plugin_subtab_slide.is_some()
-            || self
-                .overlays
-                .form_dialog
-                .as_ref()
-                .is_some_and(|d| d.running.is_some())
+    }
+
+    /// 表单或插件设置页当前是否有旋转加载器或骨架脉冲。
+    pub(in crate::app) fn plugin_settings_spinning(&self) -> bool {
+        if self
+            .overlays
+            .form_dialog
+            .as_ref()
+            .is_some_and(|d| d.running.is_some())
         {
             return true;
         }
@@ -308,6 +312,7 @@ impl App {
         use crate::winc::EditorRequest as Request;
         match request {
             Request::OpenFile(path) => self.open_path(&path),
+            Request::OpenProjectConfig => self.open_project_config(),
             Request::PluginDoc(folder, kind) => self.open_plugin_doc(&folder, kind),
             Request::Output(title, text) => self.show_output_tab(&title, &text),
             Request::PluginLog(plugin, text) => self.show_plugin_log_text(&plugin, &text),
@@ -346,6 +351,69 @@ impl App {
             self.save_config();
         }
         self.open_from_settings(path);
+    }
+
+    /// 打开或新建当前项目的 `.winc/config.json`（多根目录时取主目录）。
+    ///
+    /// 独立设置窗口将请求交由最近活跃的主编辑窗口处理；远端项目在后台线程准备文件，避免阻塞
+    /// 界面线程。
+    pub(in crate::app) fn open_project_config(&mut self) {
+        if self.is_settings_window() {
+            self.hand_to_editor(crate::winc::EditorRequest::OpenProjectConfig);
+            return;
+        }
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+            self.flash(t!("settings-open-project-config-no-folder"));
+            return;
+        };
+        self.close_settings();
+        let path = winc_config::project_config_path(&root);
+        if winc_backend::is_remote(&path) {
+            if let Some(at) = winc_backend::locate(&path)
+                && !winc_backend::remote::is_connected(&at.target)
+            {
+                self.notify(
+                    NoticeKind::Error,
+                    t!("workspace-remote-lost", host = at.target.display_name()),
+                );
+                return;
+            }
+            if let Some(proxy) = self.link.proxy.clone() {
+                let _ = std::thread::Builder::new()
+                    .name("winc-project-config".into())
+                    .spawn(move || {
+                        let result = prepare_project_config(&path).map_err(|e| e.to_string());
+                        let _ = proxy
+                            .send_event(crate::app::UserEvent::ProjectConfigReady(path, result));
+                    });
+                return;
+            }
+        }
+        let result = prepare_project_config(&path).map_err(|e| e.to_string());
+        self.project_config_ready(path, result);
+    }
+
+    /// 项目配置文件准备完成后在编辑器中打开；新建的 `{}` 文件把光标放在两个括号之间。
+    pub(in crate::app) fn project_config_ready(
+        &mut self,
+        path: PathBuf,
+        result: Result<bool, String>,
+    ) {
+        match result {
+            Ok(created) => {
+                self.open_path_then(&path, move |app| {
+                    if created {
+                        app.jump_to(0, 1, 0);
+                    }
+                });
+            }
+            Err(error) => {
+                self.notify(
+                    NoticeKind::Error,
+                    t!("settings-open-project-config-failed", error = error),
+                );
+            }
+        }
     }
 
     /// 同步设置页依赖运行态的动态列表（如已信任 Git 仓库），并使设置布局缓存失效。
@@ -403,14 +471,12 @@ impl App {
 
     /// 在本窗口内打开设置（若已打开则直接定位）并切换到 `target` 指定的分类页、设置项或插件页。
     pub(crate) fn open_settings_local(&mut self, target: crate::winc::SettingsTarget) {
-        if self.is_settings_window()
-            && let Some(path) = self.store.state_path.as_deref()
-        {
-            winc_config::state_writer::flush();
-            self.state = winc_config::State::load_from(path);
-        }
+        let fresh = !self.settings.open;
         self.open_settings_now();
         match target {
+            crate::winc::SettingsTarget::Default if fresh => {
+                self.restore_settings_view();
+            }
             crate::winc::SettingsTarget::Default => {}
             crate::winc::SettingsTarget::Page(page) => {
                 self.settings_show_page(page);
@@ -471,15 +537,20 @@ impl App {
         self.settings.logo_played = false;
         self.settings.search.set_text("");
         self.settings.plugin_query.set_text("");
+        self.settings.keys_query.set_text("");
+        self.settings.keys_recorded = false;
         self.settings.before_search = None;
         self.settings.error = self.broken_font(self.settings.selected.page());
         self.settings.keyboard = false;
         self.settings.hover = None;
         self.settings.listed = Listed::default();
-        if self.plugins_enabled() {
+        if self.plugins.is_some() {
             self.refresh_plugin_details();
+        }
+        if self.plugins_enabled() {
             self.refresh_community_view();
         }
+        self.refresh_debug_rows();
         self.refresh_vim_key_rows();
         self.refresh_ai_header_rows();
         self.refresh_host_rows();
@@ -513,6 +584,7 @@ impl App {
             return;
         }
 
+        self.remember_settings_view();
         self.settings_cancel_field();
         self.cancel_key_edit();
         let _ = self.exit_settings_agent_subpage();
@@ -575,6 +647,67 @@ impl App {
         self.request_redraw();
     }
 
+    /// 返回当前设置界面应当记住的分类页与滚动位置：不记录搜索词、插件详情页或快捷键搜索等临时状态。
+    pub(crate) fn settings_view_snapshot(&self) -> winc_config::SettingsView {
+        let nav_scroll = self.settings.nav_scroll.max(0.0);
+        if self.settings_searching() {
+            let page = self
+                .settings
+                .before_search
+                .map_or(SettingsPage::General, |(before, _)| before.page());
+            return winc_config::SettingsView {
+                page: page.key().to_owned(),
+                scroll: 0.0,
+                nav_scroll,
+            };
+        }
+        if self.settings.plugin_page.is_some() {
+            return winc_config::SettingsView {
+                page: SettingsPage::Plugins.key().to_owned(),
+                scroll: self.settings.plugin_list_scroll.unwrap_or(0.0).max(0.0),
+                nav_scroll,
+            };
+        }
+        let page = self.settings.selected.page();
+        let keys_filtering =
+            page == SettingsPage::Keys && !self.settings.keys_query.text().trim().is_empty();
+        let scroll = if keys_filtering {
+            0.0
+        } else {
+            self.settings.scroll.max(0.0)
+        };
+        winc_config::SettingsView {
+            page: page.key().to_owned(),
+            scroll,
+            nav_scroll,
+        }
+    }
+
+    /// 记住当前设置的分类页与滚动位置并写入状态文件。
+    fn remember_settings_view(&mut self) {
+        let view = self.settings_view_snapshot();
+        self.update_state(move |state| {
+            state.settings_view = Some(view);
+        });
+    }
+
+    /// 普通打开设置时恢复上次关闭前停留的分类页与滚动位置；若该分类因模块关闭已不可见则保持通用页。
+    fn restore_settings_view(&mut self) {
+        let Some(view) = self.state.settings_view.clone() else {
+            return;
+        };
+        let Some(page) = SettingsPage::from_key(&view.page) else {
+            return;
+        };
+        if !SettingsPage::listed(self.settings_modules()).any(|listed| listed == page) {
+            return;
+        }
+        self.settings_show_page(page);
+        self.settings.nav_scroll = view.nav_scroll.max(0.0);
+        self.settings.scroll = view.scroll.max(0.0);
+        self.settings_nav_into_view();
+    }
+
     /// 把配置中修改过的项写回配置文件，再改用文件中的配置，使程序运行期间手动修改的项生效。
     ///
     /// 写入失败时提示原因，不影响继续使用，下次写回时再写入这些项。服务器命令与磁盘上的修改冲突
@@ -596,13 +729,17 @@ impl App {
 
     pub(super) fn apply_saved_config(&mut self, config: Config) {
         self.store.saved_config = config.clone();
+        // `:set` 的改动不写进配置文件：比较时换回配置文件中的值，读入之后照样保留。
+        self.vim_swap_options();
         if config != self.config {
             self.store.config_rev += 1;
-            // `:set` 的改动不写进配置文件，读入之后照样保留。
-            self.vim_swap_options();
+            // Vim 模式随之关闭时 `:set` 的改动不再保留。
+            if config.vim_enabled != Some(true) {
+                self.vim_sync_kept(Default::default());
+            }
             self.adopt_config(config);
-            self.vim_swap_options();
         }
+        self.vim_swap_options();
     }
 
     /// 把配置写入配置文件。
@@ -679,6 +816,21 @@ pub(crate) struct Store {
     pub(crate) state_requests: u64,
     /// 配置的版本号：本窗口每写入一次配置文件加 1，应用层据此把新配置发给其他窗口。
     pub(crate) config_rev: u64,
+}
+
+/// 确保项目配置文件 `path`（`<项目>/.winc/config.json`）存在：仅在文件明确不存在时创建父目录
+/// 并写入 `{}\n`，避免在临时读取错误时误覆写已有配置。返回是否为本次新建。
+fn prepare_project_config(path: &Path) -> std::io::Result<bool> {
+    match winc_backend::fs::metadata(path) {
+        Ok(_) => return Ok(false),
+        Err(error) if !winc_backend::fs::is_absent(&error) => return Err(error),
+        Err(_) => {}
+    }
+    if let Some(parent) = path.parent() {
+        winc_backend::fs::create_dir_all(parent)?;
+    }
+    winc_backend::fs::write(path, "{}\n")?;
+    Ok(true)
 }
 
 /// 在长度 `len` 的选项列表中从 `current` 向左或向右移一格，到两端后停止，不绕回。

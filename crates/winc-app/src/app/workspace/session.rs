@@ -40,7 +40,7 @@ pub enum StartAction {
     /// 「首次设置」：弹出当前外观的「主题」菜单。
     Theme,
     /// 「首次设置」：开启或关闭一个可选模块。
-    Module(winc_keymap::Module),
+    Module(Setting),
     /// 「首次设置」第一页底部的「继续」：进入快捷键一页。
     SetupNext,
     /// 「首次设置」快捷键一页底部的「返回」。
@@ -328,6 +328,7 @@ impl App {
             return;
         }
 
+        self.panels.tree.scans = Default::default();
         self.code_watch_host();
         self.apply_compact_folders();
         self.apply_tree_sort_order();
@@ -514,6 +515,7 @@ impl App {
             });
         }
         self.editor.workspace = None;
+        self.panels.tree.scans = Default::default();
         self.prune_config_problems();
         self.code_watch_host();
         self.disk.restoring = None;
@@ -536,8 +538,6 @@ impl App {
     fn reset_folder_views(&mut self) {
         self.sync_terminal_labels();
         self.discard_debugging();
-        // 等文件树读好后要做的事（选中某一行等）属于旧目录。
-        self.panels.tree.scans.forget_follow_ups();
         // 输入框和浮层中保存的行号、路径属于旧目录，在新目录中无效。
         self.panels.name_input = None;
         self.bars.goto_input = None;
@@ -753,17 +753,7 @@ impl App {
             StartAction::Command(action) => {
                 self.run_action(action);
             }
-            StartAction::Module(module) => {
-                use winc_keymap::Module;
-                self.settings_toggle(match module {
-                    Module::Git => Setting::GitModule,
-                    Module::Terminal => Setting::TerminalModule,
-                    Module::Remote => Setting::RemoteModule,
-                    Module::Lsp => Setting::LspModule,
-                    Module::Plugins => Setting::PluginsModule,
-                    Module::Debug => Setting::DebugModule,
-                });
-            }
+            StartAction::Module(setting) => self.settings_toggle(setting),
             StartAction::Recent(index) => {
                 let Some(folder) = self.state.recent.get(index).cloned() else {
                     return;

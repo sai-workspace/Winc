@@ -28,7 +28,8 @@ impl Setting {
                 _,
                 winc_config::plugin::SettingType::String
                     | winc_config::plugin::SettingType::Number
-                    | winc_config::plugin::SettingType::Secret
+                    | winc_config::plugin::SettingType::Secret,
+                _
             )
         ) || self.is_plugin_path()
             || self.is_ai_text()
@@ -49,7 +50,8 @@ impl Setting {
             Setting::PluginValue(
                 _,
                 _,
-                winc_config::plugin::SettingType::File | winc_config::plugin::SettingType::Folder
+                winc_config::plugin::SettingType::File | winc_config::plugin::SettingType::Folder,
+                _
             )
         )
     }

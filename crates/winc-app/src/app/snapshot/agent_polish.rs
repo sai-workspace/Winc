@@ -178,7 +178,7 @@ fn synara_polish_tooltips_reply_copy_read_branches_multi_diff_and_rail_scroll() 
     paint(&mut app);
     {
         let last = app.overlays.tooltip.last.borrow();
-        let (_, tip_text, _) = last.as_ref().expect("rendered context meter tooltip");
+        let (_, tip_text, _, _) = last.as_ref().expect("rendered context meter tooltip");
         assert!(tip_text.contains("47.4k"), "got tooltip: {tip_text}");
         assert!(tip_text.contains("47%"), "got tooltip: {tip_text}");
     }
@@ -186,7 +186,7 @@ fn synara_polish_tooltips_reply_copy_read_branches_multi_diff_and_rail_scroll() 
     paint(&mut app);
     {
         let last = app.overlays.tooltip.last.borrow();
-        let (_, tip_text, _) = last.as_ref().expect("rendered close tooltip");
+        let (_, tip_text, _, _) = last.as_ref().expect("rendered close tooltip");
         assert!(tip_text.contains("收起 Agent"), "got tooltip: {tip_text}");
     }
     app.pointer.hover = crate::app::Hover::None;
@@ -309,7 +309,7 @@ fn synara_narrow_dock_busy_error_copy_and_dark_picker_bounds() {
     paint(&mut app);
     {
         let last = app.overlays.tooltip.last.borrow();
-        let (_, tip_text, _) = last.as_ref().expect("error copy tooltip");
+        let (_, tip_text, _, _) = last.as_ref().expect("error copy tooltip");
         assert!(tip_text.contains("复制错误信息"), "got tooltip: {tip_text}");
     }
     app.pointer.hover = crate::app::Hover::None;

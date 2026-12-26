@@ -18,6 +18,7 @@ impl App {
             ref paths,
             rescan,
             git,
+            ref git_dirs,
             git_index_only,
             repository,
             git_config,
@@ -44,12 +45,63 @@ impl App {
         let refresh = if rescan || git {
             self.git.summaries_stale = true;
             if let Some(dir) = origin {
+                let own =
+                    |dir: &Path, repo: &Path| dir.ends_with(".git") && dir.parent() == Some(repo);
+                // 变化都在列出的仓库自己的 `.git` 中时，只重读这些仓库、包含它们的仓库，以及共用这些
+                // `.git` 的工作树和子模块。其余情况无法对应到仓库，全部重读。
+                let known = !rescan
+                    && !git_dirs.is_empty()
+                    && (git_dirs.iter())
+                        .all(|dir| self.git.repositories.iter().any(|repo| own(dir, repo)));
+                let shared = git_dirs.iter().any(|dir| {
+                    own(dir, root) || self.git.worktrees.iter().any(|w| own(dir, &w.path))
+                });
+                let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
+                let worktrees =
+                    (self.git.summary_worktrees.lock()).unwrap_or_else(PoisonError::into_inner);
+                let inside = |repo: &Path| {
+                    (git_dirs.iter().filter_map(|dir| dir.parent()))
+                        .any(|dir| repo.starts_with(dir))
+                };
+                let git_dir_of = |repo: &Path| {
+                    let dir = if repo == root {
+                        self.git.status.as_ref().and_then(|s| s.git_dir.as_deref())
+                    } else {
+                        summaries.get(repo).and_then(|s| s.git_dir.as_deref())
+                    };
+                    dir.filter(|gd| !gd.ends_with(".git") || gd.parent() == Some(repo))
+                };
+                let touched = |repo: &Path| {
+                    git_dirs.iter().any(|dir| dir.starts_with(repo))
+                        || match git_dir_of(repo) {
+                            Some(gd) => git_dirs.iter().any(|dir| gd.starts_with(dir)),
+                            None => {
+                                inside(repo)
+                                    || (shared && self.git.worktrees.iter().any(|w| w.path == repo))
+                                    || (git_dirs.iter().filter_map(|dir| dir.parent()))
+                                        .filter_map(|main| worktrees.get(main))
+                                        .flatten()
+                                        .any(|w| w.path == repo)
+                            }
+                        }
+                };
+                let in_origin = |repo: &Path| {
+                    overlaps(repo, dir)
+                        || git_dir_of(repo).is_some_and(|gd| overlaps(gd, dir))
+                        || (repo == root
+                            && self.git.worktrees.iter().any(|w| overlaps(&w.path, dir)))
+                        || touched(repo)
+                };
                 for repo in &self.git.repositories {
-                    if repo != root && overlaps(repo, dir) && !others.contains(repo) {
+                    if repo != root
+                        && in_origin(repo)
+                        && (!known || touched(repo))
+                        && !others.contains(repo)
+                    {
                         others.push(repo.clone());
                     }
                 }
-                overlaps(root, dir)
+                in_origin(root) && (!known || git_dir_of(root).is_none() || touched(root))
             } else {
                 self.git.others_wanted = true;
                 true
@@ -70,7 +122,15 @@ impl App {
             self.schedule_git_refresh();
         }
         // 其他仓库里的文件变了：重新读取这些仓库的状态，文件树里的标记随之更新。
-        self.git_reread_summaries(others);
+        if self.window.handle.is_none() {
+            self.git_reread_summaries(others);
+        } else if !others.is_empty() {
+            self.git
+                .summaries_due
+                .get_or_insert_with(|| (Instant::now() + WATCH_COALESCE, HashSet::new()))
+                .1
+                .extend(others);
+        }
     }
 
     /// 在没有前台分支操作或暂存进行时立即刷新状态，否则退回合并节流调度。
@@ -108,22 +168,18 @@ impl App {
             self.git_refresh_status();
             return;
         }
-        if self.git.running.is_some() {
-            self.git.again = true;
-            return;
-        }
-        let due = Instant::now() + WATCH_COALESCE;
-        if self.git.refresh_due.is_none() {
-            self.git.refresh_due = Some(due);
+        if self.git.refresh_due.is_none() || self.git.running.is_some() {
+            self.git.refresh_due = Some(Instant::now() + WATCH_COALESCE);
         }
     }
 
-    /// 刷新仓库状态以及分支、储藏列表（含低频仓库配置）。
+    /// 刷新仓库状态以及分支、储藏列表（含低频仓库配置），提交视图列着其他仓库时一并重读它们。
     ///
     /// 不在仓库中时不做任何操作；正在刷新时，完成后再补做一次。
     pub(in crate::app) fn git_refresh(&mut self) {
         self.git.refs_wanted = true;
         self.git.config_wanted = true;
+        self.git.others_wanted = true;
         self.git_refresh_status();
     }
 
@@ -236,19 +292,23 @@ impl App {
         done: UserEvent,
         work: impl FnOnce(Result<Git, Unavailable>) + Send + 'static,
     ) {
+        let resolve = self.git_resolver();
+        self.spawn_blocking_then(done, move || work(resolve()));
+    }
+
+    fn git_resolver(&self) -> impl FnOnce() -> Result<Git, Unavailable> + Send + use<> {
         let (tool, shell) = (self.git.tool.clone(), self.format.formatter.shell().clone());
         let program = self.config.git_path.clone();
         // 共用的 `git` 只在这里取得：是否信任所有仓库、是否借用本机的提交者身份由各副本共用。
         let trust_all = self.config.git_trust_all_repositories == Some(true);
         let identity = self.config.remote_git_identity == Some(true);
-        self.spawn_blocking_then(done, move || {
-            let git = tool.resolve(&shell, program.as_deref());
-            if let Ok(git) = &git {
-                git.trust_all(trust_all);
-                git.borrow_identity(identity);
-            }
-            work(git)
-        });
+        #[inline(never)]
+        move || {
+            let git = tool.resolve(&shell, program.as_deref())?;
+            git.trust_all(trust_all);
+            git.borrow_identity(identity);
+            Ok(git)
+        }
     }
 
     /// 接收后台刷新的结果；成功时同时更新已打开的 Git 差异。
@@ -281,7 +341,6 @@ impl App {
                 reread = true;
                 continue;
             }
-            let had_refs = outcome.refs.is_some();
             match outcome.status {
                 Ok(status) => {
                     // `HEAD`、分支或标签变化（提交、切换、新建、删除）时，重新读取已打开的日志。
@@ -377,23 +436,24 @@ impl App {
                             self.update_window_title();
                             listed = true;
                         }
-                        // 只有工作树列表变动、提交视图正在展示其他仓库、或位置选择器打开时才扫描
-                        // 其他位置；避免单仓库视图下每次 `.git` 变动都串行扫描多达 32 个工作树。
+                        // 只有工作树列表变动、位置选择器打开、或提交视图展示的其他仓库可能有变化时
+                        // 才扫描其他位置，避免每次 `.git` 变动都串行扫描所有仓库和工作树。
+                        let others = self.commit_shows_others() && self.commit_shown();
                         if listed
-                            || (self.commit_shows_others() && self.commit_shown())
+                            || (others && self.git.others_wanted)
                             || self.picker_lists_locations()
                         {
                             self.git.others_wanted = false;
                             self.git_read_summaries();
+                        } else if others && self.git_has_worktrees() {
+                            // 当前仓库的其他工作树与它共用分支。
+                            self.git_reread_summaries(vec![outcome.root.clone()]);
                         }
                     }
                     self.git.problem = None;
                     self.git.missing = false;
                     self.fetch_last_commit();
                     refreshed = true;
-                    if had_refs {
-                        self.start_waiting_logs();
-                    }
                     if forced_reload || head_moved {
                         self.git.log_reload_due = None;
                         self.reload_logs();
@@ -413,7 +473,6 @@ impl App {
                     self.git.decorations.clear();
                     self.git.problem = Some(e);
                     self.git.missing = outcome.missing;
-                    self.start_waiting_logs();
                 }
             }
             self.git.generation += 1;
@@ -449,12 +508,14 @@ impl App {
         }
         self.refresh_other_diffs();
         self.git_take_added();
+        self.git_take_followed();
         self.adopt_nested_repositories();
     }
 
     /// 合并、拣选或还原中断时，将 `git` 生成的提交信息（`MERGE_MSG`）填入提交信息框。
     ///
     /// 每次中断只填入一次；提交信息框已有内容时不修改。
+    /// 填入后没有改动过的信息随中断更新：停在下一个提交时换成该提交的信息，操作结束后清空。
     fn prefill_merge_message(&mut self) {
         use winc_editor::git::Operation;
         let status = self.git.status.as_ref();
@@ -483,10 +544,7 @@ impl App {
         if !wanted {
             return;
         }
-        let (Some(root), Some(git)) = (self.git.root.as_deref(), self.git.tool.get()) else {
-            return;
-        };
-        let message = git.merge_message(root);
+        let message = self.git.status.as_ref().and_then(|s| s.message.clone());
         self.git.commit.prefilled_at = stopped_at;
         if message != self.git.commit.prefilled {
             let text = message.as_deref().unwrap_or_default();
@@ -500,7 +558,9 @@ impl App {
     /// 没有其他标签打开同一文件时，同时释放该文件在 `HEAD` 中的内容（基准）；日志都已关闭时，日志
     /// 的位置回到设置（见 [`App::settle_log_placement`]）。
     pub(in crate::app) fn forget_git_document(&mut self, id: DocumentId, path: Option<&Path>) {
-        self.git.output_shown = self.git.output_shown.filter(|&(doc, _)| doc != id);
+        if self.git.output_shown.is_some_and(|(doc, _)| doc == id) {
+            self.stop_git_output();
+        }
         self.git.blame.forget(id);
         self.git.log.forget(id);
         self.settle_log_placement();

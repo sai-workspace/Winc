@@ -89,7 +89,10 @@ impl App {
             return self.toggle_agent();
         }
         if item == StatusItem::Remote {
-            return self.open_remote_status();
+            if let Some(&(rect, _)) = self.hits.status.iter().find(|&&(_, i)| i == item) {
+                self.open_remote_menu_at(MenuButton::Status(item), rect);
+            }
+            return;
         }
         if item == StatusItem::Notices {
             return self.open_notice_history();

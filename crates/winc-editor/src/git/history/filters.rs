@@ -25,7 +25,7 @@ pub(super) fn add_filters(command: &mut Command, query: &LogQuery) {
     }
 }
 
-/// 所有分支和标签，含游离的 HEAD；允许仓库还没有提交。
+/// 所有本地分支、远程分支、标签与游离的 HEAD；允许仓库还没有提交。
 pub(super) const ALL_REVISIONS: [&str; 5] = [
     "--ignore-missing",
     "--branches",

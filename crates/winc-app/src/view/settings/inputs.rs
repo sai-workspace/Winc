@@ -26,6 +26,10 @@ pub(super) fn draw_field(
         .unwrap_or_default()
         .to_owned();
     let latex_auto = app.latex_tool_label();
+    let debug_auto = match row.setting {
+        Setting::DebugAdapter(name) => app.debug_adapter_command(name).to_owned(),
+        _ => String::new(),
+    };
     let (configured, placeholder) = match row.setting {
         Setting::PluginValue(..) | Setting::GithubToken => (
             app.plugin_value_text(row.setting)
@@ -68,9 +72,7 @@ pub(super) fn draw_field(
         Setting::LatexPath => (app.config.latex_path.clone(), latex_auto.as_str()),
         Setting::DebugAdapter(name) => (
             app.config.debug_adapters.get(name).cloned(),
-            (winc_lsp::dap::ADAPTERS.iter())
-                .find(|adapter| adapter.name == name)
-                .map_or("", |adapter| adapter.commands[0]),
+            debug_auto.as_str(),
         ),
         Setting::TerminalStartFolder => (
             app.config.terminal_start_folder.clone(),

@@ -146,9 +146,11 @@ impl Winc {
         let config = self.windows[from].app.config.clone();
         // 一并同步配置文件的内容：该窗口写入失败时，未写入的项在之后任一窗口写回时仍算作修改。
         let saved = self.windows[from].app.store.saved_config.clone();
+        let kept = self.windows[from].app.vim_kept();
         for (i, slot) in self.windows.iter_mut().enumerate() {
             if i != from {
                 slot.app.store.saved_config = saved.clone();
+                slot.app.vim_sync_kept(kept.clone());
                 slot.app.adopt_config(config.clone());
             }
             slot.config_rev = slot.app.store.config_rev;
@@ -284,7 +286,7 @@ impl Winc {
                         self.new_window(event_loop, folder, None, true);
                     }
                     Request::NewWindowFile(file) => {
-                        if let Some(key) = self.new_window(event_loop, None, None, true)
+                        if let Some(key) = self.new_window_for_content(event_loop, None, None, true)
                             && let Some(app) = self.by_key(key)
                         {
                             app.open_path(&file);
@@ -324,6 +326,9 @@ impl Winc {
                     }
                     Request::MoveToNewWindow(from, documents) => {
                         self.move_to_new_window(event_loop, from, documents);
+                    }
+                    Request::CopyToNewWindow(documents) => {
+                        self.copy_to_new_window(event_loop, documents);
                     }
                     Request::PickTabWindow(from, ids) => self.pick_tab_window(from, ids),
                     Request::MoveTabs(from, to, tabs) => self.move_tabs(from, to, tabs),

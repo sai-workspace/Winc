@@ -123,6 +123,9 @@ impl Winc {
     /// 的文件按右侧的文件选窗口），开始三路合并 `merges`（结果文件已在 `targets` 中），并把该窗口
     /// 切到前台。
     ///
+    /// 都是经连接打开的 WSL 目录中的文件时，按连接上的路径打开（见 [`Shared::wsl_project_file`]），
+    /// `--wait` 和三路合并不支持远端的路径，仍用原来的路径。
+    ///
     /// `token` 是新启动的 winc 交来的激活令牌，`answer` 由打开文件的窗口持有到标签全部关闭。
     pub(super) fn open_targets(
         &mut self,
@@ -136,12 +139,25 @@ impl Winc {
             self.open_remote(event_loop, open, token);
             return;
         }
+        let mapped: Option<Vec<Target>> = (answer.is_none() && merges.is_empty())
+            .then(|| {
+                let file = |target: &Target| {
+                    let path = self.shared.wsl_project_file(&target.path, None)?;
+                    Some(Target {
+                        path,
+                        ..target.clone()
+                    })
+                };
+                targets.iter().map(file).collect()
+            })
+            .flatten();
+        let targets = mapped.as_deref().unwrap_or(targets);
         let rights = diffs.iter().map(|diff| Target::path(diff.right.clone()));
         let chosen: Vec<Target> = targets.iter().cloned().chain(rights).collect();
         let key = match self.window_for(&chosen) {
             Ok(key) => key,
             Err(folder) => {
-                self.new_window(event_loop, folder, token.take(), true);
+                self.new_window_for_content(event_loop, folder, token.take(), true);
                 let Some(key) = self.active_key() else { return };
                 key
             }
@@ -287,6 +303,29 @@ impl Winc {
         token: Option<String>,
         cascade: bool,
     ) -> Option<WindowKey> {
+        self.create_window(event_loop, folder, token, cascade, true)
+    }
+
+    /// 新建一个即将接管已有标签或立即打开目标文件的窗口：无目录时不触发启动视图（如新建空白文件或
+    /// 启动终端），避免在目标内容之外额外创建空白文档或终端。
+    pub(super) fn new_window_for_content(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        folder: Option<PathBuf>,
+        token: Option<String>,
+        cascade: bool,
+    ) -> Option<WindowKey> {
+        self.create_window(event_loop, folder, token, cascade, false)
+    }
+
+    fn create_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        folder: Option<PathBuf>,
+        token: Option<String>,
+        cascade: bool,
+        startup: bool,
+    ) -> Option<WindowKey> {
         let folder = folder.map(|f| winc_editor::given_path(&f));
         if let Some(key) = folder
             .as_ref()
@@ -318,7 +357,8 @@ impl Winc {
             if let Some(app) = self.by_key(key) {
                 match &folder {
                     Some(folder) => app.open_folder_now(folder),
-                    None => app.show_startup_view(),
+                    None if startup => app.show_startup_view(),
+                    None => {}
                 }
                 app.set_activation(token);
                 app.raise();
@@ -367,6 +407,7 @@ impl Winc {
         app.git.commit.set_sort(sort);
         app.restore_panel_sizes();
         app.editor.diff_unified = app.config.diff_inline == Some(true);
+        app.editor.diff_aligned = app.config.diff_align_unchanged == Some(true);
         (app.editor).set_align_columns(app.config.align_columns != Some(false));
         (app.editor).set_render_controls(app.render_control_characters());
         app.editor.diff_collapse = app.config.diff_collapse_unchanged != Some(false);
@@ -382,7 +423,8 @@ impl Winc {
         match &folder {
             Some(folder) if app.opens_remote_project(folder) => {}
             Some(folder) => app.open_folder_now(folder),
-            None => app.show_startup_view(),
+            None if startup => app.show_startup_view(),
+            None => {}
         }
         app.set_activation(token);
         app.resumed(event_loop);

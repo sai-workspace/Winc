@@ -71,6 +71,7 @@ impl Setting {
             | S::RenameOnTabClick
             | S::NewFileOnDoubleClick
             | S::TabBarNavigation
+            | S::TabActionCloseVisibility
             | S::MaxTabs
             | S::HttpResponseBeside => SettingsPage::Files,
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
@@ -116,13 +117,14 @@ impl Setting {
             S::FormatOnSave | S::FixOnSave | S::SkipOnSave | S::FormatCommand(_) => {
                 SettingsPage::Format
             }
+            S::OrganizeImportsOnSave => SettingsPage::Format,
             S::FixCommand(_) | S::AddLanguage | S::AddFixLanguage => SettingsPage::Format,
             S::LspAutoStart
             | S::LspInlayHints
             | S::LspProblems
             | S::LspInitializeTimeout
-            | S::LspCommand(..)
-            | S::AddLspLanguage => SettingsPage::LanguageServices,
+            | S::LspCommand(..) => SettingsPage::LanguageServices,
+            S::PluginValue(_, _, _, page) => page,
             S::TerminalShell | S::TerminalPosition | S::TerminalTabPosition | S::TerminalFont => {
                 SettingsPage::Terminal
             }
@@ -151,6 +153,7 @@ impl Setting {
             | S::GitConfirmCommitAll
             | S::GitTree
             | S::DiffInline
+            | S::DiffAlign
             | S::DiffCollapse
             | S::DiffIndentHeuristic => SettingsPage::Git,
             S::GitCombinedDiff | S::GitScanDepth => SettingsPage::Git,
@@ -186,7 +189,9 @@ impl Setting {
             | S::AiHeader(_)
             | S::AddAiHeader => SettingsPage::Ai,
             S::ExplorerMenu | S::FileAssociations | S::DefaultApps => SettingsPage::General,
-            S::OpenConfig | S::ExportSettings | S::ImportSettings => SettingsPage::General,
+            S::OpenConfig | S::OpenProjectConfig | S::ExportSettings | S::ImportSettings => {
+                SettingsPage::General
+            }
             S::InstallPlugin
             | S::PluginSearch
             | S::PluginCategory
@@ -209,7 +214,6 @@ impl Setting {
             | S::PluginLog(_)
             | S::PluginShown(..)
             | S::PluginFilePage(..)
-            | S::PluginValue(..)
             | S::PluginRememberedEmpty(_)
             | S::PluginRememberedValue(..)
             | S::PluginEditInputs(_)
@@ -224,12 +228,9 @@ impl Setting {
             | S::CommunityStatus
             | S::CommunityRetry
             | S::CommunityPlugin(_) => SettingsPage::Plugins,
-            S::GitModule
-            | S::TerminalModule
-            | S::RemoteModule
-            | S::LspModule
-            | S::PluginsModule
-            | S::DebugModule => SettingsPage::Modules,
+            S::GitModule | S::TerminalModule | S::RemoteModule | S::PluginsModule => {
+                SettingsPage::Modules
+            }
             S::DebugAdapter(_) => SettingsPage::Debug,
             S::RemoteRememberPasswords | S::RemoteGitIdentity => SettingsPage::Remote,
             S::RemoteServerDir

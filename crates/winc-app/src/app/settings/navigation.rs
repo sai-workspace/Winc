@@ -14,9 +14,11 @@ impl App {
             git: self.git_enabled(),
             terminal: self.terminal_enabled(),
             remote: self.remote_enabled(),
-            lsp: self.lsp_enabled(),
-            debug: self.debug_enabled(),
             plugins: self.plugins_enabled(),
+            lsp: self
+                .contributions()
+                .is_some_and(|active| active.has_servers()),
+            debug: !self.settings.listed.debug_adapters.is_empty(),
         }
     }
 
@@ -112,6 +114,7 @@ impl App {
             && self.settings.selected == first
         {
             self.settings.selected = before;
+            self.settle_settings_selection();
         }
         if !self.settings_searching() {
             if let Some(index) = self.settings.listed.plugin_page {
@@ -184,7 +187,7 @@ impl App {
             self.settings.scroll = 0.0;
         }
         if self.settings.selected.page() != page {
-            self.settings.selected = page.first();
+            self.settings.selected = page.first(&self.settings.listed);
             self.settings.scroll = 0.0;
             self.settings.error = self.broken_font(page);
         }
@@ -204,6 +207,9 @@ impl App {
             self.community_page_opened();
             self.plugin_updates_page_opened();
             self.look_up_app_secret(crate::credentials::AppSecret::GithubToken);
+        }
+        if page == SettingsPage::LanguageServices {
+            self.look_up_listed_plugin_secrets();
         }
         if page == SettingsPage::Ai {
             self.look_up_app_secret(crate::credentials::AppSecret::AiApiKey);
@@ -355,7 +361,9 @@ impl App {
                 Setting::PluginHeader(index)
             }
             Setting::PluginActions(index) => Setting::Plugin(index),
-            Setting::PluginReset(plugin, index, kind) => Setting::PluginValue(plugin, index, kind),
+            Setting::PluginReset(plugin, index, kind) => {
+                Setting::PluginValue(plugin, index, kind, SettingsPage::Plugins)
+            }
             _ => selected,
         };
         let Some(row) = layout.row(row_setting) else {
@@ -379,8 +387,11 @@ impl App {
 
     /// 把当前页在分类列表中的一项滚到可见范围内：从其他地方切换过来的页（如打开快捷键页）、
     /// 用键盘移到的下一页在列表下方时，也能看到它被选中。
-    pub(in crate::app) fn settings_nav_into_view(&mut self) {
+    pub(crate) fn settings_nav_into_view(&mut self) {
         let layout = self.settings_layout();
+        if layout.nav_body.h <= 0.0 {
+            return;
+        }
         let page = self.settings.selected.page();
         let Some(&(_, row)) = layout.pages.iter().find(|(p, _)| *p == page) else {
             return;
@@ -521,7 +532,8 @@ impl App {
                 return;
             }
             Setting::PluginReset(plugin, index, kind) => {
-                return self.settings_reset(Setting::PluginValue(plugin, index, kind));
+                let row = Setting::PluginValue(plugin, index, kind, SettingsPage::Plugins);
+                return self.settings_reset(row);
             }
             Setting::PluginKey(..) => return self.open_plugin_key(setting),
             Setting::PluginRequired(..) => return self.settings_open_link(setting),

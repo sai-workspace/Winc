@@ -442,8 +442,10 @@ impl App {
         let head = doc.selection.head;
         let mut chars = rope.chars_at(head);
         let mut start = head;
+        // Shell 变量名前的 `$` 不属于名称，候选也不含它。
+        let name = |ch| identifier_char(ch) && (ch != '$' || language != "shell");
         for _ in 0..PREFIX_CHARS {
-            if !chars.prev().is_some_and(identifier_char) {
+            if !chars.prev().is_some_and(name) {
                 break;
             }
             start -= 1;
@@ -575,7 +577,7 @@ impl App {
         let mut items = Vec::new();
         for (key, from, completion) in lists {
             incomplete |= completion.incomplete;
-            let source = Source::Server(key, from);
+            let source = Source::Server(Rc::new(key), from);
             let usable = completion
                 .items
                 .into_iter()
@@ -772,12 +774,10 @@ impl App {
             self.apply_completion_snippet(cursor, snippet);
             return;
         }
-        let Some(source) = list.sources.get(index).cloned() else {
-            return;
-        };
-        let server = match source {
-            Source::Server(key, from) => Some((key, from)),
-            Source::Plugin(_) => None,
+        let server = match list.sources.get(index) {
+            Some(Source::Server(key, from)) => Some((key.as_ref().clone(), *from)),
+            Some(Source::Plugin(_)) => None,
+            None => return,
         };
         let Some(item) = list.items.into_iter().nth(index) else {
             return;
@@ -1061,6 +1061,8 @@ impl App {
         let doc = self.editor.document_mut(resolving.doc).filter(|doc| {
             doc.lsp_attached()
                 && doc.readonly_reason().is_none()
+                // 撤销后追加编辑会清空重做记录。
+                && (doc.revision == resolving.revision || doc.history.redo_origin().is_none())
                 && (mirrored || doc.extra_selections().is_empty())
         })?;
         let rope = doc.text().rope()?;

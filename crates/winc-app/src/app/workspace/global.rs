@@ -62,14 +62,15 @@ impl ResultRow {
     }
 }
 
-/// 一个结果行中未打开文件的后台替换任务：记录涉及的文件与完成通知通道，通道送回各个真实文件替换的
-/// 处数或失败原因。
+/// 未打开文件的后台替换任务，通道送回所属搜索的起始版本和各个真实文件的替换结果。
 type RowReplace = (Arc<ReplacedFiles>, RowReceiver);
-type RowReceiver = mpsc::Receiver<Vec<Result<usize, String>>>;
+type RowReceiver = mpsc::Receiver<(u64, Vec<Result<usize, String>>)>;
 /// 全局搜索面板的状态。
 pub struct GlobalSearch {
     /// 后台项目搜索引擎，同时保存搜索结果。
     pub engine: ProjectSearch,
+    /// 最近一次整体搜索开始时的结果版本号，局部刷新时保持不变。
+    search_start: u64,
     /// 查找输入框。
     pub query: TextField,
     /// 替换输入框。
@@ -170,6 +171,7 @@ impl Default for GlobalSearch {
     fn default() -> Self {
         Self {
             engine: ProjectSearch::default(),
+            search_start: 0,
             query: TextField::multiline().keeping_tabs(),
             replace: TextField::multiline().keeping_tabs(),
             include: TextField::default(),
@@ -400,13 +402,16 @@ impl App {
             return;
         };
         let g = &mut self.panels.global;
-        let paths: Vec<PathBuf> = (g.row_files(row).into_iter())
-            .map(|f| g.engine.results[f].path.clone())
-            .collect();
-        for path in paths {
-            match row {
-                ResultRow::Match(_, m) => g.engine.remove_match(&path, m),
-                ResultRow::Dir(_) | ResultRow::File(_) => g.engine.remove_file(&path),
+        match row {
+            ResultRow::Match(f, m) => {
+                let path = g.engine.results[f].path.clone();
+                g.engine.remove_match(&path, m);
+            }
+            ResultRow::Dir(_) | ResultRow::File(_) => {
+                let paths: Vec<_> = (g.row_files(row).into_iter())
+                    .map(|f| g.engine.results[f].path.clone())
+                    .collect();
+                g.engine.remove_files(&paths);
             }
         }
 
@@ -419,7 +424,14 @@ impl App {
     /// 和内容改变后才匹配的文件）不处理，需要时由用户手动重新搜索。重新搜索在后台进行，搜完
     /// 由 [`Self::poll_global`] 更新结果列表；整体搜索进行中时不处理，规则见
     /// [`winc_editor::ProjectSearch::refresh_files`]。
+    /// 查找对话框的结果中有这些文件时只记下结果已过时，再次打开时重新搜索。
     pub(in crate::app::workspace) fn results_touched(&mut self, paths: &[PathBuf]) {
+        let dialog = &mut self.search_dialog;
+        if !dialog.outdated && !dialog.engine.results.is_empty() {
+            let changed: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+            let results = &dialog.engine.results;
+            dialog.outdated = results.iter().any(|f| changed.contains(f.path.as_path()));
+        }
         // 切换分支时一次可能变化上千个文件，结果中也可能有上千个文件：用集合查找，避免逐对比较。
         let in_results: HashSet<&Path> = self
             .panels

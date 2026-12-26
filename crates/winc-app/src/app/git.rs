@@ -99,7 +99,13 @@ impl SharedGit {
         if let Some(git) = self.get() {
             return Ok(git);
         }
-        let found = Git::find_with(shell, program)?;
+        let found = match Git::find_with(shell, program) {
+            // Windows 上安装 `git` 会改动系统记录的 `PATH`，有变化时再找一次。
+            Err(Unavailable::NotInstalled) if cfg!(windows) && shell.refresh_path() => {
+                Git::find_with(shell, program)?
+            }
+            found => found?,
+        };
         let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(slot.get_or_insert(found).clone())
     }
@@ -360,10 +366,12 @@ pub(crate) struct GitState {
     pub repositories: Vec<PathBuf>,
     /// 上次跟随的标签（[`App::git_follow_active`]）；只在切换标签时查找文件所在的仓库。
     followed: Option<DocumentId>,
+    /// 后台查找远端标签所在仓库的结果，见 [`App::git_take_followed`]。
+    follow_found: Arc<Mutex<Option<repo_list::FoundRoot>>>,
     /// 用户对该目录仓库列表的调整：手动添加的仓库和从列表中移除的仓库。
     pub(crate) edits: winc_config::SessionRepositories,
     /// 后台查找手动添加的仓库的结果，见 [`App::git_take_added`]。
-    added: Arc<Mutex<Option<repo_list::Added>>>,
+    added: Arc<Mutex<Option<repo_list::FoundRoot>>>,
     /// 正在进行的增删行数统计，见 `line_counts` 模块。
     line_counts_running: Option<Cancel>,
     /// 最近一次开始的增删行数统计的代数，只采用这一次的结果。
@@ -395,6 +403,8 @@ pub(crate) struct GitState {
     summaries_running: Option<Cancel>,
     /// 正在运行的读取尚未读到的仓库，读取结束后为 `None`。
     summaries_queue: Arc<Mutex<Option<VecDeque<PathBuf>>>>,
+    /// 监视通知要求重读其他仓库的时刻和仓库集合。
+    summaries_due: Option<(Instant, HashSet<PathBuf>)>,
     /// 上次读取全部仓库之后，仓库列表不变时各仓库的状态是否仍可能已变化。
     summaries_stale: bool,
     /// 当前仓库的状态刷新后是否重读其他仓库：变化可能不只发生在当前仓库时为 `true`。
@@ -534,6 +544,8 @@ pub(crate) struct GitState {
     version_read: HashSet<PathBuf>,
     /// 输出标签的文档标识和已显示的字节数。
     output_shown: Option<(DocumentId, u64)>,
+    /// 输出标签已打开且没有待处理的更新通知。
+    output_ready: Arc<std::sync::atomic::AtomicBool>,
     /// 分支选择器里改变过默认展开状态的目录：（是否远程，目录路径）。
     pub branch_folders: HashSet<(bool, String)>,
 }
@@ -546,6 +558,7 @@ impl Default for GitState {
             root: None,
             repositories: Vec::new(),
             followed: None,
+            follow_found: Arc::default(),
             edits: Default::default(),
             added: Arc::default(),
             line_counts_running: None,
@@ -562,6 +575,7 @@ impl Default for GitState {
             summary_divergence: Arc::default(),
             summaries_running: None,
             summaries_queue: Arc::default(),
+            summaries_due: None,
             summaries_stale: false,
             others_wanted: false,
             scanned: Arc::default(),
@@ -615,6 +629,7 @@ impl Default for GitState {
             merge: Default::default(),
             location_all: false,
             output_shown: None,
+            output_ready: Arc::default(),
             push_preview: Arc::default(),
             transfer_commits: Arc::default(),
             clone_check: Arc::default(),

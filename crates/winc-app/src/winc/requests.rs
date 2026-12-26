@@ -21,7 +21,7 @@ pub enum SettingsTarget {
 
 /// 窗口要本层代做的事：新建窗口、切换到其他窗口等窗口自身无法完成的操作，先记录下来，
 /// 由 [`Winc`] 在处理完当前事件后执行。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
     NewWindow(Option<PathBuf>),
@@ -41,6 +41,8 @@ pub enum Request {
     OpenOutside(PathBuf),
     /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
     MoveToNewWindow(WindowKey, Handoff),
+    /// 新建一个窗口，把复制出的文档副本放进去。
+    CopyToNewWindow(Handoff),
     /// 在来源窗口列出可接收所选文档的其他编辑器窗口。
     PickTabWindow(WindowKey, Vec<winc_editor::DocumentId>),
     /// 将来源窗口中仍然打开的文档移入目标窗口。

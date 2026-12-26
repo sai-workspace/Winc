@@ -26,6 +26,7 @@ use crate::app::debug::DebugEntry;
 use crate::app::input::context_menu::menu_below;
 use crate::app::input::context_menu::{MenuButton, MenuTarget};
 use crate::app::lifecycle::alert::AlertButton;
+use crate::app::plugins::native_debugger;
 use crate::app::{App, UserEvent};
 
 mod plugin;
@@ -34,7 +35,7 @@ pub(super) use code_plugin::EnvWait;
 pub(in crate::app) use code_plugin::PluginTerminal;
 #[cfg(all(test, unix))]
 pub(in crate::app) use plugin::run_background;
-pub(in crate::app) use plugin::{PluginCommandContext, background_process};
+pub(in crate::app) use plugin::{Halt, PluginCommandContext, background_process};
 
 /// 传给辅助进程的环境变量，每项是（键，值）。
 type Env = Vec<(Vec<u8>, Vec<u8>)>;
@@ -59,8 +60,8 @@ pub(crate) struct RunEntry {
     pub config: RunConfig,
     /// 配置是从项目文件识别出来的，不是写在配置文件里的。
     pub detected: bool,
-    /// 安装任务在内置服务器表中的下标，与同名项目命令区分。
-    pub install: Option<u8>,
+    /// 安装任务所安装的语言服务器，与同名项目命令区分。
+    pub install: Option<std::sync::Arc<winc_config::plugin::Server>>,
     /// 插件命令的完整标识，项目配置没有该标识。
     pub plugin: Option<Box<crate::app::plugins::PluginCommand>>,
     /// 由调试模块启动，与同名的项目配置区分。
@@ -72,6 +73,11 @@ pub(crate) struct RunEntry {
 impl RunEntry {
     /// 展开配置后使用的工作目录。
     pub(in crate::app) fn working_directory(&self) -> PathBuf {
+        if self.plugin.is_none()
+            && let Some(dir) = remote::working_directory(&self.config, &self.folder)
+        {
+            return dir;
+        }
         run_working_directory(&self.config, &self.folder)
     }
 
@@ -87,7 +93,7 @@ impl RunEntry {
 
     /// 是否与 `entry` 是同一个项目配置，或同一个由调试模块启动的命令。
     fn matches(&self, entry: &Self) -> bool {
-        if self.code || entry.code {
+        if self.code || entry.code || entry.install.is_some() || entry.plugin.is_some() {
             return false;
         }
         if self.debug && entry.debug {
@@ -283,7 +289,8 @@ fn shell_kind(program: &[u8]) -> ShellKind {
 /// 给参数加上 `kind` 对应的 shell 的引号，使它按原样传给程序。
 ///
 /// PowerShell 中的参数一律写成单引号字符串：未加引号的 `,` 构成数组，`@` 开头是展开，`--%`
-/// 之后不再解析。以 `=` 开头的参数也加引号，zsh 会把未加引号的 `=name` 换成程序的路径。
+/// 之后不再解析。旧版本会改变的参数另有写法，见 [`powershell_native`]。以 `=` 开头的参数也加引号，
+/// zsh 会把未加引号的 `=name` 换成程序的路径。
 fn quote(arg: &str, kind: ShellKind) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c);
     if kind != ShellKind::PowerShell
@@ -297,12 +304,19 @@ fn quote(arg: &str, kind: ShellKind) -> String {
         ShellKind::Posix | ShellKind::Wsl => format!("'{}'", arg.replace('\'', r"'\''")),
         ShellKind::Fish => format!("'{}'", fish_single(arg)),
         ShellKind::Nu => format!("\"{}\"", nu_double(arg)),
+        ShellKind::PowerShell
+            if arg.is_empty()
+                || arg.contains('"')
+                || arg.ends_with('\\') && arg.contains(char::is_whitespace) =>
+        {
+            powershell_native(arg)
+        }
         ShellKind::PowerShell => format!("'{}'", powershell_single(arg)),
         ShellKind::Cmd => format!("\"{}\"", msvcrt_quoted(arg)),
     }
 }
 
-/// 返回 cmd 双引号内表示 `text` 的写法。程序按 Microsoft C 运行库的规则拆分命令行：`"` 前的
+/// 返回命令行的双引号内表示 `text` 的写法。程序按 Microsoft C 运行库的规则拆分命令行：`"` 前的
 /// 一串 `\` 要加倍才表示自身，包括结尾的右引号之前的那一串。`"` 本身写成 `""`。
 fn msvcrt_quoted(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len() + 2);
@@ -328,9 +342,21 @@ fn msvcrt_quoted(text: &str) -> String {
     quoted
 }
 
+/// 返回 PowerShell 中把参数 `arg` 原样传给程序的写法，用于旧版本会改变的参数。
+///
+/// PowerShell 7.3 起按原样传递参数，`$PSNativeCommandArgumentPassing` 为真。更早的版本丢弃空参数，
+/// 不转义 `"` 和含空白的参数结尾的 `\`，参数要先写成程序拆分命令行时的写法。由运行命令行的
+/// PowerShell 选择写法。Windows 上 7.3 起的版本对 `.cmd`、`.bat` 等文件和 `cmd` 等少数程序仍丢弃
+/// 空参数，不转义 `"`，这里不处理。
+fn powershell_native(arg: &str) -> String {
+    let plain = powershell_single(arg);
+    let escaped = powershell_single(&msvcrt_quoted(arg));
+    format!("$(if($PSNativeCommandArgumentPassing){{'{plain}'}}else{{'\"{escaped}\"'}})")
+}
+
 /// 返回 PowerShell 单引号内表示 `text` 的写法：PowerShell 把 `'` 与 U+2018 至 U+201B 都当作
 /// 单引号，各自重复一次。
-fn powershell_single(text: &str) -> String {
+pub(super) fn powershell_single(text: &str) -> String {
     let mut literal = String::with_capacity(text.len());
     for c in text.chars() {
         if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
@@ -352,13 +378,34 @@ fn nu_double(text: &str) -> String {
 }
 
 /// 拼出交给 shell 的命令行：命令加上加了引号的参数。
+///
+/// cmd 把未加引号的程序名中的 `/` 当作选项的开头，以 `./` 或 `../` 开头的程序名改用 `\`。
 fn command_line(config: &RunConfig, kind: ShellKind) -> String {
     let mut line = config.command.clone();
+    if kind == ShellKind::Cmd && (line.starts_with("./") || line.starts_with("../")) {
+        let end = line.find(char::is_whitespace).unwrap_or(line.len());
+        line.replace_range(..end, &line[..end].replace('/', "\\"));
+    }
+    let script = kind == ShellKind::PowerShell && names_powershell_script(&config.command);
     for arg in &config.args {
         line.push(' ');
-        line.push_str(&quote(arg, kind));
+        match script {
+            true => line.push_str(&format!("'{}'", powershell_single(arg))),
+            false => line.push_str(&quote(arg, kind)),
+        }
     }
     line
+}
+
+/// 命令 `command` 运行的是否是 `.ps1` 脚本。脚本在 PowerShell 内执行，参数不经命令行拆分，各版本都
+/// 按原样收到。
+fn names_powershell_script(command: &str) -> bool {
+    let command = command.trim_start_matches(|c: char| c == '&' || c.is_whitespace());
+    let program = match command.chars().next() {
+        Some(quote @ ('\'' | '"')) => command[1..].split(quote).next(),
+        _ => command.split_whitespace().next(),
+    };
+    program.is_some_and(|program| program.to_ascii_lowercase().ends_with(".ps1"))
 }
 
 /// 返回启动方式 `launch` 使用的 shell 的类别。
@@ -585,7 +632,7 @@ impl App {
         let sender = self.run.results.0.clone();
         self.spawn_then(UserEvent::RunConfigsLoaded, move || {
             let created = create.map(|folder| {
-                let result = create_run_configs(&folder);
+                let result = create_run_configs(&folder, native_debugger());
                 (folder, result)
             });
             let (list, debug, problems) = load_folders(&folders);
@@ -820,16 +867,15 @@ impl App {
             AlertButton::new(t!("terminal-run-confirm-action")),
             AlertButton::cancel(t!("common-cancel")),
         ];
+        // 运行确认框列出的内容：等待确认期间配置文件可能已修改。
+        let plan = Box::new((entry, stages));
         self.show_alert(&message, &detail, buttons, None, move |index, _| {
-            (index == 0).then(|| UserEvent::RunApproved(Box::new(entry.clone())))
+            (index == 0).then(|| UserEvent::RunApproved(plan.clone()))
         });
     }
 
-    /// 确认框上同意运行 `entry`：记下来，内容不变时不再询问。
-    pub(crate) fn approved_run(&mut self, entry: RunEntry) {
-        let Ok(stages) = self.resolve_entry_stages(&entry) else {
-            return;
-        };
+    /// 确认框上同意按 `stages` 运行 `entry`：记下来，内容不变时不再询问。
+    pub(crate) fn approved_run(&mut self, entry: RunEntry, stages: Vec<Vec<RunEntry>>) {
         let approvals = plan_approvals(&entry, &stages);
         self.update_state(move |state| {
             for (key, approval) in approvals {
@@ -859,7 +905,7 @@ impl App {
             failed: false,
         });
         for sub in first {
-            self.start_run(sub);
+            self.start_run_as(sub, true);
         }
     }
 
@@ -872,15 +918,20 @@ impl App {
         else {
             return;
         };
+        self.finish_compound_step(&run, code != 0 || stopped);
+    }
+
+    /// 复合任务的当前阶段中 `run` 已结束，`failed` 为真时不再启动后面的阶段。
+    fn finish_compound_step(&mut self, run: &RunEntry, failed: bool) {
         let next_stage = {
             let Some(compound) = self.run.compound.as_mut() else {
                 return;
             };
-            let Some(pos) = compound.active.iter().position(|item| item.matches(&run)) else {
+            let Some(pos) = compound.active.iter().position(|item| item.matches(run)) else {
                 return;
             };
             compound.active.remove(pos);
-            if code != 0 || stopped {
+            if failed {
                 compound.failed = true;
                 compound.pending_stages.clear();
             }
@@ -908,6 +959,10 @@ impl App {
 
     /// 按用户的操作启动 `entry`，见 [`App::start_run_as`]。
     pub(in crate::app) fn start_run(&mut self, entry: RunEntry) {
+        // 复合任务等待的终端已经关闭时，单独启动的同一配置退出后不推进该任务。
+        if self.running_config(&entry).is_none() {
+            self.finish_compound_step(&entry, true);
+        }
         self.start_run_as(entry, true);
     }
 
@@ -1259,6 +1314,7 @@ impl App {
         if let Some((command, folder)) = ran {
             self.plugin_command_installed(&command, Some(folder));
         }
+        let lsp = self.lsp_enabled();
         let t = &mut self.terminal;
         let seen = t.group_shown(t.group_at) && t.index_of(id) == Some(t.active);
         let Some(tab) = t.by_id(id).filter(|tab| !tab.stopped) else {
@@ -1268,13 +1324,13 @@ impl App {
         if !seen {
             tab.unseen = Some(code != 0);
         }
-        if let Some(index) = run.install {
-            if self.config.lsp_enabled != Some(true) {
+        if let Some(server) = run.install.clone() {
+            if !lsp {
                 return;
             }
             if code == 0 {
                 let dir = run.folder.clone();
-                self.recheck_lsp_install(index, dir);
+                self.recheck_lsp_install(server, dir);
                 return;
             }
         } else if seen {

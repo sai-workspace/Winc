@@ -12,7 +12,7 @@ pub(in crate::view::terminal) fn draw_cluster(
     clip: Rect,
 ) {
     let attrs = cluster.style.attrs;
-    if attrs.has(Attrs::HIDDEN) || draw_block_element(frame, cluster.base, at, color, clip) {
+    if attrs.has(Attrs::HIDDEN) || draw_cell_graphic(frame, cluster.base, at, color, clip) {
         return;
     }
     let (cell, size) = (app.metrics.terminal_cell, app.fonts.terminal);

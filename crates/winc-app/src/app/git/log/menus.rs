@@ -85,29 +85,35 @@ impl App {
     /// 恢复仓库 `root` 中的文件 `path` 是否可能覆盖未提交的内容：文件有更改、未跟踪、被忽略或有
     /// 未保存的修改，以及仓库的状态未读到或不完整时为真。工作区中已删除的文件没有可覆盖的内容。
     fn restore_overwrites(&self, root: &Path, path: &Path) -> bool {
+        let overlaps = |other: &Path| path.starts_with(other) || other.starts_with(path);
         let changed = self.status_in(root, |status| {
-            let entry =
-                |e: &Entry| path.starts_with(&e.path) && e.unstaged != Some(Change::Deleted);
+            let entry = |e: &Entry| overlaps(&e.path) && e.unstaged != Some(Change::Deleted);
             status.truncated
                 || status.ignored.len() >= STATUS_LIMIT
                 || status.entries.iter().any(entry)
-                || status
-                    .ignored
-                    .iter()
-                    .any(|ignored| path.starts_with(ignored))
+                || status.ignored.iter().any(|ignored| overlaps(ignored))
         });
         let document = self.editor.document_path(path);
         changed.unwrap_or(true)
             || (self.editor.documents.iter())
-                .any(|d| d.path.as_deref() == Some(document.as_path()) && d.is_dirty())
+                .any(|d| d.path.as_ref().is_some_and(|p| p.starts_with(&document)) && d.is_dirty())
     }
 
     /// 把仓库 `root` 中的文件 `path` 恢复为版本 `rev` 的内容到工作区（见 [`Loaded::Restored`]）。
     pub(in crate::app) fn restore_file_from(&mut self, root: PathBuf, rev: String, path: PathBuf) {
-        // 正在进行的后台保存先完成，避免它在恢复之后又写回旧的内容。
-        if !winc_backend::is_remote(&root) {
+        // 正在进行的后台保存先完成，避免它在恢复之后又写回旧的内容。远端的保存在按顺序改动远端
+        // 文件的线程上，恢复经过这个线程之后才开始。
+        if winc_backend::is_remote(&root) {
+            let then = move |app: &mut App, ()| app.restore_in_git(root, rev, path);
+            self.file_work_in_background(Some(Vec::new()), || (), then);
+        } else {
             self.wait_for_saves();
+            self.restore_in_git(root, rev, path);
         }
+    }
+
+    /// 在后台用 `git` 完成 [`App::restore_file_from`] 的恢复。
+    fn restore_in_git(&mut self, root: PathBuf, rev: String, path: PathBuf) {
         let sender = self.git.log.results.0.clone();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let result = tool
@@ -702,13 +708,14 @@ mod tests {
         app.git.status = Some(winc_editor::git::Status {
             entries: vec![
                 entry("modified", Change::Modified),
+                entry("folder/notes", Change::Modified),
                 entry("untracked", Change::Untracked),
                 entry("deleted", Change::Deleted),
             ],
             ignored: vec![root.join("ignored")],
             ..Default::default()
         });
-        for name in ["modified", "untracked/file", "ignored/file"] {
+        for name in ["modified", "folder", "untracked/file", "ignored/file"] {
             assert!(app.restore_overwrites(&root, &root.join(name)), "{name}");
         }
         for name in ["clean", "deleted"] {

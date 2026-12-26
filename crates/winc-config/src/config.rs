@@ -34,7 +34,7 @@ pub use display::{
     BackgroundFit, BracketGuides, CursorStyle, RenderWhitespace, SmoothCaret, SplitPosition,
     TextWidth,
 };
-pub use fields::set_settings_sections;
+pub use fields::add_settings_sections;
 pub use options::*;
 pub use plugins::plugins_dir;
 pub use remote_host::{ForwardPort, RemoteHost};
@@ -231,6 +231,9 @@ pub struct Config {
     pub highlight_active_bracket_pair: Option<bool>,
     /// 差异单栏显示：新旧内容上下排列，默认为否（左右并排）。
     pub diff_inline: Option<bool>,
+    /// 并排的差异在每处改动较短的一侧留空，使未更改的行左右始终在同一排，默认为否（只在视口中线
+    /// 附近对齐）；单栏显示时不起作用。
+    pub diff_align_unchanged: Option<bool>,
     /// 差异中较长的未更改内容折叠为一行，默认为是，关闭后差异打开时就是全部展开的。
     pub diff_collapse_unchanged: Option<bool>,
     /// 差异按缩进启发式切分纯新增/纯删除，默认为是（与 `git diff --indent-heuristic` 一致）。
@@ -244,6 +247,8 @@ pub struct Config {
     pub full_tab_names: Option<bool>,
     /// 在标签栏最左侧显示后退和前进按钮，默认为是。
     pub tab_bar_navigation: Option<bool>,
+    /// 在编辑器标签页上显示关闭按钮，默认为是。
+    pub tab_action_close_visibility: Option<bool>,
     /// 双击编辑器的标签时关闭该标签，不再用于保留预览标签，默认为否。
     pub close_tab_on_double_click: Option<bool>,
     /// 单击当前标签时开始重命名其文件，默认为是，关闭后仍可在标签菜单中选择「重命名…」。
@@ -580,6 +585,8 @@ pub struct Config {
     pub format_commands: BTreeMap<String, String>,
     /// 保存时先修复（在格式化之前），默认为否。
     pub fix_on_save: Option<bool>,
+    /// 保存时由语言服务器整理导入（在修复之后、格式化之前），默认为否。
+    pub organize_imports_on_save: Option<bool>,
     /// 各语言的修复命令，键是语言的 id。
     ///
     /// 没写的语言自动选择工具，值为 [`NO_TOOL`] 的语言不修复。
@@ -595,10 +602,12 @@ pub struct Config {
     /// Agent 默认后端（如 `builtin` / `agy` / `codex` / `claude`）。
     pub agent_backend: Option<String>,
     /// 语言服务器的代码操作、悬停提示等。
+    /// 是否启用语言服务器。没有写明时，有插件或设置提供服务器即启用。
     pub lsp_enabled: Option<bool>,
     /// 是否启用插件模块，默认为否。
     pub plugins_enabled: Option<bool>,
-    /// 是否启用调试模块，默认为否。调试在终端中运行程序，须同时启用终端模块。
+    /// 是否启用调试。没有写明时，有插件或设置提供调试适配器即启用。调试在终端中运行程序，须同时启用
+    /// 终端模块。
     pub debug_enabled: Option<bool>,
     /// 各调试适配器在本机的命令，键是调试配置中 `type` 的值。
     pub debug_adapters: BTreeMap<String, String>,

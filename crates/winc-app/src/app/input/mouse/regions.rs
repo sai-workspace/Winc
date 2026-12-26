@@ -3,6 +3,7 @@
 mod settings;
 
 use super::*;
+use crate::app::diff::SelectUnit;
 use crate::app::editor::definition::PlacesKind;
 use winc_layout::PanelButton;
 
@@ -564,18 +565,23 @@ impl App {
                 self.start_column_select(x, y);
                 return;
             }
+            if count > 1 {
+                self.add_selection_at(pos, SelectUnit::of(count));
+                return;
+            }
             // 添加光标可能滚动视图，按下处的行列在此之前换算。
             let columns = Self::alt_drag_selects_columns()
                 .then(|| self.line_at_units(x.max(l.text.x), y))
                 .flatten();
-            if count == 1 {
-                let before = self.editor.active().map(|d| d.selections().0.len());
-                self.toggle_cursor(pos);
-                // 点在已有的光标上是移除，不继续拖动。
-                let added = self.editor.active().map(|d| d.selections().0.len()) > before;
-                if added && columns.is_none() {
-                    self.start_text_drag(Drag::AddSelect { origin: pos });
-                }
+            let before = self.editor.active().map(|d| d.selections().0.len());
+            self.toggle_cursor(pos);
+            // 点在已有的光标上是移除，不继续拖动。
+            let added = self.editor.active().map(|d| d.selections().0.len()) > before;
+            if added && columns.is_none() {
+                self.start_text_drag(Drag::AddSelect {
+                    unit: SelectUnit::Char,
+                    origin: (pos, pos),
+                });
             }
             if let Some(anchor) = columns {
                 self.start_text_drag(Drag::ColumnClick {

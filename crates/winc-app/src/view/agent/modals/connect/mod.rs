@@ -124,6 +124,7 @@ fn draw_connect_hover_tip(app: &App, frame: &mut cpui_render::Frame<'_>) {
             anchor,
             label,
             crate::app::animation::TipPlace::Below,
+            None,
         )));
     }
 }

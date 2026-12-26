@@ -343,6 +343,11 @@ impl ApplicationHandler<UserEvent> for App {
         }
         #[cfg(not(target_os = "macos"))]
         window.set_visible(true);
+        // X11 上有的窗口管理器忽略窗口显示之前的最大化请求，显示之后再请求一次。
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if frame.is_some_and(|(frame, _)| frame.maximized) {
+            window.set_maximized(true);
+        }
         if std::mem::take(&mut self.opening.fullscreen) {
             self.enter_fullscreen();
         }
@@ -356,9 +361,10 @@ impl ApplicationHandler<UserEvent> for App {
         }
         #[cfg(windows)]
         {
+            let shown = window.clone();
             let redraw = window.clone();
             self.frame.display_link = crate::windows::DisplayLink::new(
-                super::window::frame_interval(&window),
+                move || super::window::frame_interval(&shown),
                 move || {
                     redraw.request_redraw();
                 },
@@ -426,6 +432,16 @@ impl App {
                 let restoring = self.window.minimized && matches!(event, WindowEvent::Resized(_));
                 // 最小化时尺寸为 0：保留此前的排版，还原时按实际尺寸重新排版。
                 if self.note_minimized() {
+                    return;
+                }
+                // 缩放比例改变时窗口的大小仍是原来的，winit 随后设定新的大小并发出 `Resized`，等到
+                // 两者一致时再排版。最大化和全屏的窗口大小不变，没有随后的 `Resized`。
+                #[cfg(windows)]
+                if matches!(event, WindowEvent::ScaleFactorChanged { .. })
+                    && self.window.handle.as_ref().is_some_and(|window| {
+                        !window.is_maximized() && window.fullscreen().is_none()
+                    })
+                {
                     return;
                 }
                 // 按过小的尺寸画出的一帧会在新的大小生效前被系统拉伸到整个窗口，等新的大小再画。
@@ -539,7 +555,7 @@ impl App {
             } => {
                 #[cfg(all(unix, not(target_os = "macos")))]
                 if let Some(window) = self.window.handle.clone() {
-                    let forwarded = crate::x11::xim::key(&window, &event);
+                    let forwarded = crate::x11::xim::key(&window, &event, self.pointer.modifiers);
                     self.poll_xim();
                     if forwarded {
                         return;

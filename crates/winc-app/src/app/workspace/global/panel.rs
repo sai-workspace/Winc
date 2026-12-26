@@ -104,7 +104,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 把侧栏切换到文件树，并把焦点交给文件树（`⇧⌘E`）。
+    /// 把侧栏切换到文件树，并把焦点交给文件树。
     pub(in crate::app) fn show_files(&mut self) {
         self.set_sidebar_view(SidebarView::Files);
 
@@ -114,6 +114,17 @@ impl App {
 
         self.set_focus(Focus::Tree);
         self.request_redraw();
+    }
+
+    /// 切换文件侧栏的显示与隐藏（`⌘1` / `Alt+1`、`⇧⌘E`）：侧栏已显示文件树时收起侧栏，
+    /// 否则切换到文件树并聚焦。
+    pub(in crate::app) fn toggle_files(&mut self) {
+        if self.panels.sidebar.visible && self.panels.sidebar.view == SidebarView::Files {
+            self.toggle_sidebar();
+        } else {
+            self.show_files();
+            self.remember_session();
+        }
     }
 
     /// 把侧栏切换到搜索面板，并把焦点放进查找输入框（`⇧⌘F` / `⇧⌘H`）。
@@ -205,16 +216,33 @@ impl App {
         } else if let Some(root) = root {
             self.panels.global.engine.start(&root, &query, dirty, wake);
         }
+        self.panels.global.search_start = self.panels.global.engine.version();
         self.panels.global.scroll = 0.0;
         self.panels.global.selected = None;
         self.panels.global.rebuild_rows();
         self.request_redraw();
     }
 
-    /// 文件被改名、移动或删除之后调用，有结果时按当前条件重新搜索一遍。
+    /// 文件或目录 `paths` 被改名、移动或删除（`deleted`）之后调用。
     ///
-    /// 结果中仍记录着旧路径：点击会打开不存在的文件，替换也会作用到旧路径上。
+    /// 结果中仍记录着旧路径：点击会打开不存在的文件，替换也会作用到旧路径上。不涉及结果中的文件
+    /// 时不处理，删除时只移除其中的结果，其余情况重新搜索一遍。
+    pub(in crate::app) fn result_paths_changed(&mut self, paths: &[PathBuf], deleted: bool) {
+        self.search_dialog.outdated |= self.search_dialog.engine.lists_under(paths);
+        if !self.panels.global.engine.lists_under(paths) {
+            return;
+        }
+        let selected = self.panels.global.selected_row();
+        if deleted && self.panels.global.engine.remove_under(paths) {
+            self.engine_results_changed(selected);
+        } else {
+            self.files_changed_under_results();
+        }
+    }
+
+    /// 不能确定哪些文件有变化时调用，有结果时按当前条件重新搜索一遍。
     pub(in crate::app) fn files_changed_under_results(&mut self) {
+        self.search_dialog.outdated = true;
         if self.panels.global.engine.query().is_some() {
             self.run_global_search();
         }
@@ -376,6 +404,8 @@ impl App {
 
                 if g.details_open {
                     self.set_focus(Focus::GlobalInclude);
+                } else if matches!(self.focus, Focus::GlobalInclude | Focus::GlobalExclude) {
+                    self.set_focus(Focus::GlobalQuery);
                 }
             }
             PanelButton::ReplaceAll => self.ask_replace_all(),

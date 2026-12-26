@@ -168,6 +168,8 @@ pub enum Setting {
     LineNumbers,
     /// 差异单栏显示。
     DiffInline,
+    /// 并排的差异中未更改的行左右始终在同一排（`editor.diffAlignUnchanged`）。
+    DiffAlign,
     /// 差异中折叠较长的未更改内容。
     DiffCollapse,
     /// 差异按缩进启发式切分纯新增/纯删除（`editor.diffIndentHeuristic`）。
@@ -190,6 +192,8 @@ pub enum Setting {
     FullTabNames,
     /// 在标签栏最左侧显示后退和前进按钮（`editor.tabBarNavigation`）。
     TabBarNavigation,
+    /// 在编辑器标签页上显示关闭按钮（`editor.tabActionCloseVisibility`）。
+    TabActionCloseVisibility,
     /// 双击编辑器的标签时关闭该标签（`editor.closeTabOnDoubleClick`）。
     CloseTabOnDoubleClick,
     /// 单击当前标签时重命名其文件（`editor.renameOnTabClick`）。
@@ -320,6 +324,8 @@ pub enum Setting {
     FormatOnSave,
     /// 保存时修复问题。
     FixOnSave,
+    /// 保存时整理导入。
+    OrganizeImportsOnSave,
     /// 保存时跳过的语言。
     SkipOnSave,
     /// 某种语言（语言 id）的格式化命令。
@@ -334,8 +340,6 @@ pub enum Setting {
     LspInitializeTimeout,
     /// 某种语言（语言 id）的第几个语言服务器（从 0 起，0 为主服务器）的命令。
     LspCommand(&'static str, usize),
-    /// 语言服务器一组下面的「添加语言…」。
-    AddLspLanguage,
     /// 某种语言（语言 id）的修复命令。
     FixCommand(&'static str),
     /// 格式化工具一组下面的「添加语言…」。
@@ -489,12 +493,8 @@ pub enum Setting {
     TerminalModule,
     /// 远程模块的开关。
     RemoteModule,
-    /// 语言服务器模块的开关（`lsp.enabled`）。
-    LspModule,
     /// 插件模块的开关。
     PluginsModule,
-    /// 调试模块的开关。
-    DebugModule,
     /// 一个内置调试适配器在本机的命令（`debug.adapters` 中的一项）。
     DebugAdapter(&'static str),
     /// 选择安装来源。
@@ -539,8 +539,8 @@ pub enum Setting {
     PluginShown(usize, usize),
     /// 插件设置页「打开文件」一组的一行：插件序号，行号。开关控制是否用这个页面打开匹配的文件。
     PluginFilePage(usize, usize),
-    /// 插件设置所在的插件、设置序号与类型。
-    PluginValue(usize, usize, winc_config::plugin::SettingType),
+    /// 插件设置所在的插件、设置序号、类型与这一行所在的页：插件页或语言服务器页。
+    PluginValue(usize, usize, winc_config::plugin::SettingType, SettingsPage),
     /// 插件记住的运行时输入为空时的提示行。
     PluginRememberedEmpty(usize),
     /// 插件记住的一条运行时输入（插件序号与列表序号）。
@@ -595,8 +595,10 @@ pub enum Setting {
     FileAssociations,
     /// 登记 Winc 并打开 Windows 的「默认应用」设置页（Windows）。
     DefaultApps,
-    /// 把配置文件导出为一个文件。
+    /// 打开全局配置文件（`config.json`）。
     OpenConfig,
+    /// 打开或新建当前项目的配置文件（`.winc/config.json`）。
+    OpenProjectConfig,
     /// 导出设置。
     ExportSettings,
     /// 用导出的文件替换当前的配置。
@@ -615,12 +617,7 @@ impl Setting {
     /// 名称或说明中是否含有 `query`；`query` 须已去掉首尾空白并转为小写，比较时不区分大小写。
     pub fn matches(self, query: &str) -> bool {
         let has = |text: &str| text.to_lowercase().contains(query);
-        // 语言服务器的一行同样按内置服务器的名称查找。
-        let server = match self {
-            Setting::LspCommand(id, _) => winc_lsp::servers_for(id).any(|server| has(server.name)),
-            _ => false,
-        };
-        server || has(self.label()) || self.description().is_some_and(|text| has(&text))
+        has(self.label()) || self.description().is_some_and(|text| has(&text))
     }
 
     /// 返回搜索 `query` 时列出的设置项，顺序与搜索结果中从上到下的顺序相同（见

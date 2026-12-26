@@ -394,7 +394,7 @@ fn model_chip_hover_tooltip_includes_maker_group() {
     paint(&mut app);
     {
         let last = app.overlays.tooltip.last.borrow();
-        let (_, tip, _) = last.as_ref().expect("应渲染模型胶囊悬停提示");
+        let (_, tip, _, _) = last.as_ref().expect("应渲染模型胶囊悬停提示");
         assert!(
             tip.starts_with("OpenAI · GPT-6 Luna Decision"),
             "悬停提示应带原厂分组名称，实际为: {tip}"

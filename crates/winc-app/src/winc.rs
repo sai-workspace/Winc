@@ -179,6 +179,8 @@ pub struct Shared {
     pub(crate) lsp: Rc<RefCell<crate::app::lsp::Hub>>,
     /// 各窗口共同使用的语言服务器许可。
     pub(crate) lsp_policy: crate::app::lsp::Policy,
+    /// 各窗口共用的官方插件安装进度。
+    pub(crate) official: crate::app::plugins::OfficialInstalls,
     /// 各窗口共用的保存后命令运行记录。
     pub(crate) plugin_save_runs: RefCell<crate::app::plugins::save_commands::SaveRuns>,
     /// 各窗口打开的目录；每处理完一个事件刷新一次。
@@ -246,6 +248,29 @@ pub(crate) fn real_path(path: &Path) -> PathBuf {
 }
 
 impl Shared {
+    /// WSL 发行版中的文件 `path`（`\\wsl.localhost\…`）位于经连接打开的目录中时，返回它在该连接上的
+    /// 路径，使它与从文件树打开的是同一个文档。`window` 有值时只看该窗口的目录。
+    ///
+    /// 没有连接、文件不在打开的目录中，以及 `path` 是目录或项目文件时返回 `None`。
+    pub(crate) fn wsl_project_file(
+        &self,
+        path: &Path,
+        window: Option<WindowKey>,
+    ) -> Option<PathBuf> {
+        let place = winc_editor::wsl::locate_here(path)?;
+        let target = winc_backend::Target::wsl(&place.distro)?;
+        let file = winc_backend::virtual_path(&target, place.path.as_bytes());
+        let (roots, extra) = (self.roots.borrow(), self.extra.borrow());
+        let inside = (roots.iter().chain(extra.iter())).any(|(key, root)| {
+            window.is_none_or(|window| window == *key) && file.starts_with(root)
+        });
+        let opens = inside
+            && winc_backend::remote::is_connected(&target)
+            && winc_config::project_kind(path).is_none()
+            && !winc_backend::fs::is_dir(path);
+        opens.then_some(file)
+    }
+
     /// 首次从启动状态取得许可；之后所有窗口共用同一份内存状态。
     pub(crate) fn lsp_policy(&self, state: &State) -> &RefCell<winc_config::LspState> {
         self.lsp_policy.state(&state.lsp)
@@ -432,8 +457,8 @@ pub struct Winc {
     launches: Option<(Listener, Option<AppLock>)>,
     /// 文件树中拖动的各项此刻经过的其他窗口（见 [`Request::DragOver`]）；没有时为 `None`。
     dragged_over: Option<WindowKey>,
-    /// 运行期间上一次记入状态文件的各窗口的目录，当前窗口的在最前（见 [`Winc::record_windows`]）。
-    recorded_windows: Vec<PathBuf>,
+    /// 运行期间上一次记入状态文件的窗口目录与无目录窗口现场（见 [`Winc::record_windows`]）。
+    recorded_windows: Option<quit::RecordedWindows>,
 }
 
 impl Winc {
@@ -461,7 +486,7 @@ impl Winc {
             left_screen: false,
             launches: None,
             dragged_over: None,
-            recorded_windows: Vec::new(),
+            recorded_windows: None,
         }
     }
 
@@ -550,15 +575,16 @@ impl Winc {
     pub fn add(&mut self, key: WindowKey, mut app: App) {
         if let Some(source) = self.active_key().and_then(|key| self.by_key(key)) {
             app.config_notice(source.user_config_problems());
-        }
-        if app.plugins_enabled()
-            && let Some(catalog) = &self.plugin_catalog
-        {
-            app.receive_plugins(Some(Arc::clone(catalog)));
+            app.inherit_config(source);
         }
         app.link.key = Some(key);
         app.link.shared = Rc::clone(&self.shared);
         self.shared.lsp_policy(&app.state);
+        if app.plugins_wanted()
+            && let Some(catalog) = &self.plugin_catalog
+        {
+            app.receive_plugins(Some(Arc::clone(catalog)));
+        }
         app.ask_on_quit = Arc::clone(&self.shared.ask_on_quit);
         (app.clipboard).share_writes(Arc::clone(&self.shared.clipboard_writes));
         self.active.get_or_insert(key);
@@ -714,7 +740,10 @@ impl ApplicationHandler<Envelope> for Winc {
             UserEvent::PluginsLoaded(started, seq, catalog) => {
                 self.apply_plugins(started, seq, catalog)
             }
-            UserEvent::RefreshPlugins => self.refresh_plugin_watch(),
+            UserEvent::RefreshPlugins => drop(self.refresh_plugin_watch()),
+            UserEvent::OfficialPlugin(id, outcome, notify) => {
+                self.official_plugin_checked(envelope.to, id, outcome, notify);
+            }
             UserEvent::PluginOperation(result) => {
                 self.deliver_plugin_operation(envelope.to, None, *result);
             }

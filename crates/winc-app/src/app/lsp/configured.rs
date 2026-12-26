@@ -8,6 +8,7 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use winc_backend::fs::Metadata;
+use winc_config::plugin::{self, PROJECT_PYTHON, fill, server_name};
 use winc_config::{ConfigProblem, Json, LspOptionsError, LspServer, project_config_path};
 
 use super::*;
@@ -566,19 +567,20 @@ impl App {
 pub(super) enum ProjectSelection {
     /// 找到了指定名称的命令，直接使用。
     Named(winc_config::LspCommand),
-    /// 值为 [`winc_config::ENVIRONMENT_SELECT`]：在项目目录中查找内置服务器。
+    /// 值为 [`winc_config::ENVIRONMENT_SELECT`]：在项目目录中查找服务器。
     Environment,
-    /// 名称无法匹配任何命令或内置服务器，降级并附带警告文本。
+    /// 名称无法匹配任何命令或服务器，降级并附带警告文本。
     Unknown(String),
 }
 
 /// 解析 `lsp.select` 的值：
 ///
 /// - `"environment"` 返回 [`ProjectSelection::Environment`]。
-/// - 其他值在用户已配置的命令中按程序名匹配，未配置命令时在内置服务器表中查找；找到返回
+/// - 其他值在用户已配置的命令中按程序名匹配，未配置命令时在 `servers` 中查找，找到返回
 ///   [`ProjectSelection::Named`]，找不到返回 [`ProjectSelection::Unknown`] 并附带警告文本，
 ///   此时调用方应降级到默认查找链（不阻断 LSP 功能）。
 pub(super) fn select_command(
+    servers: &plugin::Servers,
     language: &str,
     name: &str,
     configured: Option<&[winc_config::LspCommand]>,
@@ -597,9 +599,9 @@ pub(super) fn select_command(
             })
             .cloned()
     } else {
-        winc_lsp::servers_for(language)
+        (servers.for_language(language))
             .find(|server| server.name == name)
-            .map(|server| server.command_line().into())
+            .map(|server| super::catalog::command(server))
     };
     match command {
         Some(cmd) => ProjectSelection::Named(cmd),
@@ -609,22 +611,6 @@ pub(super) fn select_command(
             language = language
         )),
     }
-}
-
-/// 返回程序 `program` 在 `lsp.servers` 中的名字：文件名去掉 Windows 的可执行扩展名，例如
-/// `clangd.exe` 为 `clangd`。
-pub(super) fn server_name(program: &Path) -> String {
-    let name = program.file_name().unwrap_or(program.as_os_str());
-    let name = name.to_string_lossy();
-    // Windows 远端返回的路径在本机也可能以反斜杠分隔。
-    let name = name.rsplit('\\').next().unwrap_or(&name);
-    let stem = name.rsplit_once('.').and_then(|(stem, extension)| {
-        ["exe", "cmd", "bat"]
-            .iter()
-            .any(|known| extension.eq_ignore_ascii_case(known))
-            .then_some(stem)
-    });
-    stem.unwrap_or(name).to_owned()
 }
 
 /// 返回设置 `servers` 中给程序 `program` 的初始化选项（JSON 原文）和环境变量。
@@ -643,16 +629,6 @@ fn launch_of(servers: &Servers, key: &ServerKey) -> (Option<String>, Vec<(String
         }
     }
     (options, env.into_iter().collect())
-}
-
-/// 内置服务器需要默认开启的初始化选项，用户与项目设置可以覆盖。
-fn default_initialization_options(server: &str) -> Option<Json> {
-    match server {
-        // gopls 在 initialize 阶段依据 initializationOptions.semanticTokens 决定是否声明
-        // semanticTokensProvider，仅通过 workspace/configuration 无法开启静态语义标记。
-        "gopls" => Some(Json::object([("semanticTokens", Json::Bool(true))])),
-        _ => None,
-    }
 }
 
 /// 在本机或 WSL 目录 `dir` 中查找 `.venv` / `venv` 虚拟环境的解释器，返回其主机路径。
@@ -683,58 +659,33 @@ pub(super) fn venv_python_in(dir: &Path) -> Option<String> {
     None
 }
 
-/// 内置服务器需要默认开启的选项，用户与项目设置可以覆盖。
-fn default_settings(server: &str, python: impl FnOnce() -> Option<String>) -> Option<Json> {
-    match server {
-        // gopls 启动后会通过 workspace/configuration 查询 gopls 节，需同步保持默认开启。
-        "gopls" => Some(Json::object([(
-            "gopls",
-            Json::object([("semanticTokens", Json::Bool(true))]),
-        )])),
-        // Pyright 系列不会自动发现项目虚拟环境，需通过 `python.pythonPath` 告知解释器路径。
-        "pyright-langserver" | "basedpyright-langserver" => python().map(|path| {
-            Json::object([("python", Json::object([("pythonPath", Json::String(path))]))])
-        }),
-        // ty 通过 `ty.configuration.environment.python` 使用选中的 Python 解释器。
-        "ty" => python().map(|path| {
-            Json::object([(
-                "ty",
-                Json::object([(
-                    "configuration",
-                    Json::object([(
-                        "environment",
-                        Json::object([("python", Json::String(path))]),
-                    )]),
-                )]),
-            )])
-        }),
-        // pylsp 经 jedi 插件读取 `pylsp.plugins.jedi.environment` 使用项目解释器。
-        "pylsp" => python().map(|path| {
-            Json::object([(
-                "pylsp",
-                Json::object([(
-                    "plugins",
-                    Json::object([("jedi", Json::object([("environment", Json::String(path))]))]),
-                )]),
-            )])
-        }),
-        _ => None,
-    }
+/// 返回 `known` 中服务器 `key` 的默认初始化选项，引用项目的 Python 解释器时调用 `python` 解析。
+pub(super) fn default_initialization(
+    known: &plugin::Servers,
+    key: &ServerKey,
+    mut python: impl FnMut() -> Option<String>,
+) -> Option<Json> {
+    let name = server_name(&key.program);
+    let default = (known.named(&name)).find_map(|server| server.initialization_options.as_ref())?;
+    fill(default, PROJECT_PYTHON, &mut python)
 }
 
-/// 返回设置 `servers` 中给服务器 `key` 的 `settings`（JSON 原文）。
+/// 返回设置 `servers` 中给服务器 `key` 的 `settings`（JSON 原文），合并在 `known` 中的默认值之上。
 ///
-/// 仅对内置 Python 语言服务器（Pyright 系列、ty、pylsp）惰性调用 `python` 解析默认解释器
-/// （主机路径），用户与项目显式配置优先。
+/// 默认值引用项目的 Python 解释器时才调用 `python` 解析（主机路径），用户与项目显式配置优先。
 pub(super) fn settings_of(
+    known: &plugin::Servers,
     servers: &Servers,
     key: &ServerKey,
-    python: impl FnOnce() -> Option<String>,
+    mut python: impl FnMut() -> Option<String>,
 ) -> Option<String> {
     let name = server_name(&key.program);
     let user = servers.get(&name).and_then(|s| s.settings.as_ref());
     let project = key.project.as_ref().and_then(|p| p.settings.as_ref());
-    let Some(mut value) = default_settings(&name, python) else {
+    let default = known
+        .named(&name)
+        .find_map(|server| server.settings.as_ref());
+    let Some(mut value) = default.and_then(|value| fill(value, PROJECT_PYTHON, &mut python)) else {
         return combined(user, project);
     };
     for source in [user, project].into_iter().flatten() {
@@ -763,12 +714,12 @@ impl ServerKey {
         self.user_options == options && self.env == env
     }
 
-    /// 返回初始化请求中的选项（JSON 原文）：内置默认值、Winc 自己的选项（如 Vue 插件）与用户选项合并。
+    /// 返回初始化请求中的选项（JSON 原文）：插件声明的默认值 `default`、使服务器互相配合的选项
+    /// 与用户选项合并。
     ///
-    /// 同名键优先保留用户的值；都是数组时合在一起，用户的在前，使用户加的插件与 Vue 插件
-    /// 同时加载。
-    pub(super) fn initialization_options(&self) -> Option<String> {
-        let default = default_initialization_options(&server_name(&self.program));
+    /// 同名键优先保留用户的值，都是数组时合在一起，用户的在前，使用户加的插件与配合的
+    /// 服务器的插件同时加载。
+    pub(super) fn initialization_options(&self, default: Option<Json>) -> Option<String> {
         let Some(user) = &self.user_options else {
             return match (default, &self.options) {
                 (None, own) => own.clone(),

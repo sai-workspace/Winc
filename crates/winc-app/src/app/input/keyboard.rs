@@ -70,6 +70,8 @@ impl App {
     /// 处理顺序：取消文件树拖动、关闭「⋯」菜单、设置浮层（模态）、键位表中的快捷键，
     /// 最后按焦点分发。
     pub(in crate::app) fn on_key(&mut self, event: &KeyEvent) {
+        let composed = ime::composed_with_space(event, self.pointer.modifiers);
+        let event = composed.as_ref().unwrap_or(event);
         self.key_pressed(event);
         self.settle_tree();
         if self.plugins.is_some()
@@ -88,7 +90,8 @@ impl App {
         }
         self.clear_ime_empty_wait();
         // 模态提示框先于下层的筛选、取色和拖动处理按键。
-        let cmd = self.command_held();
+        let altgr = self.types_altgr(event);
+        let cmd = self.command_held() && !altgr;
         if self.alert_key(&event.logical_key, cmd) || self.lsp_tip_key(event) {
             return;
         }
@@ -119,9 +122,7 @@ impl App {
         {
             return;
         }
-        if self.preview.table_layout.filter_popover.is_some()
-            && self.table_filter_key(&event.logical_key, cmd)
-        {
+        if self.table_filter_takes_input() && self.table_filter_key(&event.logical_key, cmd) {
             return;
         }
         self.dismiss_hover_card();
@@ -219,22 +220,25 @@ impl App {
         // 链接地址的补全列表开着时，选择、写入和关掉列表的键先给它。
         if self.suggest_key(&event.logical_key)
             || matches!(event.logical_key, Key::Named(NamedKey::Escape))
-                && (self.escape_lsp_completion() || self.dismiss_lsp_signature())
+                && self.dismiss_editor_completion_on_escape()
         {
             return;
         }
-        self.code_editor_key(&event.logical_key, event.physical_key);
+        self.code_editor_key(&event.logical_key, event.physical_key, altgr);
 
         // Vim 模式开启时，编辑区的按键先交给 Vim 层，列表中的移动按键换成方向键；Vim 层不处理
         // 的按键继续按原有的顺序处理。
         // 两步组合键的第二步仍由键位表处理；Vim 没有带 `Alt` 的命令，应用绑定的 `Alt` 组合归应用。
-        // 就地重命名期间按键照常输入，不交给 Vim 层。
+        // 就地重命名期间按键照常输入，不交给 Vim 层。插件预览中只有焦点所在的树形列表使用列表
+        // 按键。
+        let preview = self.preview_has_focus();
         if self.vim.is_some()
-            && !self.preview_has_focus()
             && !self.lsp_renaming()
             && self.input.pending_chord.is_none()
             && !self.alt_shortcut(event, &base)
-            && (self.vim_key_event(event) || self.vim_list_key(&event.logical_key, &base))
+            && (!preview && self.vim_key_event(event)
+                || (!preview || self.page_tree_focused())
+                    && self.vim_list_key(&event.logical_key, &base))
         {
             return;
         }
@@ -273,7 +277,7 @@ impl App {
             | Focus::PluginSearch
             | Focus::Dialog
             | Focus::PluginInput => {}
-            Focus::Tree => self.on_key_tree(&event.logical_key),
+            Focus::Tree => self.on_key_tree(&event.logical_key, altgr),
             Focus::TreeFilter => self.on_key_tree_filter(event, &base, cmd),
             Focus::GlobalQuery
             | Focus::GlobalReplace
@@ -383,6 +387,20 @@ impl App {
             return None;
         }
         Stroke::from_event(key, base, physical, location, self.pointer.modifiers)
+    }
+
+    /// Windows 上按键 `event` 是否为以左侧的 `Ctrl`+`Alt` 代替 `AltGr` 键入的字符。没有绑定快捷键的
+    /// 这种组合按输入处理，两个修饰键不起作用。
+    ///
+    /// 只计入与不含修饰键时不同的可见字符，不区分二者的布局上的组合不算输入。
+    pub(in crate::app) fn types_altgr(&self, event: &KeyEvent) -> bool {
+        cfg!(windows)
+            && self.pointer.modifiers.control_key()
+            && self.pointer.modifiers.alt_key()
+            && event.text.as_deref().is_some_and(|text| {
+                !text.chars().any(char::is_control)
+                    && event.key_without_modifiers().to_text() != Some(text)
+            })
     }
 
     /// 按键 `event` 是否为应用在当前上下文中绑定的 `Alt` 组合；`Ctrl`+`Alt`（AltGr）不算。
@@ -996,14 +1014,7 @@ impl App {
 
     /// 处理对话框自身响应的按键（见 [`App::on_key_dialog`]）；按键须交给名称输入框时返回 `false`。
     pub(in crate::app) fn dialog_key(&mut self, key: &Key, base: &str, cmd: bool) -> bool {
-        let on_name = self.overlays.form_dialog.as_ref().is_none_or(|d| {
-            matches!(
-                d.focus,
-                winc_layout::DialogPart::Branch
-                    | winc_layout::DialogPart::Second
-                    | winc_layout::DialogPart::Third
-            )
-        });
+        let on_name = self.dialog_text_focused();
         // 交互式变基的信息框是多行的：回车换行，⌘回车开始变基。
         let multiline = on_name
             && (self.overlays.form_dialog.as_ref())
@@ -1290,11 +1301,11 @@ impl App {
     /// 按住 `⇧` 时均扩展选区；`←` `→` 折叠、展开或跳到上一级目录；键入字母、数字跳到名称以其
     /// 开头的行（见 [`TYPE_RESET`]）；`Esc` 先将多选收回为当前行，再次按下时回到编辑区。
     /// 打开、重命名、删除在键位表中定义。
-    pub(in crate::app) fn on_key_tree(&mut self, key: &Key) {
+    pub(in crate::app) fn on_key_tree(&mut self, key: &Key, altgr: bool) {
         let shift = self.pointer.modifiers.shift_key();
-        let plain = !(self.pointer.modifiers.super_key()
-            || self.pointer.modifiers.control_key()
-            || self.pointer.modifiers.alt_key());
+        let plain = !self.pointer.modifiers.super_key()
+            && (altgr
+                || !(self.pointer.modifiers.control_key() || self.pointer.modifiers.alt_key()));
         // 翻一屏移动的行数为可见整行数减一，翻页后原来的最后一行仍然可见。
         let page = ((self.layout.tree.h / winc_theme::TREE_ROW).floor() as usize)
             .saturating_sub(1)
@@ -1307,6 +1318,10 @@ impl App {
         let count = ws.rows().len();
 
         if count == 0 {
+            // 过滤后一行也没有时，`Esc` 同样关掉过滤框。
+            if matches!(key, Key::Named(NamedKey::Escape)) {
+                self.close_tree_filter();
+            }
             return;
         }
 

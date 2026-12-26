@@ -66,7 +66,11 @@ pub(super) fn draw_row(
             .map_or("", |(name, _)| name.as_str()),
         _ => plugin_value.map_or_else(|| row.setting.label(), |value| value.title.as_str()),
     };
-    let indent = if searching && plugin_value.is_some() {
+    let indent = if searching
+        && matches!(
+            row.setting,
+            Setting::PluginValue(.., winc_layout::SettingsPage::Plugins)
+        ) {
         PLUGIN_SETTING_INDENT
     } else {
         0.0
@@ -245,6 +249,7 @@ pub(super) fn draw_row(
             if matches!(
                 row.setting,
                 Setting::OpenConfig
+                    | Setting::OpenProjectConfig
                     | Setting::DefaultApps
                     | Setting::ExportSettings
                     | Setting::ImportSettings
@@ -258,7 +263,9 @@ pub(super) fn draw_row(
             ) =>
         {
             let label = match row.setting {
-                Setting::OpenConfig => t!("settings-open-config-button"),
+                Setting::OpenConfig | Setting::OpenProjectConfig => {
+                    t!("settings-open-config-button")
+                }
                 Setting::DefaultApps => t!("settings-default-apps-button"),
                 Setting::ExportSettings => t!("settings-export-button"),
                 Setting::ImportSettings => t!("settings-import-button"),
@@ -423,7 +430,7 @@ fn draw_reset(
     }
     let p = &*app.palette;
     let hovered = app.settings.hover == Some(SettingsPart::Reset(setting));
-    let focused = matches!(setting, Setting::PluginValue(plugin, index, kind)
+    let focused = matches!(setting, Setting::PluginValue(plugin, index, kind, SettingsPage::Plugins)
         if app.settings.keyboard && app.focus == Focus::Settings
             && app.settings.selected == Setting::PluginReset(plugin, index, kind));
     let color = if hovered || focused {

@@ -415,8 +415,10 @@ impl LineWindow {
     }
 }
 
-/// 行内窗口缓存的键：（行号，版本号，断行宽度，列宽规则，第一块，最后一块）。
-pub(crate) type WindowKey = (usize, u64, usize, CellRule, usize, usize);
+/// 行内窗口缓存的键：（行号，版本号，断行宽度，列宽规则，第一块，最后一块，索引的字符数）。
+///
+/// 预先断行时只索引长行的开头，与完整结果的字符数不同。没有行内索引的行，字符数为 0。
+pub(crate) type WindowKey = (usize, u64, usize, CellRule, usize, usize, usize);
 
 impl Document {
     /// 当前文档的全文断行是否改走后台任务（大文件或行数达到 [`WRAP_ASYNC_LINES`] 的 `Rope` 文档）。
@@ -564,6 +566,7 @@ impl Document {
             rule: result.key.rule,
             limit,
             extra: result.rows.extra,
+            parked_rows: None,
             long: result.rows.long,
             partial: false,
             revision: result.key.revision,
@@ -642,6 +645,7 @@ impl Document {
             rule: key.rule,
             limit: self.wrap_limit(),
             extra: preview.extra,
+            parked_rows: None,
             long: preview.long,
             partial: true,
             revision: key.revision,
@@ -675,7 +679,8 @@ impl Document {
         let blocks = stops.len();
         let last = (parts.end.max(parts.start + 1) - 1) / ROW_STRIDE;
         let (first, last) = ((parts.start / ROW_STRIDE).min(blocks), last.min(blocks));
-        let key = (line, self.revision, wrap.width, wrap.rule, first, last);
+        let len = long.map_or(0, |l| l.len);
+        let key = (line, self.revision, wrap.width, wrap.rule, first, last, len);
         let mut cache = self
             .windows
             .lock()

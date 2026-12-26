@@ -418,7 +418,7 @@ fn draw_header(
         t!("git-log-loading-target", count = count)
     } else if view.stale && !quiet {
         t!("git-log-refreshing").to_owned()
-    } else if app.git.log.loading(view) && count == 0 {
+    } else if view.is_loading() && count == 0 {
         if quiet {
             String::new()
         } else {
@@ -580,8 +580,8 @@ fn draw_rail(
 fn file_chip(app: &App, frame: &mut Frame<'_>, query: &LogQuery) -> Option<(String, f32)> {
     let path = query.path.as_ref()?;
     let root = app.git.root.as_deref();
-    let shown = root.and_then(|r| path.strip_prefix(r).ok()).unwrap_or(path);
-    let text = t!("git-log-filter-file", path = shown.to_string_lossy());
+    let shown = winc_editor::display_path(path, root);
+    let text = t!("git-log-filter-file", path = shown);
     let w = frame
         .measure(Font::ui(app.fonts.ui_small), &text)
         .min(320.0)
@@ -801,8 +801,8 @@ fn draw_list(
         let (title, detail) = match &view.error {
             Some(e) => (t!("git-log-error"), Some(e.as_str())),
             // 开始读取时保持空白，超过 `LOADING_DELAY`（300 ms）仍未返回才显示提示。
-            None if app.git.log.loading(view) && app.log_list_quiet() => return,
-            None if app.git.log.loading(view) => (t!("git-log-loading-commits"), None),
+            None if view.is_loading() && app.log_list_quiet() => return,
+            None if view.is_loading() => (t!("git-log-loading-commits"), None),
             None if view.query.filtered() => (
                 t!("git-log-no-matches"),
                 Some(t!("git-log-no-matches-detail")),

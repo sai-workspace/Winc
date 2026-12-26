@@ -12,6 +12,7 @@
 #[path = "conpty/api.rs"]
 mod api;
 
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -22,7 +23,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
-use windows_sys::Win32::System::Console::{COORD, HPCON};
+use windows_sys::Win32::System::Console::{COORD, HPCON, SetConsoleCtrlHandler};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -84,7 +85,7 @@ const WRITE_CHUNK: usize = 64 << 10;
 #[derive(Default)]
 struct Pending {
     /// 读线程读到的、还没取走的字节。
-    bytes: Vec<u8>,
+    bytes: VecDeque<u8>,
     /// 读到了结尾（管道的另一端都关了）或出错。
     closed: bool,
     /// 不会再有人来取：读线程读到的直接丢弃，只为不让写的一端停住。
@@ -193,6 +194,12 @@ impl Pty {
     pub fn has_output(&self) -> bool {
         let pending = self.output.lock();
         !pending.bytes.is_empty() || pending.closed
+    }
+
+    /// 标签移除后唤醒等候缓冲区腾出空间的读线程，让它继续读到管道关闭。
+    pub fn abandon_output(&self) {
+        self.output.lock().abandoned = true;
+        self.output.room.notify_all();
     }
 
     /// 把 `buf` 开头最多 [`WRITE_CHUNK`] 个字节交给写线程，返回交出的个数；不等它写完，
@@ -329,8 +336,7 @@ impl Drop for Pty {
             .unwrap_or_else(PoisonError::into_inner)
             .1 = true;
         self.input.ready.notify_one();
-        self.output.lock().abandoned = true;
-        self.output.room.notify_all();
+        self.abandon_output();
     }
 }
 
@@ -410,6 +416,14 @@ fn stdin() -> &'static Arc<Buffer> {
     STDIN.get_or_init(Arc::default)
 }
 
+/// 恢复本进程对 Ctrl+C 的处理，之后启动的 shell 及其中的程序继承这一设置。
+///
+/// 从命令行启动的主程序位于新的进程组，其中的进程及其子进程默认忽略 Ctrl+C。
+pub fn restore_ctrl_c() {
+    // SAFETY: 处理函数为空时只设置本进程的忽略标志，不传递指针。
+    unsafe { SetConsoleCtrlHandler(None, 0) };
+}
+
 /// 开始在后台读 stdin（主程序的消息）。
 pub fn read_stdin_in_background() {
     read_in_background(io::stdin(), stdin().clone());
@@ -440,9 +454,7 @@ fn take(buffer: &Buffer, buf: &mut [u8]) -> io::Result<usize> {
             Err(io::ErrorKind::WouldBlock.into())
         };
     }
-    let n = buf.len().min(pending.bytes.len());
-    buf[..n].copy_from_slice(&pending.bytes[..n]);
-    pending.bytes.drain(..n);
+    let n = pending.bytes.read(buf)?;
     buffer.room.notify_all();
     Ok(n)
 }
@@ -459,7 +471,7 @@ fn read_in_background(mut source: impl Read + Send + 'static, buffer: Arc<Buffer
             let read = source.read(&mut buf);
             let mut shared = buffer.lock();
             match read {
-                Ok(n) if n > 0 && !shared.abandoned => shared.bytes.extend_from_slice(&buf[..n]),
+                Ok(n) if n > 0 && !shared.abandoned => shared.bytes.extend(&buf[..n]),
                 Ok(n) if n > 0 => continue,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 _ => {

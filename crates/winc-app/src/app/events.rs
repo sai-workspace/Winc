@@ -34,6 +34,10 @@ pub enum UserEvent {
     ),
     /// 后台启动浏览器的结果以及打开网页时是否有未保存的修改。
     BrowserOpened(std::io::Result<()>, bool),
+    /// 后台检查远端终端链接是否为目录的结果。
+    TerminalLinkResolved(PathBuf, bool),
+    /// 后台准备远端项目配置文件（`.winc/config.json`）的结果：成功时指示是否为新建，失败时为原因。
+    ProjectConfigReady(PathBuf, Result<bool, String>),
     /// 全局搜索产生了新结果，或已搜索完成。
     Searched,
     /// 快速打开的文件索引已建好。
@@ -107,6 +111,8 @@ pub enum UserEvent {
     PluginsLoaded(Instant, u64, Arc<plugins::PluginCatalog>),
     /// 本机插件目录需要重新读取。
     RefreshPlugins,
+    /// 后台安装标识为首项的官方插件的结果，末项为失败时是否提示用户。
+    OfficialPlugin(&'static str, plugins::OfficialOutcome, bool),
     /// 后台插件命令已结束。
     PluginCommandFinished(Box<plugins::background::PluginCommandFinished>),
     /// 后台插件命令运行途中有了待写入输出记录的行。
@@ -209,7 +215,7 @@ pub enum UserEvent {
     /// 提示框中回答了是否允许运行项目自带的格式化工具。
     ToolChoice(Box<ToolAnswer>),
     /// 确认框中同意运行参数所指的运行配置。
-    RunApproved(Box<terminal::run::RunEntry>),
+    RunApproved(Box<(terminal::run::RunEntry, Vec<Vec<terminal::run::RunEntry>>)>),
     /// 调试适配器有消息等待处理。
     Debug,
     /// 确认框中同意按参数所指的调试配置开始调试。
@@ -294,6 +300,8 @@ pub enum UserEvent {
     GitCommit,
     /// 确认框中已确认的回滚：要回滚的文件和回滚的目标。
     GitRollback(Vec<PathBuf>, crate::app::git::commit::RollbackTo),
+    /// 确认框中已确认的冲突批量解决：仓库根目录、冲突文件列表和采用的一侧。
+    GitResolveConflicts(PathBuf, Vec<PathBuf>, winc_editor::git::ConflictSide),
     /// 确认框中已确认的恢复文件：仓库的根目录、版本和文件的路径。
     GitRestoreFile(PathBuf, String, PathBuf),
     /// 确认框中已确认的放弃勾上的更改：变更列表中的这些文件。
@@ -312,6 +320,8 @@ pub enum UserEvent {
     GitCommitTodo(bool),
     /// 暂存全部更改的确认框：暂存并提交（第一项为 `true`）或取消；第二项为勾选了「不再询问」。
     GitCommitStageAll(bool, bool),
+    /// 没有冲突标记的冲突文件的确认框：按工作区里的版本提交这些文件，或取消（`None`）。
+    GitCommitUnmarked(Option<Vec<PathBuf>>),
     /// 提示框中确认发布、推送或同步当前分支；为 `true` 时勾选了「不再询问」。
     GitPushConfirmed(crate::app::git::commit::PushIntent, bool),
     /// 推送的确认框里选了「查看提交」：打开 Git 日志。
@@ -338,6 +348,8 @@ pub enum UserEvent {
     CopyError(String),
     /// 远程选择面板在后台读好了一个目录。
     RemoteListed,
+    /// 后台为 Vim 命令行的补全列出了远端的路径。
+    VimPathsListed,
     /// 后台为目录菜单读好了一个远端目录。
     FolderListed,
     /// 后台为链接地址的补全读好了一个目录。
@@ -420,6 +432,8 @@ pub enum UserEvent {
     ProjectIconSaved(Result<(), String>),
     /// 后台检查完刚打开的配置文档。
     ConfigChecked(DocumentId, Box<settings::diagnostics::Checked>),
+    /// 后台重新读取了用户配置文件。
+    ConfigReread(Box<settings::diagnostics::Reread>),
     /// 后台读好了恢复标签要用的备份和文件信息。
     TabsPrepared,
     /// 状态文件读写完毕：本窗口请求号、状态及成功时的共享许可序号。
