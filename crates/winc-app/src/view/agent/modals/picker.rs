@@ -95,7 +95,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                     app,
                     frame,
                     bulk_rect,
-                    &t!("agent-session-delete-selected"),
+                    t!("agent-session-delete-selected"),
                     ButtonRole::Normal,
                     true,
                     bulk_hover,

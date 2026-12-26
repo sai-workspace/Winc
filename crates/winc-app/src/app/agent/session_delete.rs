@@ -123,10 +123,10 @@ impl App {
         let Some(id) = target else {
             return;
         };
-        if let Some(AgentModal::Picker(picker)) = &mut self.agent.modal {
-            if !picker.selected_session_ids.remove(&id) {
-                picker.selected_session_ids.insert(id);
-            }
+        if let Some(AgentModal::Picker(picker)) = &mut self.agent.modal
+            && !picker.selected_session_ids.remove(&id)
+        {
+            picker.selected_session_ids.insert(id);
         }
         self.request_redraw();
     }

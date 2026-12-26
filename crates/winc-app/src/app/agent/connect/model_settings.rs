@@ -32,8 +32,8 @@ impl ModelSettingsState {
     ///
     /// 参数:
     /// - model: 当前模型定义。
-    /// - context_limit: 已保存的模型上下文上限。
-    /// - cache_retention: 已保存的模型缓存策略。
+    /// - `context_limit`: 已保存的模型上下文上限。
+    /// - `cache_retention`: 已保存的模型缓存策略。
     ///
     /// 返回:
     /// - 可编辑的模型设置草稿。
@@ -83,9 +83,9 @@ impl ModelSettingsState {
     ///
     /// 返回:
     /// - 成功时返回空值，失败时返回错误和原始设置草稿。
-    pub(crate) fn apply(self, editor: &mut ProviderEditorState) -> Result<(), (String, Self)> {
+    pub(crate) fn apply(self, editor: &mut ProviderEditorState) -> Result<(), Box<(String, Self)>> {
         let result = self.apply_inner(editor);
-        result.map_err(|error| (error, self))
+        result.map_err(|error| Box::new((error, self)))
     }
 
     /// 【Winc Agent】【单模型高级配置】先校验字段，再一次性更新模型值。
@@ -182,7 +182,7 @@ impl ModelSettingsState {
 ///
 /// 参数:
 /// - editor: 当前供应商编辑草稿。
-/// - model_id: 目标模型 ID。
+/// - `model_id`: 目标模型 ID。
 ///
 /// 返回:
 /// - 找到模型并成功打开设置时返回 true。
@@ -220,7 +220,7 @@ pub(crate) fn open_model_settings(editor: &mut ProviderEditorState, model_id: &s
 pub(crate) fn apply_model_settings(
     settings: ModelSettingsState,
     editor: &mut ProviderEditorState,
-) -> Result<(), (String, ModelSettingsState)> {
+) -> Result<(), Box<(String, ModelSettingsState)>> {
     settings.apply(editor)
 }
 
@@ -229,7 +229,7 @@ pub(crate) fn apply_model_settings(
 /// 参数:
 /// - existing: 当前编辑器中的模型。
 /// - incoming: 本次探测发现的模型。
-/// - preserve_settings: 是否保留模型级自定义配置。
+/// - `preserve_settings`: 是否保留模型级自定义配置。
 ///
 /// 返回:
 /// - 无返回值，结果写回 existing。

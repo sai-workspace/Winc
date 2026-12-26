@@ -184,8 +184,8 @@ impl App {
                 if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
                     && let Some(ed) = &mut st.editor
                 {
-                    if ed.model_settings.is_some() {
-                        ed.model_settings.as_mut().unwrap().focused = field;
+                    if let Some(settings) = ed.model_settings.as_mut() {
+                        settings.focused = field;
                     }
                     ed.focused = field;
                     ed.error = None;
@@ -403,19 +403,20 @@ impl App {
                 (!k.is_empty()).then_some(k)
             };
             let first_id = chosen[0].id.clone();
-            let mut overrides = LocalProviderModelOverrides::default();
-            overrides.context_limits = ed
-                .model_context_limits
-                .iter()
-                .filter(|(id, _)| chosen.iter().any(|m| m.id.eq_ignore_ascii_case(id)))
-                .map(|(id, limit)| (id.clone(), *limit))
-                .collect::<std::collections::HashMap<_, _>>();
-            overrides.cache_retention = ed
-                .model_cache_retention
-                .iter()
-                .filter(|(id, _)| chosen.iter().any(|m| m.id.eq_ignore_ascii_case(id)))
-                .map(|(id, retention)| (id.clone(), *retention))
-                .collect();
+            let overrides = LocalProviderModelOverrides {
+                context_limits: ed
+                    .model_context_limits
+                    .iter()
+                    .filter(|(id, _)| chosen.iter().any(|m| m.id.eq_ignore_ascii_case(id)))
+                    .map(|(id, limit)| (id.clone(), *limit))
+                    .collect::<std::collections::HashMap<_, _>>(),
+                cache_retention: ed
+                    .model_cache_retention
+                    .iter()
+                    .filter(|(id, _)| chosen.iter().any(|m| m.id.eq_ignore_ascii_case(id)))
+                    .map(|(id, retention)| (id.clone(), *retention))
+                    .collect::<std::collections::HashMap<_, _>>(),
+            };
             let set_def = ed.set_default;
             let orig = ed.original_id.clone();
             (

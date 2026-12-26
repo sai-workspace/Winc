@@ -32,7 +32,7 @@ impl App {
         let detail = t!("agent-provider-delete-confirm-detail");
         let action = t!("agent-provider-delete-action");
         // 2. 等待确认后再向事件循环提交删除请求
-        self.show_confirm(&message, &detail, action, move |confirmed| {
+        self.show_confirm(&message, detail, action, move |confirmed| {
             confirmed.then(|| UserEvent::DeleteLocalProvider {
                 path: path.clone(),
                 id: id.clone(),

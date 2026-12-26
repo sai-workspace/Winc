@@ -36,10 +36,11 @@ impl App {
                 ed.focused = super::ConnectFormField::ModelFilter;
                 st.status_note = Some(("单模型高级设置已暂存，保存供应商后生效".into(), false));
             }
-            Err((error, settings)) => {
+            Err(error) => {
+                let (message, settings) = *error;
                 ed.model_settings = Some(settings);
-                ed.error = Some(error.clone());
-                self.agent.push_toast(error, true);
+                ed.error = Some(message.clone());
+                self.agent.push_toast(message, true);
             }
         }
         self.request_redraw();
