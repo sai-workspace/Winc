@@ -195,11 +195,33 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                     let m = ed.models.get(orig)?;
                     let meta = m.metadata_badge();
                     let state = if m.selected { "已勾选 · 点击取消" } else { "未勾选 · 点击加入" };
-                    if meta.is_empty() {
-                        format!("{}\n{state}", m.id)
+                    let (_, maker_label) =
+                        crate::app::agent::model_picker::infer_maker(&m.id, &m.name);
+                    let display = if m.name.trim().is_empty() {
+                        m.id.trim()
                     } else {
-                        format!("{} · {meta}\n{state}", m.id)
+                        m.name.trim()
+                    };
+                    // 1. 【Winc Agent】【模型胶囊】悬停首行展示原厂分组与展示名称
+                    let mut text = if maker_label.trim().is_empty() {
+                        display.to_owned()
+                    } else {
+                        format!("{} · {display}", maker_label.trim())
+                    };
+                    // 2. 原始模型 ID 与能力元信息作为次行补充
+                    let detail = match (m.id.trim() != display, meta.is_empty()) {
+                        (true, true) => m.id.trim().to_owned(),
+                        (true, false) => format!("{} · {meta}", m.id.trim()),
+                        (false, true) => String::new(),
+                        (false, false) => meta,
+                    };
+                    if !detail.is_empty() {
+                        text.push('\n');
+                        text.push_str(&detail);
                     }
+                    text.push('\n');
+                    text.push_str(state);
+                    text
                 }
                 ConnectHit::SetModelFilterMode(EditorModelFilter::All) => {
                     "显示全部可用模型（含未勾选）".to_owned()

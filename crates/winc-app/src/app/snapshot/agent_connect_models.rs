@@ -358,3 +358,50 @@ fn provider_search_and_model_checklist_are_keyboard_accessible() {
     assert!(st.rows().contains(&ConnectHit::OpenCustomEditor));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// 【Winc Agent】【模型胶囊】验证悬停提示首行展示原厂分组与模型展示名。
+#[test]
+fn model_chip_hover_tooltip_includes_maker_group() {
+    let (mut app, dir) = build_route_test_app("model-chip-group-tooltip", false);
+    let path = dir.join("models.json");
+    app.open_agent_connect_modal_with_path(path);
+    app.step_agent_modal_cursor(100);
+    if let Some(AgentModal::Connect(st)) = &mut app.agent.modal {
+        st.search.set_text("ollama");
+    }
+    app.handle_agent_connect_enter();
+    assert!(app.handle_agent_connect_escape());
+    app.handle_agent_connect_enter();
+    let Some(AgentModal::Connect(st)) = &mut app.agent.modal else {
+        unreachable!()
+    };
+    let ed = st.editor.as_mut().expect("应进入供应商编辑器");
+    ed.models = vec![DiscoveredModel {
+        id: "gpt-6-luna-decision".into(),
+        name: "GPT-6 Luna Decision".into(),
+        selected: true,
+        ..Default::default()
+    }];
+    paint(&mut app);
+    let chip = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::Connect(ConnectHit::ToggleModel(0)))
+        .expect("模型胶囊应可命中");
+    app.on_mouse_move(chip.x + chip.w / 2.0, chip.y + chip.h / 2.0);
+    app.overlays.tooltip.since =
+        Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+    paint(&mut app);
+    {
+        let last = app.overlays.tooltip.last.borrow();
+        let (_, tip, _) = last.as_ref().expect("应渲染模型胶囊悬停提示");
+        assert!(
+            tip.starts_with("OpenAI · GPT-6 Luna Decision"),
+            "悬停提示应带原厂分组名称，实际为: {tip}"
+        );
+        assert!(tip.contains("gpt-6-luna-decision"), "应保留原始模型 ID: {tip}");
+    }
+    app.pointer.hover = crate::app::Hover::None;
+    app.overlays.tooltip.since = None;
+    let _ = std::fs::remove_dir_all(dir);
+}

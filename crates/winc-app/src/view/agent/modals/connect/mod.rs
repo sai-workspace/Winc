@@ -15,6 +15,7 @@ use crate::app::App;
 use crate::app::agent::connect::ProvidersView;
 use crate::app::agent::connect::store_path::display_models_path;
 use crate::app::agent::{AgentModal, RouteHubTab};
+use crate::app::Hover;
 use crate::view::{truncate_end, ui_text_small};
 
 /// 【本地供应商】【浮层入口绘制】渲染统一接入中心的「本地供应商」路由页签。
@@ -96,4 +97,33 @@ pub(in crate::view::agent::modals) fn draw(app: &mut App, frame: &mut Frame<'_>,
         }
     }
     app.agent.modal = Some(modal);
+    draw_connect_hover_tip(app, frame);
+}
+
+/// 【Winc Agent】【供应商浮层】在浮层绘制完成后绘制延迟悬停提示卡片。
+fn draw_connect_hover_tip(app: &App, frame: &mut cpui_render::Frame<'_>) {
+    let Hover::Agent(hit) = app.pointer.hover else {
+        return;
+    };
+    if !matches!(hit, crate::app::agent::AgentHit::Connect(_)) {
+        return;
+    }
+    if !app
+        .overlays
+        .tooltip
+        .since
+        .is_some_and(|since| since.elapsed() >= app.tooltip_delay())
+    {
+        return;
+    }
+    if let Some((anchor, label)) = crate::view::agent::tooltip::agent_tip(app) {
+        frame.with_opacity(app.tooltip_opacity(), |frame| {
+            crate::view::tooltip::draw_instant_tip(app, frame, anchor, &label);
+        });
+        app.overlays.tooltip.last.replace(Some((
+            anchor,
+            label,
+            crate::app::animation::TipPlace::Below,
+        )));
+    }
 }
