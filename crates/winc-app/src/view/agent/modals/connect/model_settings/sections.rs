@@ -5,7 +5,7 @@ use winc_agent::kernel::ai::{CacheRetention, ThinkingLevel, WireApi};
 
 use super::fields::{FIELD_H, draw_checkbox, draw_input, draw_model_id, draw_segments};
 use crate::app::App;
-use crate::app::agent::connect::model_settings::ModelSettingsState;
+use crate::app::agent::connect::model_settings::{ModelSettingsState, thinking_level_label};
 use crate::app::agent::{ConnectFormField, ConnectHit};
 use crate::view::agent::ui;
 use crate::view::{ui_text, ui_text_small};
@@ -303,15 +303,7 @@ fn draw_item(
             Some(ConnectHit::ToggleModelSettingsReasoning),
         ),
         Item::Level(level) => {
-            let label = match level {
-                ThinkingLevel::Off => "关闭",
-                ThinkingLevel::Minimal => "最小",
-                ThinkingLevel::Low => "低",
-                ThinkingLevel::Medium => "中",
-                ThinkingLevel::High => "高",
-                ThinkingLevel::XHigh => "很高",
-                ThinkingLevel::Max => "最大",
-            };
+            let label = thinking_level_label(level);
             let action = settings
                 .reasoning
                 .then_some(ConnectHit::ToggleModelThinkingLevel(level));

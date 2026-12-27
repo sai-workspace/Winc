@@ -208,6 +208,19 @@ impl ModelSettingsState {
     }
 }
 
+/// 【Winc Agent】【推理等级】根据 level 返回模型设置和悬停提示共用的等级名称。
+pub(crate) fn thinking_level_label(level: ThinkingLevel) -> &'static str {
+    match level {
+        ThinkingLevel::Off => "关闭",
+        ThinkingLevel::Minimal => "最小",
+        ThinkingLevel::Low => "低",
+        ThinkingLevel::Medium => "中",
+        ThinkingLevel::High => "高",
+        ThinkingLevel::XHigh => "很高",
+        ThinkingLevel::Max => "最大",
+    }
+}
+
 /// 【Winc Agent】【单模型高级配置】打开供应商草稿中的指定模型。
 ///
 /// 参数:

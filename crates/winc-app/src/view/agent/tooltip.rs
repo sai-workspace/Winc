@@ -196,28 +196,7 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                 ConnectHit::ToggleModel(pos) => {
                     let ed = st.editor.as_ref()?;
                     let orig = *ed.filtered_model_indices().get(pos)?;
-                    let m = ed.models.get(orig)?;
-                    let meta = m.metadata_badge();
-                    let state = if m.selected { "已勾选 · 点击取消" } else { "未勾选 · 点击加入" };
-                    let (_, maker_label) =
-                        crate::app::agent::model_picker::infer_maker(&m.id, &m.name);
-                    let display = if m.name.trim().is_empty() {
-                        m.id.trim()
-                    } else {
-                        m.name.trim()
-                    };
-                    let mut lines = vec![format!("模型名称：{display}")];
-                    if !maker_label.trim().is_empty() {
-                        lines.push(format!("模型厂商：{}", maker_label.trim()));
-                    }
-                    if !m.id.trim().is_empty() {
-                        lines.push(format!("模型 ID：{}", m.id.trim()));
-                    }
-                    if !meta.is_empty() {
-                        lines.push(format!("模型能力：{meta}"));
-                    }
-                    lines.push(state.to_owned());
-                    lines.join("\n")
+                    provider_model_tip(ed.models.get(orig)?)
                 }
                 ConnectHit::SetModelFilterMode(EditorModelFilter::All) => {
                     "显示全部可用模型（含未勾选）".to_owned()
@@ -560,6 +539,75 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         _ => return None,
     };
     Some(text)
+}
+
+/// 【Winc Agent】【模型悬停详情】按供应商返回的 model 生成提示，未提供的容量和协议不占行。
+fn provider_model_tip(model: &winc_agent::kernel::discovery::DiscoveredModel) -> String {
+    use crate::app::agent::connect::{
+        model_settings::thinking_level_label, presets::protocol_short_label,
+    };
+    use crate::app::agent::model_picker::infer_maker;
+    use winc_agent::kernel::discovery::ProtocolChoice;
+
+    // 1. 【Winc Agent】【模型识别】优先显示能区分同名模型的原始标识
+    let name = model.name.trim();
+    let id = model.id.trim();
+    let mut lines = Vec::new();
+    if !name.is_empty() && name != id {
+        lines.push(format!("模型名称：{name}"));
+    }
+    if !id.is_empty() {
+        lines.push(format!("模型 ID：{id}"));
+    }
+    let (key, maker) = infer_maker(id, name);
+    if !key.is_empty() {
+        lines.push(format!("模型厂商：{maker}"));
+    }
+
+    // 2. 【Winc Agent】【模型能力】按实际 Token 数显示，避免缺失值或不足一千的数值显示为零
+    let mut limits = Vec::new();
+    if model.context_window > 0 {
+        limits.push(format!("上下文窗口 {} Token", model.context_window));
+    }
+    if model.max_tokens > 0 {
+        limits.push(format!("最大输出 {} Token", model.max_tokens));
+    }
+    if !limits.is_empty() {
+        lines.push(limits.join(" · "));
+    }
+    let mut capabilities = Vec::new();
+    if let Some(api) = model.api {
+        capabilities.push(protocol_short_label(ProtocolChoice::from_wire_api(api)).to_owned());
+    }
+    if model.supports_images {
+        capabilities.push("图片输入".to_owned());
+    }
+    if model.reasoning {
+        let levels = model
+            .thinking_levels
+            .iter()
+            .copied()
+            .map(thinking_level_label)
+            .collect::<Vec<_>>();
+        capabilities.push(if levels.is_empty() {
+            "推理".to_owned()
+        } else {
+            format!("推理（{}）", levels.join("、"))
+        });
+    }
+    if model.is_non_chat {
+        capabilities.push("非对话".to_owned());
+    }
+    if !capabilities.is_empty() {
+        lines.push(capabilities.join(" · "));
+    }
+    let action = if model.selected {
+        "已勾选 · 点击取消"
+    } else {
+        "未勾选 · 点击加入"
+    };
+    lines.push(format!("{action} · 右键选择「模型高级设置」"));
+    lines.join("\n")
 }
 
 /// 将 Token 数格式化为易读紧凑文本（如 `42.0k`、`1.0M`）。

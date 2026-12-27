@@ -424,6 +424,8 @@ fn model_chip_hover_tooltip_includes_maker_group() {
     {
         let last = app.overlays.tooltip.last.borrow();
         let (_, tip, _, _) = last.as_ref().expect("应渲染模型胶囊悬停提示");
+        // 1. 【Winc Agent】【模型详情】供应商未提供容量时，提示中不应出现虚假的零值
+        assert!(!tip.contains("0k") && !tip.contains("最大输出") && !tip.contains("上下文窗口"));
         assert!(
             tip.contains("模型名称：GPT-6 Luna Decision") && tip.contains("模型厂商：OpenAI"),
             "悬停提示应带原厂分组名称，实际为: {tip}"
@@ -432,6 +434,53 @@ fn model_chip_hover_tooltip_includes_maker_group() {
             tip.contains("gpt-6-luna-decision"),
             "应保留原始模型 ID: {tip}"
         );
+    }
+    let Some(AgentModal::Connect(st)) = &mut app.agent.modal else {
+        unreachable!()
+    };
+    let ed = st.editor.as_mut().unwrap();
+    for id in ["gpt-6-luna-decision-v1", "gpt-6-luna-decision-v2"] {
+        ed.models.push(DiscoveredModel {
+            id: id.into(),
+            name: "GPT-6 Luna Decision".into(),
+            context_window: 128_000,
+            max_tokens: 512,
+            supports_images: true,
+            reasoning: true,
+            thinking_levels: vec![winc_agent::kernel::ai::ThinkingLevel::High],
+            api: Some(WireApi::OpenAiResponses),
+            ..Default::default()
+        });
+    }
+    // 2. 【Winc Agent】【模型详情】同名同容量模型经过筛选后，提示必须与当前命中的真实 ID 一致
+    ed.model_filter.set_text("decision-v");
+    let ids = ed
+        .filtered_model_indices()
+        .into_iter()
+        .map(|index| ed.models[index].id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 2);
+    paint(&mut app);
+    for (index, id) in ids.iter().enumerate() {
+        let chip = app
+            .hits
+            .agent
+            .hit_rect(AgentHit::Connect(ConnectHit::ToggleModel(index)))
+            .unwrap();
+        app.on_mouse_move(chip.x + chip.w / 2.0, chip.y + chip.h / 2.0);
+        app.overlays.tooltip.since =
+            Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
+        if index == 1 {
+            maybe_save_shot(&mut app, "model-same-name-hover");
+        } else {
+            paint(&mut app);
+        }
+        let last = app.overlays.tooltip.last.borrow();
+        let tip = &last.as_ref().unwrap().1;
+        assert!(tip.contains(id) && !tip.contains(&ids[1 - index]));
+        assert!(tip.contains("128000") && tip.contains("512"));
+        assert!(tip.contains("Responses") && tip.contains("推理（高）"));
+        assert!(tip.contains("右键"));
     }
     app.pointer.hover = crate::app::Hover::None;
     app.overlays.tooltip.since = None;
