@@ -2,12 +2,11 @@
 //! 使用用户当前填写的接口地址、密钥、线协议与目标模型发起一次极简低开销推理请求，
 //! 验证鉴权、路由与模型可用性并回传往返延迟及首段回复预览。
 
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use sai_core::kernel::ai::{
     CacheRetention, ContentBlock, HttpLlmClient, LlmClient, LlmContext, LlmMessage, ModelCost,
-    ModelSpec, StopReason, StreamOptions, ThinkingLevel, WireApi,
+    ModelSpec, RequestConfig, StopReason, StreamOptions, ThinkingLevel, WireApi,
 };
 use sai_core::kernel::discovery::{normalize_base_url, resolve_key_for_probe};
 use tokio::sync::watch;
@@ -48,6 +47,26 @@ pub async fn test_provider_connection(
     api: WireApi,
     model_id: &str,
 ) -> std::result::Result<ConnectionTestResult, String> {
+    test_connection_with_request(
+        provider_id,
+        base_url,
+        api_key,
+        api,
+        model_id,
+        RequestConfig::default(),
+    )
+    .await
+}
+
+/// 【模型请求】【连接测试】按 provider_id、base_url、api_key、api、model_id 和合并后的 request 发送请求，返回延迟与简短结果或错误。
+pub async fn test_connection_with_request(
+    provider_id: &str,
+    base_url: &str,
+    api_key: &str,
+    api: WireApi,
+    model_id: &str,
+    mut request: RequestConfig,
+) -> Result<ConnectionTestResult, String> {
     // 1. 校验接口地址、模型 ID 与远端服务凭据
     let norm_url = normalize_base_url(base_url);
     if !norm_url.starts_with("http://") && !norm_url.starts_with("https://") {
@@ -61,7 +80,7 @@ pub async fn test_provider_connection(
     let raw_key = api_key.trim();
     let resolved_key = resolve_key_for_probe(raw_key);
     let is_local = is_local_server_url(&norm_url);
-    if resolved_key.is_empty() && !is_local {
+    if resolved_key.is_empty() && !is_local && request.headers.is_empty() {
         if raw_key.starts_with('$') {
             return Err(format!("环境变量 {raw_key} 未设置或为空，请填写真实 API Key"));
         }
@@ -83,6 +102,10 @@ pub async fn test_provider_connection(
     };
 
     // 3. 构造最小化模型规格与单轮极简上下文（关闭思考与缓存，限制极小输出 Token）
+    request.validate().map_err(|err| err.1.to_owned())?;
+    if request.max_retries.is_some() && request.timeout_seconds.is_none() {
+        request.timeout_seconds = Some(CONNECTION_TEST_TIMEOUT.as_secs() as u32);
+    }
     let spec = ModelSpec {
         id: clean_model.to_owned(),
         name: clean_model.to_owned(),
@@ -91,7 +114,7 @@ pub async fn test_provider_connection(
         base_url: norm_url,
         api_key_env: None,
         api_key_literal: effective_key.clone(),
-        headers: HashMap::new(),
+        request,
         reasoning: false,
         thinking_levels: vec![ThinkingLevel::Off],
         supports_images: false,
@@ -124,17 +147,17 @@ pub async fn test_provider_connection(
     let client = HttpLlmClient::new();
     let (cancel_tx, cancel_rx) = watch::channel(false);
     let started = Instant::now();
-    let outcome = tokio::time::timeout(
-        CONNECTION_TEST_TIMEOUT,
-        client.stream(&spec, &ctx, &opts, None, cancel_rx),
-    )
-    .await;
-
-    let msg = match outcome {
-        Ok(reply) => reply,
-        Err(_) => {
-            let _ = cancel_tx.send(true);
-            return Err("连接测试超时（>20s），请检查接口地址、网络或代理设置".into());
+    let call = client.stream(&spec, &ctx, &opts, None, cancel_rx);
+    let msg = if spec.request.timeout_seconds.is_some() || spec.request.max_retries.is_some() {
+        // 【模型请求】【独立时限】由内核分次计时，避免外层固定时限截断重试
+        call.await
+    } else {
+        match tokio::time::timeout(CONNECTION_TEST_TIMEOUT, call).await {
+            Ok(reply) => reply,
+            Err(_) => {
+                let _ = cancel_tx.send(true);
+                return Err("连接测试超时（>20s），请检查接口地址、网络或代理设置".into());
+            }
         }
     };
     let latency_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;

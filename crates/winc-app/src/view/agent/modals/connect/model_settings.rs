@@ -55,7 +55,7 @@ pub(super) fn draw(
     if viewport.w < 1.0 || viewport.h < 1.0 {
         return;
     }
-    let form = sections::FormLayout::new(viewport.w);
+    let form = sections::FormLayout::new(viewport.w, settings.request.expanded);
     form.draw(app, frame, settings, viewport);
     let track = Rect::new(
         card.right() - SCROLLBAR_THUMB - 3.0,
@@ -129,7 +129,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, head: Rect, provider: &str)
 }
 
 /// 【Winc Agent】【模型设置底栏】在 footer 中固定取消、应用操作和校验信息 error。
-/// separate_error 为真时错误单独占一行。app 记录命中，frame 接收绘制指令。无返回值。
+/// `separate_error` 为真时错误单独占一行。app 记录命中，frame 接收绘制指令。无返回值。
 fn draw_footer(
     app: &mut App,
     frame: &mut Frame<'_>,

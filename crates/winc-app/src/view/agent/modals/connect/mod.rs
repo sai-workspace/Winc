@@ -7,6 +7,7 @@ mod editor_models;
 mod list;
 mod model_settings;
 mod presets_grid;
+mod request;
 
 use cpui_render::{Frame, Rect};
 

@@ -105,6 +105,8 @@ impl App {
         );
         // 1. 【Winc Agent】【供应商路由】忽略切页时上一帧残留的父页或子页事件
         let settings_hit = match hit {
+            ConnectHit::ToggleRequest(model) | ConnectHit::RevealRequestHeaders(model) => model,
+            ConnectHit::EditorField(ConnectFormField::Request(_)) => settings_open,
             ConnectHit::EditorField(field) => {
                 super::model_settings::ModelSettingsState::FIELDS.contains(&field)
             }
@@ -188,6 +190,14 @@ impl App {
                 }
                 self.focus = Focus::Agent(crate::app::AgentFocus::Modal);
                 self.click_field(x, y);
+                self.request_redraw();
+            }
+            ConnectHit::ToggleRequest(_) | ConnectHit::RevealRequestHeaders(_) => {
+                if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
+                    && let Some(ed) = &mut st.editor
+                {
+                    ed.toggle_request(matches!(hit, ConnectHit::RevealRequestHeaders(_)));
+                }
                 self.request_redraw();
             }
             ConnectHit::ToggleKeyVisibility => {
@@ -400,8 +410,23 @@ impl App {
                 let k = ed.api_key.text().trim().to_owned();
                 (!k.is_empty()).then_some(k)
             };
-            let first_id = chosen[0].id.clone();
+            // 【模型请求】【仅保存】已有默认模型仍在勾选范围时保留它，避免修改请求参数后改用列表首项
+            let target_id = st
+                .snapshot
+                .default_provider
+                .as_ref()
+                .filter(|provider| !activate && ed.original_id.as_ref() == Some(*provider))
+                .and(st.snapshot.default_model.as_deref())
+                .and_then(|id| chosen.iter().find(|m| m.id.eq_ignore_ascii_case(id)))
+                .unwrap_or(&chosen[0])
+                .id
+                .clone();
+            let Some(requests) = ed.request_draft() else {
+                self.request_redraw();
+                return;
+            };
             let overrides = LocalProviderModelOverrides {
+                requests: Some(requests),
                 context_limits: ed
                     .model_context_limits
                     .iter()
@@ -425,15 +450,15 @@ impl App {
                 api,
                 key_opt,
                 chosen,
-                first_id,
+                target_id,
                 set_def,
                 overrides,
             )
         };
 
-        let (path, orig, eff_pid, norm_url, api, key_opt, chosen, first_id, set_def, overrides) =
+        let (path, orig, eff_pid, norm_url, api, key_opt, chosen, target_id, set_def, overrides) =
             save_args;
-        let def_model = set_def.then_some(first_id.as_str());
+        let def_model = set_def.then_some(target_id.as_str());
         match save_local_provider_with_overrides(
             &path,
             orig.as_deref(),
@@ -447,7 +472,7 @@ impl App {
             &overrides,
         ) {
             Ok(()) => {
-                let target_spec = format!("{eff_pid}/{first_id}");
+                let target_spec = format!("{eff_pid}/{target_id}");
                 let shown_path = display_models_path(&path);
                 if activate {
                     let _ = self.close_agent_modal();
@@ -457,7 +482,7 @@ impl App {
                         false,
                     );
                 } else {
-                    self.notify_builtin_reload_models(set_def.then_some(target_spec));
+                    self.notify_builtin_reload_models(None);
                     if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
                         st.reload_snapshot();
                         st.show_directory(ProvidersView::List);

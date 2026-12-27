@@ -381,3 +381,121 @@ fn embedded_settings_back_returns_to_provider() {
     assert!(app.agent.modal.is_none() && app.settings.open);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// 【模型请求】【桌面回归】验证两级编辑、隐藏请求头、取消、错误定位、窄屏滚动和保存重载。
+#[test]
+fn request_fields_save_independent_overrides_and_restore_inheritance() {
+    use winc_agent::kernel::ai::RequestField;
+    use winc_agent::provider_store::load_local_providers_snapshot;
+
+    let (mut app, dir) = build_route_test_app("request-fields", false);
+    let path = dir.join("models.json");
+    app.open_agent_connect_modal_with_path(path.clone());
+    prepare_editor(&mut app);
+    // 1. 【模型请求】【供应商】无效输入阻止写入，正确值随父页保留
+    press(&mut app, ConnectHit::ToggleRequest(false));
+    let ed = route(&mut app).editor.as_mut().unwrap();
+    assert_eq!(ed.focused, Field::Request(RequestField::Headers));
+    ed.request.inputs[0].set_text(r#"{"X-Id":"$TEST_TENANT"}"#);
+    ed.request.inputs[1].set_text(r#"{"temperature":0.3,"top_p":0.8}"#);
+    ed.request.inputs[2].set_text("0");
+    ed.request.inputs[3].set_text("2");
+    app.connect_save_editor(false);
+    paint(&mut app);
+    assert!(!path.exists());
+    assert_eq!(
+        route(&mut app).editor.as_ref().unwrap().focused,
+        Field::Request(RequestField::Timeout)
+    );
+    app.connect_focused_field_mut().unwrap().set_text("45");
+    app.on_agent_field_edited(crate::app::AgentFocus::Modal);
+    press(&mut app, ConnectHit::RevealRequestHeaders(false));
+    assert!(route(&mut app).editor.as_ref().unwrap().request.reveal);
+    maybe_save_shot(&mut app, "request-provider");
+    press(&mut app, ConnectHit::ToggleRequest(false));
+    assert!(!route(&mut app).editor.as_ref().unwrap().request.reveal);
+
+    // 2. 【模型请求】【模型配置】取消不改父页，保存后只影响当前模型
+    app.connect_open_model_settings(ID);
+    paint(&mut app);
+    press(&mut app, ConnectHit::ToggleRequest(true));
+    draft(&mut app).request.inputs[1].set_text("discard");
+    press(&mut app, ConnectHit::CancelModelSettings);
+    app.connect_open_model_settings(ID);
+    paint(&mut app);
+    press(&mut app, ConnectHit::ToggleRequest(true));
+    assert!(
+        draft(&mut app)
+            .request
+            .inputs
+            .iter()
+            .all(|input| input.text().is_empty())
+    );
+    app.frame.renderer = Some(offscreen(&app, (380.0, 508.0), SCALE));
+    draft(&mut app).request.inputs[1].set_text("[]");
+    app.connect_save_model_settings();
+    paint(&mut app);
+    assert_eq!(draft(&mut app).focused, Field::Request(RequestField::Body));
+    assert_eq!(
+        hit(
+            &app,
+            ConnectHit::EditorField(Field::Request(RequestField::Body))
+        )
+        .h,
+        28.0
+    );
+    app.connect_focused_field_mut()
+        .unwrap()
+        .set_text(r#"{"temperature":0.9}"#);
+    app.on_agent_field_edited(crate::app::AgentFocus::Modal);
+    for id in [RequestField::Timeout, RequestField::Retries] {
+        route(&mut app).editor.as_mut().unwrap().step_focus(false);
+        paint(&mut app);
+        assert_eq!(draft(&mut app).focused, Field::Request(id));
+        assert_eq!(
+            hit(&app, ConnectHit::EditorField(Field::Request(id))).h,
+            28.0
+        );
+    }
+    app.connect_focused_field_mut().unwrap().set_text("0");
+    maybe_save_shot(&mut app, "request-model-narrow");
+    press(&mut app, ConnectHit::SaveModelSettings);
+    assert!(!path.exists());
+    app.connect_save_editor(false);
+    let snapshot = load_local_providers_snapshot(Some(&path));
+    let record = &snapshot.providers[0];
+    let requests = &record.requests;
+    assert_eq!(requests.provider.headers["X-Id"], "$TEST_TENANT");
+    assert_eq!(requests.model(ID).timeout_seconds, None);
+    assert_eq!(requests.effective(ID).timeout_seconds, Some(45));
+    assert_eq!(requests.effective(ID).max_retries, Some(0));
+    assert_eq!(requests.effective(ID).extra_body["temperature"], 0.9);
+    assert_eq!(requests.effective(ID).extra_body["top_p"], 0.8);
+    assert_eq!(
+        requests.effective(&record.models[1].id).max_retries,
+        Some(2)
+    );
+
+    // 3. 【模型请求】【恢复继承】保留不在列表首位的默认模型，清空覆盖后继承供应商的值
+    let other = &record.models[1].id;
+    winc_agent::provider_store::set_default_route_to_local(&path, Some(&record.id), Some(other))
+        .unwrap();
+    route(&mut app).reload_snapshot();
+    app.handle_agent_connect_hit(ConnectHit::EditProvider(0), 0.0, 0.0);
+    app.connect_open_model_settings(ID);
+    let settings = draft(&mut app);
+    assert_eq!(settings.request.inputs[3].text(), "0");
+    assert!(settings.request.inputs[2].text().is_empty());
+    for field in &mut settings.request.inputs {
+        field.set_text("");
+    }
+    app.connect_save_model_settings();
+    app.connect_save_editor(false);
+    let snapshot = load_local_providers_snapshot(Some(&path));
+    assert_eq!(snapshot.default_model.as_ref(), Some(other));
+    assert_eq!(
+        snapshot.providers[0].requests.effective(ID).max_retries,
+        Some(2)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -9,6 +9,7 @@ mod navigation;
 pub(crate) mod presets;
 pub(crate) mod probe;
 mod provider_delete;
+pub(crate) mod request;
 pub(crate) mod smart_paste;
 pub(crate) mod store_path;
 
@@ -55,6 +56,7 @@ pub(crate) enum ConnectFormField {
     BaseUrl,
     /// API Key 或环境变量占位（如 `$OPENAI_API_KEY`）
     ApiKey,
+    Request(winc_agent::kernel::ai::RequestField),
     /// 模型列表筛选框（模型数量较多时使用）
     ModelFilter,
     /// 手动追加模型 ID 输入框（支持逗号分隔）
@@ -106,6 +108,9 @@ pub(crate) enum ConnectHit {
     EditorField(ConnectFormField),
     /// 切换 API Key 输入框明文/掩码显隐
     ToggleKeyVisibility,
+    /// 布尔值标识单模型页面，防止切换页面后响应过期点击
+    ToggleRequest(bool),
+    RevealRequestHeaders(bool),
     /// 直接点选线协议分段胶囊
     SelectProtocol(ProtocolChoice),
     /// 切换编辑器模型芯片区域的「全部 / 已选」过滤模式
@@ -152,6 +157,9 @@ pub(crate) enum ConnectHit {
 
 /// Magpie 风格单页供应商编辑器状态。
 pub(crate) struct ProviderEditorState {
+    pub(crate) request: request::RequestFields,
+    pub(crate) model_requests:
+        std::collections::HashMap<String, winc_agent::kernel::ai::RequestConfig>,
     /// 编辑已有供应商时保留其原始 ID，便于改名迁移与显示删除按钮；新建时为 `None`
     pub(crate) original_id: Option<String>,
     pub(crate) title: String,
@@ -238,6 +246,8 @@ impl ProviderEditorState {
             },
             error: None,
             model_settings: None,
+            request: request::RequestFields::new(&rec.requests.provider),
+            model_requests: rec.requests.models.clone(),
             model_context_limits: rec
                 .model_context_limits
                 .iter()
@@ -295,6 +305,8 @@ impl ProviderEditorState {
             },
             error: None,
             model_settings: None,
+            request: request::RequestFields::new(&Default::default()),
+            model_requests: Default::default(),
             model_context_limits: std::collections::HashMap::new(),
             model_cache_retention: std::collections::HashMap::new(),
             model_settings_overrides: std::collections::HashSet::new(),
@@ -328,6 +340,8 @@ impl ProviderEditorState {
             focused: ConnectFormField::ProviderId,
             error: None,
             model_settings: None,
+            request: request::RequestFields::new(&Default::default()),
+            model_requests: Default::default(),
             model_context_limits: std::collections::HashMap::new(),
             model_cache_retention: std::collections::HashMap::new(),
             model_settings_overrides: std::collections::HashSet::new(),

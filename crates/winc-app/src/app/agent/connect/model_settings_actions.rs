@@ -32,11 +32,15 @@ impl App {
         };
         match settings.apply(ed) {
             Ok(()) => {
+                ed.clear_test_feedback();
                 ed.error = None;
                 ed.focused = super::ConnectFormField::ModelFilter;
                 st.status_note = Some(("单模型高级设置已暂存，保存供应商后生效".into(), false));
             }
             Err(error) => {
+                if matches!(error.0, super::ConnectFormField::Request(_)) {
+                    settings.request.expanded = true;
+                }
                 settings.focused = error.0;
                 settings.reveal_focus = true;
                 settings.error = Some(error);

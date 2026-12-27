@@ -8,6 +8,7 @@ use super::{ConnectFormField, ProviderEditorState, field_with_text};
 
 /// 【Winc Agent】【单模型高级配置】保存单个模型的可编辑覆盖值。
 pub(crate) struct ModelSettingsState {
+    pub(crate) request: super::request::RequestFields,
     pub(crate) model_id: String,
     pub(crate) name: crate::field::TextField,
     pub(crate) base_url: crate::field::TextField,
@@ -38,6 +39,7 @@ impl ModelSettingsState {
     /// - model: 当前模型定义。
     /// - `context_limit`: 已保存的模型上下文上限。
     /// - `cache_retention`: 已保存的模型缓存策略。
+    /// - `request`: 当前模型单独填写的请求参数。
     ///
     /// 返回:
     /// - 可编辑的模型设置草稿。
@@ -45,9 +47,11 @@ impl ModelSettingsState {
         model: &DiscoveredModel,
         context_limit: Option<u64>,
         cache_retention: Option<CacheRetention>,
+        request: &winc_agent::kernel::ai::RequestConfig,
     ) -> Self {
         let text = |value: String| field_with_text(&value, false);
         Self {
+            request: super::request::RequestFields::new(request),
             model_id: model.id.clone(),
             name: text(if model.name.is_empty() {
                 model.id.clone()
@@ -176,6 +180,8 @@ impl ModelSettingsState {
             )?,
         };
 
+        let request = self.request.parse()?;
+
         // 2. 【Winc Agent】【模型设置应用】只更新父页草稿，保存供应商时再写入配置
         let model = &mut editor.models[index];
         model.name = if model_name.is_empty() {
@@ -197,6 +203,7 @@ impl ModelSettingsState {
         };
         model.selected = true;
         let model_id = model.id.to_ascii_lowercase();
+        editor.model_requests.insert(model_id.clone(), request);
         editor.model_context_limits.insert(model_id, optional_limit);
         editor
             .model_settings_overrides
@@ -247,6 +254,11 @@ pub(crate) fn open_model_settings(editor: &mut ProviderEditorState, model_id: &s
         model,
         limit,
         cache_retention,
+        &editor
+            .model_requests
+            .get(&model.id.to_ascii_lowercase())
+            .cloned()
+            .unwrap_or_default(),
     ));
     true
 }

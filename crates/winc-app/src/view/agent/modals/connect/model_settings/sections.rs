@@ -3,6 +3,7 @@
 use cpui_render::{Frame, Rect};
 use winc_agent::kernel::ai::{CacheRetention, ThinkingLevel, WireApi};
 
+use super::super::request;
 use super::fields::{FIELD_H, draw_checkbox, draw_input, draw_model_id, draw_segments};
 use crate::app::App;
 use crate::app::agent::connect::model_settings::{ModelSettingsState, thinking_level_label};
@@ -11,7 +12,7 @@ use crate::view::agent::ui;
 use crate::view::{ui_text, ui_text_small};
 
 const COL_GAP: f32 = 14.0;
-const ROW_GAP: f32 = 10.0;
+const ROW_GAP: f32 = 7.0;
 const CHECK_H: f32 = 28.0;
 
 #[derive(Clone, Copy)]
@@ -19,7 +20,7 @@ enum Item {
     Input(ConnectFormField),
     ModelId,
     Heading(&'static str, &'static str),
-    Divider,
+    Request,
     Label(&'static str),
     Protocol,
     Cache,
@@ -36,7 +37,7 @@ pub(super) struct FormLayout {
 
 impl FormLayout {
     /// 【Winc Agent】【模型设置布局】按视口宽度 width 返回所有控件相对正文原点的位置和总高度。
-    pub(super) fn new(width: f32) -> Self {
+    pub(super) fn new(width: f32, request_expanded: bool) -> Self {
         let mut form = Self {
             items: Vec::with_capacity(28),
             height: 0.0,
@@ -80,13 +81,13 @@ impl FormLayout {
         form.grid("定价", "美元 / 百万 Token", &fields[5..], price_cols);
 
         // 3. 【Winc Agent】【请求选项】单选和复选共用左侧标签列，窄屏改用上方标签
-        form.height += 10.0;
-        form.row(Item::Divider, 1.0);
-        form.height += 10.0;
+        form.height += 4.0;
+        form.row(Item::Request, request::height(request_expanded));
+        form.height += 2.0;
         for (title, item) in [("接口协议", Item::Protocol), ("提示词缓存", Item::Cache)] {
             let track = form.option_row(title, 32.0);
             form.items.push((track, item));
-            form.height += 8.0;
+            form.height += 6.0;
         }
         let abilities = form.option_row("模型能力", CHECK_H);
         let stride = (abilities.w / 2.0).min(110.0);
@@ -137,7 +138,7 @@ impl FormLayout {
     ) {
         self.height += ROW_GAP;
         self.row(Item::Heading(title, unit), 18.0);
-        self.height += 5.0;
+        self.height += 4.0;
         for (index, row) in fields.chunks(cols).enumerate() {
             if index > 0 {
                 self.height += ROW_GAP;
@@ -178,12 +179,21 @@ impl FormLayout {
     ) {
         // 1. 【Winc Agent】【焦点定位】仅在切换字段或编辑时跟随焦点，保留用户手动滚动的位置
         if std::mem::take(&mut settings.reveal_focus)
-            && let Some((rect, _)) = self
-                .items
-                .iter()
-                .find(|(_, item)| matches!(item, Item::Input(field) if *field == settings.focused))
+            && let Some((top, height)) =
+                self.items
+                    .iter()
+                    .find_map(|(rect, item)| match (item, settings.focused) {
+                        (Item::Input(field), focused) if *field == focused => {
+                            Some((rect.y, rect.h))
+                        }
+                        (Item::Request, ConnectFormField::Request(id)) => {
+                            let (y, h) = request::focus_row(id);
+                            Some((rect.y + y, h))
+                        }
+                        _ => None,
+                    })
         {
-            settings.scroll = settings.scroll.min(rect.y).max(rect.bottom() - viewport.h);
+            settings.scroll = settings.scroll.min(top).max(top + height - viewport.h);
         }
         settings.scroll = settings
             .scroll
@@ -193,7 +203,17 @@ impl FormLayout {
             for &(mut rect, item) in &self.items {
                 rect.x += viewport.x;
                 rect.y += viewport.y - settings.scroll;
-                if let Item::Input(field) = item {
+                if matches!(item, Item::Request) {
+                    request::draw(
+                        app,
+                        frame,
+                        rect,
+                        viewport,
+                        &mut settings.request,
+                        settings.focused,
+                        true,
+                    );
+                } else if let Item::Input(field) = item {
                     draw_input(
                         app,
                         frame,
@@ -252,7 +272,7 @@ fn draw_item(
             );
             frame.rect(line, ui::soft_divider(p));
         }
-        Item::Divider => frame.rect(rect, ui::soft_divider(p)),
+        Item::Request => unreachable!("请求区域独立处理"),
         Item::Label(title) => {
             ui_text_small(frame, app, rect.x, rect, title, p.text_muted, rect);
         }

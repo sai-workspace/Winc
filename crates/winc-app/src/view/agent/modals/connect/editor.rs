@@ -152,7 +152,7 @@ pub(super) fn draw_editor(
 
     let listing = ed.model_listing();
     let wide_form = view_r.w >= 520.0;
-    let form_top_h = if wide_form {
+    let base_h = if wide_form {
         // 宽屏 3 行紧凑对齐：ID+协议(34) + 地址(34) + Key含提示(46)
         34.0 + 34.0 + 46.0
     } else {
@@ -160,6 +160,8 @@ pub(super) fn draw_editor(
         48.0 + 48.0 + 48.0 + 62.0
     };
 
+    let request_h = super::request::height(ed.request.expanded);
+    let form_top_h = base_h + request_h;
     // 先估算是否需要滚动条以确定准确内容宽，确保芯片换行与滚动高度完全一致
     let est_models = compute_models_panel_layout(frame, app.fonts.ui_small, ed, &listing, view_r.w);
     let est_total_h = form_top_h + est_models.total_h + 8.0 + 26.0 + 2.0;
@@ -180,6 +182,10 @@ pub(super) fn draw_editor(
         ConnectFormField::ProviderId => (0.0, 34.0),
         ConnectFormField::BaseUrl => (if wide_form { 34.0 } else { 96.0 }, 34.0),
         ConnectFormField::ApiKey => (if wide_form { 68.0 } else { 144.0 }, 46.0),
+        ConnectFormField::Request(id) => {
+            let (top, h) = super::request::focus_row(id);
+            (base_h + top, h)
+        }
         ConnectFormField::ManualModelId => (form_top_h + models_layout.manual_row_y, 28.0),
         ConnectFormField::ModelFilter => {
             if let Some((cy, ch)) = models_layout.chip_band(ed.cursor.index) {
@@ -374,6 +380,17 @@ pub(super) fn draw_editor(
         }
         y += 62.0;
     }
+
+    super::request::draw(
+        app,
+        frame,
+        Rect::new(view_r.x, y, content_w, request_h),
+        view_r,
+        &mut ed.request,
+        ed.focused,
+        false,
+    );
+    y += request_h;
 
     // 5. 内联原厂分组模型芯片卡片
     let mbox = Rect::new(view_r.x, y, content_w, models_layout.total_h);

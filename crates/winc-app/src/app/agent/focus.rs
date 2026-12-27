@@ -119,6 +119,7 @@ impl App {
                             super::ConnectFormField::ProviderId
                                 | super::ConnectFormField::BaseUrl
                                 | super::ConnectFormField::ApiKey
+                                | super::ConnectFormField::Request(_)
                         ) {
                             ed.clear_test_feedback();
                         }

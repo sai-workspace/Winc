@@ -143,6 +143,7 @@ fn model_overrides_survive_provider_rename_and_limit_reset() {
     );
     assert!(record.models[0].reasoning && record.models[0].supports_images);
     let overrides = LocalProviderModelOverrides {
+        requests: None,
         context_limits: HashMap::from([("a".to_owned(), None)]),
         cache_retention: HashMap::from([(
             "a".to_owned(),

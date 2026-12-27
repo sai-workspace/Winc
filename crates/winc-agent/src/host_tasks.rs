@@ -60,11 +60,11 @@ impl BackendDriver {
     }
 }
 
-use crate::connection_test::test_provider_connection;
+use crate::connection_test::test_connection_with_request;
 use crate::host::{AgentHost, AgentHostEvent, ConnectDiscoveryEvent, runtime};
-use crate::kernel::ai::WireApi;
+use crate::kernel::ai::{RequestConfig, WireApi};
 use crate::kernel::discovery::{
-    ProtocolChoice, build_manual_model_entry, fetch_provider_models,
+    ProtocolChoice, build_manual_model_entry, fetch_provider_models_with_request,
 };
 use crate::model_logos::{fetch_model_logo_svg, fetch_provider_logo_svg};
 use crate::session_scan::discover_all_backend_sessions_fast;
@@ -152,14 +152,21 @@ impl AgentHost {
         base_url: String,
         api_key: String,
         protocol: ProtocolChoice,
+        request: RequestConfig,
     ) -> Result<()> {
         let rt = runtime()?;
         let out_tx = self.tx.clone();
         let wake = self.wake_coalesced_fn();
         rt.spawn(async move {
-            let result = fetch_provider_models(&provider_id, &base_url, &api_key, protocol)
-                .await
-                .map_err(|e| e.to_string());
+            let result = fetch_provider_models_with_request(
+                &provider_id,
+                &base_url,
+                &api_key,
+                protocol,
+                &request,
+            )
+            .await
+            .map_err(|e| e.message);
             if out_tx
                 .send(AgentHostEvent::Connect(ConnectDiscoveryEvent::Fetched {
                     request_id,
@@ -225,6 +232,7 @@ impl AgentHost {
     /// # Errors
     ///
     /// 当后台异步运行时初始化失败时返回错误。
+    #[allow(clippy::too_many_arguments)]
     pub fn test_connect_model(
         &self,
         request_id: u64,
@@ -233,13 +241,21 @@ impl AgentHost {
         api_key: String,
         api: WireApi,
         model_id: String,
+        request: RequestConfig,
     ) -> Result<()> {
         let rt = runtime()?;
         let out_tx = self.tx.clone();
         let wake = self.wake_coalesced_fn();
         rt.spawn(async move {
-            let result =
-                test_provider_connection(&provider_id, &base_url, &api_key, api, &model_id).await;
+            let result = test_connection_with_request(
+                &provider_id,
+                &base_url,
+                &api_key,
+                api,
+                &model_id,
+                request,
+            )
+            .await;
             if out_tx
                 .send(AgentHostEvent::Connect(ConnectDiscoveryEvent::Tested {
                     request_id,

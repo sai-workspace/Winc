@@ -21,6 +21,7 @@ impl ModelSettingsState {
     /// 【Winc Agent】【模型设置输入】按字段标识 field 返回绘制和编辑共用的文本框。
     pub(crate) fn field_mut(&mut self, field: ConnectFormField) -> &mut TextField {
         match field {
+            ConnectFormField::Request(id) => &mut self.request.inputs[id as usize],
             ConnectFormField::ModelSettingsName => &mut self.name,
             ConnectFormField::ModelSettingsBaseUrl => &mut self.base_url,
             ConnectFormField::ModelSettingsContextWindow => &mut self.context_window,
@@ -50,6 +51,7 @@ impl ModelSettingsState {
         .into_iter()
         .position(|field| field.view.area.contains(x, y))
         .map(|index| Self::FIELDS[index])
+        .or_else(|| self.request.field_at(x, y))
     }
 }
 
@@ -60,6 +62,7 @@ impl ProviderEditorState {
             return settings.field_mut(settings.focused);
         }
         match self.focused {
+            ConnectFormField::Request(id) => &mut self.request.inputs[id as usize],
             ConnectFormField::ProviderId => &mut self.provider_id,
             ConnectFormField::BaseUrl => &mut self.base_url,
             ConnectFormField::ApiKey => &mut self.api_key,
@@ -72,15 +75,18 @@ impl ProviderEditorState {
     /// 【Winc Agent】【供应商编辑器输入】按 backward 指定的方向循环切换当前页焦点，无返回值。
     pub(crate) fn step_focus(&mut self, backward: bool) {
         if let Some(settings) = &mut self.model_settings {
-            settings.focused = next_field(&ModelSettingsState::FIELDS, settings.focused, backward);
+            let order = settings
+                .request
+                .navigation(ModelSettingsState::FIELDS.to_vec());
+            settings.focused = next_field(&order, settings.focused, backward);
             settings.reveal_focus = true;
             return;
         }
-        let mut order = vec![
+        let mut order = self.request.navigation(vec![
             ConnectFormField::ProviderId,
             ConnectFormField::BaseUrl,
             ConnectFormField::ApiKey,
-        ];
+        ]);
         if !self.models.is_empty() {
             order.push(ConnectFormField::ModelFilter);
         }
@@ -97,6 +103,7 @@ impl ProviderEditorState {
         self.provider_id.view.area.contains(x, y)
             || self.base_url.view.area.contains(x, y)
             || self.api_key.view.area.contains(x, y)
+            || self.request.field_at(x, y).is_some()
             || self.model_filter.view.area.contains(x, y)
             || self.manual_model.view.area.contains(x, y)
     }

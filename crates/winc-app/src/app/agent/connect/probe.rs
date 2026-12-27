@@ -17,7 +17,7 @@ use crate::app::agent::modals::AgentModal;
 impl App {
     /// 【本地供应商】【异步探测模型】向目标供应商发起 `/models` 模型列表探测与公开目录元信息补全。
     pub(crate) fn connect_fetch_models(&mut self) {
-        let (pid, url, key, protocol) = {
+        let (pid, url, key, protocol, request) = {
             let Some(AgentModal::Connect(st)) = &mut self.agent.modal else {
                 return;
             };
@@ -41,12 +41,17 @@ impl App {
                 raw_pid
             };
             ed.error = None;
+            let Some(request) = ed.provider_request() else {
+                self.request_redraw();
+                return;
+            };
             ed.fetching = true;
             (
                 eff_pid,
                 norm_url,
                 ed.api_key.text().trim().to_owned(),
                 ed.protocol,
+                request.resolved(),
             )
         };
 
@@ -58,7 +63,7 @@ impl App {
             st.request_id = req_id;
         }
         if let Some(host) = &self.agent.host {
-            if let Err(err) = host.fetch_connect_models(req_id, pid, url, key, protocol)
+            if let Err(err) = host.fetch_connect_models(req_id, pid, url, key, protocol, request)
                 && let Some(AgentModal::Connect(st)) = &mut self.agent.modal
                 && let Some(ed) = &mut st.editor
             {
@@ -177,6 +182,17 @@ impl App {
                 return;
             };
             ed.error = None;
+            let Some(provider) = ed.provider_request() else {
+                self.request_redraw();
+                return;
+            };
+            let request = ed
+                .model_requests
+                .get(&model_id.to_ascii_lowercase())
+                .map_or_else(
+                    || provider.resolved(),
+                    |overrides| provider.merged(overrides).resolved(),
+                );
             ed.testing = true;
             ed.test_feedback = Some((
                 format!("正在测试模型 {model_id} ({})…", api.as_str()),
@@ -188,6 +204,7 @@ impl App {
                 ed.api_key.text().trim().to_owned(),
                 api,
                 model_id,
+                request,
             )
         };
 
@@ -200,9 +217,9 @@ impl App {
         {
             ed.test_request_id = req_id;
         }
-        let (pid, url, key, api, model_id) = job;
+        let (pid, url, key, api, model_id, request) = job;
         if let Some(host) = &self.agent.host {
-            if let Err(err) = host.test_connect_model(req_id, pid, url, key, api, model_id)
+            if let Err(err) = host.test_connect_model(req_id, pid, url, key, api, model_id, request)
                 && let Some(AgentModal::Connect(st)) = &mut self.agent.modal
                 && let Some(ed) = &mut st.editor
             {
@@ -259,6 +276,7 @@ impl App {
                         }
                         ed.enriched_count = res.catalog_enriched_count;
                         if ed.model_settings.is_none()
+                            && !matches!(ed.focused, ConnectFormField::Request(_))
                             && !ed.models.is_empty()
                             && ed.manual_model.text().is_empty()
                         {

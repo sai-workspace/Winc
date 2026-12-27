@@ -7,13 +7,15 @@ use std::path::Path;
 use anyhow::Result;
 use sai_core::kernel::ai::{CacheRetention, WireApi};
 use sai_core::kernel::config_store::{
-    ConfigUpdate, ModelFileEntry, ProviderFileEntry, delete_provider, read_models_file,
+    ConfigUpdate, ModelFileEntry, ProviderFileEntry, ProviderRequests, delete_provider,
+    read_models_file,
 };
 use sai_core::kernel::discovery::DiscoveredModel;
 
 /// 面向 Magpie 风格供应商管理界面的单条已配置本地供应商完整快照。
 #[derive(Debug, Clone)]
 pub struct LocalProviderRecord {
+    pub requests: ProviderRequests,
     /// 供应商唯一 ID（如 `ollama`、`openai`、`deepseek`）
     pub id: String,
     /// 接口基础地址
@@ -87,6 +89,7 @@ pub fn load_local_providers_snapshot(path: Option<&Path>) -> LocalProvidersSnaps
         .providers
         .into_iter()
         .map(|(id, entry)| {
+            let requests = ProviderRequests::from_entry(&entry);
             let base_url = entry.base_url.unwrap_or_default();
             let is_default_provider = def_prov
                 .as_deref()
@@ -122,6 +125,7 @@ pub fn load_local_providers_snapshot(path: Option<&Path>) -> LocalProvidersSnaps
                 .map(model_entry_to_discovered)
                 .collect();
             LocalProviderRecord {
+                requests,
                 host: extract_url_host(&base_url),
                 id,
                 base_url,
@@ -256,6 +260,8 @@ pub fn save_local_provider_with_context_limits(
 /// 单供应商编辑器保存时覆盖的单模型配置项。
 #[derive(Debug, Clone, Default)]
 pub struct LocalProviderModelOverrides {
+    /// 未传请求草稿时保留磁盘原值，空草稿表示清除所有请求覆盖
+    pub requests: Option<ProviderRequests>,
     /// 按小写模型 ID 保存上下文使用上限，空值表示清除覆盖值。
     pub context_limits: HashMap<String, Option<u64>>,
     /// 按小写模型 ID 保存模型级 Prompt Cache 保留策略，空值表示继承供应商策略。
@@ -321,9 +327,10 @@ pub fn save_local_provider_with_overrides(
         }
     }
 
-    let existing_headers = preserved
-        .as_ref()
-        .map(|p| p.headers.clone())
+    let requests = overrides
+        .requests
+        .clone()
+        .or_else(|| preserved.as_ref().map(ProviderRequests::from_entry))
         .unwrap_or_default();
     let existing_cache = preserved.as_ref().and_then(|p| p.cache_retention);
     // 2. 【本地供应商】【保存模型高级配置】将历史根级上限迁移到对应模型条目，保留其他供应商的配置
@@ -365,6 +372,7 @@ pub fn save_local_provider_with_overrides(
             .filter(|&v| v > 0);
         let mut entry = model.to_file_entry(base_url, api, limit);
         // 3. 【本地供应商】【保留模型覆盖】显式指定的协议和地址即使与供应商相同也不随供应商变更
+        entry.request = requests.model(&model.id);
         entry.api = model.api;
         entry.base_url = model
             .base_url
@@ -393,7 +401,7 @@ pub fn save_local_provider_with_overrides(
             base_url: Some(base_url.to_owned()),
             api_key: api_key.filter(|k| !k.trim().is_empty()),
             api: Some(api),
-            headers: existing_headers,
+            request: requests.provider,
             cache_retention: existing_cache,
             models: model_entries,
         },
