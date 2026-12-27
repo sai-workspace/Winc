@@ -31,10 +31,6 @@ pub enum AgentHit {
     HeaderThreadSwitcher,
     /// 顶部新建会话按钮（`+`）。
     HeaderNewThread,
-    /// 顶部打开 `/tree` 会话树。
-    HeaderTree,
-    /// 顶部打开本机用量统计
-    HeaderUsage,
     /// 用量面板的时间范围、柱图与刷新按钮
     Usage(super::usage_stats::UsageAction),
     /// 顶部打开 Personal Bots 与全局 `Needs You` 异步控制中心。
@@ -236,6 +232,10 @@ pub enum AgentHit {
     PickerItemSelect(usize),
     /// 删除会话选择器中已勾选的历史会话。
     PickerDeleteSelected,
+    /// 会话选择器中打开当前内置会话的分支树（/tree）。
+    PickerSessionTree,
+    /// 会话选择器中打开本机用量统计（/stats）。
+    PickerUsage,
     /// 选择器顶部内联搜索输入框（点击将输入焦点切回搜索栏）。
     PickerSearchField,
     /// 模型选择器：切换第 `idx` 个 ACP / 内核后端。

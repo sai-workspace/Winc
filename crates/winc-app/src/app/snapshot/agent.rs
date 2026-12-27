@@ -2,6 +2,7 @@
 //! 覆盖 Cursor 右侧停靠栏、Codex 双栏最大化、侧栏线程切换、`/` `#` `@` 补全、
 //! 富文本 Markdown 代码块复制/插入、原生 `DiffView`、`ToolImage` 解码预览、抽屉及 `Ctrl/Cmd+K` 内联编辑。
 
+mod session_actions;
 mod session_sidebar;
 mod usage_stats;
 

@@ -280,7 +280,7 @@ fn fix3_top_right_hud_adapts_builtin_goal_and_workers_and_docked_header_buttons(
         "Worker 浮窗应包含运行中的内置后台任务条目"
     );
 
-    // 4. 窄栏停靠模式（440px）下，Goal 仅保留在右上角悬浮 HUD，不再在顶栏与侧栏重复出现；顶栏继续保留 Tree
+    // 4. 【Winc Agent】【窄栏停靠】Goal 保留在悬浮 HUD，会话工具仅在下拉菜单内显示
     app.agent.maximized = false;
     app.agent.width = 440.0;
     app.agent.pinned_hud_tab = None;
@@ -294,10 +294,20 @@ fn fix3_top_right_hud_adapts_builtin_goal_and_workers_and_docked_header_buttons(
         app.hits.agent.hit_rect(AgentHit::PinnedHudTab(3)).is_some(),
         "440px 停靠窄栏右上角悬浮 HUD 仍应保留 Goal 胶囊"
     );
-    assert!(
-        app.hits.agent.hit_rect(AgentHit::HeaderTree).is_some(),
-        "440px 停靠窄栏顶栏应保留 Tree 按钮"
-    );
+    let tools = [AgentHit::PickerSessionTree, AgentHit::PickerUsage];
+    for hit in tools {
+        assert!(app.hits.agent.hit_rect(hit).is_none());
+    }
+    let r = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::HeaderThreadSwitcher)
+        .unwrap();
+    click(&mut app, (r.x + 8.0, r.y + r.h / 2.0));
+    paint(&mut app);
+    for hit in tools {
+        assert!(app.hits.agent.hit_rect(hit).is_some());
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -424,6 +434,24 @@ fn fix4_tree_visual_branches_and_navigation_replays_updates_without_blank() {
         ],
     };
 
+    // 【Winc Agent】【会话树】同时连接两个模拟后端，验证只向当前会话发送一次请求
+    let mut host = winc_agent::AgentHost::new(std::sync::Arc::new(|| {}));
+    let builtin = host.inject_recording_backend("builtin");
+    let codex = host.inject_recording_backend("codex");
+    app.agent.host = Some(host);
+    paint(&mut app);
+    for target in [AgentHit::HeaderThreadSwitcher, AgentHit::PickerSessionTree] {
+        let r = app.hits.agent.hit_rect(target).unwrap();
+        click(&mut app, (r.x + r.w / 2.0, r.y + r.h / 2.0));
+        paint(&mut app);
+    }
+    assert!(app.agent.modal.is_none());
+    assert!(matches!(
+        builtin.try_recv(),
+        Ok(winc_agent::acp::AcpCommand::InspectSessionTree { session_id })
+            if session_id == snap.session_id
+    ));
+    assert!(builtin.try_recv().is_err() && codex.try_recv().is_err());
     app.handle_agent_acp_event("builtin", AcpEvent::SessionTreeSnapshot(snap));
     match app.agent.modal.as_ref() {
         Some(AgentModal::Tree(tree)) => {

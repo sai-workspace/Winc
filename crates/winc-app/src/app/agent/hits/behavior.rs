@@ -24,6 +24,8 @@ impl AgentHit {
                 | Self::PickerItemDelete(_)
                 | Self::PickerItemSelect(_)
                 | Self::PickerDeleteSelected
+                | Self::PickerSessionTree
+                | Self::PickerUsage
                 | Self::PickerSearchField
                 | Self::PickerBackendTab(_)
                 | Self::ModelPicker(_)
@@ -96,6 +98,9 @@ impl AgentHit {
                 | Self::ModelPicker(_)
                 | Self::PickerItemClose(_)
                 | Self::PickerItemDelete(_)
+                | Self::PickerItemSelect(_)
+                | Self::PickerSessionTree
+                | Self::PickerUsage
                 | Self::PinnedHudTab(_)
                 | Self::PickerBackendTab(_)
                 | Self::PickerEffortOption(_)
@@ -106,8 +111,6 @@ impl AgentHit {
                 | Self::PickerContextCustomToggle
                 | Self::InspectorCopy
                 | Self::HeaderNewThread
-                | Self::HeaderTree
-                | Self::HeaderUsage
                 | Self::Usage(super::super::usage_stats::UsageAction::Refresh)
                 | Self::HeaderGoal
                 | Self::GoalTurnBadge(_)

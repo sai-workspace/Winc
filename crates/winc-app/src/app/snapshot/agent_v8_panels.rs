@@ -454,12 +454,12 @@ fn ai_settings_hosts_api_connect_and_prompt_entries_without_header_buttons() {
 
     let (mut app, dir) = build_v8_app("agent-v8-ai-settings-entries", false);
 
-    // 1. 顶栏仍保留分支树入口，API 接入与系统提示词入口已移入「设置 -> AI」
+    // 1. 【Winc Agent】【顶栏】会话菜单收起时不占用额外的工具按钮位置
     paint(&mut app);
-    assert!(
-        app.hits.agent.hit_rect(AgentHit::HeaderTree).is_some(),
-        "Agent 顶栏应继续保留分支树入口"
-    );
+    let hits = &app.hits.agent;
+    assert!(hits.hit_rect(AgentHit::HeaderThreadSwitcher).is_some());
+    assert!(hits.hit_rect(AgentHit::PickerSessionTree).is_none());
+    assert!(hits.hit_rect(AgentHit::PickerUsage).is_none());
 
     // 2. 打开「设置 -> AI」并完整渲染，确认三项操作按钮行均已落位
     app.open_settings();

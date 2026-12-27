@@ -1,4 +1,4 @@
-//! 【Winc Agent】【用量统计回归】使用独立会话目录验证顶栏、命令、弹窗、真实点击与主题适配。
+//! 【Winc Agent】【用量统计回归】使用独立会话目录验证会话菜单、命令、弹窗、真实点击与主题适配。
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -74,7 +74,7 @@ fn click_target(app: &mut App, target: AgentHit) {
 
 /// 【Winc Agent】【离屏统计交互】无参数，覆盖明暗主题、刷新、时间范围、趋势图与收窄后的滚动，无返回值。
 #[test]
-fn usage_stats_header_ranges_chart_and_scroll() {
+fn usage_stats_session_menu_ranges_chart_and_scroll() {
     for dark in [false, true] {
         let name = if dark { "usage-dark" } else { "usage-light" };
         let dir = sample_folder(name);
@@ -84,8 +84,11 @@ fn usage_stats_header_ranges_chart_and_scroll() {
         app.agent.maximized = true;
         app.relayout();
         paint(&mut app);
-        // 1. 顶栏打开、空数据和重新读取
-        click_target(&mut app, AgentHit::HeaderUsage);
+        // 1. 【Winc Agent】【统计入口】从会话菜单进入统计，检查空数据和重新读取
+        assert!(app.hits.agent.hit_rect(AgentHit::PickerUsage).is_none());
+        click_target(&mut app, AgentHit::HeaderThreadSwitcher);
+        paint(&mut app);
+        click_target(&mut app, AgentHit::PickerUsage);
         if let Some(AgentModal::Usage(panel)) = &mut app.agent.modal {
             panel.root = Some(root.clone());
         }

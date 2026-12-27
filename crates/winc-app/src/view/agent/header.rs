@@ -58,12 +58,10 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     let cy = bar.y + h / 2.0;
     let tab_y = (bar.y + (h - TAB_HEIGHT) / 2.0).round();
     let btn_y = (cy - BUTTON_SMALL / 2.0).round();
-    let step = BUTTON_SMALL + 4.0;
     let mut cursor_right = super::workspace::draw_switch(app, frame, bar, left_x, right_edge);
     let workspace = app.agent_workspace_mode();
 
-    // 2. 右侧工具按钮包括停靠方向切换、恢复欢迎页、分支树和用量统计
-    //    关闭按钮已按左侧编辑区标签规范迁入左侧标签胶囊内，移除放大按钮（单独存在时自动铺满）
+    // 2. 【Winc Agent】【顶栏】IDE 模式保留停靠方向和恢复欢迎页按钮
     if !workspace && !app.agent_fullscreen() {
         let dock_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
         if dock_rect.x > left_x + 76.0 {
@@ -108,49 +106,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         }
     }
 
-    // 3. 分支树入口仅在内置内核下展示；Personal Bots 管理入口已迁移至侧栏 Bots 分区
-    if !workspace && app.active_agent_is_builtin() && cursor_right - left_x >= 196.0 {
-        let has_right_tool = cursor_right < right_edge;
-        if has_right_tool {
-            cursor_right -= 4.0;
-            let sep = Rect::new(cursor_right, bar.y + 11.0, 1.0, h - 22.0);
-            frame.rect(sep, ui::soft_divider(p));
-            cursor_right -= 8.0;
-        }
-
-        if cursor_right - step >= left_x + 96.0 {
-            let r = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
-            let hovered = hover == Some(AgentHit::HeaderTree);
-            draw_button(frame, p, r, bar, hovered, false);
-            let color = if hovered { p.text } else { p.text_dim };
-            agent_icons::branch_tree(frame, center(r), color, bar);
-            app.hits.agent.push(r, AgentHit::HeaderTree);
-            cursor_right -= step;
-        }
-        cursor_right -= 4.0;
-    }
-
-    // 4. 【Winc Agent】【用量统计】为会话标题保留最小宽度，停靠与工作区共用一个入口
-    if cursor_right - step >= left_x + 146.0 {
-        let r = Rect::new(
-            cursor_right - BUTTON_SMALL,
-            btn_y,
-            BUTTON_SMALL,
-            BUTTON_SMALL,
-        );
-        let hovered = hover == Some(AgentHit::HeaderUsage);
-        draw_button(frame, p, r, bar, hovered, false);
-        agent_icons::usage_chart(
-            frame,
-            center(r),
-            if hovered { p.text } else { p.text_dim },
-            bar,
-        );
-        app.hits.agent.push(r, AgentHit::HeaderUsage);
-        cursor_right -= step;
-    }
-
-    // 5. 左侧区仅在并行会话时构建多标签列表，单会话直接绘制胶囊标题切换器
+    // 3. 【Winc Agent】【会话切换】标题和并行标签共用剩余宽度，下拉菜单提供会话树和用量统计
     let avail_w = cursor_right - left_x;
     let session_open = matches!(
         app.agent.modal.as_ref(),
@@ -256,7 +212,8 @@ fn draw_multi_tabs(
         let live = matches!(tab.status, ThreadStatusKind::WaitingInput | ThreadStatusKind::Running);
         let leading = if live { 16.0 } else if tab.is_child() { 21.0 } else { 9.0 };
         let desired = frame.measure(font, &tab.title) + leading + 23.0 + badge_extra;
-        let width = desired.clamp(min_tab_w, max_tab_w);
+        // 【Winc Agent】【窄栏标签】单个标签不能宽于滚动区域，否则露出关闭按钮时会裁掉来源徽标
+        let width = desired.clamp(min_tab_w, max_tab_w).min(avail_strip);
         offsets.push(total_w);
         widths.push(width);
         total_w += width + TAB_GAP;

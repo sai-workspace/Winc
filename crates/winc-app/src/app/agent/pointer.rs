@@ -29,8 +29,6 @@ impl App {
                 self.open_agent_picker(super::AgentPickerKind::Session);
             }
             AgentHit::HeaderNewThread => self.new_agent_thread(),
-            AgentHit::HeaderTree => self.execute_agent_input_text("/tree".into()),
-            AgentHit::HeaderUsage => self.open_agent_usage_stats(),
             AgentHit::Usage(action) => self.handle_usage_action(action),
             AgentHit::HeaderGoal | AgentHit::GoalTurnBadge(_) => self.open_agent_goal_modal(),
             AgentHit::Workspace(action) => self.handle_workspace_action(action),
@@ -317,6 +315,12 @@ impl App {
             AgentHit::PickerDeleteSelected => {
                 self.confirm_delete_agent_picker_selected();
             }
+            AgentHit::PickerSessionTree => {
+                // 【Winc Agent】【会话树】请求异步返回，先收起选择器，避免遮住无会话提示
+                self.close_agent_modal();
+                self.request_agent_tree_snapshot();
+            }
+            AgentHit::PickerUsage => self.open_agent_usage_stats(),
             AgentHit::PickerAddWorkspace => {
                 let _ = self.close_agent_modal();
                 self.trigger_agent_switch_workspace_dialog();

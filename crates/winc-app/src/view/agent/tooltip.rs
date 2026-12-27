@@ -35,7 +35,10 @@ pub(in crate::view) fn agent_tip(app: &App) -> Option<(Rect, String)> {
 fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
     let text = match hit {
         AgentHit::Workspace(action) => action.tooltip(app),
-        AgentHit::HeaderThreadSwitcher => "切换历史对话或并行线程 (/sessions)".to_owned(),
+        AgentHit::HeaderThreadSwitcher if app.active_agent_is_builtin() => {
+            "切换对话、查看会话树和用量统计 (/sessions)".to_owned()
+        }
+        AgentHit::HeaderThreadSwitcher => "切换对话和查看用量统计 (/sessions)".to_owned(),
         AgentHit::AgentTab(idx) => {
             if let Some(tab) = app.agent_open_tabs().get(idx) {
                 let badge = winc_agent::backend_display_badge(&tab.backend);
@@ -52,6 +55,9 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             "关闭此 Agent 会话标签".to_owned()
         }
         AgentHit::PickerItemDelete(_) => "删除此历史会话".to_owned(),
+        AgentHit::PickerItemSelect(_) => winc_i18n::t!("agent-session-select-hint").to_owned(),
+        AgentHit::PickerSessionTree => "查看当前对话的历史与分支 (/tree)".to_owned(),
+        AgentHit::PickerUsage => "查看本机内置会话的用量统计 (/stats)".to_owned(),
         AgentHit::PinnedHudTab(2) => "查看运行中的内置 Worker、子代理与后台任务".to_owned(),
         AgentHit::PinnedHudTab(3) => {
             if let Some(goal) = &app.agent.current_goal {
@@ -274,8 +280,6 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             if !el.is_review() { return None; }
             el.current_field()?.title.clone()
         }
-        AgentHit::HeaderTree => "查看与分叉会话历史树 (/tree)".to_owned(),
-        AgentHit::HeaderUsage => "查看本机用量统计 (/stats)".to_owned(),
         AgentHit::Usage(crate::app::agent::usage_stats::UsageAction::Refresh) => {
             "刷新本机会话用量 (R)".to_owned()
         }

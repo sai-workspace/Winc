@@ -11,6 +11,7 @@ use winc_agent::acp::{AcpEvent, ConfigChoice, ConfigOption, ModeInfo, SessionUpd
 
 use super::*;
 use crate::app::agent::AgentHit;
+use crate::app::agent::workspace_mode::WorkspaceAction;
 
 /// 构造单选模型配置项（用于验证跨内核切换时模型名称完整保留）。
 fn model_option(value: &str, name: &str) -> ConfigOption {
@@ -288,14 +289,15 @@ fn multi_acp_tabs_survive_backend_switch_and_isolate_background_events() {
         .agent
         .hit_rect(AgentHit::HeaderNewThread)
         .expect("header should render '+' new thread button on the left");
-    let tree_r = app
+    let mode = app
         .hits
         .agent
-        .hit_rect(AgentHit::HeaderTree)
-        .expect("header should render right-side tree tool button");
+        .hit_rect(AgentHit::Workspace(WorkspaceAction::SwitchMode))
+        .expect("顶栏保留模式切换按钮");
+    assert!(new_btn_r.x >= switcher_r.right());
     assert!(
-        new_btn_r.x >= switcher_r.right() && new_btn_r.right() < tree_r.x,
-        "header '+' button must sit beside the left tabs/switcher and left of right-side tools"
+        (mode.x - new_btn_r.right() - 6.0).abs() < 0.5,
+        "标签栏应利用收回的空间"
     );
 
     app.palette = Arc::new(winc_theme::DARK.clone());

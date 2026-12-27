@@ -326,14 +326,21 @@ impl App {
         self.request_agent_system_prompt();
     }
 
-    /// 请求内置内核返回当前会话分支树快照。
+    /// 【Winc Agent】【会话树】无参数，向当前会话所属后端请求分支快照，未连接时给出提示，无返回值。
     pub(crate) fn request_agent_tree_snapshot(&mut self) {
         let Some(sid) = self.agent.transcript.session_id.clone() else {
             self.agent.push_toast("当前尚无活跃会话", true);
             return;
         };
-        if let Some(host) = &self.agent.host {
-            host.send(AcpCommand::InspectSessionTree { session_id: sid });
+        let command = AcpCommand::InspectSessionTree { session_id: sid };
+        if !self
+            .agent
+            .host
+            .as_ref()
+            .is_some_and(|host| host.send_to(&self.agent.active_backend, command))
+        {
+            self.agent
+                .push_toast("当前会话未连接，无法查看会话树", true);
         }
     }
 }

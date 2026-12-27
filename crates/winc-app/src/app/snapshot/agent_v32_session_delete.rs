@@ -270,6 +270,9 @@ fn session_picker_multiselects_cold_history_and_opens_batch_confirmation() {
         unreachable!()
     };
     assert_eq!(picker.selected_session_ids.len(), 2);
+    for hit in [AgentHit::PickerSessionTree, AgentHit::PickerUsage] {
+        assert!(app.hits.agent.hit_rect(hit).is_none());
+    }
     assert!(picker.selected_session_ids.contains("builtin|sid-cold-1"));
     assert!(picker.selected_session_ids.contains("builtin|sid-cold-2"));
 

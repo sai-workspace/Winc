@@ -5,7 +5,7 @@
 use cpui_render::{Frame, Rect};
 
 use super::draw_modal_scrollbar;
-use super::picker_chrome::draw_workspace_header;
+use super::picker_chrome::{draw_session_header, draw_workspace_header};
 use crate::app::agent::modals::{AgentPickerState, is_deletable_session_item};
 use crate::app::agent::{AgentHit, AgentModal, AgentPickerKind};
 use crate::app::{App, Focus, Hover};
@@ -37,6 +37,7 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         };
 
         let is_workspace = picker.kind == AgentPickerKind::Workspace;
+        let session_picker = picker.kind == AgentPickerKind::Session;
 
         // 1. 按候选数计算自适应紧凑浮层高宽，并同步筛选词变化复位滚动
         let has_search = picker.shows_search();
@@ -47,7 +48,11 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         let max_rows = if has_search { 7 } else { 6 };
         let visible_rows = filtered.len().clamp(1, max_rows);
 
-        let top_bar_h = if is_workspace { 32.0 } else { 28.0 };
+        let top_bar_h = if is_workspace || session_picker {
+            32.0
+        } else {
+            28.0
+        };
         let search_h = if has_search { 33.0 } else { 0.0 };
         let list_h = if filtered.is_empty() {
             34.0
@@ -69,18 +74,22 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
         let mut cursor_y = if is_workspace {
             draw_workspace_header(app, frame, card, filtered.len(), visible_rows, hover)
         } else {
-            let head = Rect::new(card.x + 12.0, card.y + 5.0, (card.w - 24.0).max(40.0), 20.0);
+            let head = Rect::new(
+                card.x + 12.0,
+                card.y + if session_picker { 4.0 } else { 5.0 },
+                (card.w - 24.0).max(40.0),
+                if session_picker { 24.0 } else { 20.0 },
+            );
             let short_title = compact_picker_title(picker.kind, &picker.title);
-            let session_picker = picker.kind == AgentPickerKind::Session;
             let selected_count = picker.selected_session_ids.len();
-            let bulk_hit = AgentHit::PickerDeleteSelected;
-            let bulk_rect = Rect::new(head.right() - 78.0, head.y, 70.0, head.h);
             let head_lbl = if filtered.len() > visible_rows {
                 format!("{short_title} · {} 项", filtered.len())
             } else {
                 short_title.to_owned()
             };
             if session_picker && selected_count > 0 {
+                let bulk_hit = AgentHit::PickerDeleteSelected;
+                let bulk_rect = Rect::new(head.right() - 78.0, head.y, 70.0, head.h);
                 let selected_lbl = t!("agent-session-selected-count", count = selected_count);
                 let title_r = Rect::new(
                     head.x,
@@ -88,7 +97,17 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                     (bulk_rect.x - head.x - 6.0).max(40.0),
                     head.h,
                 );
-                ui_text_small(frame, app, title_r.x, title_r, &selected_lbl, p.text_dim, card);
+                let selected_lbl =
+                    truncate_end(frame, &selected_lbl, app.fonts.ui_small, title_r.w);
+                ui_text_small(
+                    frame,
+                    app,
+                    title_r.x,
+                    title_r,
+                    &selected_lbl,
+                    p.text_dim,
+                    title_r,
+                );
                 let bulk_hover = hover == Some(bulk_hit)
                     && bulk_rect.contains(app.mouse_position().0, app.mouse_position().1);
                 draw_action_button(
@@ -101,14 +120,11 @@ pub(super) fn draw_anchored(app: &mut App, frame: &mut Frame<'_>) {
                     bulk_hover,
                 );
                 app.hits.agent.push(bulk_rect, bulk_hit);
+            } else if session_picker {
+                draw_session_header(app, frame, head, &head_lbl, hover);
             } else {
                 let title_r = Rect::new(head.x, head.y, (head.w - 34.0).max(40.0), head.h);
-                let title = if session_picker {
-                    format!("{head_lbl} · {}", t!("agent-session-select-hint"))
-                } else {
-                    head_lbl
-                };
-                ui_text_small(frame, app, title_r.x, title_r, &title, p.text_dim, card);
+                ui_text_small(frame, app, title_r.x, title_r, &head_lbl, p.text_dim, card);
                 ui::draw_keycap_pill(app, frame, head.right(), head.y + 10.0, "Enter", card);
             }
             card.y + top_bar_h
@@ -436,7 +452,7 @@ fn compact_picker_title(kind: AgentPickerKind, raw_title: &str) -> &str {
         AgentPickerKind::Effort => "思考深度",
         AgentPickerKind::Mode => "权限模式",
         AgentPickerKind::Backend => "执行后端",
-        AgentPickerKind::Session => "切换对话",
+        AgentPickerKind::Session => t!("agent-session-switch"),
         AgentPickerKind::Workspace => "工作区 · 新建对话",
     }
 }

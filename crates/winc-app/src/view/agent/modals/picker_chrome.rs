@@ -1,13 +1,72 @@
-//! 【Winc Agent】【选择器工具栏】工作区入口与模型底栏。
+//! 【Winc Agent】【选择器工具栏】会话菜单、工作区入口与模型底栏。
 
 use crate::app::App;
 use crate::app::agent::AgentHit;
 use crate::app::agent::model_context::ModelContextLimitView;
 use crate::app::agent::model_picker::ModelPickerState;
 use crate::icons;
-use crate::view::agent::ui;
-use crate::view::{truncate_end, ui_text_small};
+use crate::view::agent::{icons as agent_icons, ui};
+use crate::view::{center, draw_button, truncate_end, ui_text_small};
 use cpui_render::{Font, Frame, Rect};
+use winc_i18n::t;
+
+/// 【Winc Agent】【会话菜单】根据 app 当前后端在 frame 的 head 内排列标题 title 和工具，hover 指示悬停目标，无返回值。
+pub(super) fn draw_session_header(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    head: Rect,
+    title: &str,
+    hover: Option<AgentHit>,
+) {
+    let p = app.palette.clone();
+    let font = Font::ui(app.fonts.ui_small);
+    let tree = app.active_agent_is_builtin();
+    let usage_label = t!("agent-session-usage");
+    let tree_label = t!("agent-session-tree");
+    // 1. 【Winc Agent】【布局】为标题保留空间，窄窗口下两个按钮同时切换为图标
+    let usage_w = frame.measure(font, usage_label).ceil() + 30.0;
+    let tree_w = if tree {
+        frame.measure(font, tree_label).ceil() + 30.0
+    } else {
+        0.0
+    };
+    let title_w = frame.measure(font, title).ceil();
+    let compact = head.w < title_w + usage_w + tree_w + 10.0;
+    let mut right = head.right();
+    // 2. 【Winc Agent】【会话工具】统计面向本机历史，会话树只作用于当前内置会话
+    for (hit, label, width) in [
+        (AgentHit::PickerUsage, usage_label, usage_w),
+        (AgentHit::PickerSessionTree, tree_label, tree_w),
+    ] {
+        if width == 0.0 {
+            continue;
+        }
+        let w = if compact { 26.0 } else { width };
+        let button = Rect::new(right - w, head.y, w, head.h);
+        let hot = hover == Some(hit);
+        let ink = if hot { p.text } else { p.text_muted };
+        draw_button(frame, &p, button, head, hot, false);
+        let pos = (button.x + 13.0, center(button).1);
+        if hit == AgentHit::PickerUsage {
+            agent_icons::usage_chart(frame, pos, ink, button);
+        } else {
+            agent_icons::branch_tree(frame, pos, ink, button);
+        }
+        if !compact {
+            ui_text_small(frame, app, button.x + 24.0, button, label, ink, button);
+        }
+        app.hits.agent.push(button, hit);
+        right = button.x - 3.0;
+    }
+    // 3. 【Winc Agent】【切换对话】标题和回车提示只能使用按钮左侧的剩余空间
+    let area = Rect::new(head.x, head.y, (right - head.x - 4.0).max(0.0), head.h);
+    let shown = truncate_end(frame, title, app.fonts.ui_small, area.w);
+    ui_text_small(frame, app, area.x, area, &shown, p.text_muted, area);
+    let key_right = area.x + title_w + 6.0 + frame.measure(font, "Enter") + 10.0;
+    if key_right <= area.right() {
+        ui::draw_keycap_pill(app, frame, key_right, center(area).1, "Enter", area);
+    }
+}
 
 /// 【Winc Agent】【工作区选择】按候选总数 `total_count` 和可见数 `visible_rows` 在 card 顶部绘制标题与按钮，返回列表起点。
 pub(super) fn draw_workspace_header(

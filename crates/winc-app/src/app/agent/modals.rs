@@ -310,7 +310,10 @@ impl App {
 
     /// 打开指定类别的 Agent 通用下拉选择器（思考深度、模式、后端、会话历史、宽度等）。
     pub(crate) fn open_agent_picker(&mut self, kind: AgentPickerKind) {
-        self.ensure_agent_started();
+        // 【Winc Agent】【会话菜单】已有标签和历史缓存足够展示列表，避免启动默认后端覆盖当前会话来源
+        if kind != AgentPickerKind::Session {
+            self.ensure_agent_started();
+        }
         let (title, items): (String, Vec<AgentPickerItem>) = match kind {
             AgentPickerKind::Width => {
                 use winc_agent::prefs::DisplayWidth::{Full, Narrow, Wide};
@@ -372,7 +375,7 @@ impl App {
             }
             AgentPickerKind::Session => {
                 let list = self.build_session_picker_items();
-                ("全部后端历史会话与并行线程 (/sessions)".into(), list)
+                (t!("agent-session-switch").into(), list)
             }
             AgentPickerKind::Workspace => {
                 self.open_agent_workspace_picker();
