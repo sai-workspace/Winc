@@ -226,8 +226,11 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     }
     let plugin_min_x = bar.x + MIN_RIGHT_X + builtin_reserve;
 
-    // 图标按钮在最右边：内置按钮的顺序见 `STATUS`，其后是插件面板开关和插件按钮。
+    // 内置按钮按 STATUS 顺序排列，工作区和面板开关紧随其后
     let button_hits = super::super::bar_buttons::draw_status_builtins(app, frame, bar, &mut right);
+    // 【Winc Agent】【状态栏】两种模式共用同一位置，插件数量变化时入口不移动
+    draw_agent_toggle(app, frame, bar, &mut right, &mut status_hits);
+    super::agent::draw_mode_switch(app, frame, bar, &mut right, plugin_min_x, &mut status_hits);
     draw_plugin_panel_toggles(app, frame, bar, &mut right, plugin_min_x, &mut status_hits);
     let mut plugin_hits = std::mem::take(&mut app.hits.plugin_status);
     let changed = super::super::bar_buttons::draw_status_buttons(
@@ -250,12 +253,6 @@ pub(in crate::view) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         false,
         &mut status_hits,
     );
-    draw_agent_toggle(app, frame, bar, &mut right, &mut status_hits);
-    if !app.agent.open && app.config.agent_enabled != Some(false) && right > 280.0 {
-        let (entry, hit) = super::agent::entry(app, frame, bar, right);
-        app.hits.agent.push(entry, hit);
-        right = entry.x - 8.0;
-    }
     if app.agent_workspace_mode() {
         app.status.motion = motion;
         app.hits.status = status_hits;

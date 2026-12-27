@@ -56,6 +56,12 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 with_key(t!("status-agent-toggle"), Some(Action::ToggleAgent)),
             ))
         }
+        Hover::Status(item @ crate::app::StatusItem::WorkspaceMode) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            let label =
+                crate::app::agent::workspace_mode::switch_mode_label(!app.agent_workspace_mode());
+            Some((rect, with_key(label, Some(Action::ToggleAgentMaximize))))
+        }
         Hover::Status(item @ crate::app::StatusItem::Remote) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((

@@ -209,6 +209,7 @@ impl Hover {
                         | StatusItem::Lsp
                         | StatusItem::Settings
                         | StatusItem::Agent
+                        | StatusItem::WorkspaceMode
                         | StatusItem::Debug
                         | StatusItem::PluginPanel(_)
                         | StatusItem::Plugin(_)

@@ -1,4 +1,4 @@
-//! 【状态栏】【Agent 模式】使用当前会话的信息，避免显示隐藏的编辑器文件与光标坐标。
+//! 【Winc Agent】【状态栏】两种模式共用的切换入口和 Agent 工作区的会话状态。
 
 use super::*;
 
@@ -15,19 +15,21 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, bar: Rect, mut right: f
     };
     let width = frame.measure(Font::ui(app.fonts.ui_small), label).ceil() + 14.0;
     let r = Rect::new(right - width, bar.y + 1.0, width, bar.h - 2.0);
-    let hover = app.pointer.hover == Hover::Agent(action);
-    draw_button(frame, p, r, bar, hover, false);
-    ui_text_small(
-        frame,
-        app,
-        r.x + 7.0,
-        r,
-        label,
-        if hover { p.text } else { p.text_muted },
-        bar,
-    );
-    app.hits.agent.push(r, action);
-    right = r.x - 8.0;
+    if r.x >= bar.x + MIN_RIGHT_X {
+        let hover = app.pointer.hover == Hover::Agent(action);
+        draw_button(frame, p, r, bar, hover, false);
+        ui_text_small(
+            frame,
+            app,
+            r.x + 7.0,
+            r,
+            label,
+            if hover { p.text } else { p.text_muted },
+            bar,
+        );
+        app.hits.agent.push(r, action);
+        right = r.x - 8.0;
+    }
     let left = Rect::new(bar.x + 13.0, bar.y, (right - bar.x - 20.0).max(0.0), bar.h);
     let label = if let Some(text) = app.status_text() {
         text.into_owned()
@@ -56,29 +58,57 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, bar: Rect, mut right: f
     app.hits.status_message = None;
 }
 
-/// 【状态栏】【进入工作区】在 frame 的 bar 内从 right 向左放置 app 的 Agent 模式入口，返回点击区域及操作。
-pub(super) fn entry(
+/// 【Winc Agent】【模式切换】在 frame 的状态栏 bar 内绘制 app 的布局入口。
+/// `min_x` 为内置状态项预留空间的右边界，更新剩余宽度的右边界 right 和点击区域 hits，无返回值。
+pub(super) fn draw_mode_switch(
     app: &App,
     frame: &mut Frame<'_>,
     bar: Rect,
-    right: f32,
-) -> (Rect, crate::app::agent::AgentHit) {
-    use crate::app::agent::{AgentHit, workspace_mode::WorkspaceAction};
-    let hit = AgentHit::Workspace(WorkspaceAction::SwitchMode);
+    right: &mut f32,
+    min_x: f32,
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
+    if !app.agent.open && app.config.agent_enabled == Some(false) {
+        return;
+    }
+    // 1. 【Winc Agent】【模式名称】显示点击后的目标模式，空间不足时只保留切换图标
+    let label = if app.agent_workspace_mode() {
+        t!("status-mode-ide")
+    } else {
+        t!("status-mode-agent")
+    };
+    let width =
+        frame.measure(Font::ui(app.fonts.ui_small), label).ceil() + ICON_BUTTON_W + CRUMB_PAD;
+    // 【Winc Agent】【状态栏】为文档信息或编辑区开关和最短一段状态文字留出空间
+    let reserve = if app.agent_workspace_mode() {
+        let editor = frame
+            .measure(Font::ui(app.fonts.ui_small), "返回对话")
+            .ceil()
+            + 14.0;
+        bar.x + 20.0 + MIN_TEXT + editor + 8.0
+    } else {
+        min_x + MIN_TEXT
+    };
+    let show_label = *right - width - ITEM_GAP >= reserve;
+    let rect = if show_label {
+        let rect = Rect::new(*right - width, bar.y + 4.0, width, bar.h - 8.0);
+        *right = rect.x - ITEM_GAP;
+        rect
+    } else if let Some((rect, _)) = icon_slot(bar, right, 1.0) {
+        rect
+    } else {
+        return;
+    };
+    // 2. 【Winc Agent】【状态栏】与对话面板开关分别登记，沿用状态栏按下后松开才执行的交互
+    let item = StatusItem::WorkspaceMode;
+    let hover = app.pointer.hover == Hover::Status(item);
     let p = &*app.palette;
-    let text = "Agent 模式";
-    let width = frame.measure(Font::ui(app.fonts.ui_small), text).ceil() + 14.0;
-    let r = Rect::new(right - width, bar.y + 1.0, width, bar.h - 2.0);
-    let hovered = app.pointer.hover == Hover::Agent(hit);
-    draw_button(frame, p, r, bar, hovered, false);
-    ui_text_small(
-        frame,
-        app,
-        r.x + 7.0,
-        r,
-        text,
-        if hovered { p.text } else { p.text_muted },
-        bar,
-    );
-    (r, hit)
+    let ink = if hover { p.text } else { p.text_muted };
+    draw_button(frame, p, rect, bar, hover, false);
+    let at = (rect.x + ICON_BUTTON_W / 2.0, center(rect).1);
+    icons::swap(frame, at, ink, rect);
+    if show_label {
+        ui_text_small(frame, app, rect.x + ICON_BUTTON_W, rect, label, ink, rect);
+    }
+    hits.push((rect, item));
 }

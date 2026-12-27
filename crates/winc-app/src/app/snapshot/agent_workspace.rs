@@ -1,5 +1,7 @@
 //! 【Winc Agent】【工作区测试】验证模式切换、会话保持和 Bot 事项隔离。
 
+mod mode_switch;
+
 use super::*;
 use crate::app::agent::{
     AgentHit,
@@ -40,7 +42,7 @@ fn ide_round_trip_preserves_draft_and_sidebar() {
     paint(&mut app);
     let original = app.layout.sidebar;
     let editor = app.editor.active().unwrap().id;
-    activate(&mut app, Action::SwitchMode);
+    mode_switch::click_status(&mut app);
     assert!(app.agent_workspace_mode() && app.state.agent_maximized && app.state.agent_open);
     assert!(app.layout.sidebar.right() > 0.0 && app.layout.editor.w == 0.0);
     assert_eq!(app.panels.sidebar.view, winc_layout::SidebarView::Files);
@@ -206,10 +208,10 @@ fn narrow_ide_opens_workspace_and_restores_editor() {
     paint(&mut app);
     let initial = app.layout.editor.w;
     assert!(!app.agent.open);
-    activate(&mut app, Action::SwitchMode);
+    mode_switch::click_status(&mut app);
     assert!(app.agent_workspace_mode());
     assert!(app.hits.agent.composer_card.is_some());
-    activate(&mut app, Action::SwitchMode);
+    mode_switch::click_status(&mut app);
     assert!(!app.agent.open);
     assert_eq!(app.layout.editor.w, initial);
     assert!(app.layout.editor.w > 0.0);

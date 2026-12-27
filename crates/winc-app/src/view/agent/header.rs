@@ -58,8 +58,12 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     let cy = bar.y + h / 2.0;
     let tab_y = (bar.y + (h - TAB_HEIGHT) / 2.0).round();
     let btn_y = (cy - BUTTON_SMALL / 2.0).round();
-    let mut cursor_right = super::workspace::draw_switch(app, frame, bar, left_x, right_edge);
     let workspace = app.agent_workspace_mode();
+    let mut cursor_right = if workspace {
+        super::workspace::draw_header_tools(app, frame, bar, left_x, right_edge)
+    } else {
+        right_edge
+    };
 
     // 2. 【Winc Agent】【顶栏】IDE 模式保留停靠方向和恢复欢迎页按钮
     if !workspace && !app.agent_fullscreen() {

@@ -11,6 +11,10 @@ cmd-fix-diagnostics-with-agent = Fix Diagnostics with Agent
 
 workspace-sidebar-agent = Agent
 status-agent-toggle = AI Agent Panel
+status-mode-agent = Agent Mode
+status-mode-ide = IDE Mode
+agent-switch-to-agent = Switch to Agent Mode
+agent-switch-to-ide = Switch to IDE Mode
 
 settings-group-agent = Agent Workspace
 settings-agent-enabled = Show Agent Entry in Sidebar and Status Bar

@@ -3,7 +3,17 @@
 use super::bot_overview::{BotOverview, BotSection};
 use super::personal_panel::PersonalHubTab;
 use super::{AgentFocus, App, Focus, MIN_AGENT_WIDTH};
+use winc_i18n::t;
 use winc_layout::SidebarView;
+
+/// 【Winc Agent】【模式切换】按 `to_agent` 指定的目标模式返回菜单和悬停提示共用的操作名称。
+pub(crate) fn switch_mode_label(to_agent: bool) -> &'static str {
+    if to_agent {
+        t!("agent-switch-to-agent")
+    } else {
+        t!("agent-switch-to-ide")
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct WorkspaceUi {
@@ -46,8 +56,7 @@ impl WorkspaceAction {
     /// 【Winc Agent】【操作提示】根据 app 当前模式与选中事项返回操作说明。
     pub(crate) fn tooltip(self, app: &App) -> String {
         match self {
-            Self::SwitchMode if app.agent_workspace_mode() => "切换到 IDE 模式",
-            Self::SwitchMode => "切换到 Agent 模式",
+            Self::SwitchMode => switch_mode_label(!app.agent_workspace_mode()),
             Self::ToggleEditor if app.agent.workspace_ui.editor => "收起编辑区，返回对话",
             Self::ToggleEditor => "显示编辑区",
             Self::ToggleTools if app.panels.sidebar.visible => "收起右侧工具",
@@ -242,6 +251,10 @@ impl App {
     pub(crate) fn set_agent_workspace_mode(&mut self, enabled: bool) {
         if self.is_settings_window() {
             return;
+        }
+        // 【Winc Agent】【退出工作区】离开时关闭导航页，避免回到 IDE 后页面变成独立弹窗
+        if !enabled && self.hub_page().is_some() {
+            self.close_agent_modal();
         }
         if enabled {
             self.agent.workspace_ui.return_docked = self.agent.open;

@@ -56,6 +56,8 @@ pub enum StatusItem {
     Notices,
     /// 右侧 Agent 停靠栏的开关（Agent 模块激活时显示在状态栏右侧）。
     Agent,
+    /// 【Winc Agent】【模式切换】切换 Agent 和 IDE 工作区，保留当前对话
+    WorkspaceMode,
     /// 代码插件显示的文字项，值为窗口内唯一的序号：点击告知插件。
     Plugin(u64),
 }
@@ -87,6 +89,9 @@ impl App {
         }
         if item == StatusItem::Agent {
             return self.toggle_agent();
+        }
+        if item == StatusItem::WorkspaceMode {
+            return self.toggle_agent_maximize();
         }
         if item == StatusItem::Remote {
             if let Some(&(rect, _)) = self.hits.status.iter().find(|&&(_, i)| i == item) {
@@ -160,6 +165,7 @@ impl App {
                 | StatusItem::Settings
                 | StatusItem::Update
                 | StatusItem::Agent
+                | StatusItem::WorkspaceMode
                 | StatusItem::Plugin(_),
                 _,
             ) => return,

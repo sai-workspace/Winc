@@ -9,64 +9,27 @@ use crate::icons;
 use winc_theme::{BUTTON_SMALL, RADIUS_ROW};
 use crate::view::{center, ui_text_small};
 
-/// 【Winc Agent】【顶栏】在 frame 的 bar 内从 right 向 left 安排模式和辅助操作，登记到 app 并返回剩余右边界。
-pub(super) fn draw_switch(
+/// 【Winc Agent】【顶栏】在 frame 的 bar 内从 right 向 left 绘制 app 的工具栏和 Bot 开关，返回标签可用的右边界。
+pub(super) fn draw_header_tools(
     app: &mut App,
     frame: &mut Frame<'_>,
     bar: Rect,
     left: f32,
     right: f32,
 ) -> f32 {
-    let palette = std::sync::Arc::clone(&app.palette);
-    let p = &*palette;
-    let active = app.agent_workspace_mode();
-    let text = if active { "IDE 模式" } else { "Agent 模式" };
-    let width = (frame.measure(Font::ui(app.fonts.ui_small), text) + 32.0).ceil();
-    let w = if right - left >= width + 56.0 {
-        width
-    } else {
-        BUTTON_SMALL
-    };
-    if right - left < w {
-        return right;
-    }
     let y = (bar.y + (bar.h - BUTTON_SMALL) * 0.5).round();
-    let r = Rect::new(right - w, y, w, BUTTON_SMALL);
-    let hit = AgentHit::Workspace(Action::SwitchMode);
-    let hovered = app.pointer.hover == Hover::Agent(hit);
-    let ink = if hovered { p.text } else { p.text_muted };
-    frame.rect_clipped(
-        r,
-        RADIUS_ROW,
-        if hovered {
-            p.hover
-        } else {
-            ui::neutral_selected(p, p.editor_bg)
-        },
-        bar,
-    );
-    let pos = (r.x + 12.0, center(r).1);
-    if active {
-        super::icons::editor_pane(frame, pos, ink, r);
-    } else {
-        icons::chat(frame, pos, ink, r);
-    }
-    if w == width {
-        ui_text_small(frame, app, r.x + 23.0, r, text, ink, r);
-    }
-    app.hits.agent.push(r, hit);
-    let mut edge = r.x - 6.0;
-    if active && app.layout.sidebar.right() <= 0.0 && edge - left >= BUTTON_SMALL + 18.0 {
+    let mut edge = right;
+    if app.layout.sidebar.right() <= 0.0 && edge - left >= BUTTON_SMALL + 18.0 {
         let toggle = Rect::new(edge - BUTTON_SMALL, y, BUTTON_SMALL, BUTTON_SMALL);
         draw_tools_toggle(app, frame, toggle);
         edge = toggle.x - 4.0;
     }
     // 【Winc Agent】【Bot 事项】仅为当前 Bot 保留事项开关，普通会话的空间交给标签栏
-    if active
-        && app.agent.active_bot.is_some()
+    if app.agent.active_bot.is_some()
         && app.agent.child_view.is_none()
         && edge - left >= BUTTON_SMALL + 64.0
     {
+        let p = &*app.palette;
         let action = AgentHit::Workspace(Action::ToggleOverview);
         let b = Rect::new(edge - BUTTON_SMALL, y, BUTTON_SMALL, BUTTON_SMALL);
         if app.pointer.hover == Hover::Agent(action) {

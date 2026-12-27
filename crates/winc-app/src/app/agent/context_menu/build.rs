@@ -221,8 +221,16 @@ impl App {
         let has_sid = tab.is_some_and(|t| !t.session_id.trim().is_empty());
         let has_cwd = tab.is_some_and(|t| !t.cwd.trim().is_empty());
         let can_tree = tab.is_some_and(|t| t.is_active && t.backend == "builtin");
+        let switch_mode = item(
+            Cmd::SwitchMode {
+                to_agent: !self.agent_workspace_mode(),
+            },
+            true,
+        );
         if tab.is_some_and(|t| t.is_child()) {
             return vec![
+                switch_mode,
+                Separator,
                 item(Cmd::CopyTitle, has_title),
                 item(Cmd::CopySessionId, has_sid),
                 Separator,
@@ -233,6 +241,7 @@ impl App {
 
         vec![
             item(Cmd::NewThread, true),
+            switch_mode,
             Separator,
             item(Cmd::CopyTitle, has_title),
             item(Cmd::CopySessionId, has_sid),

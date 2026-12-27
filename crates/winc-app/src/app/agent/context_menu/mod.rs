@@ -91,6 +91,8 @@ pub enum AgentMenuTarget {
 pub enum AgentMenuCommand {
     /// 新建 Agent 对话标签。
     NewThread,
+    /// 【Winc Agent】【模式切换】切换窗口布局，保留当前活动标签
+    SwitchMode { to_agent: bool },
     /// 在目标工作区下新建对话标签。
     NewThreadInWorkspace,
     /// 切换当前活跃标签页到目标工作区。
@@ -245,6 +247,7 @@ impl AgentMenuCommand {
     pub fn label(self) -> &'static str {
         match self {
             Self::NewThread => t!("agent-menu-new-thread"),
+            Self::SwitchMode { to_agent } => super::workspace_mode::switch_mode_label(to_agent),
             Self::NewThreadInWorkspace => t!("agent-menu-new-thread-in-ws"),
             Self::SwitchWorkspace => t!("agent-menu-switch-ws"),
             Self::ChooseWorkspace => t!("agent-menu-choose-ws"),

@@ -105,6 +105,7 @@ impl App {
 
         match command {
             Global::Agent(Cmd::NewThread) => self.new_agent_thread(),
+            Global::Agent(Cmd::SwitchMode { to_agent }) => self.set_agent_workspace_mode(to_agent),
             Global::Agent(Cmd::CopyTitle) => {
                 if let Some(t) = tab
                     && !t.title.trim().is_empty()

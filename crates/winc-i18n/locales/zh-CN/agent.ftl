@@ -11,6 +11,10 @@ cmd-fix-diagnostics-with-agent = 使用 Agent 修复当前诊断
 
 workspace-sidebar-agent = Agent
 status-agent-toggle = AI Agent 面板
+status-mode-agent = Agent 模式
+status-mode-ide = IDE 模式
+agent-switch-to-agent = 切换到 Agent 模式
+agent-switch-to-ide = 切换到 IDE 模式
 
 settings-group-agent = Agent 工作区
 settings-agent-enabled = 在侧栏和状态栏显示 Agent 入口

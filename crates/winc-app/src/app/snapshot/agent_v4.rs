@@ -289,16 +289,13 @@ fn multi_acp_tabs_survive_backend_switch_and_isolate_background_events() {
         .agent
         .hit_rect(AgentHit::HeaderNewThread)
         .expect("header should render '+' new thread button on the left");
-    let mode = app
-        .hits
-        .agent
-        .hit_rect(AgentHit::Workspace(WorkspaceAction::SwitchMode))
-        .expect("顶栏保留模式切换按钮");
+    // 【Winc Agent】【标签宽度】模式切换不再占用顶栏，新增按钮紧靠右侧留白
     assert!(new_btn_r.x >= switcher_r.right());
-    assert!(
-        (mode.x - new_btn_r.right() - 6.0).abs() < 0.5,
-        "标签栏应利用收回的空间"
-    );
+    assert!((app.hits.agent.main_area.right() - new_btn_r.right() - 12.0).abs() < 0.5);
+    assert!(app.hits.agent.regions.iter().all(|(r, hit)| {
+        *hit != AgentHit::Workspace(WorkspaceAction::SwitchMode)
+            || r.intersect(app.hits.agent.main_area).w == 0.0
+    }));
 
     app.palette = Arc::new(winc_theme::DARK.clone());
     app.relayout();
