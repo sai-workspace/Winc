@@ -98,6 +98,19 @@ impl App {
                 }
                 Some(AgentModal::Btw(st)) => st.status_note = None,
                 Some(AgentModal::Connect(st)) => {
+                    if let Some(settings) =
+                        st.editor.as_mut().and_then(|ed| ed.model_settings.as_mut())
+                    {
+                        if settings
+                            .error
+                            .as_ref()
+                            .is_some_and(|(field, _)| *field == settings.focused)
+                        {
+                            settings.error = None;
+                        }
+                        settings.reveal_focus = true;
+                        return;
+                    }
                     st.status_note = None;
                     if let Some(ed) = &mut st.editor {
                         ed.error = None;

@@ -221,31 +221,6 @@ impl App {
             self.input.taps = Default::default();
         }
         let (x, y) = self.pointer.mouse;
-        if let Some(crate::app::agent::AgentModal::Connect(st)) = &mut self.agent.modal
-            && let Some(settings) = st
-                .editor
-                .as_mut()
-                .and_then(|editor| editor.model_settings.as_mut())
-        {
-            let settings_area = self.hits.agent.modal_card;
-            let over_settings = settings_area.is_some_and(|rect| rect.contains(x, y));
-            if over_settings {
-                let scroll_delta = match delta {
-                    MouseScrollDelta::LineDelta(_, lines) => -lines * 72.0,
-                    MouseScrollDelta::PixelDelta(position) => {
-                        let scale = self
-                            .frame
-                            .renderer
-                            .as_ref()
-                            .map_or(1.0, |renderer| renderer.scale());
-                        -(position.y as f32) / scale
-                    }
-                };
-                settings.scroll = (settings.scroll + scroll_delta).max(0.0);
-                self.request_redraw();
-                return;
-            }
-        }
         // 可以滚动的语言提示卡片在鼠标下：滚动卡片，卡片保持显示。触控板的手势只在开始于卡片上时
         // 滚动卡片：开始于别处的手势（含惯性滚动）途中，卡片可能出现在指针下。
         let covered = self.covered_by_overlay(x, y);

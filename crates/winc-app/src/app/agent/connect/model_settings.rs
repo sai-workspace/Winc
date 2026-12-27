@@ -24,8 +24,8 @@ pub(crate) struct ModelSettingsState {
     pub(crate) supports_images: bool,
     pub(crate) thinking_levels: Vec<ThinkingLevel>,
     pub(crate) focused: ConnectFormField,
-    pub(crate) error: Option<String>,
-    /// 当前弹窗的内容滚动偏移量。
+    pub(crate) error: Option<(ConnectFormField, String)>,
+    /// 模型子页的内容滚动偏移量。
     pub(crate) scroll: f32,
     /// 下次绘制时将当前输入字段滚入可视区域。
     pub(crate) reveal_focus: bool,
@@ -82,69 +82,25 @@ impl ModelSettingsState {
         }
     }
 
-    /// 【Winc Agent】【单模型高级配置】校验字段并更新供应商模型草稿。
-    ///
-    /// 参数:
-    /// - editor: 接收设置的供应商草稿。
-    ///
-    /// 返回:
-    /// - 成功时返回空值，失败时返回错误和原始设置草稿。
-    pub(crate) fn apply(self, editor: &mut ProviderEditorState) -> Result<(), Box<(String, Self)>> {
-        let result = self.apply_inner(editor);
-        result.map_err(|error| Box::new((error, self)))
-    }
+    /// 【Winc Agent】【模型设置校验】先校验所有字段，再一次性更新供应商草稿 editor。
+    /// 成功返回空值，失败返回需定位的字段及错误说明。
+    pub(super) fn apply(
+        &self,
+        editor: &mut ProviderEditorState,
+    ) -> Result<(), (ConnectFormField, String)> {
+        use ConnectFormField as Field;
 
-    /// 【Winc Agent】【单模型高级配置】先校验字段，再一次性更新模型值。
-    ///
-    /// 参数:
-    /// - editor: 接收设置的供应商草稿。
-    ///
-    /// 返回:
-    /// - 校验通过时返回空值，否则返回字段错误。
-    fn apply_inner(&self, editor: &mut ProviderEditorState) -> Result<(), String> {
+        // 1. 【Winc Agent】【模型设置校验】按表单顺序检查独立地址、容量和价格
         let index = editor
             .models
             .iter()
             .position(|m| m.id == self.model_id)
-            .ok_or_else(|| "当前模型已从供应商列表移除".to_owned())?;
-        let positive = |field: &crate::field::TextField, label: &str| -> Result<u64, String> {
-            let value = field
-                .text()
-                .trim()
-                .parse::<u64>()
-                .map_err(|_| format!("{label}必须是正整数"))?;
-            if value == 0 {
-                return Err(format!("{label}必须大于 0"));
-            }
-            Ok(value)
-        };
-        let context_window = positive(&self.context_window, "上下文窗口")?;
-        let max_tokens = u32::try_from(positive(&self.max_tokens, "最大输出 Token 数")?)
-            .map_err(|_| "最大输出 Token 数超出范围".to_owned())?;
-        let optional_limit = if self.context_limit.text().trim().is_empty() {
-            None
-        } else {
-            parse_context_tokens(self.context_limit.text())
-                .map_err(|_| "上下文使用上限格式无效".to_owned())?
-        };
-        let cost = |field: &crate::field::TextField, label: &str| -> Result<f64, String> {
-            let value = field
-                .text()
-                .trim()
-                .parse::<f64>()
-                .map_err(|_| format!("{label}必须是非负数字"))?;
-            if !value.is_finite() || value < 0.0 {
-                return Err(format!("{label}必须是非负数字"));
-            }
-            Ok(value)
-        };
-        let costs = ModelCost {
-            input: cost(&self.cost_input, "输入定价")?,
-            output: cost(&self.cost_output, "输出定价")?,
-            cache_read: cost(&self.cost_cache_read, "缓存读取定价")?,
-            cache_write: cost(&self.cost_cache_write, "缓存写入定价")?,
-        };
-        let model = &mut editor.models[index];
+            .ok_or_else(|| {
+                (
+                    Field::ModelSettingsName,
+                    "当前模型已从供应商列表移除".to_owned(),
+                )
+            })?;
         let model_name = self.name.text().trim();
         let model_base_url = self.base_url.text().trim();
         let model_base_url = if model_base_url.is_empty() {
@@ -152,8 +108,76 @@ impl ModelSettingsState {
         } else if winc_agent::provider_store::valid_model_base_url(model_base_url) {
             Some(model_base_url.trim_end_matches('/').to_owned())
         } else {
-            return Err("模型独立地址必须是有效的 HTTP 或 HTTPS 地址".into());
+            return Err((
+                Field::ModelSettingsBaseUrl,
+                "请输入有效的 HTTP 或 HTTPS 地址".into(),
+            ));
         };
+        let positive = |field: &crate::field::TextField, label: &str, id| {
+            field
+                .text()
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|v| *v > 0)
+                .ok_or_else(|| (id, format!("{label}必须是正整数")))
+        };
+        let context_window = positive(
+            &self.context_window,
+            "上下文窗口",
+            Field::ModelSettingsContextWindow,
+        )?;
+        let max_tokens = u32::try_from(positive(
+            &self.max_tokens,
+            "最大输出",
+            Field::ModelSettingsMaxTokens,
+        )?)
+        .map_err(|_| {
+            (
+                Field::ModelSettingsMaxTokens,
+                "最大输出 Token 数超出范围".to_owned(),
+            )
+        })?;
+        let optional_limit = if self.context_limit.text().trim().is_empty() {
+            None
+        } else {
+            parse_context_tokens(self.context_limit.text()).map_err(|_| {
+                (
+                    Field::ModelSettingsContextLimit,
+                    "上下文使用上限格式无效".to_owned(),
+                )
+            })?
+        };
+        let cost = |field: &crate::field::TextField, label: &str, id| {
+            field
+                .text()
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .ok_or_else(|| (id, format!("{label}必须是非负数字")))
+        };
+        let costs = ModelCost {
+            input: cost(&self.cost_input, "输入定价", Field::ModelSettingsCostInput)?,
+            output: cost(
+                &self.cost_output,
+                "输出定价",
+                Field::ModelSettingsCostOutput,
+            )?,
+            cache_read: cost(
+                &self.cost_cache_read,
+                "缓存读取定价",
+                Field::ModelSettingsCostCacheRead,
+            )?,
+            cache_write: cost(
+                &self.cost_cache_write,
+                "缓存写入定价",
+                Field::ModelSettingsCostCacheWrite,
+            )?,
+        };
+
+        // 2. 【Winc Agent】【模型设置应用】只更新父页草稿，保存供应商时再写入配置
+        let model = &mut editor.models[index];
         model.name = if model_name.is_empty() {
             model.id.clone()
         } else {
@@ -211,23 +235,7 @@ pub(crate) fn open_model_settings(editor: &mut ProviderEditorState, model_id: &s
         limit,
         cache_retention,
     ));
-    editor.focused = ConnectFormField::ModelSettingsName;
     true
-}
-
-/// 【Winc Agent】【单模型高级配置】把设置应用到供应商草稿。
-///
-/// 参数:
-/// - settings: 待应用的设置草稿。
-/// - editor: 当前供应商编辑草稿。
-///
-/// 返回:
-/// - 成功时返回空值，失败时返回错误和可继续编辑的草稿。
-pub(crate) fn apply_model_settings(
-    settings: ModelSettingsState,
-    editor: &mut ProviderEditorState,
-) -> Result<(), Box<(String, ModelSettingsState)>> {
-    settings.apply(editor)
 }
 
 /// 【Winc Agent】【模型列表合并】更新发现信息并保留已显式配置的模型字段。

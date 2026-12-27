@@ -27,20 +27,20 @@ impl App {
         let Some(ed) = &mut st.editor else {
             return;
         };
-        let Some(settings) = ed.model_settings.take() else {
+        let Some(mut settings) = ed.model_settings.take() else {
             return;
         };
-        match super::model_settings::apply_model_settings(settings, ed) {
+        match settings.apply(ed) {
             Ok(()) => {
                 ed.error = None;
                 ed.focused = super::ConnectFormField::ModelFilter;
                 st.status_note = Some(("单模型高级设置已暂存，保存供应商后生效".into(), false));
             }
             Err(error) => {
-                let (message, settings) = *error;
+                settings.focused = error.0;
+                settings.reveal_focus = true;
+                settings.error = Some(error);
                 ed.model_settings = Some(settings);
-                ed.error = Some(message.clone());
-                self.agent.push_toast(message, true);
             }
         }
         self.request_redraw();

@@ -6,15 +6,16 @@
 use cpui_render::{Font, Frame, Rect};
 use winc_i18n::t;
 
-use crate::app::agent::{AgentHit, SettingsAgentSubpage};
+use crate::app::agent::{AgentHit, AgentModal, SettingsAgentSubpage};
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use winc_layout::{SettingsLayout, SettingsPage, SettingsPart};
-use winc_theme::{RADIUS_CARD, RADIUS_ROW, SETTINGS_PAD};
 use crate::view::agent::ui as agent_ui;
 use crate::view::{
-    ButtonRole, center, draw_action_button, draw_button, truncate_end, ui_text, ui_text_small,
+    ButtonRole, center, draw_action_button, draw_button, ellipsize, truncate_end, ui_text,
+    ui_text_small,
 };
+use winc_layout::{SettingsLayout, SettingsPage, SettingsPart};
+use winc_theme::{RADIUS_CARD, RADIUS_ROW, SETTINGS_PAD};
 
 /// 绘制设置内嵌 Agent 子页的顶部标题栏：`[←] 设置 › AI › <子页名称>` 与右上角关闭按钮。
 ///
@@ -34,10 +35,17 @@ pub(super) fn draw_header(
     let p = &*palette;
     let header = layout.header;
     let cy = header.y + header.h / 2.0;
-    let back_hovered = app.settings.hover == Some(SettingsPart::AgentBack);
 
     // 1. 左侧返回按钮（与关闭按钮同尺寸，圆角悬停反馈）
-    let back_r = Rect::new(header.x + SETTINGS_PAD - 4.0, (cy - 13.0).round(), 26.0, 26.0);
+    let back_r = Rect::new(
+        header.x + SETTINGS_PAD - 4.0,
+        (cy - 13.0).round(),
+        26.0,
+        26.0,
+    );
+    let (mx, my) = app.mouse_position();
+    let back_hovered =
+        app.settings.hover == Some(SettingsPart::AgentBack) && back_r.contains(mx, my);
     draw_button(frame, p, back_r, header, back_hovered, false);
     icons::chevron(
         frame,
@@ -49,48 +57,94 @@ pub(super) fn draw_header(
     );
     app.hits.agent.settings_back_rects.push(back_r);
 
-    // 2. 面包屑前缀「设置 ›」
-    let x = ui_text(
+    // 2. 【Winc Agent】【设置导航】模型子页沿用同一行标题，空间不足时优先保留当前页和返回箭头
+    let provider = match &app.agent.modal {
+        Some(AgentModal::Connect(st)) if subpage == SettingsAgentSubpage::RouteHub => st
+            .editor
+            .as_ref()
+            .filter(|ed| ed.model_settings.is_some())
+            .map(|ed| ed.title.as_str()),
+        _ => None,
+    };
+    let title = if provider.is_some() {
+        "模型高级设置"
+    } else {
+        subpage.title()
+    };
+    let right = if layout.close.w > 0.0 && layout.close.x >= header.x {
+        layout.close.x - 12.0
+    } else {
+        header.right() - 12.0
+    };
+    let font = Font::ui(app.fonts.ui);
+    let mut x = back_r.right() + 6.0;
+    let title_w = frame.measure(font, title);
+    let prefix = t!("settings-title");
+    let ai_title = SettingsPage::Ai.title();
+    let prefix_w = frame.measure(font, prefix) + frame.measure(font, ai_title) + 42.0;
+    if provider.is_none() || right - x >= prefix_w + title_w + 64.0 {
+        x = ui_text(frame, app, x, header, prefix, p.text_muted, header);
+        icons::chevron(
+            frame,
+            (x + 10.0, cy),
+            6.5,
+            Direction::Right,
+            p.text_dim,
+            header,
+        );
+        let ai = draw_parent(app, frame, header, x + 20.0, ai_title);
+        app.hits.agent.settings_back_rects.push(ai);
+        x = ai.right() + 15.0;
+
+        // 3. 【Winc Agent】【供应商路由】点击供应商名称或箭头均只返回上一级
+        if let Some(provider) = provider {
+            let room = right - x - title_w - 20.0;
+            let label = ellipsize(frame, provider, app.fonts.ui, room.min(220.0));
+            let parent = draw_parent(app, frame, header, x, &label);
+            app.hits.agent.settings_back_rects.push(parent);
+            x = parent.right() + 15.0;
+        }
+    }
+    let shown = truncate_end(frame, title, app.fonts.ui, (right - x).max(0.0));
+    ui_text(frame, app, x, header, &shown, p.text, header);
+
+    // 4. 右上角设置关闭按钮
+    let close = layout.close;
+    let close_hovered = app.settings.hover == Some(SettingsPart::Close);
+    draw_button(frame, p, close, layout.card, close_hovered, false);
+    icons::close(frame, center(close), 7.0, p.text_muted, close);
+}
+
+/// 【Winc Agent】【设置导航】在 header 内从 x 处绘制上级名称 label 和右箭头，返回文字按钮区域。
+/// app 提供主题与指针位置，frame 接收绘制指令。
+fn draw_parent(app: &App, frame: &mut Frame<'_>, header: Rect, x: f32, label: &str) -> Rect {
+    let p = &*app.palette;
+    let cy = center(header).1;
+    let w = frame.measure(Font::ui(app.fonts.ui), label);
+    let button = Rect::new(x - 5.0, cy - 12.0, w + 10.0, 24.0);
+    let (mx, my) = app.mouse_position();
+    let hovered = app.settings.hover == Some(SettingsPart::AgentBack) && button.contains(mx, my);
+    if hovered {
+        frame.rect_clipped(button, RADIUS_ROW, p.hover, header);
+    }
+    ui_text(
         frame,
         app,
-        back_r.right() + 6.0,
+        x,
         header,
-        t!("settings-title"),
-        p.text_muted,
+        label,
+        if hovered { p.text } else { p.text_muted },
         header,
     );
-    icons::chevron(frame, (x + 10.0, cy), 6.5, Direction::Right, p.text_dim, header);
-
-    // 3. 可点击上级页「AI」（悬停呈柔和底色，点击返回 AI 设置主列表）
-    let ai_title = SettingsPage::Ai.title();
-    let ai_w = frame.measure(Font::ui(app.fonts.ui), ai_title);
-    let ai_pill = Rect::new(x + 16.0, (cy - 12.0).round(), ai_w + 10.0, 24.0);
-    if back_hovered {
-        frame.rect_clipped(ai_pill, RADIUS_ROW, p.hover, header);
-    }
-    let ai_fg = if back_hovered { p.text } else { p.text_muted };
-    let ai_end = ui_text(frame, app, ai_pill.x + 5.0, header, ai_title, ai_fg, header);
-    app.hits.agent.settings_back_rects.push(ai_pill);
-
-    // 4. 当前子页标题（超长时在关闭按钮左侧优雅截断）
     icons::chevron(
         frame,
-        (ai_end + 11.0, cy),
+        (x + w + 10.0, cy),
         6.5,
         Direction::Right,
         p.text_dim,
         header,
     );
-    let title_x = ai_end + 21.0;
-    let max_title_w = (layout.close.x - 12.0 - title_x).max(40.0);
-    let shown_title = truncate_end(frame, subpage.title(), app.fonts.ui, max_title_w);
-    ui_text(frame, app, title_x, header, &shown_title, p.text, header);
-
-    // 5. 右上角设置关闭按钮
-    let close = layout.close;
-    let close_hovered = app.settings.hover == Some(SettingsPart::Close);
-    draw_button(frame, p, close, layout.card, close_hovered, false);
-    icons::close(frame, center(close), 7.0, p.text_muted, close);
+    button
 }
 
 /// 在设置卡片正文区 `body` 内绘制当前激活的 Agent 子页内容。

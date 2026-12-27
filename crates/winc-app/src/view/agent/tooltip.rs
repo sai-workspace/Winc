@@ -189,6 +189,10 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                         format!("切换当前会话与默认启动路由至 {}", rec.id)
                     }
                 }
+                ConnectHit::CopyModelSettingsId => {
+                    let settings = st.editor.as_ref()?.model_settings.as_ref()?;
+                    format!("{}\n点击复制模型 ID", settings.model_id)
+                }
                 ConnectHit::ToggleModel(pos) => {
                     let ed = st.editor.as_ref()?;
                     let orig = *ed.filtered_model_indices().get(pos)?;

@@ -135,7 +135,8 @@ impl App {
                 }
             }
             AgentModal::Connect(st) => {
-                st.scroll = (st.scroll - dy).max(0.0);
+                let scroll = st.active_scroll_mut();
+                *scroll = (*scroll - dy).max(0.0);
                 self.request_redraw();
             }
             _ => {}

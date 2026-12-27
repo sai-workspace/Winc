@@ -258,7 +258,10 @@ impl App {
                             }
                         }
                         ed.enriched_count = res.catalog_enriched_count;
-                        if !ed.models.is_empty() && ed.manual_model.text().is_empty() {
+                        if ed.model_settings.is_none()
+                            && !ed.models.is_empty()
+                            && ed.manual_model.text().is_empty()
+                        {
                             ed.focused = ConnectFormField::ModelFilter;
                             ed.cursor.reveal = true;
                         }
@@ -282,7 +285,9 @@ impl App {
                     }
                     Err(err) => {
                         ed.error = Some(format!("探测失败（可在下方手动填模型 ID）：{err}"));
-                        ed.focused = ConnectFormField::ManualModelId;
+                        if ed.model_settings.is_none() {
+                            ed.focused = ConnectFormField::ManualModelId;
+                        }
                     }
                 }
             }

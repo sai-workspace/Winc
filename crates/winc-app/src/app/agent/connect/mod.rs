@@ -122,7 +122,9 @@ pub(crate) enum ConnectHit {
     TestConnection,
     /// 将手填模型 ID 立即加入当前勾选清单并尝试补全元信息
     AddManualModel,
-    /// 关闭指定模型的高级设置面板并应用草稿
+    /// 复制当前模型子页的接口 ID
+    CopyModelSettingsId,
+    /// 应用模型草稿并返回供应商编辑页
     SaveModelSettings,
     /// 切换当前单模型设置的图片输入能力
     ToggleModelSettingsImages,
@@ -174,7 +176,7 @@ pub(crate) struct ProviderEditorState {
     pub(crate) enriched_count: usize,
     pub(crate) focused: ConnectFormField,
     pub(crate) error: Option<String>,
-    /// 当前通过模型胶囊右键打开的单模型高级设置。
+    /// 为 Some 时进入单模型设置子路由，供应商字段和游标保留在父页。
     pub(crate) model_settings: Option<model_settings::ModelSettingsState>,
     /// 单模型上下文使用上限覆盖（小写模型 ID 到上限，None 表示清除覆盖）。
     pub(crate) model_context_limits: std::collections::HashMap<String, Option<u64>>,

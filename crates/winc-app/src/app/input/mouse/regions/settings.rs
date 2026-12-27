@@ -168,6 +168,15 @@ impl App {
         match part {
             Some(SettingsPart::Close) => self.close_settings(),
             Some(SettingsPart::AgentBack) => {
+                // 【Winc Agent】【设置导航】箭头和供应商名称返回父页，第二个入口 AI 返回设置列表
+                let ai = self.hits.agent.settings_back_rects.get(1);
+                if !ai.is_some_and(|r| r.contains(x, y))
+                    && let Some(crate::app::agent::AgentModal::Connect(st)) = &mut self.agent.modal
+                    && st.leave_model_settings()
+                {
+                    self.request_redraw();
+                    return;
+                }
                 let _ = self.exit_settings_agent_subpage();
             }
             Some(SettingsPart::Page(page)) => self.settings_show_page(page),

@@ -86,6 +86,8 @@ fn provider_search_and_model_checklist_are_keyboard_accessible() {
         ),
     );
     assert_eq!(app.clipboard.copied.as_deref(), Some("ollama/local-07"));
+    app.agent.toast = None;
+    let parent = app.hits.agent.modal_card.unwrap();
     app.run_agent_context_command(
         model_target.clone(),
         crate::app::input::context_menu::MenuCommand::Agent(
@@ -105,6 +107,29 @@ fn provider_search_and_model_checklist_are_keyboard_accessible() {
             .hit_rect(AgentHit::Connect(ConnectHit::CancelModelSettings))
             .is_some()
     );
+    assert_eq!(app.hits.agent.modal_card, Some(parent));
+    for hit in [
+        ConnectHit::SaveOnly,
+        ConnectHit::ToggleModel(0),
+        ConnectHit::SwitchRouteTab(RouteHubTab::Acp),
+    ] {
+        assert!(app.hits.agent.hit_rect(AgentHit::Connect(hit)).is_none());
+    }
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::Connect(ConnectHit::ToggleModelThinkingLevel(
+                winc_agent::kernel::ai::ThinkingLevel::Max
+            )))
+            .is_none()
+    );
+    let toggle = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::Connect(ConnectHit::ToggleModelSettingsReasoning))
+        .unwrap();
+    click(&mut app, (toggle.x + 10.0, toggle.y + toggle.h / 2.0));
+    paint(&mut app);
     let last_level = app
         .hits
         .agent
@@ -125,11 +150,13 @@ fn provider_search_and_model_checklist_are_keyboard_accessible() {
     );
     maybe_save_shot(&mut app, "agent-connect-model-settings");
     assert!(
-        app.agent_context_target(
-            model_rect.x + model_rect.w / 2.0,
-            model_rect.y + model_rect.h / 2.0
-        )
-        .is_none(),
+        !matches!(
+            app.agent_context_target(
+                model_rect.x + model_rect.w / 2.0,
+                model_rect.y + model_rect.h / 2.0
+            ),
+            Some(crate::app::agent::context_menu::AgentMenuTarget::ConnectModel(_))
+        ),
         "高级设置打开后，底层模型胶囊不应出现右键菜单"
     );
     app.handle_agent_connect_hit(ConnectHit::SwitchRouteTab(RouteHubTab::Acp), 0.0, 0.0);
@@ -359,7 +386,7 @@ fn provider_search_and_model_checklist_are_keyboard_accessible() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// 【Winc Agent】【模型胶囊】验证悬停提示首行展示原厂分组与模型展示名。
+/// 【Winc Agent】【模型胶囊】验证延迟提示能区分模型名称、厂商和接口 ID。
 #[test]
 fn model_chip_hover_tooltip_includes_maker_group() {
     let (mut app, dir) = build_route_test_app("model-chip-group-tooltip", false);
@@ -389,17 +416,22 @@ fn model_chip_hover_tooltip_includes_maker_group() {
         .hit_rect(AgentHit::Connect(ConnectHit::ToggleModel(0)))
         .expect("模型胶囊应可命中");
     app.on_mouse_move(chip.x + chip.w / 2.0, chip.y + chip.h / 2.0);
+    assert!(app.pointer.hover.has_tooltip(), "悬停时需要唤醒延时提示");
+    assert!(app.overlays.tooltip.since.is_some());
     app.overlays.tooltip.since =
         Some(std::time::Instant::now() - std::time::Duration::from_secs(2));
-    paint(&mut app);
+    maybe_save_shot(&mut app, "model-provider-hover");
     {
         let last = app.overlays.tooltip.last.borrow();
         let (_, tip, _, _) = last.as_ref().expect("应渲染模型胶囊悬停提示");
         assert!(
-            tip.starts_with("OpenAI · GPT-6 Luna Decision"),
+            tip.contains("模型名称：GPT-6 Luna Decision") && tip.contains("模型厂商：OpenAI"),
             "悬停提示应带原厂分组名称，实际为: {tip}"
         );
-        assert!(tip.contains("gpt-6-luna-decision"), "应保留原始模型 ID: {tip}");
+        assert!(
+            tip.contains("gpt-6-luna-decision"),
+            "应保留原始模型 ID: {tip}"
+        );
     }
     app.pointer.hover = crate::app::Hover::None;
     app.overlays.tooltip.since = None;

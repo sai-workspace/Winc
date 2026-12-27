@@ -223,6 +223,27 @@ impl ConnectModalState {
         self.status_note = None;
     }
 
+    /// 【Winc Agent】【供应商路由】返回当前页的滚动偏移引用，切换子页时保留父页的位置。
+    pub(crate) fn active_scroll_mut(&mut self) -> &mut f32 {
+        if let Some(settings) = self
+            .editor
+            .as_mut()
+            .and_then(|ed| ed.model_settings.as_mut())
+        {
+            &mut settings.scroll
+        } else {
+            &mut self.scroll
+        }
+    }
+
+    /// 【Winc Agent】【供应商路由】关闭模型子页并保留供应商草稿，返回本次是否发生回退。
+    pub(crate) fn leave_model_settings(&mut self) -> bool {
+        self.editor
+            .as_mut()
+            .and_then(|ed| ed.model_settings.take())
+            .is_some()
+    }
+
     /// 从编辑器返回来源目录，或从预设页返回已配置供应商列表。
     pub(super) fn back(&mut self) {
         if self.view == ProvidersView::Editor {
@@ -245,7 +266,7 @@ impl ConnectModalState {
     /// - 消费方向键时返回 `true`
     pub(crate) fn step(&mut self, delta: isize) -> bool {
         if let Some(ed) = &mut self.editor {
-            if ed.focused != ConnectFormField::ModelFilter {
+            if ed.model_settings.is_some() || ed.focused != ConnectFormField::ModelFilter {
                 return false;
             }
             let listing = ed.model_listing();

@@ -98,20 +98,12 @@ impl App {
     /// 解析 Agent 置顶模态浮层内的右键目标（图片查看器、审查窗与弹窗表单输入域）。
     fn resolve_agent_modal_context(&mut self, x: f32, y: f32) -> Option<AgentMenuTarget> {
         let on_card = self.hits.agent.modal_card.is_some_and(|r| r.contains(x, y));
-        if matches!(
-            &self.agent.modal,
-            Some(AgentModal::Connect(st))
-                if st.editor.as_ref().is_some_and(|ed| ed.model_settings.is_some())
-        ) {
-            return self
-                .hits
-                .agent
-                .hit_at(x, y)
-                .and_then(|hit| self.resolve_agent_hit_context(hit, x, y));
-        }
-        let is_connect = matches!(self.agent.modal.as_ref(), Some(AgentModal::Connect(_)));
-        if is_connect
-            && let Some(hit) = self.hits.agent.hit_at(x, y)
+        if let Some(AgentModal::Connect(st)) = &self.agent.modal
+            && st
+                .editor
+                .as_ref()
+                .is_some_and(|ed| ed.model_settings.is_none())
+            && let Some(hit @ AgentHit::Connect(_)) = self.hits.agent.hit_at(x, y)
             && let Some(target) = self.resolve_agent_hit_context(hit, x, y)
         {
             return Some(target);
@@ -220,49 +212,9 @@ impl App {
             }
             AgentModal::Connect(st) => {
                 if let Some(ed) = &mut st.editor {
-                    if let Some(settings) = ed.model_settings.as_ref() {
-                        let fields = [
-                            (
-                                crate::app::agent::ConnectFormField::ModelSettingsName,
-                                settings.name.view.area,
-                            ),
-                            (
-                                crate::app::agent::ConnectFormField::ModelSettingsBaseUrl,
-                                settings.base_url.view.area,
-                            ),
-                            (
-                                crate::app::agent::ConnectFormField::ModelSettingsContextWindow,
-                                settings.context_window.view.area,
-                            ),
-                            (
-                                crate::app::agent::ConnectFormField::ModelSettingsContextLimit,
-                                settings.context_limit.view.area,
-                            ),
-                            (
-                                crate::app::agent::ConnectFormField::ModelSettingsMaxTokens,
-                                settings.max_tokens.view.area,
-                            ),
-                            (
-                                crate::app::agent::ConnectFormField::ModelSettingsCostInput,
-                                settings.cost_input.view.area,
-                            ),
-                            (
-                                crate::app::agent::ConnectFormField::ModelSettingsCostOutput,
-                                settings.cost_output.view.area,
-                            ),
-                            (
-                                crate::app::agent::ConnectFormField::ModelSettingsCostCacheRead,
-                                settings.cost_cache_read.view.area,
-                            ),
-                            (
-                                crate::app::agent::ConnectFormField::ModelSettingsCostCacheWrite,
-                                settings.cost_cache_write.view.area,
-                            ),
-                        ];
-                        if let Some((field, _)) =
-                            fields.into_iter().find(|(_, rect)| rect.contains(x, y))
-                        {
-                            ed.focused = field;
+                    if let Some(settings) = ed.model_settings.as_mut() {
+                        if let Some(field) = settings.field_at(x, y) {
+                            settings.focused = field;
                         }
                         return;
                     }

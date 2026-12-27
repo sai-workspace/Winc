@@ -469,7 +469,7 @@ impl App {
                 picker.reveal_selected = false;
             }
             AgentModal::Connect(st) => {
-                st.scroll = target_px;
+                *st.active_scroll_mut() = target_px;
             }
             _ => {}
         }

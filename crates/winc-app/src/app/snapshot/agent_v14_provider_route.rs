@@ -21,6 +21,8 @@ use crate::app::agent::{AgentHit, AgentModal, ConnectHit, RouteHubTab};
 
 #[path = "agent_connect_models.rs"]
 mod agent_connect_models;
+#[path = "agent_model_settings.rs"]
+mod agent_model_settings;
 
 /// 【Winc Agent】【模型目录】快捷列表包含当前项和不同供应商，展开与搜索共用完整引用。
 #[test]

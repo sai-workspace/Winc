@@ -88,6 +88,7 @@ impl AgentHit {
         matches!(
             self,
             Self::HeaderThreadSwitcher
+                | Self::Connect(ConnectHit::ToggleModel(_) | ConnectHit::CopyModelSettingsId)
                 | Self::AgentTab(_)
                 | Self::AgentTabClose(_)
                 | Self::PickerItem(_)

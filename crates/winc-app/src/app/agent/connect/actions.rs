@@ -103,28 +103,22 @@ impl App {
             Some(AgentModal::Connect(st))
                 if st.editor.as_ref().is_some_and(|ed| ed.model_settings.is_some())
         );
-        if settings_open
-            && !matches!(
-                hit,
-                ConnectHit::EditorField(
-                    ConnectFormField::ModelSettingsName
-                        | ConnectFormField::ModelSettingsBaseUrl
-                        | ConnectFormField::ModelSettingsContextWindow
-                        | ConnectFormField::ModelSettingsContextLimit
-                        | ConnectFormField::ModelSettingsMaxTokens
-                        | ConnectFormField::ModelSettingsCostInput
-                        | ConnectFormField::ModelSettingsCostOutput
-                        | ConnectFormField::ModelSettingsCostCacheRead
-                        | ConnectFormField::ModelSettingsCostCacheWrite
-                ) | ConnectHit::SaveModelSettings
-                    | ConnectHit::CancelModelSettings
-                    | ConnectHit::ToggleModelSettingsImages
-                    | ConnectHit::ToggleModelSettingsReasoning
-                    | ConnectHit::SetModelSettingsCacheRetention(_)
-                    | ConnectHit::ToggleModelThinkingLevel(_)
-                    | ConnectHit::SetModelSettingsApi(_)
-            )
-        {
+        // 1. 【Winc Agent】【供应商路由】忽略切页时上一帧残留的父页或子页事件
+        let settings_hit = match hit {
+            ConnectHit::EditorField(field) => {
+                super::model_settings::ModelSettingsState::FIELDS.contains(&field)
+            }
+            ConnectHit::SaveModelSettings
+            | ConnectHit::CancelModelSettings
+            | ConnectHit::CopyModelSettingsId
+            | ConnectHit::ToggleModelSettingsImages
+            | ConnectHit::ToggleModelSettingsReasoning
+            | ConnectHit::SetModelSettingsCacheRetention(_)
+            | ConnectHit::ToggleModelThinkingLevel(_)
+            | ConnectHit::SetModelSettingsApi(_) => true,
+            _ => false,
+        };
+        if settings_open != settings_hit {
             return;
         }
         match hit {
@@ -187,9 +181,10 @@ impl App {
                     if let Some(settings) = ed.model_settings.as_mut() {
                         settings.focused = field;
                         settings.reveal_focus = true;
+                    } else {
+                        ed.focused = field;
+                        ed.error = None;
                     }
-                    ed.focused = field;
-                    ed.error = None;
                 }
                 self.focus = Focus::Agent(crate::app::AgentFocus::Modal);
                 self.click_field(x, y);
@@ -239,15 +234,17 @@ impl App {
             ConnectHit::TestConnection => self.connect_test_connection(),
             ConnectHit::AddManualModel => self.connect_add_manual_model(),
             ConnectHit::SaveModelSettings => self.connect_save_model_settings(),
-            ConnectHit::CancelModelSettings => {
-                if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
-                    && let Some(ed) = &mut st.editor
+            ConnectHit::CopyModelSettingsId => {
+                if let Some(AgentModal::Connect(st)) = &self.agent.modal
+                    && let Some(settings) =
+                        st.editor.as_ref().and_then(|ed| ed.model_settings.as_ref())
                 {
-                    ed.model_settings = None;
-                    ed.error = None;
-                    ed.focused = ConnectFormField::ModelFilter;
+                    let id = settings.model_id.clone();
+                    self.copy_agent_text(&id);
                 }
-                self.request_redraw();
+            }
+            ConnectHit::CancelModelSettings => {
+                self.handle_agent_connect_escape();
             }
             ConnectHit::ToggleModelSettingsImages => self.connect_toggle_model_images(),
             ConnectHit::ToggleModelSettingsReasoning => self.connect_toggle_model_reasoning(),
@@ -595,7 +592,7 @@ impl App {
         let can_smart_paste = matches!(
             &self.agent.modal,
             Some(AgentModal::Connect(st))
-                if st.editor.as_ref().is_some_and(|ed| matches!(
+                if st.editor.as_ref().is_some_and(|ed| ed.model_settings.is_none() && matches!(
                     ed.focused,
                     ConnectFormField::BaseUrl | ConnectFormField::ApiKey
                 ))
@@ -641,12 +638,11 @@ impl App {
     /// - 若已被子视图消费返回 `true`，调用方可不再关闭整个弹窗
     pub(crate) fn handle_agent_connect_escape(&mut self) -> bool {
         if let Some(AgentModal::Connect(st)) = &mut self.agent.modal {
+            if st.leave_model_settings() {
+                self.request_redraw();
+                return true;
+            }
             if let Some(ed) = &mut st.editor
-                && ed.model_settings.take().is_some()
-            {
-                ed.error = None;
-                ed.focused = ConnectFormField::ModelFilter;
-            } else if let Some(ed) = &mut st.editor
                 && ed.focused == ConnectFormField::ModelFilter
                 && !ed.model_filter.text().is_empty()
             {
