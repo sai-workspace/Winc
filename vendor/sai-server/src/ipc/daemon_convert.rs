@@ -256,6 +256,10 @@ pub fn convert_worker_detail_from_dto(dto: WorkerDetailDto) -> WorkerDetailSnaps
                     .collect();
                 transcript.update_plan(core_items);
             }
+            TimelineItemDto::Notice {
+                context_compacted: true,
+                ..
+            } => transcript.push_context_compaction(),
             TimelineItemDto::Notice { text, is_error, .. } => {
                 if !text.trim().is_empty() {
                     transcript.push_notice(text, is_error);

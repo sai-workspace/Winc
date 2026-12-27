@@ -18,7 +18,7 @@ use super::tool_cards::{
     ToolViewArgs, draw_read_group, draw_tool, is_explore_or_read_tool, measure_read_group_height,
     measure_tool_height, turn_changes,
 };
-use super::turn_work::{TURN_WORK_ROW_H, draw_turn_work_toggle, inspect_turn_work};
+use super::turn_work::{TURN_WORK_ROW_H, draw_turn_work_toggle, turn_work_folds};
 use crate::app::App;
 use crate::app::agent::AgentDecodedImage;
 
@@ -75,57 +75,52 @@ pub(super) fn group_entries<'a>(
         let (turn_diffs, anchor_rel_idx) =
             collect_turn_changed_files(slice, has_next_turn, transcript);
 
-        if let Some(plan) = inspect_turn_work(slice, has_next_turn, next_is_steer, transcript) {
-            let mut cursor = 0usize;
-            for fold in [plan.leading, plan.trailing].into_iter().flatten() {
-                if fold.start_idx > cursor {
-                    let sub_anchor = anchor_rel_idx.and_then(|a| {
-                        (a >= cursor && a < fold.start_idx).then_some(a - cursor)
-                    });
-                    emit_slice_units(
-                        &mut units,
-                        &slice[cursor..fold.start_idx],
-                        &mut prev_plan,
-                        sub_anchor,
-                        &turn_diffs,
-                    );
-                }
-                let expanded = fold_state.is_turn_work_expanded(fold.turn_id);
-                let toggle_idx = units.len();
-                units.push(RenderUnit::TurnWorkToggle {
-                    turn_id: fold.turn_id,
-                    label: fold.label,
-                    expanded,
-                    child_units: 0,
-                });
-                let folded_slice = &slice[fold.start_idx..fold.end_idx];
-                if expanded {
-                    let before = units.len();
-                    emit_slice_units(&mut units, folded_slice, &mut prev_plan, None, &[]);
-                    let emitted = units.len().saturating_sub(before);
-                    if let RenderUnit::TurnWorkToggle { child_units, .. } = &mut units[toggle_idx] {
-                        *child_units = emitted;
-                    }
-                } else if let Some(last_plan) = folded_slice.iter().rev().find_map(|e| match &e.kind {
-                    EntryKind::Plan { items, .. } => Some(items.as_slice()),
-                    _ => None,
-                }) {
-                    prev_plan = Some(last_plan);
-                }
-                cursor = fold.end_idx;
-            }
-            if cursor < slice.len() {
-                let sub_anchor = anchor_rel_idx.and_then(|a| (a >= cursor).then_some(a - cursor));
+        let mut cursor = 0usize;
+        for fold in turn_work_folds(slice, has_next_turn, next_is_steer, transcript) {
+            if fold.start_idx > cursor {
+                let sub_anchor = anchor_rel_idx
+                    .and_then(|a| (a >= cursor && a < fold.start_idx).then(|| a - cursor));
                 emit_slice_units(
                     &mut units,
-                    &slice[cursor..],
+                    &slice[cursor..fold.start_idx],
                     &mut prev_plan,
                     sub_anchor,
                     &turn_diffs,
                 );
             }
-        } else {
-            emit_slice_units(&mut units, slice, &mut prev_plan, anchor_rel_idx, &turn_diffs);
+            let expanded = fold_state.is_turn_work_expanded(fold.turn_id);
+            let toggle_idx = units.len();
+            units.push(RenderUnit::TurnWorkToggle {
+                turn_id: fold.turn_id,
+                label: fold.label,
+                expanded,
+                child_units: 0,
+            });
+            let folded_slice = &slice[fold.start_idx..fold.end_idx];
+            if expanded {
+                let before = units.len();
+                emit_slice_units(&mut units, folded_slice, &mut prev_plan, None, &[]);
+                let emitted = units.len().saturating_sub(before);
+                if let RenderUnit::TurnWorkToggle { child_units, .. } = &mut units[toggle_idx] {
+                    *child_units = emitted;
+                }
+            } else if let Some(last_plan) = folded_slice.iter().rev().find_map(|e| match &e.kind {
+                EntryKind::Plan { items, .. } => Some(items.as_slice()),
+                _ => None,
+            }) {
+                prev_plan = Some(last_plan);
+            }
+            cursor = fold.end_idx;
+        }
+        if cursor < slice.len() {
+            let sub_anchor = anchor_rel_idx.and_then(|a| a.checked_sub(cursor));
+            emit_slice_units(
+                &mut units,
+                &slice[cursor..],
+                &mut prev_plan,
+                sub_anchor,
+                &turn_diffs,
+            );
         }
         turn_start = turn_end;
     }
@@ -599,6 +594,7 @@ pub(super) fn measure_unit_height(
                 let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui_small, inner_w);
                 16.0 + lines.len().max(1) as f32 * 18.0
             }
+            EntryKind::ContextCompacted => super::compaction::ROW_HEIGHT,
             EntryKind::GoalTurn { .. } => super::goal_turn_row::GOAL_TURN_ROW_H,
         },
     }
@@ -699,6 +695,7 @@ pub(super) fn draw_unit(
             EntryKind::Notice { is_error } => {
                 draw_notice_entry(app, frame, entry.id, &entry.text, *is_error, box_rect, clip);
             }
+            EntryKind::ContextCompacted => super::compaction::draw(app, frame, box_rect, clip),
             EntryKind::GoalTurn {
                 round,
                 tokens_used,

@@ -38,6 +38,8 @@ pub enum HostBridgeUpstream {
     AgentChunk { session_id: String, text: String },
     /// 助手增量思考输出
     ThoughtChunk { session_id: String, text: String },
+    /// 【上下文压缩】【宿主镜像】仅同步分割线位置，不传输压缩摘要。
+    ContextCompacted { session_id: String },
     /// 会话标题变更
     TitleUpdated { session_id: String, title: String },
     /// 会话进入待权限审批状态

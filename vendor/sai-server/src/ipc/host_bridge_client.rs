@@ -232,6 +232,11 @@ impl HostBridgeClient {
                         text: text.clone(),
                     });
                 }
+                SessionUpdate::ContextCompacted => {
+                    let _ = self.tx.send(HostBridgeUpstream::ContextCompacted {
+                        session_id: session_id.to_owned(),
+                    });
+                }
                 SessionUpdate::SessionTitle(title) if !title.trim().is_empty() => {
                     if let Ok(mut guard) = self.cached_syncs.lock()
                         && let Some(HostBridgeUpstream::SessionSync { title: cached, .. }) =

@@ -5,6 +5,8 @@
 //! 3. 点击 `worked 22s` 可原地展开全部前置内容，再次点击恢复收起；
 //! 4. 纯文本直答回合不出现空折叠条，且历史恢复会话（`LoadSession`）同样支持自动收起。
 
+mod compaction;
+
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 

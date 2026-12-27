@@ -6,6 +6,7 @@ mod bot_overview;
 pub(crate) mod activity;
 pub(crate) mod area_scrollbar;
 pub(crate) mod child_view_banner;
+mod compaction;
 pub(crate) mod composer;
 pub(crate) mod composer_popup;
 pub(crate) mod composer_rich;

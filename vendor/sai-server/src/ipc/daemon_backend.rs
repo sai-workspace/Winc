@@ -5,6 +5,9 @@
 //! 3. 对本地已提交的用户消息自动做回声去重，同时实时呈现来自微信、TUI、Winc 或手机端的跨端输入；
 //! 4. 客户端断开或关闭前台仅回收本地 WebSocket 协程，绝不终止后台 `sai daemon` 与常驻 Bot。
 
+#[cfg(test)]
+mod compaction_tests;
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -442,6 +445,12 @@ async fn attach_ws_session(
                         update: SessionUpdate::SessionTitle(title),
                     });
                 }
+                ServerSessionEvent::ContextCompacted => {
+                    let _ = tx_pump.send(AcpEvent::Update {
+                        session_id: sid_owned.clone(),
+                        update: SessionUpdate::ContextCompacted,
+                    });
+                }
                 ServerSessionEvent::Usage { used, size } => {
                     let _ = tx_pump.send(AcpEvent::Update {
                         session_id: sid_owned.clone(),
@@ -626,6 +635,10 @@ fn emit_snapshot_as_acp(
                     })
                     .collect(),
             ),
+            TimelineItemDto::Notice {
+                context_compacted: true,
+                ..
+            } => SessionUpdate::ContextCompacted,
             TimelineItemDto::Notice { text, .. } => {
                 if text.trim().is_empty() {
                     continue;

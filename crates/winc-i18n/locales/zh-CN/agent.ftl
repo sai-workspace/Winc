@@ -109,6 +109,8 @@ agent-menu-worker-cancel = 取消当前回合
 agent-menu-worker-close = 关闭并清理 Worker
 agent-menu-copy-inspector = 复制当前标签页全部内容
 
+agent-context-compacted = 上下文已压缩
+
 agent-menu-delete-session = 删除历史会话
 agent-menu-select-session = 多选此对话
 agent-session-delete-confirm = 删除历史会话「{ $title }」？

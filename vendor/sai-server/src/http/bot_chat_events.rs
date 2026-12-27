@@ -27,6 +27,7 @@ impl BotChatEvents {
             ToolCallUpdate { .. }
             | ToolCallOutputDelta { .. }
             | ToolCallArgumentDelta { .. }
+            | ContextCompacted
             | TurnMetrics { .. }
             | Usage { .. } => return None,
             // 2. 限定状态的生命周期，保留需要用户操作的原始审批信息

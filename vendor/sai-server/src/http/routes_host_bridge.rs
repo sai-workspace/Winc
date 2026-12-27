@@ -186,6 +186,19 @@ fn apply_upstream_frame(
                 },
             );
         }
+        HostBridgeUpstream::ContextCompacted { session_id } => {
+            state.hub.ingest_host_event(
+                host_id,
+                host_kind,
+                &session_id,
+                "",
+                "",
+                &AcpEvent::Update {
+                    session_id: session_id.clone(),
+                    update: SessionUpdate::ContextCompacted,
+                },
+            );
+        }
         HostBridgeUpstream::TitleUpdated { session_id, title } => {
             state.hub.ingest_host_event(
                 host_id,

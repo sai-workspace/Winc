@@ -248,6 +248,9 @@ pub enum TimelineItemDto {
         id: u64,
         text: String,
         is_error: bool,
+        /// 【上下文压缩】【快照兼容】沿用提示类型，旧版客户端可忽略空正文和扩展标记。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        context_compacted: bool,
     },
 }
 

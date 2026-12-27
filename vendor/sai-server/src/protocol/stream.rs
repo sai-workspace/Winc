@@ -264,6 +264,8 @@ pub enum ServerSessionEvent {
     Plan { items: Vec<PlanItemDto> },
     /// 会话标题变更
     SessionTitle { title: String },
+    /// 当前分支完成上下文压缩
+    ContextCompacted,
     /// 上下文窗口用量更新
     Usage { used: u64, size: u64 },
     /// 已完成回合的持久化展示统计

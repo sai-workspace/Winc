@@ -105,6 +105,7 @@ impl LiveSessionState {
                     self.transcript
                         .append_user_chunk_at(text, images.clone(), *sent_at_ms);
                 }
+                SessionUpdate::ContextCompacted => self.transcript.push_context_compaction(),
                 SessionUpdate::TurnMetrics(metrics) => {
                     self.transcript.apply_turn_metrics(metrics.clone());
                     let _ = self.events_tx.send(ServerSessionEvent::TurnMetrics {
@@ -631,6 +632,10 @@ impl LiveSessionState {
                         call_id: call_id.clone(),
                         chunk: chunk.clone(),
                     });
+            }
+            SessionUpdate::ContextCompacted => {
+                self.transcript.push_context_compaction();
+                let _ = self.events_tx.send(ServerSessionEvent::ContextCompacted);
             }
             SessionUpdate::Usage { used, size } => {
                 self.transcript.context_used = *used;

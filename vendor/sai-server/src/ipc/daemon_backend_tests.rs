@@ -704,5 +704,6 @@ async fn native_bot_reviews_show_only_approved_executions() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+mod compaction;
 #[path = "worker_review_tests.rs"]
 mod worker_review_tests;

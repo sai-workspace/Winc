@@ -30,11 +30,51 @@ pub(super) struct TurnWorkFold {
 }
 
 /// 单个已完成回合内的折叠计划（覆盖最终正文前置工作段与可选的正文后置收尾工具段）。
-pub(super) struct TurnWorkPlan {
+#[derive(Default)]
+struct TurnWorkPlan {
     /// 最终助手正文（或工具结尾回合末尾结束行）之前的可收起工作过程
-    pub(super) leading: Option<TurnWorkFold>,
+    leading: Option<TurnWorkFold>,
     /// 最终非空助手正文之后、回合结束边界之前的尾部工具工作过程（如先答复再调用 Code Mode 收尾）
-    pub(super) trailing: Option<TurnWorkFold>,
+    trailing: Option<TurnWorkFold>,
+}
+
+/// 【上下文压缩】【折叠分段】按分割线拆分 slice，返回相对于原回合的折叠区间。
+/// `has_next_turn` 和 `next_is_steer` 描述下一轮输入，`transcript` 提供当前回合的完成状态。
+pub(super) fn turn_work_folds<'a>(
+    slice: &'a [Entry],
+    has_next_turn: bool,
+    next_is_steer: bool,
+    transcript: &'a Transcript,
+) -> impl Iterator<Item = TurnWorkFold> + 'a {
+    // 1. 压缩本身不会结束回合，前半段仍需等到真实回复完成才能自动收起
+    let finished = has_next_turn || slice.last().is_some_and(|last| {
+        transcript.completed_turns.contains(&last.id)
+            || matches!(&last.kind, EntryKind::Assistant { done_line: Some(line) } if !line.contains("已中断"))
+    });
+    let mut start = 0;
+    slice
+        .split(|entry| matches!(entry.kind, EntryKind::ContextCompacted))
+        .flat_map(move |segment| {
+            // 2. 保留分割线本身和每段最后的答复，文件改动仍按整个回合汇总
+            let offset = start;
+            let last = offset + segment.len() == slice.len();
+            start += segment.len() + 1;
+            let plan = inspect_turn_work(
+                segment,
+                if last { has_next_turn } else { finished },
+                last && next_is_steer,
+                transcript,
+            )
+            .unwrap_or_default();
+            [plan.leading, plan.trailing]
+                .into_iter()
+                .flatten()
+                .map(move |mut fold| {
+                    fold.start_idx += offset;
+                    fold.end_idx += offset;
+                    fold
+                })
+        })
 }
 
 /// 判定单个回合切片是否已完成并包含可折叠的工作过程（兼容普通答复、`/goal` 多子回合与 Code Mode 工具结尾）。
@@ -47,7 +87,7 @@ pub(super) struct TurnWorkPlan {
 ///
 /// 返回:
 /// - 存在至少一段可折叠工作过程时返回 `Some(TurnWorkPlan)`，进行中、已中断或纯直答回合返回 `None`
-pub(super) fn inspect_turn_work(
+fn inspect_turn_work(
     slice: &[Entry],
     has_next_turn: bool,
     next_is_steer: bool,
@@ -340,7 +380,7 @@ pub(super) fn format_worked_label(elapsed: Option<Duration>, step_count: usize) 
 /// 判断条目是否为值得展示/计数的有效前置工作步骤（排除纯空白占位）。
 fn is_visible_work_entry(entry: &Entry) -> bool {
     match &entry.kind {
-        EntryKind::User { .. } | EntryKind::GoalTurn { .. } => false,
+        EntryKind::User { .. } | EntryKind::GoalTurn { .. } | EntryKind::ContextCompacted => false,
         EntryKind::Thought { elapsed: None, .. } => !entry.text.trim().is_empty(),
         EntryKind::Assistant { done_line: None } => !entry.text.trim().is_empty(),
         _ => true,

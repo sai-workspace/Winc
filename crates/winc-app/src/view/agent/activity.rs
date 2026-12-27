@@ -83,6 +83,7 @@ pub(super) fn infer_work_status_kind(entries: &[Entry]) -> WorkStatusKind {
             EntryKind::User { .. } | EntryKind::GoalTurn { .. } => return WorkStatusKind::Thinking,
             EntryKind::Tool { .. }
             | EntryKind::Plan { .. }
+            | EntryKind::ContextCompacted
             | EntryKind::Notice { .. }
             | EntryKind::Thought {
                 elapsed: Some(_), ..

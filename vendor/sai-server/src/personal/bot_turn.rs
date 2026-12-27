@@ -14,6 +14,7 @@ use sai_core::kernel::agent::loop_runner::run_agent_turn;
 use sai_core::kernel::agent::{ActiveTurnHandle, QueuedPromptEntry, TurnQueues};
 use sai_core::kernel::build_user_llm_message;
 use sai_core::kernel::personal::format_active_workers_ledger;
+use sai_core::kernel::session::PromptSource;
 
 use super::bot_actor::{BotInboundMessage, BotOutboundEvent};
 use super::bot_actor_loop::BotActorLoopState;
@@ -269,6 +270,7 @@ impl BotActorLoopState {
         let entry = QueuedPromptEntry {
             prompt_id,
             message: build_user_llm_message(text, convert_client_images(images)),
+            source: from_user.then_some(PromptSource::User),
         };
 
         if let Some(turn) = &guard.active_turn {
@@ -333,6 +335,7 @@ mod tests {
         let entry = |prompt_id, text: &str| QueuedPromptEntry {
             prompt_id,
             message: build_user_llm_message(text.into(), Vec::new()),
+            source: None,
         };
         BotTurns::enqueue(&queues, entry(1, "审批回执"), false, false);
         BotTurns::enqueue(&queues, entry(2, "搜索完成"), true, false);

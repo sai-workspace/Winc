@@ -109,6 +109,8 @@ agent-menu-worker-cancel = Cancel Active Turn
 agent-menu-worker-close = Close & Clean Up Worker
 agent-menu-copy-inspector = Copy Full Inspector Tab
 
+agent-context-compacted = Context compacted
+
 agent-menu-delete-session = Delete Session
 agent-menu-select-session = Select Conversation
 agent-session-delete-confirm = Delete session "{ $title }"?

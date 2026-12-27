@@ -323,10 +323,17 @@ pub fn project_transcript_timeline(transcript: &Transcript) -> Vec<TimelineItemD
                 id: e.id,
                 items: convert_plan_items(items),
             },
+            EntryKind::ContextCompacted => TimelineItemDto::Notice {
+                id: e.id,
+                text: String::new(),
+                is_error: false,
+                context_compacted: true,
+            },
             EntryKind::Notice { is_error } => TimelineItemDto::Notice {
                 id: e.id,
                 text: e.text.clone(),
                 is_error: *is_error,
+                context_compacted: false,
             },
             EntryKind::GoalTurn {
                 round,
@@ -344,6 +351,7 @@ pub fn project_transcript_timeline(transcript: &Transcript) -> Vec<TimelineItemD
                     id: e.id,
                     text: label,
                     is_error: false,
+                    context_compacted: false,
                 }
             }
         })
