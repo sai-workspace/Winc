@@ -63,9 +63,16 @@ fn session_actions_follow_the_active_tab_without_starting_a_backend() {
     check_menu(&app, false);
     shoot_if_asked(&mut app, "session-menu-acp");
     press(&mut app, AgentHit::PickerUsage);
-    assert!(matches!(app.agent.modal, Some(AgentModal::Usage(_))));
+    assert!(app.agent.modal.is_none() && app.hits.agent.modal_card.is_none());
+    assert!(app.agent.workspace_ui.usage.is_some());
+    assert!(!app.agent_workspace_mode() && app.layout.editor.w > 0.0);
     assert!(app.agent.host.is_none());
-    assert!(app.close_agent_modal());
+    press(
+        &mut app,
+        AgentHit::Usage(crate::app::agent::usage_stats::UsageAction::Back),
+    );
+    assert!(app.agent.workspace_ui.usage.is_none());
+    assert_eq!(app.active_agent_backend_id(), "codex");
     // 2. 【Winc Agent】【切换标签】按实际标签切回内置会话，搜索无结果时仍能使用会话工具
     app.agent.width = 540.0;
     app.relayout();

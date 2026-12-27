@@ -31,7 +31,7 @@ pub enum AgentHit {
     HeaderThreadSwitcher,
     /// 顶部新建会话按钮（`+`）。
     HeaderNewThread,
-    /// 用量面板的时间范围、柱图与刷新按钮
+    /// 用量页的时间范围、趋势、分组明细和页面操作
     Usage(super::usage_stats::UsageAction),
     /// 顶部打开 Personal Bots 与全局 `Needs You` 异步控制中心。
     HeaderPersonalHub,

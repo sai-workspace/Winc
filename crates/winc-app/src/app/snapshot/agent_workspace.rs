@@ -649,7 +649,7 @@ fn session_icons_keep_state_and_navigation_distinct() {
             Action::Conversations,
             Action::ManageBots,
             Action::Schedule,
-            Action::Filters,
+            Action::Usage,
         ] {
             let hit = AgentHit::Workspace(action);
             let r = app.hits.agent.hit_rect(hit).unwrap();

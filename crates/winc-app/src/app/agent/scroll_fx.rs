@@ -54,6 +54,15 @@ impl App {
             return true;
         }
 
+        // 【Winc Agent】【用量滚动】只在主区域消费滚轮，侧栏与编辑器保留自身滚动位置
+        if self.layout.agent.contains(x, y)
+            && let Some(page) = &mut self.agent.workspace_ui.usage
+        {
+            page.scroll = (page.scroll - dy).clamp(0.0, page.max_scroll);
+            self.request_redraw();
+            return true;
+        }
+
         // 2. 右上角悬浮状态面板内阻止事件穿透到底层时间线
         if self.hits.agent.pinned_hud_card.is_some_and(|r| r.contains(x, y)) {
             return true;
@@ -285,9 +294,12 @@ impl App {
         }
         let track = self.hits.agent.scrollbar_track;
         let hit_left = (track.right() - hit_margin.max(12.0)).min(track.x - 4.0);
-        let (cur_scroll, max_scroll) = match &self.agent.child_view {
-            Some(cv) => (cv.scroll, cv.max_scroll),
-            None => (self.agent.timeline_scroll, self.agent.timeline_max_scroll),
+        let (cur_scroll, max_scroll) = if let Some(page) = &self.agent.workspace_ui.usage {
+            (page.scroll, page.max_scroll)
+        } else if let Some(cv) = &self.agent.child_view {
+            (cv.scroll, cv.max_scroll)
+        } else {
+            (self.agent.timeline_scroll, self.agent.timeline_max_scroll)
         };
         if track.w <= 0.0
             || track.h <= 0.0
@@ -318,6 +330,11 @@ impl App {
         }
         let travel = (track.h - thumb.h).max(1.0);
         let frac = ((y - grab - track.y) / travel).clamp(0.0, 1.0);
+        if let Some(page) = &mut self.agent.workspace_ui.usage {
+            page.scroll = frac * page.max_scroll;
+            self.request_redraw();
+            return;
+        }
         if let Some(cv) = &mut self.agent.child_view {
             if cv.max_scroll > 0.0 {
                 cv.scroll = (frac * cv.max_scroll).clamp(0.0, cv.max_scroll);
@@ -413,7 +430,6 @@ impl App {
             AgentModal::Inspector(ins) => {
                 ins.scroll = target_px;
             }
-            AgentModal::Usage(st) => st.scroll = target_px.min(st.max_scroll),
             AgentModal::Context(ctx) => {
                 if let Some(detail) = &mut ctx.detail {
                     detail.scroll = target_px;

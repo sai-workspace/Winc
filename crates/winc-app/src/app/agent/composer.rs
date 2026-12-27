@@ -387,9 +387,6 @@ impl App {
                 if self.handle_agent_elicitation_key(event, base, cmd, shift) {
                     return;
                 }
-                if !cmd && !alt && self.handle_usage_key(&event.logical_key, shift) {
-                    return;
-                }
                 if self.handle_agent_session_picker_key(event, base, cmd) {
                     return;
                 }
@@ -670,6 +667,11 @@ impl App {
                 }
                 if self.agent_modal_focused_field_mut().is_some() {
                     self.on_key_field(event, base, cmd);
+                }
+            }
+            super::AgentFocus::Panel if self.agent.workspace_ui.usage.is_some() => {
+                if !cmd && !alt {
+                    self.handle_usage_key(&event.logical_key, shift);
                 }
             }
             super::AgentFocus::Panel => match &event.logical_key {

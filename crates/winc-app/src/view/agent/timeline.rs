@@ -253,16 +253,7 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect, ca
             SCROLLBAR_THUMB,
             (rect.bottom() - 6.0 - track_top).max(0.0),
         );
-        app.hits.agent.scrollbar_track = track;
-        if let Some(thumb) = scrollbar_thumb(track, scroll, total_h) {
-            let p = &*app.palette;
-            let active = app.agent_timeline_dragging();
-            let color = if active { p.scrollbar_active } else { p.scrollbar };
-            frame.rect_clipped(thumb, SCROLLBAR_THUMB / 2.0, color, rect);
-            app.hits.agent.scrollbar_thumb = thumb;
-        } else {
-            app.hits.agent.scrollbar_thumb = Rect::default();
-        }
+        draw_scrollbar(app, frame, track, scroll, total_h, rect);
     } else {
         app.hits.agent.scrollbar_track = Rect::default();
         app.hits.agent.scrollbar_thumb = Rect::default();
@@ -279,6 +270,31 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect, ca
         max_scroll,
     );
     app.agent.transcript.entries = entry_snapshot;
+}
+
+/// 【Winc Agent】【主区滚动条】在 frame 的 track 上按 scroll 和内容高度 total 绘制滑块，裁剪到 clip 并登记 app 命中区，无返回值。
+pub(super) fn draw_scrollbar(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    track: Rect,
+    scroll: f32,
+    total: f32,
+    clip: Rect,
+) {
+    app.hits.agent.scrollbar_track = track;
+    if let Some(thumb) = scrollbar_thumb(track, scroll, total) {
+        let p = &*app.palette;
+        let active = app.agent_timeline_dragging();
+        let color = if active {
+            p.scrollbar_active
+        } else {
+            p.scrollbar
+        };
+        frame.rect_clipped(thumb, SCROLLBAR_THUMB / 2.0, color, clip);
+        app.hits.agent.scrollbar_thumb = thumb;
+    } else {
+        app.hits.agent.scrollbar_thumb = Rect::default();
+    }
 }
 
 /// 绘制居中静谧空态欢迎页（无冗余卡片套框，左对齐排版贴合居中阅读列）。

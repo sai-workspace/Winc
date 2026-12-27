@@ -43,6 +43,19 @@ impl AgentFocus {
 }
 
 impl App {
+    /// 【Winc Agent】【恢复焦点】无参数，返回用量页、可见问答或当前会话应接收键盘事件的区域。
+    pub(super) fn agent_content_focus(&self) -> Focus {
+        let read_only = self.agent.workspace_ui.usage.is_some()
+            || (self.agent.child_view.is_some() && self.interactive_child_worker().is_none());
+        Focus::Agent(if read_only {
+            AgentFocus::Panel
+        } else if self.agent.child_view.is_none() && self.agent.elicitation.is_some() {
+            AgentFocus::Modal
+        } else {
+            AgentFocus::Composer
+        })
+    }
+
     /// 按 Agent 子焦点返回当前持有焦点的可变文本输入框引用。
     ///
     /// 参数:
@@ -93,12 +106,7 @@ impl App {
                 Some(AgentModal::AcpConfig(st)) => st.status_note = None,
                 Some(AgentModal::PromptConfig(st)) => st.status_note = None,
                 Some(AgentModal::CodeMode(st)) => st.status_note = None,
-                Some(AgentModal::PersonalHub(st)) => {
-                    st.status_note = None;
-                    if st.field == Some(super::personal_panel::HubField::Query) {
-                        st.scroll = 0.0;
-                    }
-                }
+                Some(AgentModal::PersonalHub(st)) => st.status_note = None,
                 Some(AgentModal::Btw(st)) => st.status_note = None,
                 Some(AgentModal::Connect(st)) => {
                     if let Some(settings) =
@@ -154,6 +162,9 @@ impl App {
 
         // 1. 焦点在 Agent 面板时间线时：复制与全选作用于 AI 回复拖选文本
         if focus == AgentFocus::Panel {
+            if self.agent.workspace_ui.usage.is_some() {
+                return matches!(action, Copy | TerminalCopy | SelectAll);
+            }
             return match action {
                 Copy | TerminalCopy => {
                     let _ = self.copy_agent_text_selection();

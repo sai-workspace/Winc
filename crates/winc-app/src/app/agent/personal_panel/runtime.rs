@@ -26,12 +26,7 @@ impl App {
         let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal else {
             return;
         };
-        if !st.probe_daemon
-            || matches!(
-                st.active_tab,
-                PersonalHubTab::Settings | PersonalHubTab::Sessions
-            )
-        {
+        if !st.probe_daemon || st.active_tab == PersonalHubTab::Settings {
             return;
         }
         if st.runtime_pending() {

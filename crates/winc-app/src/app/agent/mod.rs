@@ -668,7 +668,9 @@ impl App {
                 .clock(SIDEBAR_ANIMATION)
                 .map(|clock| AgentPanelMotion { from, clock });
         }
-        self.focus = Focus::Agent(AgentFocus::Composer);
+        // 【Winc Agent】【返回对话】从编辑器附加选区或诊断时显示对话输入框
+        self.agent.workspace_ui.usage = None;
+        self.focus = self.agent_content_focus();
         self.reset_blink();
         self.relayout();
         self.request_redraw();

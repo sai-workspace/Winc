@@ -270,7 +270,6 @@ pub(crate) enum AgentModal {
     Goal(GoalModalState),
     Inspector(InspectorModalState),
     Context(super::context_window::ContextWindowModalState),
-    Usage(Box<super::usage_stats::UsagePanel>),
     Skills(super::skills_panel::SkillsModalState),
     Memory(super::memory_panel::MemoryModalState),
     Jev(super::jev_panel::JevModalState),
@@ -661,13 +660,7 @@ impl App {
             self.cancel_agent_btw_request_only();
         }
         if self.agent.modal.take().is_some() {
-            self.focus = Focus::Agent(
-                if self.agent.child_view.is_some() && self.interactive_child_worker().is_none() {
-                    super::AgentFocus::Panel
-                } else {
-                    super::AgentFocus::Composer
-                },
-            );
+            self.focus = self.agent_content_focus();
             self.request_redraw();
             return true;
         }

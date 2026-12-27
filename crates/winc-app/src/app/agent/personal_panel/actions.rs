@@ -1,26 +1,14 @@
-//! 【Winc Agent】【工作区导航】管理页面焦点、配置和对话跳转。
+//! 【Winc Agent】【工作区导航】管理页面焦点、配置和 Bot 操作。
 
 use super::*;
-use crate::app::agent::sessions::{ThreadListRow, ThreadStatusKind};
 use winc_layout::Setting;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HubField {
-    Query,
     Title,
     Prompt,
     Time,
     Reply,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum SessionFilter {
-    #[default]
-    All,
-    Open,
-    Running,
-    Waiting,
-    History,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,9 +26,6 @@ pub struct SettingKey(pub Setting);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HubAction {
     Field(HubField),
-    Filter(SessionFilter),
-    Session(usize),
-    Clear,
     Setting(SettingKey),
     Link(HubLink),
     Expand(usize),
@@ -52,10 +37,9 @@ pub enum HubAction {
 }
 
 impl PersonalHubModalState {
-    /// 【Winc Agent】【路由】切换子页后清空局部筛选和编辑状态，无参数和返回值。
+    /// 【Winc Agent】【路由】切换子页后清空局部编辑状态，无参数和返回值。
     pub(super) fn reset_page(&mut self) {
         self.profile = ProfilePage::default();
-        self.query.set_text("");
         self.field = None;
         self.draft = PlanDraft::default();
         self.expanded = None;
@@ -73,7 +57,6 @@ impl PersonalHubModalState {
             return Some(&self.create_id);
         }
         match self.field? {
-            HubField::Query => Some(&self.query),
             HubField::Title => Some(&self.draft.title),
             HubField::Prompt | HubField::Reply => Some(&self.draft.prompt),
             HubField::Time => Some(&self.draft.time),
@@ -89,7 +72,6 @@ impl PersonalHubModalState {
             return Some(&mut self.create_id);
         }
         match self.field? {
-            HubField::Query => Some(&mut self.query),
             HubField::Title => Some(&mut self.draft.title),
             HubField::Prompt | HubField::Reply => Some(&mut self.draft.prompt),
             HubField::Time => Some(&mut self.draft.time),
@@ -131,36 +113,9 @@ impl PersonalHubModalState {
             return Some(PersonalHit::CreateBotSubmit);
         }
         match self.field? {
-            HubField::Query => None,
             HubField::Reply => Some(PersonalHit::Action(HubAction::Answer(self.expanded?, None))),
             _ => Some(PersonalHit::Plan(PlanAction::Save)),
         }
-    }
-
-    /// 【Winc Agent】【会话筛选】按当前条件过滤 app 的会话，返回原始索引和行，不重复展示 Bot。
-    pub(crate) fn sessions(&self, app: &App) -> Vec<(usize, ThreadListRow)> {
-        let query = self.query.text().trim().to_lowercase();
-        app.agent_all_thread_rows()
-            .into_iter()
-            .enumerate()
-            .filter(|(_, row)| {
-                if row.backend == "daemon" && row.session_id.starts_with("bot_") {
-                    return false;
-                }
-                let status = match self.filter {
-                    SessionFilter::All => true,
-                    SessionFilter::Open => row.tab_key.is_some(),
-                    SessionFilter::Running => row.status == ThreadStatusKind::Running,
-                    SessionFilter::Waiting => row.status == ThreadStatusKind::WaitingInput,
-                    SessionFilter::History => row.status == ThreadStatusKind::Inactive,
-                };
-                status
-                    && (query.is_empty()
-                        || [&row.title, &row.cwd, &row.subtitle, &row.backend]
-                            .iter()
-                            .any(|s| s.to_lowercase().contains(&query)))
-            })
-            .collect()
     }
 
     /// 【Winc Agent】【Bot 配置】保存 config，成功后刷新快照，返回是否成功。
@@ -194,7 +149,7 @@ impl App {
         }
     }
 
-    /// 【Winc Agent】【页面操作】按 action 分发设置、筛选及 Bot 操作，x、y 为鼠标坐标，无返回值。
+    /// 【Winc Agent】【页面操作】按 action 分发设置及 Bot 操作，x、y 为鼠标坐标，无返回值。
     pub(super) fn handle_hub_action(&mut self, action: HubAction, x: f32, y: f32) {
         use HubAction as H;
         let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal else {
@@ -206,14 +161,6 @@ impl App {
                 st.field = Some(field);
                 self.focus = Focus::Agent(crate::app::AgentFocus::Modal);
                 self.click_field(x, y);
-            }
-            H::Filter(filter) => {
-                st.filter = filter;
-                st.scroll = 0.0;
-            }
-            H::Clear => {
-                st.query.set_text("");
-                st.scroll = 0.0;
             }
             H::Expand(i) if st.active_tab == PersonalHubTab::Bots => {
                 if let Some(bot) = st.bots.get(i) {
@@ -243,21 +190,6 @@ impl App {
                 }
             }
             H::Setting(key) => self.settings_toggle(key.0),
-            H::Session(index) => {
-                let Some(row) = st.session_rows.remove(&index) else {
-                    return;
-                };
-                self.close_agent_modal();
-                if let Some(key) = row.tab_key {
-                    self.activate_agent_tab_by_key(&key);
-                } else {
-                    self.switch_or_resume_agent_thread_for_backend(
-                        &row.session_id,
-                        Some(&row.backend),
-                        Some(&row.cwd),
-                    );
-                }
-            }
             H::Startup(i) | H::Connect(i) => {
                 let Some(mut cfg) = st.bots.get(i).map(|b| b.config.clone()) else {
                     return;

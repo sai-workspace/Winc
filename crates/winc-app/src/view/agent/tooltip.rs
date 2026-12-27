@@ -4,6 +4,7 @@
 use cpui_render::Rect;
 
 use crate::app::agent::AgentHit;
+use crate::app::agent::usage_stats::UsageAction;
 use crate::app::{App, Hover};
 use winc_keymap::Action;
 use winc_layout::with_key;
@@ -57,7 +58,7 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         AgentHit::PickerItemDelete(_) => "删除此历史会话".to_owned(),
         AgentHit::PickerItemSelect(_) => winc_i18n::t!("agent-session-select-hint").to_owned(),
         AgentHit::PickerSessionTree => "查看当前对话的历史与分支 (/tree)".to_owned(),
-        AgentHit::PickerUsage => "查看本机内置会话的用量统计 (/stats)".to_owned(),
+        AgentHit::PickerUsage => winc_i18n::t!("agent-usage-tip").to_owned(),
         AgentHit::PinnedHudTab(2) => "查看运行中的内置 Worker、子代理与后台任务".to_owned(),
         AgentHit::PinnedHudTab(3) => {
             if let Some(goal) = &app.agent.current_goal {
@@ -280,8 +281,17 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             if !el.is_review() { return None; }
             el.current_field()?.title.clone()
         }
-        AgentHit::Usage(crate::app::agent::usage_stats::UsageAction::Refresh) => {
-            "刷新本机会话用量 (R)".to_owned()
+        AgentHit::Usage(UsageAction::Refresh) => winc_i18n::t!("agent-usage-refresh").to_owned(),
+        AgentHit::Usage(UsageAction::Back) => winc_i18n::t!("agent-usage-back-tip").to_owned(),
+        AgentHit::Usage(UsageAction::Expand(index)) => {
+            let page = app.agent.workspace_ui.usage.as_ref()?;
+            let report = page.loader.snapshot.as_ref()?.report(page.period);
+            let row = page.group.rows(report).get(index)?;
+            if row.model.is_empty() {
+                row.provider.clone()
+            } else {
+                format!("{}  /  {}", row.model, row.provider)
+            }
         }
         AgentHit::HeaderGoal | AgentHit::GoalTurnBadge(_) => {
             if let Some(goal) = &app.agent.current_goal {

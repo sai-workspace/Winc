@@ -109,7 +109,7 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
         (Action::Inbox, top + 40.0),
         (Action::Schedule, top + 80.0),
         (Action::ManageBots, top + 120.0),
-        (Action::Filters, top + 160.0),
+        (Action::Usage, top + 160.0),
         (Action::SwitchMode, rail.bottom() - 78.0),
         (Action::Settings, rail.bottom() - 38.0),
     ];
@@ -128,7 +128,7 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
             Some(Tab::Bots) => action == Action::ManageBots,
             Some(Tab::Schedule) => action == Action::Schedule,
             Some(Tab::Settings) => action == Action::Settings,
-            Some(Tab::Sessions) => action == Action::Filters,
+            None if app.agent.workspace_ui.usage.is_some() => action == Action::Usage,
             None => action == Action::Conversations && !app.agent.workspace_ui.editor,
         };
         let hover = app.pointer.hover == crate::app::Hover::Agent(hit);
@@ -160,7 +160,7 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
             }
             Action::Schedule => icons::stroke(frame, icons::Icon::Calendar, at, ink, r),
             Action::ManageBots => agent_icons::bot(frame, at, ink, r),
-            Action::Filters => icons::history(frame, at, ink, r),
+            Action::Usage => agent_icons::usage_chart(frame, at, ink, r),
             Action::Settings => icons::gear(frame, at, ink, r),
             Action::SwitchMode => agent_icons::editor_pane(frame, at, ink, r),
             _ => continue,

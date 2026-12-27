@@ -8,9 +8,8 @@ use std::time::{Duration, Instant};
 use winc_agent::Transcript;
 use winc_agent::transcript::{EntryKind, ToolLabelStyle};
 
+use super::App;
 use super::fold_state::TimelineFoldState;
-use super::{AgentFocus, App};
-use crate::app::Focus;
 
 /// 本地子代理日志定时增量刷新的最小间隔。
 const SUBAGENT_VIEW_REFRESH_INTERVAL: Duration = Duration::from_millis(300);
@@ -364,7 +363,7 @@ impl App {
         if self.park_child_view() {
             self.agent.markdown_cache.clear();
             self.agent.text_selection = None;
-            self.focus = Focus::Agent(AgentFocus::Composer);
+            self.focus = self.agent_content_focus();
             self.request_redraw();
             return true;
         }

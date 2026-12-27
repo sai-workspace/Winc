@@ -4,6 +4,7 @@ use super::super::{
     acp_panel::AcpConfigHit, btw_panel::BtwHit, codemode_panel::CodeModeHit, connect::ConnectHit,
     context_detail::ContextDetailHit, image_viewer::ImageViewerHit, model_picker::ModelPickerHit,
     personal_panel::PersonalHit, prompt_config_panel::PromptConfigHit, subagent_view::ChildViewHit,
+    usage_stats::UsageAction,
 };
 use super::AgentHit;
 
@@ -17,7 +18,6 @@ impl AgentHit {
             self,
             Self::ModalBackdrop
                 | Self::ModalClose
-                | Self::Usage(_)
                 | Self::Connect(_)
                 | Self::PickerItem(_)
                 | Self::PickerItemClose(_)
@@ -111,7 +111,7 @@ impl AgentHit {
                 | Self::PickerContextCustomToggle
                 | Self::InspectorCopy
                 | Self::HeaderNewThread
-                | Self::Usage(super::super::usage_stats::UsageAction::Refresh)
+                | Self::Usage(UsageAction::Refresh | UsageAction::Back | UsageAction::Expand(_))
                 | Self::HeaderGoal
                 | Self::GoalTurnBadge(_)
                 | Self::Workspace(_)

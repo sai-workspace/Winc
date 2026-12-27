@@ -291,7 +291,7 @@ impl App {
         self.agent.text_selection = None;
         self.agent.history_edit = None;
         self.agent.pending_branch_prompt = None;
-        self.focus = Focus::Agent(super::AgentFocus::Composer);
+        self.focus = self.agent_content_focus();
         self.sync_worker_questions();
         self.request_redraw();
     }
@@ -391,6 +391,7 @@ impl App {
         self.agent.workspace_override =
             (!trimmed_cwd.is_empty()).then(|| PathBuf::from(trimmed_cwd));
         self.agent.last_cwd = (!trimmed_cwd.is_empty()).then(|| trimmed_cwd.to_owned());
+        self.agent.workspace_ui.usage = None;
         self.reset_foreground_transcript_for_new_session(None, None);
         self.sync_agent_worker_scope();
 

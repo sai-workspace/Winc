@@ -229,7 +229,10 @@ impl App {
             .elicitation
             .as_ref()
             .is_some_and(ElicitationModalState::is_review);
-        if self.agent.modal.is_none() && self.agent.child_view.is_none() {
+        if self.agent.modal.is_none()
+            && self.agent.child_view.is_none()
+            && self.agent.workspace_ui.usage.is_none()
+        {
             if active
                 && !was_review
                 && matches!(

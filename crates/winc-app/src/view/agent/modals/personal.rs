@@ -6,13 +6,12 @@ mod editor;
 mod inbox;
 mod profile;
 mod schedules;
-mod sessions;
 mod settings;
 
 use crate::app::agent::personal_panel::{
     HubAction as A, HubField as Field, HubLink, PersonalHit as Hit, PersonalHubModalState as State,
-    PersonalHubTab as Tab, PlanAction as Plan, Preference as Pref, Section as S, SessionFilter,
-    SettingKey, Switch, bot_mode_label_zh, bot_role_label_zh,
+    PersonalHubTab as Tab, PlanAction as Plan, Preference as Pref, Section as S, SettingKey,
+    Switch, bot_mode_label_zh, bot_role_label_zh,
 };
 use crate::app::agent::{AgentFocus, AgentHit, AgentModal};
 use crate::app::{App, Focus, Hover};
@@ -37,7 +36,6 @@ pub(in crate::view::agent) fn draw(app: &mut App, frame: &mut Frame<'_>, card: R
         Tab::Bots => ("Bot 管理", "管理常驻助手、工作区权限和启动方式"),
         Tab::Inbox => ("待处理", "查看审批内容、回答问题和处理建议"),
         Tab::Schedule => ("自动化", "设置例行任务，查看下次执行时间"),
-        Tab::Sessions => ("对话记录", "按项目、模型、后端或对话标题检索"),
         Tab::Settings => ("设置", "调整输入、编辑器和工作区行为"),
     };
     let detail = st.active_tab == Tab::Bots && st.profile_index().is_some();
@@ -139,7 +137,6 @@ pub(in crate::view::agent) fn draw(app: &mut App, frame: &mut Frame<'_>, card: R
             Tab::Bots => bots::draw(&mut list, &mut st),
             Tab::Schedule => schedules::draw(&mut list, &mut st),
             Tab::Inbox => inbox::draw(&mut list, &mut st),
-            Tab::Sessions => sessions::draw(&mut list, &mut st),
             Tab::Settings => settings::draw(&mut list),
         }
         list.y - y + 8.0

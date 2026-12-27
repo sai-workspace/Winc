@@ -5,8 +5,7 @@ use crate::app::agent::{
     AgentFocus, AgentHit, AgentModal,
     personal_panel::{
         HubAction as A, HubField as F, PersonalHit as H, PersonalHubModalState as State,
-        PersonalHubTab as Tab, PlanAction as P, Preference as R, Section as S, SessionFilter,
-        SettingKey, Switch,
+        PersonalHubTab as Tab, PlanAction as P, Preference as R, Section as S, SettingKey, Switch,
     },
     workspace_mode::WorkspaceAction as W,
 };
@@ -145,7 +144,7 @@ fn manage_bots_inbox_and_plans() {
     assert!(tasks().is_empty());
 }
 
-/// 【Winc Agent】【导航测试】无参数，验证跨页导航、设置、对话筛选和草稿保留，无返回值。
+/// 【Winc Agent】【导航测试】无参数，验证跨页导航、设置、用量和草稿保留，无返回值。
 #[test]
 fn use_rail_and_return_to_draft() {
     let (mut app, _) = fixture("agent-page-rail", true);
@@ -178,14 +177,12 @@ fn use_rail_and_return_to_draft() {
     app.frame.renderer = Some(offscreen(&app, (1540.0, 950.0), SCALE));
     app.relayout();
     paint(&mut app);
-    press(&mut app, AgentHit::Workspace(W::Filters));
-    assert_eq!(app.hub_page(), Some(Tab::Sessions));
-    press(
-        &mut app,
-        AgentHit::Personal(H::Action(A::Filter(SessionFilter::Open))),
-    );
-    assert_eq!(state(&mut app).filter, SessionFilter::Open);
-    shoot_if_asked(&mut app, "pages-sessions");
+    press(&mut app, AgentHit::Workspace(W::Usage));
+    assert!(app.agent.workspace_ui.usage.is_some());
+    assert!(app.agent.modal.is_none() && app.hits.agent.modal_card.is_none());
+    press(&mut app, AgentHit::Workspace(W::Settings));
+    assert!(app.agent.workspace_ui.usage.is_none());
+    assert_eq!(app.hub_page(), Some(Tab::Settings));
     app.frame.renderer = Some(offscreen(&app, (390.0, 700.0), SCALE));
     app.relayout();
     paint(&mut app);

@@ -61,6 +61,9 @@ impl App {
             };
             return hit.then_some(Focus::Agent(super::AgentFocus::Modal));
         }
+        if self.agent.workspace_ui.usage.is_some() && self.layout.agent.contains(x, y) {
+            return None;
+        }
         if let Some(el) = &self.agent.elicitation
             && let Some(tf) = el.custom_inputs.get(el.field_index)
             && tf.view.area.contains(x, y)

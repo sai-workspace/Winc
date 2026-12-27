@@ -7,7 +7,7 @@ mod profile;
 pub(crate) use profile::{Preference, ProfilePage, Section, Switch};
 mod runtime;
 mod schedules;
-pub(crate) use actions::{HubAction, HubField, HubLink, SessionFilter, SettingKey};
+pub(crate) use actions::{HubAction, HubField, HubLink, SettingKey};
 pub(crate) use schedules::{PlanAction, PlanDraft};
 
 use std::collections::HashMap;
@@ -38,7 +38,6 @@ pub enum PersonalHubTab {
     Inbox,
     /// 全机 `Up Next` 自动化与巡检计划队列
     Schedule,
-    Sessions,
     Settings,
 }
 
@@ -49,7 +48,6 @@ impl PersonalHubTab {
             Self::Bots => 0,
             Self::Inbox => 1,
             Self::Schedule => 2,
-            Self::Sessions => 3,
             Self::Settings => 4,
         }
     }
@@ -59,7 +57,6 @@ impl PersonalHubTab {
         match slot {
             1 => Self::Inbox,
             2 => Self::Schedule,
-            3 => Self::Sessions,
             4 => Self::Settings,
             _ => Self::Bots,
         }
@@ -106,10 +103,7 @@ pub enum PersonalHit {
 pub(crate) struct PersonalHubModalState {
     pub(crate) page: bool,
     pub(crate) profile: ProfilePage,
-    pub(crate) query: TextField,
     pub(crate) field: Option<HubField>,
-    pub(crate) filter: SessionFilter,
-    pub(crate) session_rows: HashMap<usize, super::sessions::ThreadListRow>,
     pub(crate) draft: PlanDraft,
     pub(crate) confirm: Option<PersonalHit>,
     pub(crate) expanded: Option<usize>,
@@ -154,10 +148,7 @@ impl PersonalHubModalState {
         let mut st = Self {
             page: false,
             profile: ProfilePage::default(),
-            query: TextField::default(),
             field: None,
-            filter: SessionFilter::All,
-            session_rows: HashMap::new(),
             draft: PlanDraft::default(),
             confirm: None,
             expanded: None,
@@ -175,7 +166,7 @@ impl PersonalHubModalState {
             create_focused: false,
             status_note: None,
         };
-        if !matches!(tab, PersonalHubTab::Sessions | PersonalHubTab::Settings) {
+        if tab != PersonalHubTab::Settings {
             st.refresh();
         }
         st
@@ -357,7 +348,10 @@ impl App {
     pub(crate) fn open_agent_personal_hub(&mut self, tab: PersonalHubTab) {
         let mut st = PersonalHubModalState::load_default(tab);
         st.page = self.agent_workspace_mode();
-        if !matches!(tab, PersonalHubTab::Sessions | PersonalHubTab::Settings) {
+        if st.page {
+            self.agent.workspace_ui.usage = None;
+        }
+        if tab != PersonalHubTab::Settings {
             self.agent.personal_inbox_pending = st.inbox.len();
             self.sync_agent_sidebar_bots_from_hub(&st.bots, &st.runtime_by_bot);
         }
@@ -656,7 +650,7 @@ impl App {
                     return;
                 }
                 self.agent.modal = None;
-                self.focus = Focus::Agent(super::AgentFocus::Composer);
+                self.focus = self.agent_content_focus();
             }
         }
         self.request_redraw();

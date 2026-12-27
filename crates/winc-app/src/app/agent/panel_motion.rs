@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use super::{AGENT_EDITOR_MIN_WIDTH, AgentFocus, App, Focus, MIN_AGENT_WIDTH};
+use super::{AGENT_EDITOR_MIN_WIDTH, App, MIN_AGENT_WIDTH};
 use crate::app::animation::Clock;
 
 /// Agent 停靠栏开闭滑入滑出动画状态。
@@ -174,7 +174,8 @@ impl App {
         if !self.agent.open {
             self.open_agent();
         } else {
-            self.focus = Focus::Agent(AgentFocus::Composer);
+            self.agent.workspace_ui.usage = None;
+            self.focus = self.agent_content_focus();
             self.reset_blink();
             self.request_redraw();
         }

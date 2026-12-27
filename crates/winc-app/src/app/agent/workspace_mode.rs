@@ -26,6 +26,7 @@ pub(crate) struct WorkspaceUi {
     pub(crate) editor: bool,
     return_docked: bool,
     pub(crate) overview: BotOverview,
+    pub(crate) usage: Option<Box<super::usage_stats::UsagePage>>,
     pub(crate) bots_collapsed: bool,
 }
 
@@ -43,7 +44,7 @@ pub enum WorkspaceAction {
     BotSettings(Option<usize>),
     ToggleBots,
     BotChat(usize),
-    Filters,
+    Usage,
     ToggleOverview,
     Section(BotSection),
     Refresh,
@@ -70,7 +71,7 @@ impl WorkspaceAction {
             Self::Schedule => "查看自动化与计划",
             Self::BotSettings(_) => "打开此 Bot 的设置",
             Self::ManageBots => "创建和管理 Bot",
-            Self::Filters => "搜索和筛选历史对话",
+            Self::Usage => t!("agent-usage-tip"),
             Self::BotChat(_) => "打开主聊天",
             Self::ToggleBots => "展开或收起 Bot",
             Self::ToggleOverview => "显示或隐藏当前 Bot 的事项",
@@ -176,7 +177,7 @@ impl App {
         if show {
             ui.overview.visible = Some(false);
         } else if self.focus_in_sidebar() {
-            self.focus = Focus::Agent(AgentFocus::Composer);
+            self.focus = self.agent_content_focus();
         }
         self.relayout();
         self.request_redraw();
@@ -213,7 +214,7 @@ impl App {
         }
         self.agent.workspace_ui.navigation = Some(show);
         if !show && self.focus == Focus::Agent(AgentFocus::SidebarFilter) {
-            self.focus = Focus::Agent(AgentFocus::Composer);
+            self.focus = self.agent_content_focus();
         }
         self.relayout();
         self.request_redraw();
@@ -221,6 +222,12 @@ impl App {
 
     /// 【Winc Agent】【编辑器】根据 show 显示文件或返回对话，保留当前标签和草稿，无返回值。
     pub(in crate::app) fn set_workspace_editor(&mut self, show: bool) {
+        self.agent.workspace_ui.usage = None;
+        self.show_workspace_content(show);
+    }
+
+    /// 【Winc Agent】【主区布局】根据 show 分配编辑区和主区域，单栏时收起导航与工具栏，无返回值。
+    pub(super) fn show_workspace_content(&mut self, show: bool) {
         self.agent.workspace_ui.editor = show;
         if self.layout.window.w < 620.0 {
             self.agent.workspace_ui.tools = Some(false);
@@ -229,7 +236,7 @@ impl App {
         self.set_focus(if show {
             Focus::Editor
         } else {
-            Focus::Agent(AgentFocus::Composer)
+            self.agent_content_focus()
         });
         self.relayout();
         self.request_redraw();
@@ -252,6 +259,7 @@ impl App {
         if self.is_settings_window() {
             return;
         }
+        self.agent.workspace_ui.usage = None;
         // 【Winc Agent】【退出工作区】离开时关闭导航页，避免回到 IDE 后页面变成独立弹窗
         if !enabled && self.hub_page().is_some() {
             self.close_agent_modal();
@@ -267,7 +275,7 @@ impl App {
         self.agent.grow = None;
         self.agent.workspace_ui.navigation = None;
         if enabled {
-            self.focus = Focus::Agent(AgentFocus::Composer);
+            self.focus = self.agent_content_focus();
         } else {
             self.restore_ide_view();
             self.agent.hide_welcome_editor = false;
@@ -336,32 +344,31 @@ impl App {
         self.relayout();
     }
 
-    /// 【Winc Agent】【窄屏导航】根据 hit 判断选择目标后是否恢复聊天区，无返回值。
+    /// 【Winc Agent】【会话导航】根据 hit 返回对应聊天，单栏模式同时收起导航，无返回值。
     pub(super) fn settle_workspace_navigation(&mut self, hit: super::AgentHit) {
         use super::AgentHit as H;
-        if self.agent_workspace_mode()
-            && matches!(
-                hit,
-                H::SidebarBot(_)
-                    | H::Workspace(WorkspaceAction::BotChat(_))
-                    | H::ThreadSelect(_)
-                    | H::RecentResume(_)
-                    | H::HeaderNewThread
-                    | H::SidebarWorkspaceNewThread(_)
-            )
-            && (self.layout.window.w < 620.0 || self.layout.agent.w == 0.0)
-        {
-            self.set_workspace_editor(false);
+        if matches!(
+            hit,
+            H::SidebarBot(_)
+                | H::Workspace(WorkspaceAction::BotChat(_))
+                | H::ThreadSelect(_)
+                | H::RecentResume(_)
+                | H::HeaderNewThread
+                | H::SidebarWorkspaceNewThread(_)
+        ) {
+            self.close_agent_usage();
+            if self.agent_workspace_mode()
+                && (self.layout.window.w < 620.0 || self.layout.agent.w == 0.0)
+            {
+                self.set_workspace_editor(false);
+            }
         }
     }
 
     /// 【Winc Agent】【工作区操作】根据 action 分发导航、模式和 Bot 操作，无返回值。
     pub(super) fn handle_workspace_action(&mut self, action: WorkspaceAction) {
         use WorkspaceAction as A;
-        if matches!(
-            action,
-            A::Inbox | A::Schedule | A::ManageBots | A::Filters | A::Settings
-        ) {
+        if matches!(action, A::Inbox | A::Schedule | A::ManageBots | A::Settings) {
             self.set_workspace_editor(false);
         }
         match action {
@@ -395,7 +402,7 @@ impl App {
             A::Inbox => self.open_agent_personal_hub(PersonalHubTab::Inbox),
             A::Schedule => self.open_agent_personal_hub(PersonalHubTab::Schedule),
             A::Settings => self.open_agent_personal_hub(PersonalHubTab::Settings),
-            A::Filters => self.open_agent_personal_hub(PersonalHubTab::Sessions),
+            A::Usage => self.open_agent_usage_stats(),
             A::BotChat(idx) => {
                 self.click_agent_sidebar_bot(idx);
                 self.set_workspace_editor(false);

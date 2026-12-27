@@ -167,7 +167,7 @@ impl App {
         {
             let _ = host.send_to(&backend, AcpCommand::NewSession { cwd: default_cwd });
         }
-        self.focus = Focus::Agent(super::AgentFocus::Composer);
+        self.focus = self.agent_content_focus();
         self.request_redraw();
     }
 }

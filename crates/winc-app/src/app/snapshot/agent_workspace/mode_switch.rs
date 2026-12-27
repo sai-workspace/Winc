@@ -150,7 +150,7 @@ fn mode_switch_respects_disabled_entry_and_leaves_navigation_pages() {
     app.agent.open = true;
     app.set_agent_workspace_mode(true);
     let mut hub =
-        PersonalHubModalState::load_with_root(dir.join("state"), PersonalHubTab::Sessions);
+        PersonalHubModalState::load_with_root(dir.join("state"), PersonalHubTab::Settings);
     hub.page = true;
     app.agent.modal = Some(AgentModal::PersonalHub(Box::new(hub)));
     paint(&mut app);

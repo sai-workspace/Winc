@@ -196,6 +196,7 @@ impl App {
         self.agent.transcript.attach_pending_question(record);
         let state = ElicitationModalState::new(req);
         let auto_focus = self.agent.modal.is_none()
+            && self.agent.workspace_ui.usage.is_none()
             && (state.editing_custom || matches!(self.focus, Focus::Agent(_)));
         self.agent.elicitation = Some(state);
         if auto_focus {

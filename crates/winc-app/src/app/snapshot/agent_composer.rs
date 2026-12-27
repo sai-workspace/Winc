@@ -49,7 +49,11 @@ fn active_editor_context_follows_settings_and_keeps_manual_attachments_visible()
     // 3. 【Winc Agent】【焦点文件】关闭自动附加仍可手动添加文件，恢复默认后不重复附加
     app.close_settings();
     app.settings.motion = None;
-    app.attach_active_editor_context();
+    app.agent.open = true;
+    app.open_agent_usage_stats();
+    app.send_selection_to_agent();
+    assert!(app.agent.workspace_ui.usage.is_none());
+    assert_eq!(app.focus, Focus::Agent(AgentFocus::Composer));
     app.agent.motion = None;
     paint(&mut app);
     assert!(

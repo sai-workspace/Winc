@@ -136,7 +136,6 @@ fn dialog_target_size(kind: ModalKind) -> (f32, f32) {
         ModalKind::Skills => (620.0, 540.0),
         ModalKind::Memory => (740.0, 560.0),
         ModalKind::Inspector => (660.0, 500.0),
-        ModalKind::Usage => (816.0, 580.0),
         ModalKind::Tree => (540.0, 484.0),
         ModalKind::Goal => (480.0, 384.0),
         ModalKind::WorkerDetail => (580.0, 486.0),
