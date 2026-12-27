@@ -298,7 +298,7 @@ impl App {
                 Key::Named(NamedKey::Escape) => {
                     if !self.agent.sidebar_filter.text().is_empty() {
                         self.agent.sidebar_filter.set_text("");
-                        self.agent.thread_list_scroll = 0.0;
+                        self.on_agent_field_edited(super::AgentFocus::SidebarFilter);
                         self.request_redraw();
                     } else {
                         self.focus = Focus::Agent(super::AgentFocus::Panel);

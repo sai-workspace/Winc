@@ -131,6 +131,9 @@ impl AgentHit {
                 | Self::TurnWorkToggle(_)
                 | Self::TreeToggleAllTools
                 | Self::ThreadClose(_)
+                | Self::ThreadSelect(_)
+                | Self::RecentResume(_)
+                | Self::SidebarBackendFilter(_)
                 | Self::NoticeCopy(_)
                 | Self::CodeCopy(_)
                 | Self::CodeInsert(_)

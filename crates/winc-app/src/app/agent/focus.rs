@@ -73,6 +73,9 @@ impl App {
             AgentFocus::Composer => self.on_agent_composer_changed(),
             AgentFocus::SidebarFilter => {
                 self.agent.thread_list_scroll = 0.0;
+                self.agent.thread_list_scroll_target = None;
+                self.agent.filtered_collapsed_workspaces.clear();
+                self.agent.filtered_chats_collapsed = false;
             }
             AgentFocus::Modal => match self.agent.modal.as_mut() {
                 Some(AgentModal::ModelPicker(p)) => p.on_field_edited(),

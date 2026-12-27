@@ -106,7 +106,7 @@ impl App {
                         s.name.clone()
                     },
                     s.session_id.clone().unwrap_or_default(),
-                    s.acp.clone(),
+                    winc_agent::canonical_backend_id(&s.acp),
                     status,
                 )
             }

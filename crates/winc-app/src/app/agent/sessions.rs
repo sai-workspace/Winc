@@ -422,44 +422,6 @@ impl App {
         rows
     }
 
-    /// 汇总当前侧栏展示的线程行（按后端筛选条与搜索关键字联合过滤）。
-    pub(crate) fn agent_thread_rows(&self) -> Vec<ThreadListRow> {
-        let mut rows = self.agent_all_thread_rows();
-        self.insert_sidebar_children(&mut rows);
-        if self.agent_workspace_mode() {
-            let children = rows.iter().any(ThreadListRow::is_child);
-            // 1. 【Winc Agent】【项目导航】常驻 Bot 在专属入口打开，不与普通项目重复列出
-            rows.retain(|row| {
-                if row.is_child() || (children && row.tab_key.as_ref() == Some(&self.agent.active_tab_key)) {
-                    return true;
-                }
-                let bound = if row.tab_key.as_ref() == Some(&self.agent.active_tab_key) {
-                    self.agent.active_bot.is_some()
-                } else {
-                    row.tab_key.as_ref().and_then(|key| self.agent.parallel_sessions.get(key))
-                        .is_some_and(|slot| slot.active_bot.is_some())
-                };
-                !(bound || row.backend == "daemon" && row.session_id.starts_with("bot_"))
-            });
-        }
-        if let Some(target) = self.agent.sidebar_backend_filter.as_deref() {
-            let wanted = winc_agent::canonical_backend_id(target);
-            rows.retain(|r| r.backend == wanted);
-        }
-        let filter = self.agent.sidebar_filter.text().trim().to_ascii_lowercase();
-        if !filter.is_empty() {
-            rows.retain(|r| {
-                let badge = winc_agent::backend_display_badge(&r.backend).to_ascii_lowercase();
-                r.title.to_ascii_lowercase().contains(&filter)
-                    || r.subtitle.to_ascii_lowercase().contains(&filter)
-                    || r.session_id.to_ascii_lowercase().contains(&filter)
-                    || r.backend.to_ascii_lowercase().contains(&filter)
-                    || badge.contains(&filter)
-            });
-        }
-        rows
-    }
-
     /// 返回模型浮层顶部动态路由标签（首项为「本地供应商」内核，其后为配置或检测到的 ACP 后端）。
     pub(crate) fn agent_route_tabs(&self) -> Vec<AgentRouteTab> {
         let cfg = if cfg!(test) {

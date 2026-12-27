@@ -55,11 +55,12 @@ pub mod scroll_fx;
 mod session_delete;
 mod session_picker_keys;
 mod session_sync;
-pub(crate) mod sidebar_selection;
-mod steer;
 pub mod sessions;
 pub mod settings_embed;
+pub(crate) mod sidebar_filter;
+pub(crate) mod sidebar_selection;
 pub mod skills_panel;
+mod steer;
 pub mod subagent_view;
 mod subagent_view_ops;
 pub mod tabs;
@@ -316,10 +317,9 @@ pub struct AgentState {
     pub(crate) scroll_glide_at: Option<Instant>,
     /// 离散列表（浮层选择器 / 分支树）滚轮像素累计器。
     pub(crate) modal_wheel_accum: f32,
-    /// 左侧项目线程分组是否展开。
-    pub(crate) sidebar_project_expanded: bool,
-    /// 左侧当前项目线程列表是否展开显示全部（默认展示前 5 条并附带「展开更多」）。
-    pub(crate) sidebar_show_all_project: bool,
+    /// 筛选结果默认展开，手动收起的分组不影响普通会话列表。
+    pub(crate) filtered_collapsed_workspaces: HashSet<String>,
+    pub(crate) filtered_chats_collapsed: bool,
     /// 左侧「其他对话」折叠分组是否展开。
     pub(crate) sidebar_chats_expanded: bool,
     /// 新消息到达时自动吸附滚动到底部。
@@ -361,8 +361,8 @@ pub struct AgentState {
     pub(crate) pending_tree_input: Option<String>,
     /// 左侧线程栏当前选中的筛选关键字（空表示显示全部）。
     pub(crate) sidebar_filter: TextField,
-    /// 左侧线程栏当前选中的后端筛选标识（`None` 表示展示全部内核/ACP 会话）。
-    pub(crate) sidebar_backend_filter: Option<String>,
+    /// 侧栏会话来源条件，切换工作区模式时保留。
+    pub(crate) sidebar_backend_filter: sidebar_filter::SourceFilter,
     /// 统一 `WorkerRuntime` 托管的并行/异构 Worker 快照列表（展示于右上角 Worker HUD）。
     pub(crate) managed_workers: Vec<winc_agent::WorkerDetailSnapshot>,
     /// 自增 `/btw` 旁路追问请求序号。
@@ -507,8 +507,8 @@ impl Default for AgentState {
             thread_list_max_scroll: 0.0,
             scroll_glide_at: None,
             modal_wheel_accum: 0.0,
-            sidebar_project_expanded: true,
-            sidebar_show_all_project: false,
+            filtered_collapsed_workspaces: HashSet::new(),
+            filtered_chats_collapsed: false,
             sidebar_chats_expanded: false,
             auto_follow: true,
             context_requests: 0,
@@ -526,7 +526,7 @@ impl Default for AgentState {
             pending_builtin_model_reload: None,
             pending_system_prompt_inspect: false,
             sidebar_filter: TextField::default(),
-            sidebar_backend_filter: None,
+            sidebar_backend_filter: sidebar_filter::SourceFilter::All,
             managed_workers: Vec::new(),
             next_btw_id: 1,
             child_view: None,

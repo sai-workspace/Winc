@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::{ThreadListRow, ThreadStatusKind};
+use crate::app::agent::sessions::{ThreadListRow, ThreadStatusKind};
 use winc_agent::backend_id::session_timestamp_millis;
 
 /// 根据会话行 `row` 返回显示文字，并将最早的文字变化时刻写入 `refresh`
@@ -11,8 +11,8 @@ pub(super) fn subtitle<'a>(row: &'a ThreadListRow, refresh: &mut Option<Instant>
     if let Some(label) = history_time(row, refresh) {
         return Cow::Owned(label);
     }
-    if row.subtitle.is_empty() || row.subtitle == "未选择模型" {
-        return Cow::Owned(winc_agent::backend_display_badge(&row.backend));
+    if row.subtitle == "未选择模型" {
+        return Cow::Borrowed("");
     }
     Cow::Borrowed(&row.subtitle)
 }

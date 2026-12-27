@@ -1,0 +1,317 @@
+//! 【Winc Agent】【会话侧栏回归】用相同的会话样本核对两种工作区的来源、搜索和鼠标操作。
+
+use super::*;
+use crate::app::agent::context_menu::AgentMenuCommand;
+use crate::app::input::context_menu::MenuCommand;
+use std::time::{Duration, Instant};
+use winc_agent::acp::SessionSummary;
+use winit::keyboard::ModifiersState;
+
+/// 【Winc Agent】【准备侧栏】按目录 name 和主题 dark 创建离屏窗口，返回含同名、同编号跨后端会话的应用和临时目录。
+fn sample(name: &str, dark: bool) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let mut app = app_with(&dir.join("short.rs"), dark);
+    open_agent_for_test(&mut app);
+    app.panels.sidebar.visible = true;
+    app.set_sidebar_view(SidebarView::Agent);
+    app.agent.transcript.session_id = Some("active".into());
+    app.agent.transcript.title = Some("核对侧栏布局和搜索结果".into());
+    app.agent.fallback_model_name = "DeepSeek-V4.1-Flash".into();
+    let cwd = app.agent_cwd();
+    app.agent.recent_sessions = [
+        ("builtin", "shared", "检查工作区切换"),
+        ("codex-acp", "shared", "检查工作区切换"),
+        ("agy", "a", "优化启动速度"),
+        ("claude", "c", "核对日志窗口的滚动和多选操作"),
+        ("custom-backend-long-name", "other", "整理发布内容"),
+    ]
+    .into_iter()
+    .map(|(backend, id, title)| SessionSummary {
+        session_id: id.into(),
+        cwd: if id == "other" {
+            "/other-project".into()
+        } else {
+            cwd.clone()
+        },
+        title: title.into(),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+        backend: backend.into(),
+        parent_session_id: None,
+    })
+    .collect();
+    (app, dir)
+}
+
+/// 【Winc Agent】【命中检查】按目标 hit 读取 app 的有效可见区域，确认中心位置归属并返回坐标。
+fn point(app: &App, hit: AgentHit) -> (f32, f32) {
+    let r = app
+        .hits
+        .agent
+        .hit_rect(hit)
+        .unwrap_or_else(|| panic!("缺少侧栏控件 {hit:?}"));
+    let pos = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    assert_eq!(app.hits.agent.hit_at(pos.0, pos.1), Some(hit));
+    pos
+}
+
+/// 【Winc Agent】【侧栏交互】点击 app 内的目标 hit 并重绘，无返回值。
+fn press(app: &mut App, hit: AgentHit) {
+    let pos = point(app, hit);
+    click(app, pos);
+    paint(app);
+}
+
+/// 【Winc Agent】【来源徽标】对比标题和时间均相同的两行，返回 app 中指定行 hit 右半部分的像素。
+fn right_pixels(app: &App, hit: AgentHit) -> Vec<u32> {
+    let rect = app.hits.agent.hit_rect(hit).unwrap();
+    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+    let x = ((rect.x + rect.w / 2.0) * SCALE).round() as usize;
+    let end = (rect.right() * SCALE).round() as usize;
+    let mut pixels = Vec::new();
+    for y in (rect.y * SCALE).round() as usize..(rect.bottom() * SCALE).round() as usize {
+        let offset = y * image.width as usize;
+        pixels.extend_from_slice(&image.pixels[offset + x..offset + end]);
+    }
+    pixels
+}
+
+/// 【Winc Agent】【来源显示】无参数，验证同名会话在明暗主题及两种工作区均有独立的来源标识和完整提示，无返回值。
+#[test]
+fn session_sidebar_distinguishes_equal_titles_across_backends() {
+    for (theme, dark) in [("light", false), ("dark", true)] {
+        let (mut app, dir) = sample(&format!("session-sidebar-{theme}"), dark);
+        app.set_agent_workspace_mode(true);
+        for (mode, workspace) in [("agent", true), ("ide", false)] {
+            if !workspace {
+                app.set_agent_workspace_mode(false);
+            }
+            app.on_mouse_move(700.0, 200.0);
+            shoot_if_asked(&mut app, &format!("session-{mode}-{theme}"));
+            let local = AgentHit::RecentResume(1);
+            let remote = AgentHit::RecentResume(2);
+            assert!(
+                right_pixels(&app, local) != right_pixels(&app, remote),
+                "{mode} 未区分同名会话来源"
+            );
+            assert!(app.hits.agent.sidebar_time_refresh.is_some());
+            for (hit, source) in [(local, "内置"), (remote, "ACP · Codex")] {
+                let pos = point(&app, hit);
+                app.on_mouse_move(pos.0, pos.1);
+                app.overlays.tooltip.since = Some(Instant::now() - Duration::from_secs(2));
+                paint(&mut app);
+                let last = app.overlays.tooltip.last.borrow();
+                let (_, tip, _, _) = last.as_ref().expect("悬停会话应展示提示");
+                assert!(
+                    tip.contains(source) && tip.contains("检查工作区切换"),
+                    "{tip}"
+                );
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// 【Winc Agent】【来源筛选】无参数，验证窄栏、跨模式筛选、其他目录命中和清除条件后的折叠状态，无返回值。
+#[test]
+fn session_sidebar_filters_are_reachable_without_search_focus() {
+    let (mut app, dir) = sample("session-sidebar-filter", false);
+    app.panels.sidebar.width = winc_theme::MIN_PANEL_WIDTH;
+    app.set_agent_workspace_mode(true);
+    paint(&mut app);
+    for workspace in [true, false] {
+        if !workspace {
+            app.set_agent_workspace_mode(false);
+            paint(&mut app);
+        }
+        let rail = app.hits.agent.thread_list_rect;
+        for slot in 0..=5 {
+            let (x, y) = point(&app, AgentHit::SidebarBackendFilter(slot));
+            assert!(x > rail.x && x < rail.right() && y < rail.y);
+        }
+        press(&mut app, AgentHit::SidebarBackendFilter(1));
+        assert_eq!(app.agent_thread_rows().len(), 2);
+        assert!(
+            app.agent_thread_rows()
+                .iter()
+                .all(|row| row.backend == "builtin")
+        );
+        press(&mut app, AgentHit::SidebarBackendFilter(2));
+        assert_eq!(app.agent_thread_rows().len(), 1);
+        assert_eq!(app.agent_thread_rows()[0].backend, "agy");
+        press(&mut app, AgentHit::SidebarBackendFilter(5));
+        assert_eq!(app.agent_thread_rows().len(), 4);
+        point(&app, AgentHit::RecentResume(3));
+        app.agent.sidebar_filter.set_text("other-project");
+        paint(&mut app);
+        assert_eq!(app.agent_thread_rows()[0].session_id, "other");
+        assert_eq!(app.agent_thread_rows().len(), 1);
+        press(&mut app, AgentHit::SidebarFilterClear);
+        press(&mut app, AgentHit::SidebarBackendFilter(3));
+        assert_eq!(app.agent_thread_rows()[0].backend, "codex");
+        assert_eq!(app.agent_thread_rows().len(), 1);
+        press(&mut app, AgentHit::SidebarBackendFilter(0));
+        assert_eq!(app.agent_thread_rows().len(), 6);
+        assert!(app.hits.agent.hit_rect(AgentHit::RecentResume(5)).is_none());
+        if !workspace {
+            assert!(
+                right_pixels(&app, AgentHit::RecentResume(2))
+                    != right_pixels(&app, AgentHit::RecentResume(3))
+            );
+            shoot_if_asked(&mut app, "session-ide-narrow");
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 【Winc Agent】【历史操作】无参数，检查来源筛选、右键和多选在切换模式后仍按后端与会话编号定位，无返回值。
+#[test]
+fn session_sidebar_preserves_filters_and_selection_across_modes() {
+    let (mut app, dir) = sample("session-sidebar-actions", true);
+    app.set_agent_workspace_mode(true);
+    paint(&mut app);
+    // 1. 【Winc Agent】【历史操作】两条同编号的会话可单独选择，来源筛选后排除不可见项
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    press(&mut app, AgentHit::RecentResume(1));
+    app.pointer.modifiers = ModifiersState::empty();
+    press(&mut app, AgentHit::RecentResume(2));
+    assert_eq!(app.sidebar_selected_session_count(), 2);
+    press(&mut app, AgentHit::SidebarBackendFilter(5));
+    assert_eq!(app.sidebar_selected_session_count(), 1);
+    assert!(app.agent.sidebar_selected_sessions.contains("codex|shared"));
+    point(&app, AgentHit::SidebarDeleteSelected);
+    shoot_if_asked(&mut app, "session-agent-selected");
+    // 2. 【Winc Agent】【历史操作】搜索和来源可叠加，切回 IDE 后仍然指向同一条项目历史
+    app.agent.sidebar_filter.set_text("SHARED");
+    app.set_agent_workspace_mode(false);
+    paint(&mut app);
+    let rows = app.agent_thread_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].backend, "codex");
+    assert!(app.sidebar_row_is_selected(&rows[0]));
+    press(&mut app, AgentHit::SidebarClearSelection);
+    assert_eq!(app.sidebar_selected_session_count(), 0);
+    let pos = point(&app, AgentHit::RecentResume(0));
+    right_click(&mut app, pos);
+    let commands = menu_commands(&app);
+    for action in [
+        AgentMenuCommand::OpenThread,
+        AgentMenuCommand::SelectSession,
+        AgentMenuCommand::DeleteSession,
+    ] {
+        assert!(commands.contains(&(MenuCommand::Agent(action), true)));
+    }
+    app.run_menu_command(MenuCommand::Agent(AgentMenuCommand::CopySessionId));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("shared"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 【Winc Agent】【并行标签】无参数，验证两个模式下按来源过滤后的关闭按钮只关闭对应后台标签，无返回值。
+#[test]
+fn session_sidebar_filtered_close_targets_only_the_visible_tab() {
+    let (mut app, dir) = sample("session-sidebar-close", false);
+    for workspace in [true, false] {
+        app.set_agent_workspace_mode(workspace);
+        let mut transcript = winc_agent::Transcript::new();
+        transcript.session_id = Some("shared".into());
+        transcript.title = Some("修复切换工作区时的布局问题".into());
+        let mut tab = crate::app::agent::sessions::ThreadSlot::for_test("codex", transcript, true);
+        tab.fallback_model_name = "gpt-5.4".into();
+        tab.changed_files.push(ToolDiff {
+            path: "src/router.rs".into(),
+            old_text: "old".into(),
+            new_text: "new".into(),
+        });
+        let key = app.alloc_agent_tab_key();
+        app.agent.parallel_sessions.insert(key.clone(), tab);
+        paint(&mut app);
+        press(&mut app, AgentHit::SidebarBackendFilter(3));
+        assert_eq!(app.agent_thread_rows().len(), 1);
+        let pos = point(&app, AgentHit::ThreadSelect(0));
+        app.on_mouse_move(pos.0, pos.1);
+        paint(&mut app);
+        if workspace {
+            shoot_if_asked(&mut app, "session-agent-running");
+        }
+        press(&mut app, AgentHit::ThreadClose(0));
+        assert!(!app.agent.parallel_sessions.contains_key(&key));
+        assert_eq!(app.agent.transcript.session_id.as_deref(), Some("active"));
+        assert_eq!(app.agent_thread_rows()[0].session_id, "shared");
+        point(&app, AgentHit::RecentResume(0));
+        assert!(app.hits.agent.hit_rect(AgentHit::ThreadClose(0)).is_none());
+        press(&mut app, AgentHit::SidebarBackendFilter(0));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 【Winc Agent】【筛选和折叠】无参数，筛选期间可以收起分组，清除条件后恢复原来的各组状态，无返回值。
+#[test]
+fn session_sidebar_filtered_folds_are_independent() {
+    let (mut app, dir) = sample("session-sidebar-groups", false);
+    app.set_agent_workspace_mode(true);
+    paint(&mut app);
+    // 1. 【Winc Agent】【普通视图】收起当前项目并展开其他对话
+    press(&mut app, AgentHit::SidebarProjectToggle);
+    press(&mut app, AgentHit::SidebarChatsToggle);
+    assert!(app.hits.agent.hit_rect(AgentHit::ThreadSelect(0)).is_none());
+    point(&app, AgentHit::RecentResume(5));
+    // 2. 【Winc Agent】【筛选视图】首次展示所有结果，两个分组分别响应折叠
+    press(&mut app, AgentHit::SidebarBackendFilter(5));
+    point(&app, AgentHit::RecentResume(0));
+    press(&mut app, AgentHit::SidebarProjectToggle);
+    assert!(app.hits.agent.hit_rect(AgentHit::RecentResume(0)).is_none());
+    point(&app, AgentHit::RecentResume(3));
+    press(&mut app, AgentHit::SidebarChatsToggle);
+    assert!(app.hits.agent.hit_rect(AgentHit::RecentResume(3)).is_none());
+    // 3. 【Winc Agent】【切回列表】模式切换保留筛选折叠，条件变化展开新结果
+    app.set_agent_workspace_mode(false);
+    paint(&mut app);
+    assert!(app.hits.agent.hit_rect(AgentHit::RecentResume(3)).is_none());
+    press(&mut app, AgentHit::SidebarBackendFilter(4));
+    point(&app, AgentHit::RecentResume(0));
+    press(&mut app, AgentHit::SidebarBackendFilter(0));
+    assert!(app.hits.agent.hit_rect(AgentHit::ThreadSelect(0)).is_none());
+    point(&app, AgentHit::RecentResume(5));
+    press(&mut app, AgentHit::SidebarProjectToggle);
+    point(&app, AgentHit::ThreadSelect(0));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 【Winc Agent】【窄屏导航】无参数，检查小窗口中展开侧栏、按来源筛选、滚动和恢复全部会话，无返回值。
+#[test]
+fn session_sidebar_narrow_window_scroll_and_search() {
+    let (mut app, dir) = sample("session-sidebar-small", false);
+    let template = app.agent.recent_sessions[1].clone();
+    for index in 0..18 {
+        app.agent.recent_sessions.push(SessionSummary {
+            session_id: format!("test-{index}"),
+            title: format!("核对第 {index} 次构建"),
+            ..template.clone()
+        });
+    }
+    app.frame.renderer = Some(offscreen(&app, (450.0, 560.0), SCALE));
+    app.set_agent_workspace_mode(true);
+    paint(&mut app);
+    app.toggle_sidebar();
+    paint(&mut app);
+    press(&mut app, AgentHit::SidebarBackendFilter(3));
+    let area = app.hits.agent.thread_list_rect;
+    assert!(app.agent.thread_list_max_scroll > 0.0);
+    assert!(app.agent_wheel((area.x + 40.0, area.y + 40.0), 0.0, -3000.0, false));
+    paint(&mut app);
+    point(&app, AgentHit::RecentResume(18));
+    assert!(app.hits.agent.hit_rect(AgentHit::RecentResume(0)).is_none());
+    app.agent.thread_list_scroll_target = Some(50.0);
+    press(&mut app, AgentHit::SidebarFilterInput);
+    app.agent.sidebar_filter.set_text("第 17 次");
+    app.on_agent_field_edited(crate::app::AgentFocus::SidebarFilter);
+    paint(&mut app);
+    assert!(app.agent.thread_list_scroll_target.is_none());
+    assert_eq!(app.agent_thread_rows().len(), 1);
+    assert_eq!(app.agent_thread_rows()[0].session_id, "test-17");
+    point(&app, AgentHit::RecentResume(0));
+    shoot_if_asked(&mut app, "session-agent-small");
+    press(&mut app, AgentHit::SidebarFilterClear);
+    press(&mut app, AgentHit::SidebarBackendFilter(0));
+    point(&app, AgentHit::SidebarShowMore);
+    std::fs::remove_dir_all(dir).unwrap();
+}

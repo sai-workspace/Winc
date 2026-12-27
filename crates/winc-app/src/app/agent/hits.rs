@@ -69,7 +69,7 @@ pub enum AgentHit {
     SidebarFilterInput,
     /// 清空侧栏/线程栏筛选输入框。
     SidebarFilterClear,
-    /// 侧栏：按后端来源筛选会话列表（`0=全部, 1=内置, 2=AGY, 3=Codex, 4=Claude`）。
+    /// 侧栏会话来源筛选按钮，编号由 `sidebar_filter::FILTERS` 定义。
     SidebarBackendFilter(u8),
     /// 侧栏：在「项目」分节头点击 `+` 加入新的工作区目录。
     SidebarAddWorkspace,
@@ -438,6 +438,8 @@ pub(crate) struct AgentHits {
     pub(crate) image_keys: Vec<String>,
     /// 左侧线程栏/侧栏可滚动列表外框。
     pub(crate) thread_list_rect: Rect,
+    /// 当前悬停的会话行和对应提示，避免为悬停再次构造全部历史行。
+    pub(crate) thread_tip: Option<(AgentHit, String)>,
     /// 工具差异详情数组（用于从时间线行跳转 `DiffView`）。
     pub(crate) tool_diffs: Vec<winc_agent::acp::ToolDiff>,
     /// 读取/探索卡片文件跳转目标 `(路径, 可选起始行号)`。
@@ -504,6 +506,7 @@ impl AgentHits {
         self.assistant_boxes.clear();
         self.image_keys.clear();
         self.thread_list_rect = Rect::default();
+        self.thread_tip = None;
         self.tool_diffs.clear();
         self.file_targets.clear();
         self.url_targets.clear();

@@ -312,7 +312,16 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             .map(|t| t.tooltip.clone())
             .unwrap_or_else(|| "点击收起当前展开内容并返回顶部".to_owned()),
         AgentHit::SidebarAddWorkspace => "向项目列表加入新的工作区目录".to_owned(),
-        AgentHit::SidebarBackendFilter(_) => "按内核或外部 ACP 后端筛选历史对话".to_owned(),
+        AgentHit::SidebarBackendFilter(slot) => {
+            use crate::app::agent::sidebar_filter::SourceFilter;
+            match SourceFilter::from_slot(slot)? {
+                SourceFilter::All => "显示全部来源的对话".to_owned(),
+                SourceFilter::Acp => "显示所有外部 ACP 对话，含自定义后端".to_owned(),
+                SourceFilter::Backend(id) => {
+                    format!("只显示{}对话", winc_agent::backend_display_badge(id))
+                }
+            }
+        }
         AgentHit::SidebarWorkspaceNewThread(_) => "在此工作区中新建对话".to_owned(),
         AgentHit::ComposerPickWorkspace => "选择工作区并在指定工作区新建对话".to_owned(),
         AgentHit::ComposerGitBranch => {
@@ -356,7 +365,11 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         },
         AgentHit::PlanEntryToggle(_) => "展开或收起该步骤快照的完整任务列表".to_owned(),
         AgentHit::TreeToggleAllTools => "切换是否显示全部工具调用节点".to_owned(),
-        AgentHit::ThreadClose(_) => "关闭此后台并行线程".to_owned(),
+        AgentHit::ThreadSelect(_) | AgentHit::RecentResume(_) => {
+            let (target, tip) = app.hits.agent.thread_tip.as_ref()?;
+            (*target == hit).then(|| tip.clone())?
+        }
+        AgentHit::ThreadClose(_) => "关闭此会话标签".to_owned(),
         AgentHit::NoticeCopy(_) => "复制错误信息".to_owned(),
         AgentHit::CodeCopy(_) => "复制代码到剪贴板".to_owned(),
         AgentHit::CodeInsert(_) => "插入当前焦点编辑器光标处".to_owned(),

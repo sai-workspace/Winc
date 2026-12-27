@@ -61,33 +61,20 @@ impl App {
             }
             AgentHit::SidebarFilterClear => {
                 self.agent.sidebar_filter.set_text("");
-                self.agent.thread_list_scroll = 0.0;
-                self.agent.thread_list_scroll_target = None;
+                self.on_agent_field_edited(super::AgentFocus::SidebarFilter);
                 self.request_redraw();
             }
             AgentHit::SidebarBackendFilter(slot) => {
-                self.agent.sidebar_backend_filter = match slot {
-                    1 => Some("builtin".to_owned()),
-                    2 => Some("agy".to_owned()),
-                    3 => Some("codex".to_owned()),
-                    4 => Some("claude".to_owned()),
-                    _ => None,
+                let Some(source) = super::sidebar_filter::SourceFilter::from_slot(slot) else {
+                    return;
                 };
-                self.agent.thread_list_scroll = 0.0;
-                self.agent.thread_list_scroll_target = None;
+                self.agent.sidebar_backend_filter = source;
+                self.on_agent_field_edited(super::AgentFocus::SidebarFilter);
                 self.request_redraw();
             }
             AgentHit::SidebarAddWorkspace => self.trigger_agent_add_workspace(),
-            AgentHit::SidebarWorkspaceToggle(idx) => {
-                let items = self.agent_workspace_items();
-                if let Some(ws) = items.get(idx) {
-                    let key = super::workspaces::normalize_ws_key(&ws.path.to_string_lossy());
-                    if !self.agent.collapsed_workspaces.remove(&key) {
-                        self.agent.collapsed_workspaces.insert(key);
-                    }
-                    self.request_redraw();
-                }
-            }
+            AgentHit::SidebarWorkspaceToggle(idx) => self.toggle_sidebar_project(idx),
+            AgentHit::SidebarProjectToggle => self.toggle_sidebar_project(0),
             AgentHit::SidebarWorkspaceNewThread(idx) => {
                 let items = self.agent_workspace_items();
                 if let Some(ws) = items.get(idx) {
@@ -95,48 +82,14 @@ impl App {
                     self.new_agent_thread_in_workspace(ws.path.clone());
                 }
             }
-            AgentHit::SidebarWorkspaceShowMore(idx) => {
-                let items = self.agent_workspace_items();
-                if let Some(ws) = items.get(idx) {
-                    let key = super::workspaces::normalize_ws_key(&ws.path.to_string_lossy());
-                    let now_all = if self.agent.expanded_all_workspaces.remove(&key) {
-                        false
-                    } else {
-                        self.agent.expanded_all_workspaces.insert(key);
-                        true
-                    };
-                    if idx == 0 {
-                        self.agent.sidebar_show_all_project = now_all;
-                    }
-                    self.request_redraw();
-                }
-            }
-            AgentHit::SidebarProjectToggle => {
-                self.agent.sidebar_project_expanded = !self.agent.sidebar_project_expanded;
-                if let Some(first) = self.agent_workspace_items().first() {
-                    let key = super::workspaces::normalize_ws_key(&first.path.to_string_lossy());
-                    if self.agent.sidebar_project_expanded {
-                        self.agent.collapsed_workspaces.remove(&key);
-                    } else {
-                        self.agent.collapsed_workspaces.insert(key);
-                    }
-                }
-                self.request_redraw();
-            }
-            AgentHit::SidebarShowMore => {
-                self.agent.sidebar_show_all_project = !self.agent.sidebar_show_all_project;
-                if let Some(first) = self.agent_workspace_items().first() {
-                    let key = super::workspaces::normalize_ws_key(&first.path.to_string_lossy());
-                    if self.agent.sidebar_show_all_project {
-                        self.agent.expanded_all_workspaces.insert(key);
-                    } else {
-                        self.agent.expanded_all_workspaces.remove(&key);
-                    }
-                }
-                self.request_redraw();
-            }
+            AgentHit::SidebarWorkspaceShowMore(idx) => self.toggle_sidebar_show_all(idx),
+            AgentHit::SidebarShowMore => self.toggle_sidebar_show_all(0),
             AgentHit::SidebarChatsToggle => {
-                self.agent.sidebar_chats_expanded = !self.agent.sidebar_chats_expanded;
+                if self.sidebar_filtering() {
+                    self.agent.filtered_chats_collapsed = !self.agent.filtered_chats_collapsed;
+                } else {
+                    self.agent.sidebar_chats_expanded = !self.agent.sidebar_chats_expanded;
+                }
                 self.request_redraw();
             }
             AgentHit::SidebarDeleteSelected => self.request_delete_sidebar_selected_sessions(),

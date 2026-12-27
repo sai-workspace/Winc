@@ -6,9 +6,9 @@ use super::ui;
 use crate::app::App;
 use crate::app::agent::{AgentHit, workspace_mode::WorkspaceAction as Action};
 use crate::icons;
-use winc_theme::RADIUS_ROW;
 use crate::view::{center, ui_text, ui_text_small};
 use cpui_render::{Font, Frame, Rect};
+use winc_theme::RADIUS_ROW;
 
 /// 【Winc Agent】【导航顶栏】按所在区域 area、IDE 侧栏标记 `in_sidebar` 和悬停项 hover 绘制 app 的顶栏到 frame，返回搜索框纵坐标。
 pub(super) fn draw_top(
@@ -170,7 +170,7 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
     Rect::new(w, rail.y, (rail.w - w).max(0.0), rail.h)
 }
 
-/// 绘制侧栏搜索框下方的紧凑多后端筛选条（全部 / 内置 / AGY / Codex / Claude），返回下方起始纵坐标。
+/// 【Winc Agent】【来源筛选】在 frame 的 strip 内按 app 的选择和悬停项 hover 绘制按钮，沿用侧栏底色 surface，返回列表起始纵坐标。
 pub(super) fn draw_backend_filter_strip(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -178,40 +178,40 @@ pub(super) fn draw_backend_filter_strip(
     surface: cpui_render::Color,
     hover: Option<AgentHit>,
 ) -> f32 {
-    let palette = std::sync::Arc::clone(&app.palette);
-    let p = &*palette;
-    let pills: [(u8, Option<&str>, &str); 5] = [
-        (0, None, "全部"),
-        (1, Some("builtin"), "内置"),
-        (2, Some("agy"), "AGY"),
-        (3, Some("codex"), "Codex"),
-        (4, Some("claude"), "Claude"),
-    ];
-    let mut cx = strip.x;
-    for (slot, id, label) in pills {
-        let w = (frame.measure(Font::ui(app.fonts.ui_small), label) + 10.0).max(28.0);
-        if cx + w > strip.right() + 1.0 {
-            break;
+    use crate::app::agent::sidebar_filter::FILTERS;
+    let p = &*app.palette;
+    let font = Font::ui(app.fonts.ui_small);
+    let widths = FILTERS.map(|(_, _, label)| (frame.measure(font, label) + 10.0).max(28.0));
+    let mut x = strip.x;
+    let mut y = strip.y;
+    // 1. 【Winc Agent】【来源筛选】单行放不下时优先将三种具体后端放在同一行
+    let wrap = widths.iter().sum::<f32>() + (widths.len() - 1) as f32 * 3.0 > strip.w;
+    for (index, ((slot, source, label), width)) in FILTERS.into_iter().zip(widths).enumerate() {
+        if x > strip.x && (x + width > strip.right() || (wrap && index == 3)) {
+            x = strip.x;
+            y += strip.h + 2.0;
         }
-        let r = Rect::new(cx, strip.y, w, strip.h);
+        let r = Rect::new(x, y, width.min(strip.w), strip.h);
         let hit = AgentHit::SidebarBackendFilter(slot);
-        let active = app.agent.sidebar_backend_filter.as_deref() == id;
+        let active = app.agent.sidebar_backend_filter == source;
         let hovered = hover == Some(hit);
-        if active {
-            frame.rect_clipped(r, r.h / 2.0, ui::neutral_selected(p, surface), strip);
-        } else if hovered {
-            frame.rect_clipped(r, r.h / 2.0, p.hover, strip);
+        // 2. 【Winc Agent】【来源筛选】绘制区域和点击区域始终使用相同的换行结果
+        if active || hovered {
+            let bg = if active {
+                ui::neutral_selected(p, surface)
+            } else {
+                p.hover
+            };
+            frame.rect_clipped(r, r.h / 2.0, bg, r);
         }
-        let ink = if active {
+        let ink = if active || hovered {
             p.text
-        } else if hovered {
-            p.text_muted
         } else {
-            p.text_dim
+            p.text_muted
         };
         ui_text_small(frame, app, r.x + 5.0, r, label, ink, r);
         app.hits.agent.push(r, hit);
-        cx = r.right() + 3.0;
+        x = r.right() + 3.0;
     }
-    strip.bottom() + 8.0
+    y + strip.h + 8.0
 }
