@@ -102,6 +102,10 @@ impl ProviderEditorState {
                 (pos + 1) % order.len()
             };
             self.focused = order[next];
+            if let Some(settings) = self.model_settings.as_mut() {
+                settings.focused = order[next];
+                settings.reveal_focus = true;
+            }
             self.cursor.reveal = true;
             return;
         }

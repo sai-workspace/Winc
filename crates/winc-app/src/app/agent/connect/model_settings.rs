@@ -25,6 +25,10 @@ pub(crate) struct ModelSettingsState {
     pub(crate) thinking_levels: Vec<ThinkingLevel>,
     pub(crate) focused: ConnectFormField,
     pub(crate) error: Option<String>,
+    /// 当前弹窗的内容滚动偏移量。
+    pub(crate) scroll: f32,
+    /// 下次绘制时将当前输入字段滚入可视区域。
+    pub(crate) reveal_focus: bool,
 }
 
 impl ModelSettingsState {
@@ -73,6 +77,8 @@ impl ModelSettingsState {
             thinking_levels: model.thinking_levels.clone(),
             focused: ConnectFormField::ModelSettingsName,
             error: None,
+            scroll: 0.0,
+            reveal_focus: false,
         }
     }
 

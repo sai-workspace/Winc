@@ -15,6 +15,10 @@ use winc_theme::Palette;
 #[derive(Clone, Copy)]
 pub(super) struct SettingsMetrics {
     pub(super) scale: f32,
+    pub(super) model_columns: usize,
+    pub(super) capacity_columns: usize,
+    pub(super) price_columns: usize,
+    pub(super) stacked_segments: bool,
     pub(super) header_h: f32,
     pub(super) footer_h: f32,
     pub(super) pad_y: f32,
@@ -37,10 +41,26 @@ impl SettingsMetrics {
     ///
     /// 返回:
     /// - 自适应后的间距与控件高度集合
-    pub(super) fn for_size(_width: f32, height: f32) -> Self {
-        let scale = (height / 500.0).clamp(0.32, 1.0);
+    pub(super) fn for_size(width: f32, height: f32) -> Self {
+        let scale = (height / 500.0).min(width / 620.0).clamp(0.52, 1.0);
         Self {
             scale,
+            model_columns: if width < 440.0 { 1 } else { 2 },
+            capacity_columns: if width < 345.0 {
+                1
+            } else if width < 520.0 {
+                2
+            } else {
+                3
+            },
+            price_columns: if width < 345.0 {
+                1
+            } else if width < 520.0 {
+                2
+            } else {
+                4
+            },
+            stacked_segments: width < 440.0,
             header_h: (48.0 * scale).max(18.0),
             footer_h: (44.0 * scale).max(18.0),
             pad_y: (8.0 * scale).max(2.0),
@@ -55,9 +75,32 @@ impl SettingsMetrics {
         }
     }
 
-    /// 【Winc Agent】【模型设置】返回普通字段分区卡片高度。
-    pub(super) fn section_card_h(&self) -> f32 {
-        self.pad_y * 2.0 + self.heading_h + self.in_gap + self.tile_h
+    /// 【Winc Agent】【模型设置】按字段行数返回普通分区卡片高度。
+    ///
+    /// 参数:
+    /// - `rows`: 当前分区的字段行数。
+    ///
+    /// 返回:
+    /// - 包含标题、内边距和字段间距的卡片高度。
+    pub(super) fn field_section_card_h(&self, rows: usize) -> f32 {
+        self.pad_y * 2.0
+            + self.heading_h
+            + self.in_gap
+            + self.tile_h * rows as f32
+            + self.in_gap * rows.saturating_sub(1) as f32
+    }
+
+    /// 【Winc Agent】【模型设置】返回分段选择行的自适应高度。
+    ///
+    /// 返回:
+    /// - 宽屏单行或窄屏标签上下排列的高度。
+    pub(super) fn labeled_segment_h(&self) -> f32 {
+        self.seg_h
+            + if self.stacked_segments {
+                self.label_h + self.in_gap
+            } else {
+                0.0
+            }
     }
 
     /// 【Winc Agent】【模型设置】返回能力与推理分区卡片高度。
@@ -65,13 +108,13 @@ impl SettingsMetrics {
         self.pad_y * 2.0
             + self.heading_h
             + self.in_gap
-            + self.seg_h
+            + self.labeled_segment_h()
             + self.in_gap
-            + self.seg_h
+            + self.labeled_segment_h()
             + self.in_gap
             + self.toggle_h
             + self.in_gap
-            + self.seg_h
+            + self.labeled_segment_h()
     }
 }
 
@@ -134,25 +177,9 @@ pub(super) fn draw_section_card(
         (rect.h - pad_y * 2.0).max(1.0),
     );
     let head = Rect::new(inner.x, inner.y, inner.w, metrics.heading_h.min(inner.h));
-    let cy = head.y + head.h / 2.0;
     if head.w > 10.0 {
-        // 1. 微小强调圆点柔和标记分组标题，避免生硬左侧尖角描边
-        frame.rect_clipped(
-            Rect::new(inner.x, cy - 2.0, 4.0, 4.0),
-            2.0,
-            palette.accent,
-            clip,
-        );
-        let title_text = truncate_end(frame, title, app.fonts.ui_small, (head.w - 10.0).max(4.0));
-        ui_text_small(
-            frame,
-            app,
-            inner.x + 9.0,
-            head,
-            &title_text,
-            palette.text_muted,
-            clip,
-        );
+        let title_text = truncate_end(frame, title, app.fonts.ui_small, head.w);
+        ui_text_small(frame, app, inner.x, head, &title_text, palette.text, clip);
     }
     Rect::new(
         inner.x,
@@ -247,6 +274,10 @@ pub(super) fn draw_setting_tile(
 /// - `rect`: 整行区域
 /// - `label`: 左侧行标签
 /// - `items`: 分段选项列表
+/// - `metrics`: 当前弹窗的自适应布局参数。
+///
+/// 返回:
+/// - 无返回值。
 pub(super) fn draw_labeled_segments(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -254,11 +285,42 @@ pub(super) fn draw_labeled_segments(
     rect: Rect,
     label: &str,
     items: &[SegmentItem<'_>],
+    metrics: &SettingsMetrics,
 ) {
     if rect.w <= 4.0 || rect.h <= 2.0 || items.is_empty() {
         return;
     }
     let label_w = (rect.w * 0.14).clamp(36.0, 72.0).min(rect.w * 0.45);
+    if metrics.stacked_segments {
+        let label_rect = Rect::new(rect.x, rect.y, rect.w, metrics.label_h.min(rect.h));
+        let label_text = truncate_end(frame, label, app.fonts.ui_small, label_rect.w);
+        {
+            let palette = std::sync::Arc::clone(&app.palette);
+            ui_text_small(
+                frame,
+                app,
+                label_rect.x,
+                label_rect,
+                &label_text,
+                palette.text_muted,
+                clip,
+            );
+        }
+        let segment_y = label_rect.bottom() + metrics.in_gap;
+        draw_segmented(
+            app,
+            frame,
+            clip,
+            Rect::new(
+                rect.x,
+                segment_y,
+                rect.w,
+                (rect.bottom() - segment_y).max(0.0),
+            ),
+            items,
+        );
+        return;
+    }
     let label_rect = Rect::new(rect.x, rect.y, label_w, rect.h);
     let label_text = truncate_end(frame, label, app.fonts.ui_small, label_rect.w);
     {

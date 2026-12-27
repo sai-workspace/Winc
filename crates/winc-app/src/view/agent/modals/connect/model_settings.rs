@@ -32,8 +32,8 @@ pub(super) fn draw(
     let Some(settings) = editor.model_settings.as_mut() else {
         return;
     };
-    let width = area.w.clamp(1.0, 620.0);
-    let height = area.h.clamp(1.0, 500.0);
+    let width = area.w.min(620.0).max(1.0);
+    let height = area.h.min(500.0).max(1.0);
     let card = Rect::new(
         area.x + (area.w - width) / 2.0,
         area.y + (area.h - height) / 2.0,
@@ -167,13 +167,50 @@ pub(super) fn draw(
     let footer_y = card.bottom() - footer_h;
     let content_top = card.y + header_h + (8.0 * metrics.scale).max(4.0);
     let content_bottom = footer_y - (8.0 * metrics.scale).max(4.0);
-    let content = Rect::new(
+    let content_height = sections::content_height(&metrics);
+    let base_content = Rect::new(
         card.x + inset_x,
         content_top,
         (card.w - inset_x * 2.0).max(0.0),
         (content_bottom - content_top).max(0.0),
     );
+    let needs_scrollbar = content_height > base_content.h + 0.5;
+    let content = Rect::new(
+        base_content.x,
+        base_content.y,
+        (base_content.w - if needs_scrollbar { 10.0 } else { 0.0 }).max(0.0),
+        base_content.h,
+    );
+    settings.scroll = settings
+        .scroll
+        .clamp(0.0, (content_height - content.h).max(0.0));
     sections::draw_body(app, frame, settings, content, &metrics);
+    if needs_scrollbar && content.w > 0.0 && content.h > 0.0 {
+        let track = Rect::new(
+            base_content.right() - 3.0,
+            base_content.y,
+            3.0,
+            base_content.h,
+        );
+        frame.rect_clipped(
+            track,
+            1.5,
+            ui::tinted_surface(p.popup_bg, p.text_dim, 0.12),
+            base_content,
+        );
+        let thumb_h = (base_content.h * base_content.h / content_height)
+            .max(14.0)
+            .min(base_content.h);
+        let max_scroll = (content_height - content.h).max(0.0);
+        let thumb_y =
+            base_content.y + (base_content.h - thumb_h) * (settings.scroll / max_scroll.max(1.0));
+        frame.rect_clipped(
+            Rect::new(track.x, thumb_y, track.w, thumb_h),
+            1.5,
+            p.accent.alpha(if p.dark { 0.68 } else { 0.58 }),
+            base_content,
+        );
+    }
 
     // 4. 【Winc Agent】【模型设置确认】底栏左侧展示校验错误或键盘提示，右侧排布按钮
     if card.w > 4.0 && footer_h > 0.0 {

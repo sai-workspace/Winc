@@ -186,6 +186,7 @@ impl App {
                 {
                     if let Some(settings) = ed.model_settings.as_mut() {
                         settings.focused = field;
+                        settings.reveal_focus = true;
                     }
                     ed.focused = field;
                     ed.error = None;
