@@ -4,6 +4,7 @@ mod breakdown;
 mod cards;
 mod chart;
 mod header;
+mod token_count;
 
 use cpui_render::{Color, Font, Frame, Rect};
 use winc_agent::usage_stats::{Period, Report, Totals, compact, grouped};

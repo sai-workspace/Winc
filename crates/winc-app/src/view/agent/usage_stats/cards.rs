@@ -43,18 +43,20 @@ pub(super) fn draw(
     } else {
         t!("agent-usage-priced", count = grouped(v.priced))
     };
+    let tokens = token_count::formatter(winc_i18n::locale(), true);
+    let input = format!("{} {}", t!("agent-usage-input"), tokens(v.input));
+    let output = format!("{} {}", t!("agent-usage-output"), tokens(v.output));
+    let pair = format!("{input}   {output}");
+    let pad = if step - 8.0 < 162.0 { 9.0 } else { 13.0 };
+    let content_w = step - 8.0 - 2.0 * pad;
+    let caption = Font::ui(11.5);
+    let stacked = frame.measure(caption, &pair) > content_w;
     let metrics = [
         (
             Trend::Tokens,
             t!("agent-usage-tokens"),
-            compact(v.tokens()),
-            format!(
-                "{} {}  ·  {} {}",
-                t!("agent-usage-input"),
-                compact(v.input),
-                t!("agent-usage-output"),
-                compact(v.output)
-            ),
+            tokens(v.tokens()),
+            if stacked { input } else { pair },
         ),
         (
             Trend::Calls,
@@ -62,13 +64,13 @@ pub(super) fn draw(
             grouped(v.calls),
             t!(
                 "agent-usage-average",
-                count = compact(v.tokens().div_ceil(v.calls))
+                count = tokens(v.tokens().div_ceil(v.calls))
             ),
         ),
         (
             Trend::Cache,
             t!("agent-usage-cache"),
-            compact(v.read.saturating_add(v.write)),
+            tokens(v.read.saturating_add(v.write)),
             format!("{}  {}", t!("agent-usage-hit"), v.hit_rate()),
         ),
         (Trend::Cost, t!("agent-usage-cost"), v.cost(), pricing),
@@ -97,12 +99,12 @@ pub(super) fn draw(
             ui::hairline(p)
         };
         ui::draw_bordered_card(frame, rect, 9.0, line, fill, clip);
-        let pad = if rect.w < 162.0 { 9.0 } else { 13.0 };
-        let row = |dy, h| Rect::new(rect.x + pad, rect.y + dy, rect.w - 2.0 * pad, h);
+        let row = |dy, h| Rect::new(rect.x + pad, rect.y + dy, content_w, h);
+        let lift = if stacked && i < cols { 5.0 } else { 0.0 };
         let ink = if active { p.accent } else { p.text_muted };
         label(
             frame,
-            row(8.0, 18.0),
+            row(8.0 - lift * 0.6, 18.0),
             name,
             Font::ui(12.0),
             ink,
@@ -110,28 +112,45 @@ pub(super) fn draw(
             clip,
         );
         let font = Font::ui(19.0).bold();
-        let number = if frame.measure(font, &value) > row(0.0, 0.0).w {
+        let number = if frame.measure(font, &value) > content_w {
             Font::ui(15.0).bold()
         } else {
             font
         };
         label(
             frame,
-            row(26.0, 29.0),
+            row(26.0 - lift, 29.0),
             &value,
             number,
             p.text,
             Align::Left,
             clip,
         );
+        // 3. 【Winc Agent】【窄栏读数】输入和输出放不下时分行排版，保持同一行卡片的总量对齐
+        let split = stacked && metric == Trend::Tokens;
         label(
             frame,
-            row(57.0, 19.0),
+            if split {
+                row(49.0, 15.0)
+            } else {
+                row(57.0, 19.0)
+            },
             &detail,
-            Font::ui(11.5),
+            caption,
             p.text_muted,
             Align::Left,
             clip,
         );
+        if split {
+            label(
+                frame,
+                row(64.0, 15.0),
+                &output,
+                caption,
+                p.text_muted,
+                Align::Left,
+                clip,
+            );
+        }
     }
 }

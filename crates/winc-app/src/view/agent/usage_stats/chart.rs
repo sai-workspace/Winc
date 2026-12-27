@@ -204,15 +204,17 @@ fn legend(frame: &mut Frame<'_>, p: &Palette, head: Rect, trend: Trend, first: C
 
 /// 【Winc Agent】【趋势读数】按指标 trend、时段合计 v 和可用宽度 width 返回当前时段的详细读数。
 fn reading(trend: Trend, v: Totals, width: f32) -> String {
-    let count = if width < 300.0 { compact } else { grouped };
+    let short = width < 300.0;
+    let count = if short { compact } else { grouped };
+    let tokens = token_count::formatter(winc_i18n::locale(), short);
     match trend {
         Trend::Tokens => {
             let mut text = format!(
                 "{} {}    {} {}",
                 t!("agent-usage-input"),
-                count(v.input),
+                tokens(v.input),
                 t!("agent-usage-output"),
-                count(v.output)
+                tokens(v.output)
             );
             if width > 420.0 {
                 text.push_str(&format!(
@@ -223,19 +225,24 @@ fn reading(trend: Trend, v: Totals, width: f32) -> String {
             }
             text
         }
-        Trend::Cache => format!(
-            "{} {}    {} {}    {}",
-            t!("agent-usage-read"),
-            count(v.read),
-            t!("agent-usage-write"),
-            count(v.write),
-            v.hit_rate()
-        ),
+        Trend::Cache => {
+            let (read, write) = if width < 250.0 {
+                (t!("agent-usage-read-short"), t!("agent-usage-write-short"))
+            } else {
+                (t!("agent-usage-read"), t!("agent-usage-write"))
+            };
+            format!(
+                "{read} {}   {write} {}   {}",
+                tokens(v.read),
+                tokens(v.write),
+                v.hit_rate()
+            )
+        }
         Trend::Calls => format!(
             "{} {}    {} Token",
             t!("agent-usage-calls"),
             count(v.calls),
-            count(v.tokens())
+            tokens(v.tokens())
         ),
         Trend::Cost if v.priced == 0 => t!("agent-usage-no-price").to_owned(),
         Trend::Cost => format!(

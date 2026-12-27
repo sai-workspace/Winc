@@ -302,13 +302,9 @@ impl Cells {
         } else {
             grouped(v.calls)
         };
-        let tokens_text = if tokens.w < 86.0 {
-            compact(v.tokens())
-        } else {
-            grouped(v.tokens())
-        };
+        let format_tokens = token_count::formatter(winc_i18n::locale(), tokens.w < 86.0);
         print(calls, &calls_text, p.text_muted);
-        print(tokens, &tokens_text, p.text);
+        print(tokens, &format_tokens(v.tokens()), p.text);
         print(cost, &v.cost(), p.text);
         let pct = fraction.map_or_else(|| "—".to_owned(), |f| format!("{:.1}%", f * 100.0));
         print(share, &pct, p.text_muted);
