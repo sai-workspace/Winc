@@ -32,6 +32,7 @@ pub(super) mod prompt_config;
 pub(super) mod route_hub;
 pub(super) mod skills;
 pub(super) mod tree;
+mod usage_stats;
 pub(super) mod worker_detail;
 
 use cpui_render::{Frame, Rect};
@@ -107,6 +108,7 @@ fn draw_modal_body(app: &mut App, frame: &mut Frame<'_>, modal_kind: ModalKind, 
         ModalKind::Goal => goal::draw(app, frame, card),
         ModalKind::Inspector => inspector::draw(app, frame, card),
         ModalKind::Context => context_window::draw(app, frame, card),
+        ModalKind::Usage => usage_stats::draw(app, frame, card),
         ModalKind::Skills => skills::draw(app, frame, card),
         ModalKind::Memory => memory::draw(app, frame, card),
         ModalKind::Jev => jev::draw(app, frame, card),
@@ -170,6 +172,7 @@ pub(super) enum ModalKind {
     Goal,
     Inspector,
     Context,
+    Usage,
     Skills,
     Memory,
     Jev,
@@ -191,6 +194,7 @@ fn modal_tag(app: &App) -> Option<ModalKind> {
         AgentModal::Goal(_) => Some(ModalKind::Goal),
         AgentModal::Inspector(_) => Some(ModalKind::Inspector),
         AgentModal::Context(_) => Some(ModalKind::Context),
+        AgentModal::Usage(_) => Some(ModalKind::Usage),
         AgentModal::Skills(_) => Some(ModalKind::Skills),
         AgentModal::Memory(_) => Some(ModalKind::Memory),
         AgentModal::Jev(_) => Some(ModalKind::Jev),

@@ -39,6 +39,10 @@ impl App {
                 ins.scroll = (ins.scroll - dy).max(0.0);
                 self.request_redraw();
             }
+            AgentModal::Usage(st) => {
+                st.scroll = (st.scroll - dy).clamp(0.0, st.max_scroll);
+                self.request_redraw();
+            }
             AgentModal::Context(ctx) => {
                 if let Some(detail) = &mut ctx.detail {
                     detail.scroll = (detail.scroll - dy).max(0.0);

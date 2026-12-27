@@ -30,6 +30,8 @@ impl App {
             }
             AgentHit::HeaderNewThread => self.new_agent_thread(),
             AgentHit::HeaderTree => self.execute_agent_input_text("/tree".into()),
+            AgentHit::HeaderUsage => self.open_agent_usage_stats(),
+            AgentHit::Usage(action) => self.handle_usage_action(action),
             AgentHit::HeaderGoal | AgentHit::GoalTurnBadge(_) => self.open_agent_goal_modal(),
             AgentHit::Workspace(action) => self.handle_workspace_action(action),
             AgentHit::HeaderDockSide => self.toggle_agent_dock_side(),

@@ -413,6 +413,7 @@ impl App {
             AgentModal::Inspector(ins) => {
                 ins.scroll = target_px;
             }
+            AgentModal::Usage(st) => st.scroll = target_px.min(st.max_scroll),
             AgentModal::Context(ctx) => {
                 if let Some(detail) = &mut ctx.detail {
                     detail.scroll = target_px;

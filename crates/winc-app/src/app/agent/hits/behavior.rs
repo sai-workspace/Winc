@@ -17,6 +17,7 @@ impl AgentHit {
             self,
             Self::ModalBackdrop
                 | Self::ModalClose
+                | Self::Usage(_)
                 | Self::Connect(_)
                 | Self::PickerItem(_)
                 | Self::PickerItemClose(_)
@@ -106,6 +107,8 @@ impl AgentHit {
                 | Self::InspectorCopy
                 | Self::HeaderNewThread
                 | Self::HeaderTree
+                | Self::HeaderUsage
+                | Self::Usage(super::super::usage_stats::UsageAction::Refresh)
                 | Self::HeaderGoal
                 | Self::GoalTurnBadge(_)
                 | Self::Workspace(_)

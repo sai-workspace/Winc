@@ -270,6 +270,7 @@ pub(crate) enum AgentModal {
     Goal(GoalModalState),
     Inspector(InspectorModalState),
     Context(super::context_window::ContextWindowModalState),
+    Usage(Box<super::usage_stats::UsagePanel>),
     Skills(super::skills_panel::SkillsModalState),
     Memory(super::memory_panel::MemoryModalState),
     Jev(super::jev_panel::JevModalState),

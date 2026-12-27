@@ -275,6 +275,10 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             el.current_field()?.title.clone()
         }
         AgentHit::HeaderTree => "查看与分叉会话历史树 (/tree)".to_owned(),
+        AgentHit::HeaderUsage => "查看本机用量统计 (/stats)".to_owned(),
+        AgentHit::Usage(crate::app::agent::usage_stats::UsageAction::Refresh) => {
+            "刷新本机会话用量 (R)".to_owned()
+        }
         AgentHit::HeaderGoal | AgentHit::GoalTurnBadge(_) => {
             if let Some(goal) = &app.agent.current_goal {
                 format!("长程目标：{}", goal.objective)

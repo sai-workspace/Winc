@@ -582,3 +582,16 @@ pub(super) fn external_link(frame: &mut Frame<'_>, center: (f32, f32), color: Co
     ];
     frame.stroke(&strokes, 1.15, color, clip);
 }
+
+/// 【Winc Agent】【统计图标】以 (x,y) 为中心，在 frame 内用 color 绘制三列柱图，限制在 clip 中，无返回值。
+pub(super) fn usage_chart(frame: &mut Frame<'_>, (x, y): (f32, f32), color: Color, clip: Rect) {
+    for (dx, height) in [(-5.0, 7.0), (0.0, 13.0), (5.0, 10.0)] {
+        let bar = Rect::new(
+            (x + dx - 1.5).round(),
+            (y + 6.0 - height).round(),
+            3.0,
+            height,
+        );
+        frame.rect_clipped(bar, 1.0, color, clip);
+    }
+}

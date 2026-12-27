@@ -18,6 +18,7 @@ const LOCAL_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("btw", "发起不写入主上下文、不打断运行中回合的旁路追问 (/btw [问题])"),
     ("goal", "设置或管理长程自治目标（Budget / Auto-Continue）"),
     ("context", "查看上下文窗口占用、提示词缓存与分布详情"),
+    ("stats", "查看本机用量统计、模型明细与估算费用"),
     ("system-prompt", "只读审查当前组装的系统提示词与工具暴露列表"),
     ("prompt-config", "配置内置提示词（外部 AGENTS.md / xxx.md 路径与开头内置系统提示词，别名 /prompt）"),
     ("tools", "查看与切换工具标签风格（zh / en）或工具暴露策略"),

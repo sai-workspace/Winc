@@ -68,6 +68,7 @@ pub mod tabs_query;
 pub mod text_select;
 pub mod tree_view;
 pub mod typeset_cache;
+pub(crate) mod usage_stats;
 pub mod worker_hud;
 mod worker_permission;
 pub mod workspaces;

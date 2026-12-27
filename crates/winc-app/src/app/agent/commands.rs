@@ -76,6 +76,7 @@ impl App {
             "/tree" => self.request_agent_tree_snapshot(),
             "/btw" => self.handle_agent_btw_command(rest),
             "/context" => self.open_agent_context_window(),
+            "/stats" => self.open_agent_usage_stats(),
             "/system-prompt" => self.request_agent_system_prompt(),
             "/prompt-config" | "/prompt" => self.handle_agent_prompt_config_command(rest),
             "/codemode" | "/code-mode" => self.handle_agent_codemode_command(rest),

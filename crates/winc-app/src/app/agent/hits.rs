@@ -33,6 +33,10 @@ pub enum AgentHit {
     HeaderNewThread,
     /// 顶部打开 `/tree` 会话树。
     HeaderTree,
+    /// 顶部打开本机用量统计
+    HeaderUsage,
+    /// 用量面板的时间范围、柱图与刷新按钮
+    Usage(super::usage_stats::UsageAction),
     /// 顶部打开 Personal Bots 与全局 `Needs You` 异步控制中心。
     HeaderPersonalHub,
     /// 打开 `/goal` 长程目标控制弹窗（位于右上角悬浮 HUD）。

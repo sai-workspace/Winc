@@ -27,7 +27,7 @@ pub mod session_scan;
 
 pub use sai_core::{
     acp, background, completion, kernel, paths, prefs, session_discovery, subagent, todo,
-    transcript, worker,
+    transcript, usage_stats, worker,
 };
 
 pub use backend_id::{

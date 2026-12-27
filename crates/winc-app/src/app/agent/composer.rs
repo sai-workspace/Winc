@@ -387,6 +387,9 @@ impl App {
                 if self.handle_agent_elicitation_key(event, base, cmd, shift) {
                     return;
                 }
+                if !cmd && !alt && self.handle_usage_key(&event.logical_key, shift) {
+                    return;
+                }
                 if self.handle_agent_session_picker_key(event, base, cmd) {
                     return;
                 }

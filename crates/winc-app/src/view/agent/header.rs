@@ -62,7 +62,7 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
     let mut cursor_right = super::workspace::draw_switch(app, frame, bar, left_x, right_edge);
     let workspace = app.agent_workspace_mode();
 
-    // 2. 右侧工具按钮：仅保留停靠方向切换（并排态）、恢复欢迎页（空编辑区全宽态）与分支树入口；
+    // 2. 右侧工具按钮包括停靠方向切换、恢复欢迎页、分支树和用量统计
     //    关闭按钮已按左侧编辑区标签规范迁入左侧标签胶囊内，移除放大按钮（单独存在时自动铺满）
     if !workspace && !app.agent_fullscreen() {
         let dock_rect = Rect::new(cursor_right - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
@@ -130,7 +130,27 @@ pub(super) fn draw_header(app: &mut App, frame: &mut Frame<'_>, panel: Rect) -> 
         cursor_right -= 4.0;
     }
 
-    // 4. 左侧区：仅存在并行会话时构建多标签列表，单会话快路径零堆分配直绘胶囊标题切换器
+    // 4. 【Winc Agent】【用量统计】为会话标题保留最小宽度，停靠与工作区共用一个入口
+    if cursor_right - step >= left_x + 146.0 {
+        let r = Rect::new(
+            cursor_right - BUTTON_SMALL,
+            btn_y,
+            BUTTON_SMALL,
+            BUTTON_SMALL,
+        );
+        let hovered = hover == Some(AgentHit::HeaderUsage);
+        draw_button(frame, p, r, bar, hovered, false);
+        agent_icons::usage_chart(
+            frame,
+            center(r),
+            if hovered { p.text } else { p.text_dim },
+            bar,
+        );
+        app.hits.agent.push(r, AgentHit::HeaderUsage);
+        cursor_right -= step;
+    }
+
+    // 5. 左侧区仅在并行会话时构建多标签列表，单会话直接绘制胶囊标题切换器
     let avail_w = cursor_right - left_x;
     let session_open = matches!(
         app.agent.modal.as_ref(),
