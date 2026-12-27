@@ -19,6 +19,9 @@ use crate::view::{
 };
 
 const CHIP_H: f32 = 24.0;
+const CHIP_DETAIL_H: f32 = 36.0;
+const CHIP_CONTEXT_W: f32 = 40.0;
+const CHIP_CONTEXT_GAP: f32 = 14.0;
 const CHIP_GAP_X: f32 = 6.0;
 const CHIP_GAP_Y: f32 = 5.0;
 const MAKER_HEAD_H: f32 = 17.0;
@@ -113,23 +116,39 @@ pub(super) fn compute_models_panel_layout(
             }
             let mut cx = 0.0_f32;
             let mut row_started = false;
+            let mut row_height = CHIP_H;
             for (ci, chip) in group.chips.iter().enumerate() {
-                let chip_w = measure_chip_width(frame, font, &chip.label, &chip.context_short, inner_w);
+                let chip_w = measure_chip_width(
+                    frame,
+                    font,
+                    &chip.label,
+                    &chip.model_id,
+                    &chip.context_short,
+                    inner_w,
+                );
+                let chip_h = if chip.model_id != chip.label {
+                    CHIP_DETAIL_H
+                } else {
+                    CHIP_H
+                };
                 if row_started && cx + chip_w > inner_w + 0.5 {
                     cx = 0.0;
-                    y += CHIP_H + CHIP_GAP_Y;
+                    y += row_height + CHIP_GAP_Y;
+                    row_height = chip_h;
+                } else {
+                    row_height = row_height.max(chip_h);
                 }
                 chips.push(PlacedChip {
                     group_idx: gi,
                     chip_idx: ci,
                     visible_pos: chip.visible_pos,
-                    rect: Rect::new(10.0 + cx, y, chip_w, CHIP_H),
+                    rect: Rect::new(10.0 + cx, y, chip_w, chip_h),
                 });
                 cx += chip_w + CHIP_GAP_X;
                 row_started = true;
             }
             if row_started {
-                y += CHIP_H;
+                y += row_height;
             }
         }
 
@@ -182,7 +201,11 @@ pub(super) fn draw_models_panel(
     let head_r = Rect::new(inner_x, head_y, inner_w, 24.0);
     if head_r.bottom() >= clip.y && head_r.y <= clip.bottom() {
         let mut right_edge = inner_x + inner_w;
-        let fetch_lbl = if ed.fetching { "探测中…" } else { "探测模型" };
+        let fetch_lbl = if ed.fetching {
+            "探测中…"
+        } else {
+            "探测模型"
+        };
         let fetch_w = ui::action_button_w(app, frame, fetch_lbl, 74.0);
         let fetch_r = Rect::new(right_edge - fetch_w, head_y, fetch_w, 24.0);
         let fetch_hit = AgentHit::Connect(ConnectHit::FetchModels);
@@ -228,8 +251,8 @@ pub(super) fn draw_models_panel(
             let all_w = ui::action_button_w(app, frame, "全选", 44.0);
             let all_r = Rect::new(clear_r.x - gap - all_w, head_y, all_w, 24.0);
             let all_hit = AgentHit::Connect(ConnectHit::SelectAllModels);
-            let can_all =
-                !listing.matched_indices.is_empty() && matched_selected < listing.matched_indices.len();
+            let can_all = !listing.matched_indices.is_empty()
+                && matched_selected < listing.matched_indices.len();
             draw_action_button(
                 app,
                 frame,
@@ -248,7 +271,15 @@ pub(super) fn draw_models_panel(
             let seg_w = 88.0;
             if right_edge - gap - seg_w > inner_x + 120.0 {
                 let seg_r = Rect::new(right_edge - gap - seg_w, head_y, seg_w, 24.0);
-                draw_filter_mode_segments(app, frame, seg_r, ed.model_filter_mode, hover, mouse, clip);
+                draw_filter_mode_segments(
+                    app,
+                    frame,
+                    seg_r,
+                    ed.model_filter_mode,
+                    hover,
+                    mouse,
+                    clip,
+                );
                 right_edge = seg_r.x;
             }
         }
@@ -263,7 +294,12 @@ pub(super) fn draw_models_panel(
         } else {
             format!("模型 · 已选 {sel_n} / 共 {}", ed.models.len())
         };
-        let hdr_r = Rect::new(inner_x, head_y, (right_edge - inner_x - 8.0).max(40.0), 24.0);
+        let hdr_r = Rect::new(
+            inner_x,
+            head_y,
+            (right_edge - inner_x - 8.0).max(40.0),
+            24.0,
+        );
         let shown = truncate_end(frame, &hdr, app.fonts.ui_small, hdr_r.w);
         ui_text_small(frame, app, hdr_r.x, hdr_r, &shown, p.text, clip);
     }
@@ -307,7 +343,12 @@ pub(super) fn draw_models_panel(
 
     // 3. 原厂分组标题与流式模型芯片
     if listing.groups.is_empty() {
-        let empty_r = Rect::new(inner_x + 2.0, mbox.y + layout.chips_top_y, inner_w - 4.0, 22.0);
+        let empty_r = Rect::new(
+            inner_x + 2.0,
+            mbox.y + layout.chips_top_y,
+            inner_w - 4.0,
+            22.0,
+        );
         if empty_r.bottom() >= clip.y && empty_r.y <= clip.bottom() {
             let msg = if ed.fetching {
                 "正在请求 /models 并匹配公开模型目录…"
@@ -389,7 +430,12 @@ fn draw_maker_headers_and_chips(
     // 1. 绘制原厂分组标题（`.mmaker`）
     for mh in &layout.maker_headers {
         let group = &listing.groups[mh.group_idx];
-        let hr = Rect::new(mbox.x + 12.0, mbox.y + mh.y, (mbox.w - 24.0).max(40.0), MAKER_HEAD_H);
+        let hr = Rect::new(
+            mbox.x + 12.0,
+            mbox.y + mh.y,
+            (mbox.w - 24.0).max(40.0),
+            MAKER_HEAD_H,
+        );
         if hr.bottom() < clip.y || hr.y > clip.bottom() {
             continue;
         }
@@ -411,7 +457,12 @@ fn draw_maker_headers_and_chips(
             lx += 17.0;
         }
         let head_str = if group.selected_count > 0 {
-            format!("{}  {}/{}", group.maker_label, group.selected_count, group.chips.len())
+            format!(
+                "{}  {}/{}",
+                group.maker_label,
+                group.selected_count,
+                group.chips.len()
+            )
         } else {
             format!("{}  {}", group.maker_label, group.chips.len())
         };
@@ -451,10 +502,7 @@ fn draw_maker_headers_and_chips(
             let bd = if cursor_on {
                 p.accent
             } else {
-                over(
-                    card_bg,
-                    p.accent.alpha(if hovered { 0.65 } else { 0.34 }),
-                )
+                over(card_bg, p.accent.alpha(if hovered { 0.65 } else { 0.34 }))
             };
             (bg, bd, p.accent)
         } else {
@@ -467,12 +515,64 @@ fn draw_maker_headers_and_chips(
             } else {
                 ui::hairline(p)
             };
-            (bg, bd, if hovered || cursor_on { p.text } else { p.text_muted })
+            (
+                bg,
+                bd,
+                if hovered || cursor_on {
+                    p.text
+                } else {
+                    p.text_muted
+                },
+            )
         };
-        ui::draw_bordered_card(frame, rect, CHIP_H / 2.0, bd, bg, cclip);
+        let has_model_id = chip.model_id != chip.label;
+        ui::draw_bordered_card(
+            frame,
+            rect,
+            if has_model_id { 8.0 } else { CHIP_H / 2.0 },
+            bd,
+            bg,
+            cclip,
+        );
+        let model_id_row = if has_model_id {
+            Rect::new(rect.x + 19.0, rect.y + 19.0, rect.w - 27.0, 15.0)
+        } else {
+            Rect::new(rect.x + 19.0, rect.y + 1.0, rect.w - 27.0, 20.0)
+        };
+        let context_width = frame.measure(font_sm, &chip.context_short);
+        let context_visible = has_model_id
+            && !chip.context_short.is_empty()
+            && model_id_row.w >= context_width + CHIP_CONTEXT_GAP + CHIP_CONTEXT_W;
+        let mut model_id_width = model_id_row.w;
+        let mut context_slot = None;
+        if context_visible {
+            let context_x = rect.right() - context_width - 8.0;
+            let separator_x = context_x - 5.0;
+            if separator_x - model_id_row.x >= 46.0 {
+                model_id_width = separator_x - model_id_row.x - 7.0;
+                context_slot = Some((context_x, separator_x));
+            }
+        }
+        if let Some((context_x, separator_x)) = context_slot {
+            frame.rect_clipped(
+                Rect::new(separator_x, model_id_row.y + 3.0, 1.0, 9.0),
+                0.5,
+                ui::hairline(p),
+                cclip,
+            );
+            ui_text_small(
+                frame,
+                app,
+                context_x,
+                model_id_row,
+                &chip.context_short,
+                p.text_dim,
+                cclip,
+            );
+        }
 
         // 左侧固定 14px 勾选槽位：已选绘勾，未选绘极轻灰点，保持芯片宽度恒定防抖动
-        let cy = rect.y + rect.h / 2.0;
+        let cy = rect.y + CHIP_H / 2.0;
         let check_cx = rect.x + 11.0;
         if chip.selected {
             icons::check(frame, (check_cx, cy), 8.5, p.accent, cclip);
@@ -486,7 +586,7 @@ fn draw_maker_headers_and_chips(
         }
 
         let mut right = rect.right() - 8.0;
-        if !chip.context_short.is_empty() {
+        if !has_model_id && !chip.context_short.is_empty() {
             let ctx_w = frame.measure(font_sm, &chip.context_short);
             if right - ctx_w > rect.x + 36.0 {
                 ui_text_small(
@@ -503,9 +603,31 @@ fn draw_maker_headers_and_chips(
         }
 
         let lx = rect.x + 19.0;
-        let lw = (right - lx).max(16.0);
+        let lw = if has_model_id {
+            (rect.right() - lx - 8.0).max(16.0)
+        } else {
+            (right - lx).max(16.0)
+        };
         let shown_lbl = truncate_end(frame, &chip.label, app.fonts.ui_small, lw);
-        ui_text_small(frame, app, lx, rect, &shown_lbl, fg, cclip);
+        let name_row = if has_model_id {
+            Rect::new(rect.x, rect.y + 1.0, rect.w, 19.0)
+        } else {
+            rect
+        };
+        ui_text_small(frame, app, lx, name_row, &shown_lbl, fg, cclip);
+        if has_model_id {
+            let shown_id =
+                truncate_model_id(frame, &chip.model_id, model_id_width, app.fonts.ui_small);
+            ui_text_small(
+                frame,
+                app,
+                model_id_row.x,
+                model_id_row,
+                &shown_id,
+                p.text_dim,
+                cclip,
+            );
+        }
         app.hits.agent.push(cclip, hit);
     }
 
@@ -564,7 +686,10 @@ fn draw_filter_mode_segments(
             Rect::new(track.x + 2.0 + half, track.y + 2.0, half, track.h - 4.0),
         ),
     ];
-    let active_slot = modes.iter().find(|(m, _, _)| *m == current).map(|(_, _, r)| *r);
+    let active_slot = modes
+        .iter()
+        .find(|(m, _, _)| *m == current)
+        .map(|(_, _, r)| *r);
     controls::segment_track(frame, &p, track, p.popup_bg, active_slot, clip);
 
     let font_sm = Font::ui(app.fonts.ui_small);
@@ -594,14 +719,61 @@ fn measure_chip_width(
     frame: &mut Frame<'_>,
     font: Font,
     label: &str,
+    model_id: &str,
     ctx_short: &str,
     max_w: f32,
 ) -> f32 {
     let label_w = frame.measure(font, label);
+    if model_id != label {
+        let id_width = frame
+            .measure(font, model_id)
+            .min((max_w - CHIP_CONTEXT_W - 28.0).max(32.0));
+        let context_width = if ctx_short.is_empty() {
+            0.0
+        } else {
+            frame.measure(font, ctx_short) + CHIP_CONTEXT_GAP
+        };
+        return (19.0 + label_w.max(id_width + context_width) + 9.0).clamp(78.0, max_w);
+    }
     let ctx_w = if ctx_short.is_empty() {
         0.0
     } else {
         frame.measure(font, ctx_short) + 6.0
     };
     (19.0 + label_w + ctx_w + 9.0).clamp(58.0, max_w)
+}
+
+/// 【Winc Agent】【模型芯片 ID】空间不足时保留模型 ID 的前缀和末尾版本标识。
+///
+/// 参数:
+/// - `frame`: 当前绘制帧。
+/// - `model_id`: 供应商接口使用的完整模型 ID。
+/// - `max_width`: 可显示的最大宽度。
+///
+/// 返回:
+/// - 完整 ID 或带省略号的紧凑 ID。
+fn truncate_model_id(
+    frame: &mut Frame<'_>,
+    model_id: &str,
+    max_width: f32,
+    font_size: f32,
+) -> String {
+    let font = Font::ui(font_size);
+    if frame.measure(font, model_id) <= max_width {
+        return model_id.to_owned();
+    }
+    let chars: Vec<char> = model_id.chars().collect();
+    if chars.len() <= 16 {
+        return truncate_end(frame, model_id, font_size, max_width).into_owned();
+    }
+    let suffix_start = chars.len().saturating_sub(12);
+    for prefix_len in (1..suffix_start).rev() {
+        let prefix: String = chars[..prefix_len].iter().collect();
+        let suffix: String = chars[suffix_start..].iter().collect();
+        let candidate = format!("{prefix}…{suffix}");
+        if frame.measure(font, &candidate) <= max_width {
+            return candidate;
+        }
+    }
+    truncate_end(frame, model_id, font_size, max_width).into_owned()
 }

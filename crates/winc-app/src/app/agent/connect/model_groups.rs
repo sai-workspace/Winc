@@ -32,6 +32,8 @@ pub(crate) struct EditorModelChip {
     pub(crate) visible_pos: usize,
     /// 芯片主展示文本（优先可读名称，为空时回退原始 ID）。
     pub(crate) label: String,
+    /// 供应商接口使用的原始模型 ID。
+    pub(crate) model_id: String,
     /// 紧凑上下文容量短标（如 `128K`、`1M`；无则为空串）。
     pub(crate) context_short: String,
     /// 是否已勾选。
@@ -153,9 +155,12 @@ pub(crate) fn build_editor_model_listing(
             let visible_pos = visible_indices.len();
             visible_indices.push(orig_idx);
             let ctx = format_model_context_short(m);
+            let display_label = chip_display_label(m).to_owned();
+            let model_id = m.id.trim().to_owned();
             chips.push(EditorModelChip {
                 visible_pos,
-                label: chip_display_label(m).to_owned(),
+                label: display_label,
+                model_id,
                 context_short: ctx,
                 selected: m.selected,
             });

@@ -202,26 +202,18 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
                     } else {
                         m.name.trim()
                     };
-                    // 1. 【Winc Agent】【模型胶囊】悬停首行展示原厂分组与展示名称
-                    let mut text = if maker_label.trim().is_empty() {
-                        display.to_owned()
-                    } else {
-                        format!("{} · {display}", maker_label.trim())
-                    };
-                    // 2. 原始模型 ID 与能力元信息作为次行补充
-                    let detail = match (m.id.trim() != display, meta.is_empty()) {
-                        (true, true) => m.id.trim().to_owned(),
-                        (true, false) => format!("{} · {meta}", m.id.trim()),
-                        (false, true) => String::new(),
-                        (false, false) => meta,
-                    };
-                    if !detail.is_empty() {
-                        text.push('\n');
-                        text.push_str(&detail);
+                    let mut lines = vec![format!("模型名称：{display}")];
+                    if !maker_label.trim().is_empty() {
+                        lines.push(format!("模型厂商：{}", maker_label.trim()));
                     }
-                    text.push('\n');
-                    text.push_str(state);
-                    text
+                    if !m.id.trim().is_empty() {
+                        lines.push(format!("模型 ID：{}", m.id.trim()));
+                    }
+                    if !meta.is_empty() {
+                        lines.push(format!("模型能力：{meta}"));
+                    }
+                    lines.push(state.to_owned());
+                    lines.join("\n")
                 }
                 ConnectHit::SetModelFilterMode(EditorModelFilter::All) => {
                     "显示全部可用模型（含未勾选）".to_owned()
