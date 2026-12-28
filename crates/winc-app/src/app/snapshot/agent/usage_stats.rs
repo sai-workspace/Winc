@@ -10,7 +10,7 @@ use crate::app::AgentFocus;
 use crate::app::agent::usage_stats::{GroupBy, Trend, UsageAction, UsagePage};
 use crate::app::agent::workspace_mode::WorkspaceAction;
 
-/// 【Winc Agent】【会话样本】向 root 写入最近 30 天的请求，返回预期的新输入和输出合计。
+/// 【Winc Agent】【会话样本】向 root 写入最近 30 天的请求，返回包含新输入、缓存读写和输出的预期总量。
 fn populate(root: &Path) -> u64 {
     let dir = root.join("--sample--");
     std::fs::create_dir_all(&dir).unwrap();
@@ -29,12 +29,14 @@ fn populate(root: &Path) -> u64 {
         let day = i * 30 / 557;
         let input = (640 + (day * 173 + 37) % 1200) * 15;
         let output = 1200 + (day * 193 + i) % 1800;
-        tokens += input + output;
+        let cache_read = input * 4;
+        let cache_write = 240;
+        tokens += input + cache_read + cache_write + output;
         rows.push(
             json!({"type":"message","id":i.to_string(),"timestamp":"","message":{
                 "role":"assistant", "provider":provider, "model":model,
                 "timestamp": ts - day * 86_400_000,
-                "usage":{"input":input,"output":output,"cache_read":input * 4,"cache_write":240,
+                "usage":{"input":input,"output":output,"cache_read":cache_read,"cache_write":cache_write,
                     "thought":output/2,"cost_usd":cost}
             }})
             .to_string(),
@@ -126,6 +128,7 @@ fn usage_stats_session_menu_ranges_chart_and_scroll() {
         assert_eq!(total.cost(), "≈$27.84");
         assert_eq!(total.hit_rate(), "80%");
         assert_eq!(total.read, total.input * 4);
+        assert_eq!(total.write, total.calls * 240);
         assert_eq!(snap.report(Period::Month).providers.len(), 3);
         app.on_mouse_move(3.0, 3.0);
         shoot_if_asked(&mut app, name);
