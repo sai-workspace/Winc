@@ -119,6 +119,13 @@ impl App {
                 }
                 self.request_redraw();
             }
+            AgentHit::CompactionToggle(id) => {
+                if let Some(open) = self.agent.transcript.compaction_expanded(id) {
+                    self.agent.transcript.set_entry_expanded(id, !open);
+                    self.agent.timeline_scroll_target = None;
+                    self.request_redraw();
+                }
+            }
             AgentHit::ThoughtToggle(entry_id) => {
                 let was_model_expanded = self.collapse_expanded_thought_display(entry_id);
                 let removed = self.agent.expanded_thoughts.remove(&entry_id);

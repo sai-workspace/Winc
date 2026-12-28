@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use winc_agent::acp::{AcpCommand, SessionUpdate, TurnUsage};
+use winc_agent::acp::{AcpCommand, CompactionProgress, SessionUpdate, TurnUsage};
 use winc_agent::todo::{extract_plan_items_from_tool, is_todo_tool};
 use winc_agent::transcript::short_id;
 
@@ -11,6 +11,24 @@ use super::App;
 use super::async_turn::is_terminal_tool_status;
 use super::ide_bridge::strip_active_editor_tag;
 
+/// 【上下文压缩】【更新候选】向 transcript 交付编号 id 的 progress，自动摘要默认收起，手动回执仍按正常助手消息显示，无返回值。
+fn apply_compaction(
+    transcript: &mut winc_agent::Transcript,
+    id: u64,
+    progress: CompactionProgress,
+) {
+    let committed = matches!(progress, CompactionProgress::Committed(_));
+    transcript.apply_compaction_progress(id, progress);
+    if committed
+        && let Some(entry) = transcript.entries.last()
+        && matches!(
+            entry.kind,
+            winc_agent::transcript::EntryKind::ContextCompacted
+        )
+    {
+        transcript.finish_compaction_display(entry.id);
+    }
+}
 /// 【Winc Agent】【消息回放】按原时间 `sent_at_ms` 将 `text` 与 `images` 合并至 `transcript`，隐藏自动附加的文件位置，无返回值。
 fn append_user_chunk(
     transcript: &mut winc_agent::Transcript,
@@ -268,7 +286,11 @@ impl App {
                 self.agent.transcript.apply_request_usage(&usage);
             }
             SessionUpdate::ContextCompacted => self.agent.transcript.push_context_compaction(),
-            SessionUpdate::CompactionProgress { .. } => {}
+            SessionUpdate::CompactionProgress { id, progress } => {
+                if !self.agent.connecting && self.agent.transcript.session_id.is_some() {
+                    apply_compaction(&mut self.agent.transcript, id, progress);
+                }
+            }
             SessionUpdate::TurnMetrics(metrics) => {
                 self.agent.transcript.apply_turn_metrics(metrics);
             }
@@ -518,7 +540,11 @@ impl App {
             SessionUpdate::GoalUpdated(g) => slot.current_goal = g,
             SessionUpdate::RequestUsage(usage) => slot.transcript.apply_request_usage(&usage),
             SessionUpdate::ContextCompacted => slot.transcript.push_context_compaction(),
-            SessionUpdate::CompactionProgress { .. } => {}
+            SessionUpdate::CompactionProgress { id, progress } => {
+                if !slot.connecting && slot.transcript.session_id.as_deref() == Some(session_id) {
+                    apply_compaction(&mut slot.transcript, id, progress);
+                }
+            }
             SessionUpdate::TurnMetrics(metrics) => slot.transcript.apply_turn_metrics(metrics),
             SessionUpdate::GoalTurnStarted {
                 round,
@@ -593,6 +619,7 @@ impl App {
             slot.last_activity = Instant::now();
             return true;
         }
+        slot.transcript.clear_compaction_preview();
         slot.async_turn_last_event = None;
         slot.async_turn_saw_usage = false;
         slot.transcript

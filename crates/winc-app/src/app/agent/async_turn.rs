@@ -167,6 +167,7 @@ impl App {
         // 1. 检查前台活跃标签：静默到期且无前台工具/交互弹窗阻塞时自动结算回合
         if let Some(last_ev) = self.agent.async_turn_last_event
             && !self.agent.busy
+            && self.agent.transcript.compaction_preview().is_none()
             && !self.agent.connecting
             && !self.agent.background.has_foreground_tool()
             && self.agent.permission.is_none()
@@ -189,6 +190,7 @@ impl App {
         for slot in self.agent.parallel_sessions.values_mut() {
             if let Some(last_ev) = slot.async_turn_last_event
                 && !slot.busy
+                && slot.transcript.compaction_preview().is_none()
                 && !slot.connecting
                 && !slot.background.has_foreground_tool()
                 && slot.permission.is_none()

@@ -4,8 +4,9 @@
 
 use std::time::Instant;
 
-use winc_agent::AgentHostEvent;
-use winc_agent::acp::{AcpCommand, AcpEvent};
+mod poll;
+
+use winc_agent::acp::{AcpCommand, AcpEvent, SessionUpdate};
 use winc_agent::transcript::{QuestionRecord, short_id};
 
 use super::modals::{AgentModal, ElicitationModalState, PermissionModalState};
@@ -13,83 +14,6 @@ use super::App;
 use crate::app::Focus;
 
 impl App {
-    /// 非阻塞排空来自 `AgentHost` 多后端池的异步事件并按所属后端分发更新 UI 状态。
-    pub(in crate::app) fn poll_agent(&mut self) {
-        self.receive_bot_overview();
-        self.receive_agent_usage();
-        self.receive_hub_runtime();
-        let Some(host) = &self.agent.host else {
-            return;
-        };
-        let events = host.drain();
-        if events.is_empty() {
-            return;
-        }
-        let mut any_changed = false;
-        for ev in events {
-            any_changed = true;
-            match ev {
-                AgentHostEvent::Acp { backend, event, .. } => {
-                    self.handle_agent_acp_event(&backend, event);
-                }
-                AgentHostEvent::Connect(cev) => self.handle_agent_connect_event(cev),
-                // 【Winc Agent】【同步子会话】旧 Bot 的在途通知只能触发刷新，不能覆盖当前 Bot 的快照
-                AgentHostEvent::Worker(winc_agent::WorkerRuntimeEvent::SnapshotsChanged(_)) => {
-                    if let Some(host) = &self.agent.host {
-                        let current = host.worker_snapshots();
-                        self.handle_agent_worker_event(
-                            winc_agent::WorkerRuntimeEvent::SnapshotsChanged(current),
-                        );
-                    }
-                }
-                AgentHostEvent::Worker(wev) => self.handle_agent_worker_event(wev),
-                AgentHostEvent::WorkerActionResult {
-                    send_id: Some(id),
-                    ok,
-                    message,
-                    ..
-                } => {
-                    self.finish_child_send(id, ok, message);
-                }
-                AgentHostEvent::WorkerActionResult {
-                    send_id: None,
-                    worker_id,
-                    ok,
-                    message,
-                } => self.handle_agent_worker_action_result(worker_id, ok, message),
-                AgentHostEvent::ModelLogoFetched { query_key, result } => {
-                    self.agent.model_logos.on_fetched(query_key, result);
-                }
-                AgentHostEvent::DiscoveredSessions(list) => {
-                    self.handle_discovered_disk_sessions(list);
-                }
-                AgentHostEvent::CompletionFiles {
-                    cwd,
-                    generation,
-                    files,
-                    complete,
-                } => {
-                    self.handle_agent_completion_files(cwd, generation, files, complete);
-                }
-                AgentHostEvent::ExternalDirEntries(res) => {
-                    self.handle_agent_external_dir_entries(res);
-                }
-                AgentHostEvent::DaemonHostCommand(cmd) => {
-                    self.handle_daemon_host_command(cmd);
-                }
-            }
-        }
-        let sidebar_agent = self.panels.sidebar.visible
-            && self.panels.sidebar.view == winc_layout::SidebarView::Agent;
-        let visible = self.agent.open
-            || sidebar_agent
-            || self.agent.modal.is_some()
-            || self.agent.inline_edit.is_some();
-        if any_changed && visible {
-            self.request_redraw();
-        }
-    }
-
     /// 按所属后端规范标识分发单条 ACP 协议事件至前台或后台对应标签槽位。
     ///
     /// 参数:
@@ -359,11 +283,17 @@ impl App {
                 self.rebuild_recent_sessions_from_cache();
             }
             AcpEvent::Update { session_id, update } => {
+                // 【上下文压缩】【会话归属】候选必须绑定真实会话，不接收空会话或恢复过程中的进度
+                let preview = matches!(update, SessionUpdate::CompactionProgress { .. });
+                if preview && session_id.is_empty() {
+                    return;
+                }
                 let is_fg = is_active_backend
                     && (session_id.is_empty()
                         || self.agent.transcript.session_id.as_deref()
                             == Some(session_id.as_str())
-                        || self.agent.pending_resume.as_deref() == Some(session_id.as_str()));
+                        || (!preview
+                            && self.agent.pending_resume.as_deref() == Some(session_id.as_str())));
                 if !is_fg {
                     self.route_background_agent_update(&backend, &session_id, update);
                     return;
@@ -454,14 +384,10 @@ impl App {
                 self.agent.async_turn_last_event = None;
                 self.agent.async_turn_saw_usage = false;
                 let model_label = self.turn_done_model_label();
-                let reason_text = if stop_reason == "cancelled" {
-                    "cancelled"
-                } else {
-                    stop_reason.as_str()
-                };
+                self.agent.transcript.clear_compaction_preview();
                 self.agent
                     .transcript
-                    .finish_turn(&model_label, reason_text, usage.as_ref());
+                    .finish_turn(&model_label, &stop_reason, usage.as_ref());
                 self.agent.context_requests = self.agent.context_requests.saturating_add(1);
                 let cur_used = self.agent.transcript.context_used;
                 let cur_window = self.agent.transcript.context_window;
@@ -482,14 +408,15 @@ impl App {
                 }
             }
             AcpEvent::PromptRejected { prompt_id, message } => {
-                if let Some(slot) = self
-                    .agent
-                    .parallel_sessions
-                    .values_mut()
-                    .find(|s| s.pending_prompts.contains(&prompt_id))
-                {
+                if let Some(slot) = self.agent.parallel_sessions.values_mut().find(|s| {
+                    winc_agent::canonical_backend_id(&s.backend) == backend
+                        && s.pending_prompts.contains(&prompt_id)
+                }) {
                     slot.pending_prompts.retain(|id| *id != prompt_id);
                     slot.busy = !slot.pending_prompts.is_empty();
+                    if !slot.busy {
+                        slot.transcript.clear_compaction_preview();
+                    }
                     slot.transcript.push_notice(message, true);
                     slot.last_activity = Instant::now();
                     return;
@@ -500,6 +427,7 @@ impl App {
                 self.agent.in_flight_prompts.retain(|id| *id != prompt_id);
                 self.agent.busy = !self.agent.in_flight_prompts.is_empty();
                 if !self.agent.busy {
+                    self.agent.transcript.clear_compaction_preview();
                     self.clear_agent_elicitation_if_matches(None);
                     self.agent.turn_started_at = None;
                 }
@@ -531,6 +459,8 @@ impl App {
                 self.agent
                     .push_toast("已重载 Agent 配置（models / prefs）", false);
             }
+            // 【Winc Agent】【事件兼容】请求导出仅由终端发起，桌面端没有等待该回执的操作
+            AcpEvent::RequestExported { .. } => {}
             AcpEvent::SystemPromptSnapshot(snapshot) => {
                 if is_active_backend
                     && self.agent.transcript.session_id.as_deref()
@@ -713,6 +643,7 @@ impl App {
                     self.agent.in_flight_prompts.clear();
                     self.agent.permission = None;
                     self.agent.elicitation = None;
+                    self.agent.transcript.clear_compaction_preview();
                     self.agent.transcript.push_notice(reason.clone(), true);
                     self.agent.push_toast(reason.clone(), true);
                 } else {
@@ -729,6 +660,7 @@ impl App {
                         slot.pending_prompts.clear();
                         slot.permission = None;
                         slot.elicitation = None;
+                        slot.transcript.clear_compaction_preview();
                         slot.transcript.push_notice(reason.clone(), true);
                     }
                 }

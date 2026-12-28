@@ -117,6 +117,10 @@ agent-menu-worker-close = 关闭并清理 Worker
 agent-menu-copy-inspector = 复制当前标签页全部内容
 
 agent-context-compacted = 上下文已压缩
+agent-compaction-waiting = 正在压缩上下文…
+agent-compaction-streaming = 正在生成上下文摘要…
+agent-compaction-retrying = 正在重新生成上下文摘要…
+agent-compaction-summary = 上下文已压缩 · 摘要
 
 agent-menu-delete-session = 删除历史会话
 agent-menu-select-session = 多选此对话

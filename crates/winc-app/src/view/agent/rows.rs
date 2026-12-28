@@ -594,7 +594,7 @@ pub(super) fn measure_unit_height(
                 let lines = wrap_text_lines(frame, &entry.text, app.fonts.ui_small, inner_w);
                 16.0 + lines.len().max(1) as f32 * 18.0
             }
-            EntryKind::ContextCompacted => super::compaction::ROW_HEIGHT,
+            EntryKind::ContextCompacted => super::compaction::measure(app, frame, entry, content_w),
             EntryKind::GoalTurn { .. } => super::goal_turn_row::GOAL_TURN_ROW_H,
         },
     }
@@ -695,7 +695,9 @@ pub(super) fn draw_unit(
             EntryKind::Notice { is_error } => {
                 draw_notice_entry(app, frame, entry.id, &entry.text, *is_error, box_rect, clip);
             }
-            EntryKind::ContextCompacted => super::compaction::draw(app, frame, box_rect, clip),
+            EntryKind::ContextCompacted => {
+                super::compaction::draw(app, frame, entry, box_rect, clip)
+            }
             EntryKind::GoalTurn {
                 round,
                 tokens_used,

@@ -6,6 +6,7 @@
 //! 4. 纯文本直答回合不出现空折叠条，且历史恢复会话（`LoadSession`）同样支持自动收起。
 
 mod compaction;
+mod compaction_progress;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

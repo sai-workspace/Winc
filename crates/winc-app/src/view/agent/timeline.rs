@@ -73,7 +73,10 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect, ca
     }
     app.hits.agent.timeline_rect = rect;
 
-    if app.agent.transcript.entries.is_empty() && !app.agent.connecting {
+    if app.agent.transcript.entries.is_empty()
+        && !app.agent.connecting
+        && app.agent.transcript.compaction_preview().is_none()
+    {
         app.agent.timeline_max_scroll = 0.0;
         app.agent.timeline_scroll = 0.0;
         draw_empty_welcome(app, frame, rect);
@@ -126,7 +129,14 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect, ca
     let fold_spans =
         collect_sticky_fold_spans(app, frame, &units, &unit_tops, &heights, content_w);
     let mut total_h = content_y + 4.0;
-    let live_activity = resolve_live_activity(app, &entry_snapshot);
+    // 【上下文压缩】【进度占位】压缩预览取代普通工作状态行，按同一组折行结果测量和绘制
+    let preview = super::compaction::LivePreview::layout(app, frame, content_w, rect.h);
+    let live_activity = if let Some(ref live) = preview {
+        total_h += live.height() + 8.0;
+        None
+    } else {
+        resolve_live_activity(app, &entry_snapshot)
+    };
     if live_activity.is_some() {
         total_h += ACTIVITY_ROW_H + 8.0;
     }
@@ -151,7 +161,10 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect, ca
                 draw_unit(app, frame, unit, card, rect, can_edit);
             }
         }
-        if let Some(ref activity) = live_activity {
+        if let Some(ref live) = preview {
+            let row = Rect::new(col_x, origin + content_y, content_w, live.height());
+            live.draw(app, frame, row, rect);
+        } else if let Some(ref activity) = live_activity {
             let row = Rect::new(col_x, origin + content_y, content_w, ACTIVITY_ROW_H);
             draw_activity_row(app, frame, activity, row, rect);
         }

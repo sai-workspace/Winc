@@ -117,6 +117,10 @@ agent-menu-worker-close = Close & Clean Up Worker
 agent-menu-copy-inspector = Copy Full Inspector Tab
 
 agent-context-compacted = Context compacted
+agent-compaction-waiting = Compacting context…
+agent-compaction-streaming = Summarizing context…
+agent-compaction-retrying = Retrying context summary…
+agent-compaction-summary = Context compacted · Summary
 
 agent-menu-delete-session = Delete Session
 agent-menu-select-session = Select Conversation

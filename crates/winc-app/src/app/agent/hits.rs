@@ -95,6 +95,8 @@ pub enum AgentHit {
     ToggleFilesStrip,
     /// 折叠或展开时间线中第 `item_id` 条思考块。
     ThoughtToggle(u64),
+    /// 【上下文压缩】【展开摘要】仅绑定携带已提交正文的分割线
+    CompactionToggle(u64),
     /// 收起时间线中第 `item_id` 条超长展开思考块的底部快捷按钮。
     ThoughtCollapse(u64),
     /// 折叠或展开时间线中第 `item_id` 条工具块。
