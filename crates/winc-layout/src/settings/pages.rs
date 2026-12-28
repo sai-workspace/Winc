@@ -551,6 +551,7 @@ impl SettingsPage {
                             S::AgentConnect,
                             S::AgentPromptConfig,
                             S::AgentCodeMode,
+                            S::AgentWebSearch,
                             S::AgentSystemPrompt,
                             S::AgentPersonalBots,
                         ],

@@ -11,6 +11,7 @@ use cpui_render::Rect;
 use super::acp_panel::AcpConfigHit;
 use super::btw_panel::BtwHit;
 use super::codemode_panel::CodeModeHit;
+use super::web_panel::WebHit;
 use super::connect::ConnectHit;
 use super::context_detail::ContextDetailHit;
 use super::image_viewer::ImageViewerHit;
@@ -327,6 +328,8 @@ pub enum AgentHit {
     Memory(MemoryModalHit),
     /// `/codemode` 持久 JS 沙箱配置弹窗交互动作。
     CodeMode(CodeModeHit),
+    /// `/web` 网络搜索配置弹窗交互动作。
+    Web(WebHit),
     /// 侧栏：点击第 `idx` 个常驻 Personal Bot 直接进入或切换其持久化会话。
     SidebarBot(usize),
     /// `/bots`、`/inbox`、`/schedule` Personal Agent 控制中心交互动作。

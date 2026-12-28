@@ -482,6 +482,7 @@ impl App {
             AgentHit::PromptConfig(action) => self.handle_agent_prompt_config_hit(action, x, y),
             AgentHit::Memory(action) => self.handle_agent_memory_hit(action, x, y),
             AgentHit::CodeMode(action) => self.handle_agent_codemode_hit(action, x, y),
+            AgentHit::Web(action) => self.handle_agent_web_hit(action, x, y),
             AgentHit::SidebarBot(idx) => self.click_agent_sidebar_bot(idx),
             AgentHit::Personal(action) => self.handle_agent_personal_hit(action, x, y),
             AgentHit::HeaderPersonalHub => {

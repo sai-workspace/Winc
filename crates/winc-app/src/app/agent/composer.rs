@@ -553,6 +553,10 @@ impl App {
                                 self.save_agent_codemode_modal();
                                 return;
                             }
+                            Some(AgentModal::Web(_)) => {
+                                self.save_agent_web_modal();
+                                return;
+                            }
                             Some(AgentModal::PersonalHub(st)) => {
                                 if st.profile.multiline() && st.profile.focus == Some(false) && !cmd {
                                     self.edit_field(|f| f.insert("\n"));
@@ -581,6 +585,12 @@ impl App {
                             return;
                         }
                         if let Some(AgentModal::Jev(st)) = &mut self.agent.modal {
+                            st.focused = st.focused.step(shift);
+                            self.reset_blink();
+                            self.request_redraw();
+                            return;
+                        }
+                        if let Some(AgentModal::Web(st)) = &mut self.agent.modal {
                             st.focused = st.focused.step(shift);
                             self.reset_blink();
                             self.request_redraw();
@@ -650,6 +660,13 @@ impl App {
                         && matches!(self.agent.modal, Some(AgentModal::CodeMode(_))) =>
                     {
                         self.save_agent_codemode_modal();
+                        return;
+                    }
+                    _ if cmd
+                        && base == "s"
+                        && matches!(self.agent.modal, Some(AgentModal::Web(_))) =>
+                    {
+                        self.save_agent_web_modal();
                         return;
                     }
                     _ if cmd

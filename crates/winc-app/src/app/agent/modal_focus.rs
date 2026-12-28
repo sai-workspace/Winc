@@ -55,6 +55,7 @@ impl App {
                 AgentModal::AcpConfig(st) => st.contains_field_point(x, y),
                 AgentModal::PromptConfig(st) => st.contains_field_point(x, y),
                 AgentModal::CodeMode(st) => st.contains_field_point(x, y),
+                AgentModal::Web(st) => st.contains_field_point(x, y),
                 AgentModal::PersonalHub(st) => st.contains_field_point(x, y),
                 AgentModal::Btw(st) => st.contains_field_point(x, y),
                 _ => false,

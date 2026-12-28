@@ -175,7 +175,7 @@ impl App {
                     st.focused = field;
                 }
             }
-            AgentModal::CodeMode(_) | AgentModal::PersonalHub(_) => {}
+            AgentModal::CodeMode(_) | AgentModal::Web(_) | AgentModal::PersonalHub(_) => {}
             AgentModal::PromptConfig(st) => {
                 use crate::app::agent::prompt_config_panel::PromptConfigField;
                 if st.instruction_file.view.area.contains(x, y) {

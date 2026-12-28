@@ -19,6 +19,8 @@ pub(crate) enum SettingsAgentSubpage {
     PromptConfig,
     /// Code Mode 持久 JS 沙箱配置。
     CodeMode,
+    /// Web 网络搜索多供应商与密钥配置。
+    Web,
     /// 当前会话系统提示词与工具暴露审查。
     SystemPrompt,
     /// Personal Bots、`Needs You` 审批收件箱与 `Up Next` 调度计划。
@@ -35,6 +37,7 @@ impl SettingsAgentSubpage {
             Self::RouteHub => "API 接入与模型路由",
             Self::PromptConfig => "内置提示词配置",
             Self::CodeMode => "Code Mode 沙箱",
+            Self::Web => "网络搜索配置",
             Self::SystemPrompt => "系统提示词审查",
             Self::PersonalBots => "Bot、待处理与自动化",
         }
@@ -49,6 +52,7 @@ impl SettingsAgentSubpage {
             Self::RouteHub => Setting::AgentConnect,
             Self::PromptConfig => Setting::AgentPromptConfig,
             Self::CodeMode => Setting::AgentCodeMode,
+            Self::Web => Setting::AgentWebSearch,
             Self::SystemPrompt => Setting::AgentSystemPrompt,
             Self::PersonalBots => Setting::AgentPersonalBots,
         }
@@ -170,6 +174,17 @@ impl App {
         };
         self.enter_settings_agent_subpage(SettingsAgentSubpage::CodeMode);
         self.open_agent_codemode_modal_with_path(models_path);
+    }
+
+    /// 在「设置 → AI」内嵌打开 Web 网络搜索配置子页（/web）。
+    pub(crate) fn open_embedded_agent_web(&mut self) {
+        let Some(models_path) = self.agent_models_path() else {
+            self.agent.push_toast("无法定位共享配置目录", true);
+            self.request_redraw();
+            return;
+        };
+        self.enter_settings_agent_subpage(SettingsAgentSubpage::Web);
+        self.open_agent_web_modal_with_path(models_path);
     }
 
     /// 在「设置 → AI」内嵌打开系统提示词与工具暴露审查子页（`/system-prompt`）。

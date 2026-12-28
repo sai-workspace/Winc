@@ -106,6 +106,7 @@ impl App {
                 Some(AgentModal::AcpConfig(st)) => st.status_note = None,
                 Some(AgentModal::PromptConfig(st)) => st.status_note = None,
                 Some(AgentModal::CodeMode(st)) => st.status_note = None,
+                Some(AgentModal::Web(st)) => st.status_note = None,
                 Some(AgentModal::PersonalHub(st)) => st.status_note = None,
                 Some(AgentModal::Btw(st)) => st.status_note = None,
                 Some(AgentModal::Connect(st)) => {
@@ -201,6 +202,10 @@ impl App {
             }
             if matches!(self.agent.modal, Some(AgentModal::CodeMode(_))) {
                 self.save_agent_codemode_modal();
+                return true;
+            }
+            if matches!(self.agent.modal, Some(AgentModal::Web(_))) {
+                self.save_agent_web_modal();
                 return true;
             }
             if matches!(self.agent.modal, Some(AgentModal::Memory(ref st)) if st.editor.is_some()) {

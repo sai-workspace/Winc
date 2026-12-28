@@ -10,6 +10,7 @@ pub mod btw_panel;
 mod child_history;
 mod child_tabs;
 pub mod codemode_panel;
+pub mod web_panel;
 pub mod commands;
 mod execution_mode;
 pub mod completion;

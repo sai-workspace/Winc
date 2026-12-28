@@ -285,6 +285,7 @@ impl Setting {
             | Setting::AgentConnect
             | Setting::AgentPromptConfig
             | Setting::AgentCodeMode
+            | Setting::AgentWebSearch
             | Setting::AgentSystemPrompt
             | Setting::AgentPersonalBots => SettingControl::Button,
         }

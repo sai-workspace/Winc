@@ -481,6 +481,8 @@ pub enum Setting {
     AgentPromptConfig,
     /// 打开 Agent Code Mode 持久 JS 沙箱配置面板（`/codemode`）。
     AgentCodeMode,
+    /// 打开 Agent Web 网络搜索多供应商配置面板（/web）。
+    AgentWebSearch,
     /// 打开当前会话的系统提示词与工具暴露只读审查面板（`/system-prompt`）。
     AgentSystemPrompt,
     /// 在设置框架内嵌管理 Personal Bots、Needs You 收件箱与 Up Next 计划（`/bots`）。

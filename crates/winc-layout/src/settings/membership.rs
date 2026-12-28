@@ -184,6 +184,7 @@ impl Setting {
             | S::AgentConnect
             | S::AgentPromptConfig
             | S::AgentCodeMode
+            | S::AgentWebSearch
             | S::AgentSystemPrompt
             | S::AgentPersonalBots
             | S::AiHeader(_)

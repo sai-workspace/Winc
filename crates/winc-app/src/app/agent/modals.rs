@@ -276,6 +276,7 @@ pub(crate) enum AgentModal {
     AcpConfig(super::acp_panel::AcpConfigModalState),
     PromptConfig(super::prompt_config_panel::PromptConfigModalState),
     CodeMode(super::codemode_panel::CodeModeModalState),
+    Web(super::web_panel::WebModalState),
     ImageViewer(super::image_viewer::ImageViewerState),
     WorkerDetail(super::worker_hud::WorkerDetailModalState),
     Btw(super::btw_panel::BtwModalState),
@@ -686,6 +687,7 @@ impl App {
             Some(AgentModal::AcpConfig(st)) => st.focused_field_mut(),
             Some(AgentModal::PromptConfig(st)) => Some(st.focused_field_mut()),
             Some(AgentModal::CodeMode(st)) if st.yield_focused => Some(&mut st.yield_ms),
+            Some(AgentModal::Web(st)) => Some(st.focused_field_mut()),
             Some(AgentModal::PersonalHub(st)) => st.active_field_mut(),
             Some(AgentModal::Btw(st)) => Some(&mut st.input),
             _ => {

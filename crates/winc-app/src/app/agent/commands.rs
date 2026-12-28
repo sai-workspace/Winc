@@ -80,6 +80,7 @@ impl App {
             "/system-prompt" => self.request_agent_system_prompt(),
             "/prompt-config" | "/prompt" => self.handle_agent_prompt_config_command(rest),
             "/codemode" | "/code-mode" => self.handle_agent_codemode_command(rest),
+            "/web" | "/websearch" | "/web-search" => self.handle_agent_web_command(rest),
             "/bots" | "/bot" => {
                 self.handle_agent_bot_command(rest);
             }
@@ -312,6 +313,18 @@ impl App {
             self.open_agent();
         }
         self.open_agent_codemode_modal();
+    }
+
+    /// 【Winc Agent】【设置页入口】在「设置 → AI」框架内嵌打开 Web 网络搜索配置子页（/web）。
+    pub(crate) fn open_agent_web_from_settings(&mut self) {
+        if self.settings.open {
+            self.open_embedded_agent_web();
+            return;
+        }
+        if !self.agent.open {
+            self.open_agent();
+        }
+        self.open_agent_web_modal();
     }
 
     /// 【Winc Agent】【设置页入口】在「设置 → AI」框架内嵌打开当前会话系统提示词审查子页（`/system-prompt`）。

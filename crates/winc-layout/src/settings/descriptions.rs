@@ -32,6 +32,7 @@ impl Setting {
             Setting::AgentConnect => Some(t!("settings-agent-connect-desc")),
             Setting::AgentPromptConfig => Some(t!("settings-agent-prompt-config-desc")),
             Setting::AgentCodeMode => Some(t!("settings-agent-codemode-desc")),
+            Setting::AgentWebSearch => Some(t!("settings-agent-web-search-desc")),
             Setting::AgentSystemPrompt => Some(t!("settings-agent-system-prompt-desc")),
             Setting::AgentPersonalBots => Some(t!("settings-agent-personal-bots-desc")),
             Setting::SystemTitleBar => Some(t!("settings-system-title-bar-desc")),

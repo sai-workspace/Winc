@@ -132,6 +132,7 @@ fn dialog_target_size(kind: ModalKind) -> (f32, f32) {
         ModalKind::Connect | ModalKind::AcpConfig => (680.0, 584.0),
         ModalKind::PromptConfig => (640.0, 560.0),
         ModalKind::CodeMode => (560.0, 476.0),
+        ModalKind::Web => (640.0, 580.0),
         ModalKind::Jev => (560.0, 546.0),
         ModalKind::Skills => (620.0, 540.0),
         ModalKind::Memory => (740.0, 560.0),

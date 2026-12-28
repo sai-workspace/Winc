@@ -9,6 +9,7 @@
 pub(super) mod acp_config;
 pub(super) mod btw;
 pub(super) mod codemode;
+pub(super) mod web;
 pub(super) mod connect;
 pub(super) mod context_charts;
 pub(super) mod context_detail;
@@ -113,6 +114,7 @@ fn draw_modal_body(app: &mut App, frame: &mut Frame<'_>, modal_kind: ModalKind, 
         ModalKind::AcpConfig => acp_config::draw(app, frame, card),
         ModalKind::PromptConfig => prompt_config::draw(app, frame, card),
         ModalKind::CodeMode => codemode::draw(app, frame, card),
+        ModalKind::Web => web::draw(app, frame, card),
         ModalKind::ImageViewer => image_viewer::draw(app, frame, card),
         ModalKind::WorkerDetail => worker_detail::draw(app, frame, card),
         ModalKind::Btw => btw::draw(app, frame, card),
@@ -176,6 +178,7 @@ pub(super) enum ModalKind {
     AcpConfig,
     PromptConfig,
     CodeMode,
+    Web,
     ImageViewer,
     WorkerDetail,
     Btw,
@@ -197,6 +200,7 @@ fn modal_tag(app: &App) -> Option<ModalKind> {
         AgentModal::AcpConfig(_) => Some(ModalKind::AcpConfig),
         AgentModal::PromptConfig(_) => Some(ModalKind::PromptConfig),
         AgentModal::CodeMode(_) => Some(ModalKind::CodeMode),
+        AgentModal::Web(_) => Some(ModalKind::Web),
         AgentModal::ImageViewer(_) => Some(ModalKind::ImageViewer),
         AgentModal::WorkerDetail(_) => Some(ModalKind::WorkerDetail),
         AgentModal::Btw(_) => Some(ModalKind::Btw),

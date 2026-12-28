@@ -61,6 +61,7 @@ mod agent_v30_connect_magpie;
 mod agent_v30_personal_bots_and_inbox;
 mod agent_v31_steer_fold;
 mod agent_v32_session_delete;
+mod agent_v33_web_config;
 mod editor;
 #[cfg(unix)]
 mod git;

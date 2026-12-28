@@ -258,6 +258,7 @@ pub(super) fn draw_row(
                     | Setting::AgentConnect
                     | Setting::AgentPromptConfig
                     | Setting::AgentCodeMode
+                    | Setting::AgentWebSearch
                     | Setting::AgentSystemPrompt
                     | Setting::AgentPersonalBots
             ) =>
@@ -274,6 +275,7 @@ pub(super) fn draw_row(
                 Setting::AgentConnect => t!("settings-agent-connect-button"),
                 Setting::AgentPromptConfig => t!("settings-agent-prompt-config-button"),
                 Setting::AgentCodeMode => t!("settings-agent-codemode-button"),
+                Setting::AgentWebSearch => t!("settings-agent-web-search-button"),
                 Setting::AgentSystemPrompt => t!("settings-agent-system-prompt-button"),
                 Setting::AgentPersonalBots => t!("settings-agent-personal-bots-button"),
                 _ => "",

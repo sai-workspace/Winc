@@ -236,6 +236,7 @@ impl Setting {
             S::AgentConnect
             | S::AgentPromptConfig
             | S::AgentCodeMode
+            | S::AgentWebSearch
             | S::AgentSystemPrompt
             | S::AgentPersonalBots => return None,
             S::OpenConfig
@@ -523,6 +524,7 @@ impl Setting {
             Setting::AgentConnect => t!("settings-agent-connect"),
             Setting::AgentPromptConfig => t!("settings-agent-prompt-config"),
             Setting::AgentCodeMode => t!("settings-agent-codemode"),
+            Setting::AgentWebSearch => t!("settings-agent-web-search"),
             Setting::AgentSystemPrompt => t!("settings-agent-system-prompt"),
             Setting::AgentPersonalBots => t!("settings-agent-personal-bots"),
             Setting::LatexPath => t!("settings-latex-path"),

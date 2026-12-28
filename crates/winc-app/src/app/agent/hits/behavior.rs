@@ -2,6 +2,7 @@
 
 use super::super::{
     acp_panel::AcpConfigHit, btw_panel::BtwHit, codemode_panel::CodeModeHit, connect::ConnectHit,
+    web_panel::WebHit,
     context_detail::ContextDetailHit, image_viewer::ImageViewerHit, model_picker::ModelPickerHit,
     personal_panel::PersonalHit, prompt_config_panel::PromptConfigHit, subagent_view::ChildViewHit,
     usage_stats::UsageAction,
@@ -72,6 +73,7 @@ impl AgentHit {
                 | Self::PromptConfig(_)
                 | Self::Memory(_)
                 | Self::CodeMode(_)
+                | Self::Web(_)
                 | Self::Personal(_)
                 | Self::ImageViewer(_)
                 | Self::WorkerMerge(_)
@@ -204,6 +206,7 @@ impl AgentHit {
                 | Self::AcpConfig(AcpConfigHit::Field(_))
                 | Self::PromptConfig(PromptConfigHit::Field(_))
                 | Self::CodeMode(CodeModeHit::YieldField)
+                | Self::Web(WebHit::Field(_))
                 | Self::Personal(PersonalHit::CreateBotField)
                 | Self::Btw(BtwHit::Input)
                 | Self::ImageViewer(ImageViewerHit::Stage)
