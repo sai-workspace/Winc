@@ -8,13 +8,14 @@ pub(super) fn height(body: Rect) -> f32 {
     (body.h * 0.34).clamp(205.0, 260.0) + detail
 }
 
-/// 【Winc Agent】【趋势图】按 page 的统计指标把 report 绘制在 frame 的 area 中，仅向 app 登记 clip 内的柱位，无返回值。
+/// 【Winc Agent】【趋势图】按 page 的指标和计数格式 format 在 frame 的 area 中绘制 report，仅向 app 登记 clip 内的柱位，无返回值。
 pub(super) fn draw(
     app: &mut App,
     frame: &mut Frame<'_>,
     area: Rect,
     report: &Report,
     page: &UsagePage,
+    format: TokenFormat,
     clip: Rect,
 ) {
     if area.y >= clip.bottom() || area.bottom() <= clip.y || area.w < 100.0 {
@@ -145,7 +146,7 @@ pub(super) fn draw(
     } else {
         Rect::new(row.x + range_w + 10.0, row.y, row.w - range_w - 10.0, row.h)
     };
-    let value = reading(trend, bucket.totals, detail.w);
+    let value = reading(trend, bucket.totals, detail.w, format);
     label(
         frame,
         detail,
@@ -202,11 +203,11 @@ fn legend(frame: &mut Frame<'_>, p: &Palette, head: Rect, trend: Trend, first: C
     }
 }
 
-/// 【Winc Agent】【趋势读数】按指标 trend、时段合计 v 和可用宽度 width 返回当前时段的详细读数。
-fn reading(trend: Trend, v: Totals, width: f32) -> String {
+/// 【Winc Agent】【趋势读数】按指标 trend、时段合计 v、可用宽度 width 和计数格式 format 返回当前时段的详细读数。
+fn reading(trend: Trend, v: Totals, width: f32, format: TokenFormat) -> String {
     let short = width < 300.0;
     let count = if short { compact } else { grouped };
-    let tokens = token_count::formatter(winc_i18n::locale(), short);
+    let tokens = format.formatter(short);
     match trend {
         Trend::Tokens => {
             let mut text = format!(

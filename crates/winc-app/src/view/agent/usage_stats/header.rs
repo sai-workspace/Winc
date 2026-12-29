@@ -3,20 +3,26 @@
 use super::*;
 use crate::view::{ButtonRole, draw_action_button};
 
-/// 【Winc Agent】【固定页头】在 app 的 column 顶部按 page 和 report 绘制时段与操作到 frame，返回可滚动正文范围。
+/// 【Winc Agent】【固定页头】在 app 的 column 顶部按 page、report 和单位 unit 绘制筛选控件到 frame，返回可滚动正文范围。
 pub(super) fn draw(
     app: &mut App,
     frame: &mut Frame<'_>,
     column: Rect,
     page: &UsagePage,
     report: Option<&Report>,
+    unit: TokenUnit,
 ) -> Rect {
     let palette = app.palette.clone();
     let p = &*palette;
     let head = Rect::new(column.x, column.y, column.w, 30.0);
+    let title_text = t!("agent-usage-title");
+    let title_font = Font::ui(app.fonts.ui + 3.0).bold();
+    let title_w = frame.measure(title_font, title_text).ceil();
+    let unit_x = head.x + title_w + 10.0;
+    let unit_w = head.w.min(94.0);
     let back_text = t!("agent-usage-back");
     let back_w = ui::action_button_w(app, frame, back_text, 74.0);
-    let icon = head.w < back_w + 113.0;
+    let icon = unit_x + unit_w + 8.0 + 32.0 + back_w > head.right();
     let w = if icon { 26.0 } else { back_w };
     let back = Rect::new(head.right() - w, head.y + 2.0, w, 26.0);
     let refresh = Rect::new(back.x - 32.0, back.y, 26.0, 26.0);
@@ -43,18 +49,47 @@ pub(super) fn draw(
         if hot { p.text } else { p.text_muted },
         refresh,
     );
-    let title = Rect::new(head.x, head.y, refresh.x - head.x - 4.0, head.h);
+    let title = Rect::new(
+        head.x,
+        head.y,
+        title_w.min(refresh.x - head.x - 4.0),
+        head.h,
+    );
     label(
         frame,
         title,
-        t!("agent-usage-title"),
-        Font::ui(app.fonts.ui + 3.0).bold(),
+        title_text,
+        title_font,
         p.text,
         Align::Left,
         column,
     );
 
-    // 2. 【Winc Agent】【时间筛选】使用快照内的实际区间，窄栏将时段控件换到下一行
+    // 2. 【Winc Agent】【单位切换】先给返回和刷新留出空间，极窄时将单位移至时段下方
+    let units = [
+        (UsageAction::Unit(TokenUnit::Chinese), "万/亿"),
+        (UsageAction::Unit(TokenUnit::International), "K/M"),
+    ];
+    let selector = if head.w >= 540.0 && unit_x + unit_w + 12.0 <= refresh.x - 256.0 {
+        Rect::new(refresh.x - 256.0, head.y + 1.0, 240.0, 28.0)
+    } else {
+        Rect::new(column.x, head.bottom() + 28.0, column.w.min(284.0), 28.0)
+    };
+    let unit_rect = if unit_x + unit_w + 8.0 <= refresh.x {
+        Rect::new(unit_x, head.y + 2.0, unit_w, 26.0)
+    } else {
+        Rect::new(head.x, selector.bottom() + 6.0, unit_w, 26.0)
+    };
+    segments(
+        app,
+        frame,
+        unit_rect,
+        &units,
+        UsageAction::Unit(unit),
+        column,
+    );
+
+    // 3. 【Winc Agent】【时间筛选】使用快照内的实际区间，窄栏将时段控件换到下一行
     let periods = [
         t!("agent-usage-today"),
         t!("agent-usage-week"),
@@ -81,12 +116,6 @@ pub(super) fn draw(
         |dates| format!("{source}  ·  {dates}"),
     );
     let font = Font::ui(12.0);
-    let on_right = column.w >= 540.0;
-    let selector = if on_right {
-        Rect::new(refresh.x - 256.0, head.y + 1.0, 240.0, 28.0)
-    } else {
-        Rect::new(column.x, head.bottom() + 28.0, column.w.min(284.0), 28.0)
-    };
     let sub = Rect::new(column.x, head.bottom() + 1.0, column.w, 21.0);
     let caption = if frame.measure(font, &caption) <= sub.w {
         &caption
@@ -102,7 +131,7 @@ pub(super) fn draw(
         UsageAction::Period(page.period),
         column,
     );
-    let mut y = selector.bottom().max(sub.bottom()) + 12.0;
+    let mut y = selector.bottom().max(sub.bottom()).max(unit_rect.bottom()) + 12.0;
     let mut notes = Vec::new();
     if let Some(data) = &page.loader.snapshot {
         if page.loader.loading() {

@@ -19,13 +19,14 @@ fn columns(width: f32) -> usize {
     }
 }
 
-/// 【Winc Agent】【用量总览】以合计值 v 和趋势 trend 在 frame 的 area 内绘制指标，向 app 登记 clip 内的交互区域，无返回值。
+/// 【Winc Agent】【用量总览】按合计值 v、趋势 trend 和计数格式 format 在 frame 的 area 内绘制指标，向 app 登记 clip 内的热区，无返回值。
 pub(super) fn draw(
     app: &mut App,
     frame: &mut Frame<'_>,
     area: Rect,
     v: Totals,
     trend: Trend,
+    format: TokenFormat,
     clip: Rect,
 ) {
     if area.bottom() <= clip.y {
@@ -43,7 +44,7 @@ pub(super) fn draw(
     } else {
         t!("agent-usage-priced", count = grouped(v.priced))
     };
-    let tokens = token_count::formatter(winc_i18n::locale(), true);
+    let tokens = format.formatter(true);
     let input = format!("{} {}", t!("agent-usage-input"), tokens(v.input));
     let output = format!("{} {}", t!("agent-usage-output"), tokens(v.output));
     let pair = format!("{input}   {output}");

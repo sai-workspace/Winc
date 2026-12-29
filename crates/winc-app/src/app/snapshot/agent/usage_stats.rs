@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use winc_agent::usage_stats::Period;
+use winc_config::TokenUnit;
 use winit::keyboard::{Key, NamedKey};
 
 use super::*;
@@ -214,6 +215,74 @@ fn use_page(app: &mut App, action: UsageAction) {
     assert!(app.agent.modal.is_none() && app.hits.agent.modal_card.is_none());
 }
 
+/// 【Winc Agent】【单位切换】无参数，验证选择单位只改变显示，重开页面后沿用已保存的选择，无返回值。
+#[test]
+fn usage_stats_unit_switch_preserves_report_and_saves_preference() {
+    let dir = sample_folder("usage-units");
+    let root = dir.join("sessions");
+    let path = dir.join("config.json");
+    populate(&root);
+    let mut app = app_with(&dir, false);
+    open_agent_for_test(&mut app);
+    app.store.config_path = Some(path.clone());
+    app.set_agent_workspace_mode(true);
+    app.open_agent_usage_stats();
+    app.agent.workspace_ui.usage.as_mut().unwrap().root = Some(root);
+    app.refresh_agent_usage();
+    settle(&mut app);
+    paint(&mut app);
+
+    // 1. 【Winc Agent】【显示单位】切换时保留时段和柱位，重复点击不再写入配置
+    assert_eq!(app.config.agent_usage_unit, None);
+    use_page(&mut app, UsageAction::Period(Period::Week));
+    use_page(&mut app, UsageAction::Bucket(3));
+    let totals = |app: &App| {
+        panel(app)
+            .loader
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .report(Period::Week)
+            .totals
+    };
+    let before = totals(&app);
+    let intl = UsageAction::Unit(TokenUnit::International);
+    let chinese = UsageAction::Unit(TokenUnit::Chinese);
+    assert!(AgentHit::Usage(intl).has_tooltip() && AgentHit::Usage(chinese).has_tooltip());
+    use_page(&mut app, intl);
+    let revision = app.store.config_rev;
+    use_page(&mut app, intl);
+    assert_eq!(app.store.config_rev, revision);
+    assert_eq!(app.config.agent_usage_unit, Some(TokenUnit::International));
+    assert_eq!(
+        Config::load_from(&path).0.agent_usage_unit,
+        app.config.agent_usage_unit
+    );
+    assert_eq!(panel(&app).period, Period::Week);
+    assert_eq!(panel(&app).selected, Some(3));
+    assert!(!panel(&app).loader.loading());
+    assert_eq!(totals(&app), before);
+    app.on_mouse_move(2.0, 2.0);
+    shoot_if_asked(&mut app, "usage-international");
+
+    // 2. 【Winc Agent】【显示单位】分组、展开行和滚动位置均保持不变，重开时从配置恢复
+    use_page(&mut app, UsageAction::Trend(Trend::Cache));
+    use_page(&mut app, UsageAction::Group(GroupBy::Provider));
+    use_page(&mut app, UsageAction::Expand(2));
+    let scroll = panel(&app).scroll;
+    use_page(&mut app, chinese);
+    assert_eq!(panel(&app).trend, Trend::Cache);
+    assert_eq!(panel(&app).group, GroupBy::Provider);
+    assert_eq!(panel(&app).expanded, Some(2));
+    assert_eq!(panel(&app).scroll, scroll);
+    use_page(&mut app, UsageAction::Back);
+    app.config = Config::load_from(&path).0;
+    app.open_agent_usage_stats();
+    paint(&mut app);
+    assert_eq!(app.config.agent_usage_unit, Some(TokenUnit::Chinese));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 【Winc Agent】【分组趋势】无参数，检查图表切换、分组明细、侧栏独立操作和离开页面后的焦点，无返回值。
 #[test]
 fn usage_stats_rail_groups_trends_and_keeps_the_draft() {
@@ -400,6 +469,9 @@ fn usage_stats_dock_scrollbar_and_small_workspace() {
     settle(&mut app);
     paint(&mut app);
     use_page(&mut app, UsageAction::Period(Period::Week));
+    use_page(&mut app, UsageAction::Unit(TokenUnit::International));
+    assert_eq!(app.config.agent_usage_unit, Some(TokenUnit::International));
+    app.on_mouse_move(2.0, 2.0);
     shoot_if_asked(&mut app, "usage-tiny");
     // 3. 【Winc Agent】【窄屏读数】滚动到趋势区后可切换缓存指标并查看时段读数
     assert!(app.handle_usage_key(&Key::Named(NamedKey::PageDown), false));

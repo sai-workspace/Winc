@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use winc_agent::usage_stats::{Group, Period, Report, Totals, UsageLoader};
+use winc_config::TokenUnit;
 use winit::keyboard::{Key, NamedKey};
 
 use super::connect::store_path::resolve_winc_launch_storage_paths;
@@ -67,6 +68,7 @@ impl GroupBy {
 pub(crate) enum UsageAction {
     Back,
     Refresh,
+    Unit(TokenUnit),
     Period(Period),
     Trend(Trend),
     Bucket(usize),
@@ -146,6 +148,12 @@ impl App {
         match action {
             UsageAction::Back => self.close_agent_usage(),
             UsageAction::Refresh => self.refresh_agent_usage(),
+            UsageAction::Unit(unit) => {
+                if self.config.agent_usage_unit != Some(unit) {
+                    self.config.agent_usage_unit = Some(unit);
+                    self.save_config();
+                }
+            }
             UsageAction::Period(period) if period != page.period => {
                 page.period = period;
                 page.selected = None;

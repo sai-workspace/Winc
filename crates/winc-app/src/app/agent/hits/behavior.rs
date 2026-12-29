@@ -113,7 +113,12 @@ impl AgentHit {
                 | Self::PickerContextCustomToggle
                 | Self::InspectorCopy
                 | Self::HeaderNewThread
-                | Self::Usage(UsageAction::Refresh | UsageAction::Back | UsageAction::Expand(_))
+                | Self::Usage(
+                    UsageAction::Refresh
+                        | UsageAction::Back
+                        | UsageAction::Unit(_)
+                        | UsageAction::Expand(_)
+                )
                 | Self::HeaderGoal
                 | Self::GoalTurnBadge(_)
                 | Self::Workspace(_)

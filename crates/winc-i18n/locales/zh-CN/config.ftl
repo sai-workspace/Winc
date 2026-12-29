@@ -50,6 +50,7 @@ config-forge-invalid = { $name } 的值只能是 github、gitlab、bitbucket、g
 config-proxy-invalid = { $name } 不是有效的代理地址，未使用
 config-ai-protocol-invalid = { $name } 的值只能是 chatCompletions、responses、messages 或 interactions，已忽略
 config-ai-header-invalid = { $name } 不是有效的请求头，已忽略
+config-agent-usage-unit-invalid = { $name } 只支持 chinese 或 international，已忽略该设置
 config-log-placement-invalid = { $name } 的值只能是 panel 或 editor，已忽略
 config-auto-save-invalid = { $name } 的值只能是 off、onFocusChange 或 afterDelay，已忽略
 config-drop-folder-invalid = { $name } 的值只能是 ask、add 或 open，已忽略

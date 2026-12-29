@@ -344,6 +344,15 @@ impl PullMode {
     }
 }
 
+/// 【Winc Agent】【用量单位】统计页面缩写 Token 数量时使用的进位方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenUnit {
+    /// 每四位进位，显示万、亿等单位。
+    Chinese,
+    /// 每三位进位，显示 K、M、B 等单位。
+    International,
+}
+
 /// 调用模型的接口协议：请求的路径、认证的请求头、请求和响应的写法都随协议而定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AiProtocol {

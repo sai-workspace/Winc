@@ -634,6 +634,8 @@ pub struct Config {
     pub agent_bridge_winc_ai: Option<bool>,
     /// Agent 默认后端（如 `builtin` / `agy` / `codex` / `claude`）。
     pub agent_backend: Option<String>,
+    /// 用量统计页的 Token 显示单位，未选择时跟随界面语言。
+    pub agent_usage_unit: Option<TokenUnit>,
     /// 语言服务器的代码操作、悬停提示等。
     /// 是否启用语言服务器。没有写明时，有插件或设置提供服务器即启用。
     pub lsp_enabled: Option<bool>,

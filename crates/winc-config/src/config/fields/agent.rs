@@ -9,6 +9,27 @@ pub(super) const AGENT: &[Field] = &[
     bool_field!("autoAttachActive", agent_auto_attach_active),
     bool_field!("bridgeWincAi", agent_bridge_winc_ai),
     string_field!("backend", agent_backend),
+    Field {
+        key: "usageUnit",
+        hint: Hint::String,
+        read: |config, value, name, problems| {
+            config.agent_usage_unit = match value.as_str() {
+                Some("chinese") => Some(TokenUnit::Chinese),
+                Some("international") => Some(TokenUnit::International),
+                _ => {
+                    problems.push(t!("config-agent-usage-unit-invalid", name = name));
+                    None
+                }
+            };
+        },
+        write: |config| {
+            let unit = match config.agent_usage_unit? {
+                TokenUnit::Chinese => "chinese",
+                TokenUnit::International => "international",
+            };
+            Some(Json::String(unit.to_owned()))
+        },
+    },
 ];
 
 impl Config {

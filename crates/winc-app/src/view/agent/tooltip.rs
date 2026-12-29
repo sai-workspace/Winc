@@ -6,6 +6,7 @@ use cpui_render::Rect;
 use crate::app::agent::AgentHit;
 use crate::app::agent::usage_stats::UsageAction;
 use crate::app::{App, Hover};
+use winc_config::TokenUnit;
 use winc_keymap::Action;
 use winc_layout::with_key;
 
@@ -283,6 +284,12 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         }
         AgentHit::Usage(UsageAction::Refresh) => winc_i18n::t!("agent-usage-refresh").to_owned(),
         AgentHit::Usage(UsageAction::Back) => winc_i18n::t!("agent-usage-back-tip").to_owned(),
+        AgentHit::Usage(UsageAction::Unit(TokenUnit::Chinese)) => {
+            winc_i18n::t!("agent-usage-unit-chinese").to_owned()
+        }
+        AgentHit::Usage(UsageAction::Unit(TokenUnit::International)) => {
+            winc_i18n::t!("agent-usage-unit-international").to_owned()
+        }
         AgentHit::Usage(UsageAction::Expand(index)) => {
             let page = app.agent.workspace_ui.usage.as_ref()?;
             let report = page.loader.snapshot.as_ref()?.report(page.period);

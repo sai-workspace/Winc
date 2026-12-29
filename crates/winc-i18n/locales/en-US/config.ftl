@@ -50,6 +50,7 @@ config-forge-invalid = { $name } can only be github, gitlab, bitbucket, gitea or
 config-proxy-invalid = { $name } is not a valid proxy address; not used
 config-ai-protocol-invalid = { $name } must be chatCompletions, responses, messages, or interactions; ignored
 config-ai-header-invalid = { $name } is not a valid request header; ignored
+config-agent-usage-unit-invalid = Ignored { $name } because it must be chinese or international
 config-log-placement-invalid = { $name } must be panel or editor; ignored
 config-auto-save-invalid = { $name } must be off, onFocusChange, or afterDelay; ignored
 config-drop-folder-invalid = { $name } must be ask, add, or open; ignored

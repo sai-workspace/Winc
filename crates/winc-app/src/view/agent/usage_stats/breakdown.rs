@@ -10,6 +10,7 @@ const HEAD_H: f32 = 27.0;
 const NOTE_H: f32 = 19.0;
 
 pub(super) struct Layout {
+    format: TokenFormat,
     count: usize,
     row_h: f32,
     columns: usize,
@@ -20,12 +21,13 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    /// 【Winc Agent】【明细排版】按宽度 width、分组 page 和报表 report 在 frame 中测量行高与说明文字，返回布局。
+    /// 【Winc Agent】【明细排版】按宽度 width、分组 page 和报表 report 在 frame 中测量行高与说明文字，返回含计数格式 format 的布局。
     pub(super) fn new(
         frame: &mut Frame<'_>,
         width: f32,
         page: &UsagePage,
         report: &Report,
+        format: TokenFormat,
     ) -> Self {
         let count = page.group.rows(report).len();
         let expanded = page.expanded.filter(|&i| i < count);
@@ -38,6 +40,7 @@ impl Layout {
         };
         let small = width < 440.0;
         Self {
+            format,
             count,
             row_h: if small { 68.0 } else { 48.0 },
             columns,
@@ -132,7 +135,7 @@ impl Layout {
                 Align::Left,
                 clip,
             );
-            cells.numbers(frame, p, None, clip);
+            cells.numbers(frame, p, None, self.format, clip);
             divider(frame, p, header, clip);
         }
         // 1. 【Winc Agent】【可见行】折叠行与展开区分别裁剪，展开区不会误触下一个模型
@@ -167,7 +170,7 @@ impl Layout {
                 } else {
                     Some(group.totals.tokens() as f32 / report.totals.tokens() as f32)
                 };
-                draw_row(frame, p, row, group, share, clip);
+                draw_row(frame, p, row, group, share, self.format, clip);
             }
             if open {
                 let extra = Rect::new(area.x, y, area.w, self.extra);
@@ -277,12 +280,13 @@ impl Cells {
         Self { name, values }
     }
 
-    /// 【Winc Agent】【数字列】按 data 中的用量和占比绘制数据或列头，使用 frame、主题 p 和裁剪区域 clip，无返回值。
+    /// 【Winc Agent】【数字列】按计数格式 format 在 frame 中绘制 data 的用量和占比或列头，使用主题 p 和裁剪区域 clip，无返回值。
     fn numbers(
         &self,
         frame: &mut Frame<'_>,
         p: &Palette,
         data: Option<(Totals, Option<f32>)>,
+        format: TokenFormat,
         clip: Rect,
     ) {
         let [calls, tokens, share, cost] = self.values;
@@ -302,7 +306,7 @@ impl Cells {
         } else {
             grouped(v.calls)
         };
-        let format_tokens = token_count::formatter(winc_i18n::locale(), tokens.w < 86.0);
+        let format_tokens = format.formatter(tokens.w < 86.0);
         print(calls, &calls_text, p.text_muted);
         print(tokens, &format_tokens(v.tokens()), p.text);
         print(cost, &v.cost(), p.text);
@@ -324,13 +328,14 @@ impl Cells {
     }
 }
 
-/// 【Winc Agent】【分组名称】按 group 和用量占比 share 在 frame 的 row 内绘制名称及数字，使用主题 p 和裁剪范围 clip，无返回值。
+/// 【Winc Agent】【分组名称】按 group、占比 share 和计数格式 format 在 frame 的 row 内绘制名称及数字，使用主题 p 和裁剪范围 clip，无返回值。
 fn draw_row(
     frame: &mut Frame<'_>,
     p: &Palette,
     row: Rect,
     group: &Group,
     share: Option<f32>,
+    format: TokenFormat,
     clip: Rect,
 ) {
     let cells = Cells::new(row);
@@ -366,5 +371,5 @@ fn draw_row(
             clip,
         );
     }
-    cells.numbers(frame, p, Some((group.totals, share)), clip);
+    cells.numbers(frame, p, Some((group.totals, share)), format, clip);
 }

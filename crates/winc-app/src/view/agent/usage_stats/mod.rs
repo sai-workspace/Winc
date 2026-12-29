@@ -7,7 +7,9 @@ mod header;
 mod token_count;
 
 use cpui_render::{Color, Font, Frame, Rect};
+use token_count::TokenFormat;
 use winc_agent::usage_stats::{Period, Report, Totals, compact, grouped};
+use winc_config::TokenUnit;
 use winc_i18n::t;
 use winc_theme::{Palette, SCROLLBAR_THUMB};
 
@@ -40,7 +42,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect, page: &mut 
         .snapshot
         .as_ref()
         .map(|data| data.report(page.period));
-    let body = header::draw(app, frame, column, page, report);
+    let format = TokenFormat::new(winc_i18n::locale(), app.config.agent_usage_unit);
+    let body = header::draw(app, frame, column, page, report, format.unit);
     page.viewport = body.h;
     let Some(report) = report.filter(|report| report.totals.calls > 0) else {
         page.scroll = 0.0;
@@ -54,7 +57,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect, page: &mut 
     // 2. 【Winc Agent】【页面布局】按分组及展开行计算总高度，缩放窗口或更换分组后约束偏移
     let metrics_h = cards::height(body.w);
     let chart_h = chart::height(body);
-    let table = breakdown::Layout::new(frame, body.w, page, report);
+    let table = breakdown::Layout::new(frame, body.w, page, report, format);
     let before_table = metrics_h + 14.0 + chart_h + 16.0;
     let total = before_table + table.height();
     page.max_scroll = (total - body.h).max(0.0);
@@ -71,8 +74,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect, page: &mut 
     let graph = Rect::new(body.x, metrics.bottom() + 14.0, body.w, chart_h);
     let rows = Rect::new(body.x, y + before_table, body.w, table.height());
     frame.within(body, |frame| {
-        cards::draw(app, frame, metrics, report.totals, page.trend, body);
-        chart::draw(app, frame, graph, report, page, body);
+        cards::draw(app, frame, metrics, report.totals, page.trend, format, body);
+        chart::draw(app, frame, graph, report, page, format, body);
         table.draw(app, frame, rows, report, page, body);
     });
     // 3. 【Winc Agent】【页面滚动】复用主区滚动条，保留时间线和子会话原来的阅读位置

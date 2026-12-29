@@ -158,6 +158,22 @@ fn agent_config_round_trip() {
     assert!(!restored.is_set("agent.autoAttachActive"));
 }
 
+/// 【Winc Agent】【用量单位】无参数，验证两种单位可写回，未配置或无效时跟随界面语言，无返回值。
+#[test]
+fn agent_usage_unit_round_trip() {
+    let mut config = Config::default();
+    assert!(!config.is_set("agent.usageUnit"));
+    for unit in [TokenUnit::Chinese, TokenUnit::International] {
+        config.agent_usage_unit = Some(unit);
+        let (parsed, problems) = Config::parse(&config.to_json());
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(parsed.agent_usage_unit, Some(unit));
+    }
+    let (parsed, problems) = Config::parse(r#"{"agent":{"usageUnit":"unknown"}}"#);
+    assert_eq!(parsed.agent_usage_unit, None);
+    assert_eq!(problems.len(), 1);
+}
+
 /// 代理地址：协议省略时补上 HTTP 并且必须写端口，末尾可以带 `/`；无效的地址留在配置中供修改，
 /// 报告的问题不带地址本身。
 #[test]
