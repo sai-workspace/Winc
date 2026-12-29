@@ -44,6 +44,14 @@ impl Winc {
                 self.sync_plugin_grants(*from);
                 false
             }
+            Request::RiskFeedLoaded(from) => {
+                for slot in &mut self.windows {
+                    if Some(slot.key) != *from {
+                        slot.app.refresh_plugins();
+                    }
+                }
+                false
+            }
             Request::PluginMessage(message) => {
                 self.deliver_plugin_message(message);
                 false
@@ -348,6 +356,7 @@ impl Winc {
                     Request::Recent(..)
                     | Request::LspProjectsExcluded(..)
                     | Request::PluginGrantsChanged(..)
+                    | Request::RiskFeedLoaded(..)
                     | Request::RestartCodePlugin(..)
                     | Request::ProgramsInstalled(..)
                     | Request::Moved(..)

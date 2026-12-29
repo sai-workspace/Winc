@@ -83,6 +83,8 @@ pub enum Hover {
     GitPanel(git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿（上下拖动可调整大纲的高度）。
     OutlineDivider,
+    /// 文件视图中「已打开」标题行的上沿（上下拖动可调整高度）。
+    OpenEditorsDivider,
     /// 文件树下方第几个插件收缩栏的标题行。
     Section(usize),
     /// 第几个插件收缩栏的上沿（上下拖动可调整它的高度）。
@@ -188,13 +190,17 @@ impl Hover {
             self,
             Hover::TreeTool(_)
                 | Hover::TerminalHeader(
-                    terminal::HeaderHit::Position
+                    terminal::HeaderHit::New
+                        | terminal::HeaderHit::Tab(_)
+                        | terminal::HeaderHit::Pane(..)
+                        | terminal::HeaderHit::More
+                        | terminal::HeaderHit::OutlineFold
+                        | terminal::HeaderHit::AuxClose(_)
                         | terminal::HeaderHit::SearchDialog
                         | terminal::HeaderHit::Maximize
-                        | terminal::HeaderHit::Editor
                         | terminal::HeaderHit::Panel
                         | terminal::HeaderHit::Split
-                        | terminal::HeaderHit::ShellMenu
+                        | terminal::HeaderHit::TerminalPicker
                         | terminal::HeaderHit::Find(_)
                         | terminal::HeaderHit::Hide
                         | terminal::HeaderHit::Run(_),
@@ -276,7 +282,8 @@ impl Hover {
                 )
                 | Hover::RowAction(..)
                 | Hover::SearchDialog(
-                    workspace::search_dialog::DialogPart::Option(_)
+                    workspace::search_dialog::DialogPart::History
+                        | workspace::search_dialog::DialogPart::Option(_)
                         | workspace::search_dialog::DialogPart::MaskToggle
                         | workspace::search_dialog::DialogPart::Ignored
                         | workspace::search_dialog::DialogPart::Dock
@@ -329,6 +336,7 @@ impl Hover {
                         | PickerPart::Push
                         | PickerPart::Fetch
                         | PickerPart::ConfigureShortcut(_)
+                        | PickerPart::RemoveBookmarks(_)
                 )
                 | Hover::Combined(
                     git::combined::CombinedHit::OpenFile(_)

@@ -37,6 +37,7 @@ mod release_notes;
 mod shell_command;
 mod shell_integration;
 mod system;
+mod telemetry;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod trash;
 #[cfg(not(target_os = "macos"))]
@@ -71,6 +72,7 @@ use winc::{Envelope, Winc};
 ///
 /// 无需窗口的情形（输出用法或版本、把目标交给已在运行的 winc、参数有误）直接返回或退出进程。
 pub fn run() {
+    telemetry::note_process_start();
     // 作为 `git`、`ssh` 的 askpass 程序启动时不创建窗口。
     if let Some(code) = askpass::helper() {
         std::process::exit(code);
@@ -211,7 +213,7 @@ pub fn run() {
         std::process::exit(1);
     }
     let failed = shell_command::report_unreadable(&mut args);
-    if failed && args.targets.is_empty() {
+    if failed && args.targets.is_empty() && !args.stdin && args.diffs.is_empty() {
         std::process::exit(1);
     }
     let owner = std::env::var_os(app::terminal::TERMINAL_ENV).filter(|_| {
@@ -495,6 +497,7 @@ pub fn run() {
         if app.store.state_path.is_some() {
             app.note_version();
             app.note_language_plugins();
+            app.check_recent_paths();
         }
         // 从命令行打开的目录和文件同样记入「最近打开」。
         app.remember_workspace();

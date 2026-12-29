@@ -31,10 +31,10 @@ impl App {
         {
             return Some(*selected == Some(i));
         }
-        if let (Some(MenuTarget::PageSelect(_, _, _, selected)), MenuCommand::PageOption(i)) =
+        if let (Some(MenuTarget::PageSelect(_, _, _, _, selected)), MenuCommand::PageOption(i)) =
             (target, command)
         {
-            return Some(selected.map(usize::from) == Some(i));
+            return selected.map(|selected| usize::from(selected) == i);
         }
         if let Some(&MenuTarget::MarkdownBlock(element, _)) = target {
             return match command {
@@ -150,13 +150,34 @@ impl App {
             return Some(self.state.commit_fix);
         }
         if command == MenuCommand::ToggleOpenEditors {
-            return Some(self.panels.open_editors.visible);
+            return Some(self.open_editors_enabled());
+        }
+        if command == MenuCommand::ToggleHiddenFiles {
+            return Some(!self.state.hide_hidden_files);
         }
         if command == MenuCommand::ToggleOutlineSection {
             return Some(self.config.outline != Some(false));
         }
         if command == MenuCommand::TerminalMaximize {
-            return Some(self.terminal.dock(self.terminal_action_dock()).maximized);
+            let dock = match &self.overlays.context_menu {
+                Some(ContextMenu {
+                    target: MenuTarget::TerminalMore(dock, _),
+                    ..
+                }) => *dock,
+                _ => self.terminal_action_dock(),
+            };
+            return Some(self.terminal.dock(dock).maximized);
+        }
+        if let MenuCommand::PickTerminal(index, pane) = command {
+            let active = !self.aux_tab_shown_in_group(self.terminal.group_at)
+                && self.terminal.active == index
+                && pane.is_none_or(|at| {
+                    self.terminal
+                        .tabs
+                        .get(index)
+                        .is_some_and(|tab| tab.pane_at() == at)
+                });
+            return Some(active);
         }
         if command == MenuCommand::MarkdownLineNumbers {
             return Some(self.markdown_line_numbers_on());
@@ -219,14 +240,15 @@ impl App {
         let configured = configured.as_deref();
         Some(match command {
             MenuCommand::PickSearchHistory(index) => {
-                let current = match target {
-                    Some(MenuTarget::SearchHistory(true)) => self.panels.global.query.text(),
-                    _ => self.bars.find.input.text(),
+                let Some(MenuTarget::SearchHistory(source, queries)) = target else {
+                    return None;
                 };
-                self.state
-                    .search_history
-                    .get(index)
-                    .is_some_and(|q| q == current)
+                let current = match source {
+                    SearchHistorySource::FindBar => self.bars.find.input.text(),
+                    SearchHistorySource::Panel => self.panels.global.query.text(),
+                    SearchHistorySource::Dialog => self.search_dialog.query.text(),
+                };
+                queries.get(index).is_some_and(|q| q == current)
             }
             MenuCommand::PluginPick(index) => return self.discover_checked(index),
             MenuCommand::SkipOnSave(i) => self.editor.languages().get(i).is_some_and(|l| {
@@ -360,6 +382,20 @@ impl App {
             MenuCommand::ToggleOutline => self.config.outline != Some(false),
             MenuCommand::OutlinePosition(position) => {
                 self.config.outline_position.unwrap_or_default() == position
+            }
+            MenuCommand::OpenEditorsPosition(position) => {
+                self.config.open_editors_position.unwrap_or_default() == position
+            }
+            MenuCommand::FilesEncoding(i) => {
+                let current = self
+                    .config
+                    .files_encoding
+                    .as_deref()
+                    .and_then(winc_editor::Encoding::from_key)
+                    .unwrap_or(winc_editor::Encoding::Utf8);
+                winc_editor::encoding::CHOICES
+                    .get(i)
+                    .is_some_and(|(enc, _)| *enc == current)
             }
             MenuCommand::TerminalPosition(right) => self.terminal_right() == right,
             MenuCommand::TerminalTabPosition(right) => {

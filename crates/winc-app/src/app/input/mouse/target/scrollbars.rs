@@ -1,6 +1,7 @@
 //! 【鼠标】【命中测试】识别可拖动的滚动条和滑块位置。
 
 use super::*;
+use crate::app::diff::DIFF_HSCROLL;
 
 impl App {
     /// 鼠标在结果列表 `bar` 的滚动条上时返回它，见 [`Self::list_scrollbar_grab`]。
@@ -33,12 +34,17 @@ impl App {
         if self.plugins.is_some()
             && let Some(doc) = self.page_at(x, y).or_else(|| self.docked_page_at(x, y))
         {
+            let popover = self.hits.page_popover_at(x, y).map(|(rect, _)| rect);
             let (revision, view, ..) = self.page_hit_stamp(doc);
             return self
                 .preview
                 .pages
                 .bars(doc, revision, view)
-                .find(|b| b.clip.contains(x, y) && x >= b.track.right() - SCROLLBAR_HIT)
+                .find(|b| {
+                    b.clip.contains(x, y)
+                        && x >= b.track.right() - SCROLLBAR_HIT
+                        && popover.is_none_or(|pop| pop.contains(b.clip.x + 1.0, b.clip.y + 1.0))
+                })
                 .map(|b| (b.bar, grab(y, b.thumb.y, b.thumb.h)));
         }
         // 搜索视图的结果列表与文件树占用侧栏中的同一区域，先判断结果列表。
@@ -66,6 +72,15 @@ impl App {
                 let content = self.git.log.branches_max + list.h;
                 let thumb = scrollbar_thumb(list, self.git.log.branches_scroll, content)?;
                 return Some((Scrollbar::LogBranches, grab(y, thumb.y, thumb.h)));
+            }
+        }
+        // 已打开的编辑器列表。
+        if self.open_editors_shown() {
+            let list = self.open_editors_list();
+            if list.contains(x, y) && x >= list.right() - SCROLLBAR_HIT {
+                let content = self.open_editors_max_scroll() + list.h;
+                let thumb = scrollbar_thumb(list, self.panels.open_editors.scroll, content)?;
+                return Some((Scrollbar::OpenEditors, grab(y, thumb.y, thumb.h)));
             }
         }
         // 大纲的符号列表。

@@ -57,10 +57,12 @@ pub struct PlaceState {
     pub behind: u32,
     /// 未提交的更改数。
     pub changes: usize,
+    /// 状态被截断时，文件数只表示下限。
+    pub truncated: bool,
 }
 
 impl PlaceState {
-    fn of(status: &Status) -> PlaceState {
+    pub(super) fn of(status: &Status) -> PlaceState {
         let head = status.head.as_ref().map(|head| match head {
             Head::Branch(name) => name.clone(),
             Head::Detached(oid) => t!("git-worktree-detached", oid = oid.as_str()),
@@ -69,14 +71,15 @@ impl PlaceState {
             head,
             ahead: status.ahead,
             behind: status.behind,
-            changes: status.entries.len(),
+            changes: status.entries.len().saturating_sub(status.recreated),
+            truncated: status.truncated,
         }
     }
 }
 
 /// 离开一个仓库时记下的内容，见 `GitState::kept`。
 pub(super) struct KeptRefs {
-    pub(super) branches: Vec<Branch>,
+    pub(super) branches: Arc<Vec<Branch>>,
     pub(super) tags: Vec<String>,
     pub(super) stashes: Vec<Stash>,
     pub(super) worktrees: Vec<Worktree>,

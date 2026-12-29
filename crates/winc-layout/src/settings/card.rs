@@ -202,7 +202,9 @@ impl SettingsLayout {
             avail_w
         };
         let x = body.x + ((body.w - group_w) / 2.0).round();
-        let mut y = body.y - super::drawn_scroll(scroll);
+        // 布局与内容高度使用同一像素偏移，避免小数滚动量改变滚动上限。
+        let drawn = super::drawn_scroll(scroll);
+        let mut y = body.y - drawn;
         let mut groups = Vec::new();
         let mut headings = Vec::new();
         let mut separators = Vec::new();
@@ -251,7 +253,7 @@ impl SettingsLayout {
                 };
             }
             plugin_split = Some(res.split);
-            y = body.y + plugins::PLUGIN_TAB_BAR_H + 14.0 - super::drawn_scroll(scroll);
+            y = body.y + plugins::PLUGIN_TAB_BAR_H + 14.0 - drawn;
         }
 
         let sections = if searching {
@@ -370,7 +372,7 @@ impl SettingsLayout {
             rows,
             plugin_split,
             footer,
-            content_h: y + scroll - body.y + SETTINGS_BOTTOM,
+            content_h: y + drawn - body.y + SETTINGS_BOTTOM,
         }
     }
 

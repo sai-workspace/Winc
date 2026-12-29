@@ -3,28 +3,27 @@
 
 use super::*;
 
-/// 不带 BOM、以 ASCII 为主的 UTF-16 按 NUL 的位置认出字节序；含其他字符、NUL 位置不齐的不认。
+/// 不带 BOM 的 UTF-16 按 NUL 的位置认出字节序，可以夹着中文。解码后不是文字的不认。
 #[test]
 fn utf16_without_a_bom_is_recognized_by_its_nuls() {
     let unmarked = |text: &str, encoding| encode(text, encoding).unwrap()[2..].to_vec();
     for encoding in [Encoding::Utf16Le, Encoding::Utf16Be] {
-        let bytes = unmarked("plain ok\n", encoding);
-        assert_eq!(utf16_unmarked(&bytes), Some(encoding));
-        assert!(utf16_text(&bytes) && !crate::looks_binary(&bytes));
-        let decoded = decode(&bytes);
-        assert_eq!(
-            (decoded.encoding, decoded.text.as_ref()),
-            (encoding, "plain ok\n")
-        );
+        for text in ["plain ok\n", "12:00 一处错误 [E] failed\n"] {
+            let bytes = unmarked(text, encoding);
+            assert_eq!(utf16_unmarked(&bytes), Some(encoding));
+            assert!(utf16_text(&bytes) && !crate::looks_binary(&bytes));
+            let decoded = decode(&bytes);
+            assert_eq!((decoded.encoding, decoded.text.as_ref()), (encoding, text));
+        }
     }
-    assert_eq!(
-        utf16_unmarked(&unmarked("中文 ok", Encoding::Utf16Le)),
-        None
-    );
+    assert_eq!(utf16_unmarked(b"\x01\0\x02\0\x03\0"), None);
     assert_eq!(utf16_unmarked(b"abc"), None);
     assert_eq!(utf16_unmarked(&[1, 0, 2]), None);
     assert_eq!(utf16_unmarked(b"MZ\x90\x00\x03\x00\x00\x00"), None);
     assert!(crate::looks_binary(b"MZ\x90\x00\x03\x00\x00\x00"));
+    // 夹着成段 NUL 的日志是文字，以 NUL 分隔的列表不是。
+    assert!(!crate::looks_binary(&[b"start\n", &[0; 64][..]].concat()));
+    assert!(crate::looks_binary(b"a.txt\0b.txt\0c\n"));
 }
 
 /// 编码时保留相同显示行各自不同的 Unicode 转义写法。
@@ -111,4 +110,28 @@ fn streaming_detection_matches_whole_file_at_character_boundaries() {
         };
         assert_eq!(text, expected.text);
     }
+}
+
+#[test]
+fn fallback_encodings_prevent_short_legacy_misdetection_and_keep_utf8_priority() {
+    let (gbk_bytes, _, _) = encoding_rs::GBK.encode("你好");
+    let decoded = decode_with_fallbacks(&gbk_bytes, None, &[encoding_rs::GB18030]);
+    assert_eq!(decoded.encoding, Encoding::Legacy(encoding_rs::GB18030));
+    assert_eq!(decoded.text, "你好");
+
+    // 首个候选解码失败时顺延尝试下一个候选编码（Shift_JIS 无法无损解出 GB18030 字节）。
+    let (gb_only, _, _) = encoding_rs::GB18030.encode("𠀀中文");
+    let ordered = decode_with_fallbacks(
+        &gb_only,
+        None,
+        &[encoding_rs::SHIFT_JIS, encoding_rs::GB18030],
+    );
+    assert_eq!(ordered.encoding, Encoding::Legacy(encoding_rs::GB18030));
+    assert_eq!(ordered.text, "𠀀中文");
+
+    // 合法 UTF-8 始终优先于回退编码。
+    let utf8 = "你好".as_bytes();
+    let decoded_utf8 = decode_with_fallbacks(utf8, None, &[encoding_rs::GB18030]);
+    assert_eq!(decoded_utf8.encoding, Encoding::Utf8);
+    assert_eq!(decoded_utf8.text, "你好");
 }

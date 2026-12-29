@@ -42,6 +42,8 @@ pub(super) enum Drag {
         origin: usize,
         units: (usize, usize),
         columns: bool,
+        /// 触控板可能延迟抬起。切入列选择前等待指针确实离开按修饰键时的位置。
+        pending: Option<(f32, f32)>,
     },
     /// 拖选整行：三击或点击行号栏后，按整行扩大选区；`line` 是按下的那一行。
     SelectLine {
@@ -51,11 +53,11 @@ pub(super) enum Drag {
     Columns {
         anchor: (usize, usize),
     },
-    /// `⇧⌥` 单击已框出列，或 IDEA 方案中 `⌥` 单击已添加光标，若继续拖动则转为从按下处 `anchor`
-    /// 开始框选一列。
-    ColumnClick {
+    /// 等待区分多光标单击和拖选。按下时保留原选区，避免快捷键作用到尚未确认的光标。
+    AltClick {
         origin: (f32, f32),
-        anchor: (usize, usize),
+        pos: usize,
+        shift: bool,
     },
     /// `⌥` 拖动：添加一个选区，按 `unit` 扩展，`origin` 是按下时选中的范围（字符偏移）。
     AddSelect {
@@ -139,6 +141,11 @@ pub(super) enum Drag {
     },
     /// 拖动大纲标题行的上沿：按下时的纵坐标、符号列表当时的高度（逻辑像素）。
     OutlineDivider {
+        start: f32,
+        size: f32,
+    },
+    /// 拖动「已打开」标题行的上沿：按下时的纵坐标、列表当时的高度（逻辑像素）。
+    OpenEditorsDivider {
         start: f32,
         size: f32,
     },
@@ -241,7 +248,7 @@ pub(super) enum Drag {
     DiffColumns {
         anchor: (usize, usize),
     },
-    /// 同 [`Drag::ColumnClick`]，在差异右侧按下，继续拖动时转为 [`Drag::DiffColumns`]。
+    /// 在差异右侧按下，继续拖动时转为 [`Drag::DiffColumns`]。
     DiffColumnClick {
         origin: (f32, f32),
         anchor: (usize, usize),
@@ -270,6 +277,18 @@ pub(super) enum Drag {
 }
 
 impl Drag {
+    /// 等待后续位移确认的多光标或列选择，键盘操作优先于尚未结束的点击。
+    pub(super) fn pending_selection(self) -> bool {
+        matches!(
+            self,
+            Self::AltClick { .. }
+                | Self::SelectSwitch {
+                    pending: Some(_),
+                    ..
+                }
+        )
+    }
+
     /// 是否为编辑区中的文本拖动：拖选、按行或列选择、添加选区、拖动文字。
     pub(super) fn on_text(self) -> bool {
         matches!(
@@ -278,7 +297,7 @@ impl Drag {
                 | Drag::SelectSwitch { .. }
                 | Drag::SelectLine { .. }
                 | Drag::Columns { .. }
-                | Drag::ColumnClick { .. }
+                | Drag::AltClick { .. }
                 | Drag::AddSelect { .. }
                 | Drag::MoveText { .. }
         )

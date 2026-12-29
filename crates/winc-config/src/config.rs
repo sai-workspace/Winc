@@ -20,8 +20,8 @@ mod transfer;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::files::{config_dir, write_atomic, write_private};
-use crate::json::{self, Json};
+use crate::files::config_dir;
+use crate::json::Json;
 use crate::{
     ConfigProblem,
     problem::{self, Problems},
@@ -79,6 +79,8 @@ pub struct Config {
     /// 发送 `.http` 请求后是否把响应显示在请求文件旁边的窗格里（没有分屏时向右拆分），默认为否，
     /// 响应在当前窗格的标签中显示。
     pub http_split_response: Option<bool>,
+    /// 单击定义、实现、用法等位置浮窗中的一项时是否在旁边的窗格打开，默认为否。
+    pub open_places_beside: Option<bool>,
     /// 前台窗格最多同时打开的标签数；超出时关闭最久没有使用的、没有未保存修改且未固定的标签。
     /// 0 或未设置为不限制。可用范围见 [`Config::MAX_TABS_RANGE`]。
     pub max_tabs: Option<usize>,
@@ -148,8 +150,11 @@ pub struct Config {
     pub record_recent_files: Option<bool>,
     /// 新建的未命名文件的语言（语言的标识，如 `markdown`）；未设置时为纯文本。
     pub default_language: Option<String>,
-    /// 扩展名所用的语言（`editor.extensionLanguages`）：扩展名（小写，不带点）→ 语言的标识。
-    /// 优先于内置规则对同一扩展名的识别。
+    /// 用户指定的文件类型（`editor.extensionLanguages`），按文件名、模式、扩展名的顺序匹配，
+    /// 优先于窗口和内置规则。
+    /// 键为扩展名（`rs`）、文件名（`tsconfig.json`）或模式（`*.local.json`、`.vscode/*.json`），
+    /// 值为语言标识。模式从路径末尾逐段匹配，`*` 和 `?` 分别匹配任意多个字符和一个字符，
+    /// `**` 匹配零个或多个目录。
     pub extension_languages: BTreeMap<String, String>,
     /// 向空的未命名纯文本文档粘贴时是否按内容识别语言，默认为是。
     pub detect_language_on_paste: Option<bool>,
@@ -185,6 +190,8 @@ pub struct Config {
     pub mark_unsaved_changes: Option<bool>,
     /// 鼠标滚轮每滚一格平滑地滑到位，而不是立即跳到，默认为是。
     pub smooth_scrolling: Option<bool>,
+    /// 鼠标滚轮每格滚动距离的倍数，默认为 1。
+    pub mouse_wheel_scroll_sensitivity: Option<f32>,
     /// 光标移动时滑到新位置的方式，默认为不播放动画。
     pub smooth_caret_movement: Option<SmoothCaret>,
     /// 编辑区和差异视图中光标的形状，默认为竖线；开启 Vim 模式时只用于插入模式。
@@ -196,6 +203,11 @@ pub struct Config {
     /// 大纲的位置：侧栏文件树的下方（默认），或编辑区下方、右侧的辅助栏中的一个标签。配置中
     /// 写作 `editor.outlinePosition`，取值为 `sidebar`、`bottom` 或 `right`。
     pub outline_position: Option<OutlinePosition>,
+    /// 显示「已打开」面板（当前打开的所有标签页），默认为否。
+    pub open_editors: Option<bool>,
+    /// 「已打开」的位置：侧栏文件树的下方（默认），或编辑区下方、右侧的辅助栏中的一个标签。
+    /// 配置中写作 `editor.openEditorsPosition`，取值为 `sidebar`、`bottom` 或 `right`。
+    pub open_editors_position: Option<OutlinePosition>,
     /// 何时显示空格和制表符，默认为选中时。
     pub render_whitespace: Option<RenderWhitespace>,
     /// 在行尾标出该行的换行符（LF、CRLF 或 CR），默认为否。
@@ -321,10 +333,18 @@ pub struct Config {
     ///
     /// 关闭后仍可从菜单「检查更新…」手动检查。
     pub update_auto_check: Option<bool>,
+    /// 是否发送轻量匿名统计（每天最多一次，只含随机标识、版本、系统环境与启动耗时区间，不含个人
+    /// 数据、路径或文档内容），默认为是。
+    ///
+    /// 关闭后停止后续上报并保留本地随机标识，重新开启时继续复用，不会重复计入新安装；设置环境
+    /// 变量 `DO_NOT_TRACK=1` 或 `WINC_TELEMETRY=0` 同样禁用。
+    pub telemetry_enabled: Option<bool>,
     /// 在文件树里拖动文件或目录时是否先确认，默认为是。
     ///
     /// 提示框上勾选「不再询问」后写成 `false`，可在设置中重新打开。
     pub confirm_drag_and_drop: Option<bool>,
+    /// 在文件树中将本机文件或目录移到废纸篓前是否先确认，默认为是。永久删除始终确认。
+    pub confirm_delete: Option<bool>,
     /// 文件树、Git 改动列表和历史提交的文件列表是否把连续的单子目录合并显示为一行；未设置时合并。
     pub compact_folders: Option<bool>,
     /// 在文件树中单击文件时是否在预览标签中打开；未设置时为否。
@@ -339,6 +359,8 @@ pub struct Config {
     pub copy_relative_path_separator: Option<PathSeparator>,
     /// 鼠标停在文件树的文件上时是否显示它的大小和修改时间；未设置时不显示。
     pub tree_show_details: Option<bool>,
+    /// 在文件树的仓库根目录旁显示分支，悬停时显示改动文件数和上游差异，默认为是。
+    pub tree_show_git_status: Option<bool>,
     /// 滚动文件树时是否将上级目录固定在顶部，默认为是。
     pub tree_sticky_scroll: Option<bool>,
     /// 是否显示文件树的缩进参考线，默认为是。
@@ -471,6 +493,10 @@ pub struct Config {
     pub remote_env: BTreeMap<String, String>,
     /// 各台远端主机的设置，键是连接时输入的主机写法，见 [`RemoteHost`]。
     pub remote_hosts: BTreeMap<String, RemoteHost>,
+    /// 不记入最近列表的远端主机模式（`remote.ignoreRecentHosts`）：支持主机名、完整连接目标或含
+    /// `*`、`?` 通配符的模式（如 `*@cloud-dev.example`、`sandbox.example`、`*.ephemeral.example`），
+    /// 按 ASCII 不区分大小写匹配。
+    pub remote_ignore_recent_hosts: Vec<String>,
     /// 键位方案：`idea`、`vscode` 或 `eclipse`；没写时用 `idea`。
     pub keymap: Option<String>,
     /// 改过的快捷键：命令名 → 按键写法的数组，空数组表示不设快捷键。
@@ -569,6 +595,10 @@ pub struct Config {
     /// 的写法；为 `None` 时使用默认的名单（`winc_search::DEFAULT_EXCLUDE`）。项目配置中的规则
     /// 追加在用户配置之后。
     pub files_exclude: Option<Vec<String>>,
+    /// 新建文件的默认保存编码与打开非 UTF-8 文件时的首选解码编码（`files.encoding`，默认 `UTF-8`）。
+    pub files_encoding: Option<String>,
+    /// 打开非 UTF-8 文件时按顺序尝试无损解码的候选编码列表（`files.fallbackEncodings`）。
+    pub files_fallback_encodings: Option<Vec<String>>,
     /// 保存时是否删除行尾空白（`files.trimTrailingWhitespace`），默认为否；Markdown 文件不删，
     /// `.editorconfig` 写了的以它为准。
     pub files_trim_trailing_whitespace: Option<bool>,
@@ -587,6 +617,9 @@ pub struct Config {
     pub fix_on_save: Option<bool>,
     /// 保存时由语言服务器整理导入（在修复之后、格式化之前），默认为否。
     pub organize_imports_on_save: Option<bool>,
+    /// 保存时按 LSP 代码操作类别执行的操作（`format.codeActionsOnSave`）：顶层字符串项作用于全部
+    /// 语言，顶层对象项按语言 id 覆盖（如 `"javascript": { "source.removeUnusedImports.ts": "explicit" }`）。
+    pub code_actions_on_save: CodeActionsOnSave,
     /// 各语言的修复命令，键是语言的 id。
     ///
     /// 没写的语言自动选择工具，值为 [`NO_TOOL`] 的语言不修复。
@@ -650,6 +683,8 @@ pub struct LspServer {
     pub settings: Option<Json>,
     /// 初始化请求中的 `initializationOptions`。修改后重新启动服务器。
     pub initialization_options: Option<Json>,
+    /// 仅用户配置可授权手动保存时执行的服务器命令。逐项精确匹配，默认不执行。
+    pub commands_on_save: Vec<String>,
     /// 启动服务器时加上的环境变量。修改后重新启动服务器。
     pub env: BTreeMap<String, String>,
 }

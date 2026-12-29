@@ -77,9 +77,18 @@ pub(super) fn draw_rich(
                 clip,
                 app.palette.selection,
             );
-            let fg = text_color(app, lines, style, behind);
+            let mono_click = lines.mono && matches!(style.link, Some(LinkTarget::Click(_)));
+            let hovered = style.link.is_some()
+                && app.pointer.hover == Hover::PluginPage(app.hits.plugin_page.len());
+            let fg = if mono_click && hovered {
+                app.palette.accent
+            } else {
+                text_color(app, lines, style, behind)
+            };
             frame.text(font, (band.x, baseline), run.text, fg, clip);
-            if style.underline || style.link.is_some() {
+            let underline = style.underline
+                || style.link.is_some() && (!mono_click || hovered || focused == Some(run.span));
+            if underline {
                 let rule = Rect::new(band.x, (baseline + 2.0).round(), band.w, 1.0);
                 frame.rect(rule.intersect(clip), fg);
             }

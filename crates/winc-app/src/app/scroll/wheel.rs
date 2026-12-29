@@ -41,6 +41,12 @@ const SCROLL_INPUT_HOLD: Duration = Duration::from_millis(20);
 /// 同方向连续滚动时，新一段的时长为此值与上一段已运行时间之和，速度从上一段当前的速度开始。
 const WHEEL_GLIDE_DURATION: Duration = crate::app::animation::SCROLL_GLIDE;
 
+/// 以 `LineDelta` 上报的触控板滚动每个事件的过渡时长（毫秒），续接的方式与鼠标滚轮相同。
+///
+/// 取自调参：约为 60 Hz 上报时两个事件的间隔，两次事件之间的每一帧都有位移。再长时内容明显
+/// 落后于手指。
+const TOUCHPAD_GLIDE_DURATION: Duration = Duration::from_millis(30);
+
 /// 一段过渡的初速度上限，单位为该段的平均速度。不续接上一段的过渡取该值，此时进度与
 /// `ease_out` 相同。
 const GLIDE_SPEED: f32 = 3.0;
@@ -117,15 +123,15 @@ impl WheelGlide {
 
     /// 同方向的新滚动到达时，把尚未完成的距离与新距离合并，并从上一帧的位置继续。
     ///
-    /// 新一段的时长包含上一段已经运行的时间，见 [`WHEEL_GLIDE_DURATION`]。方向相反或上一段
-    /// 已经结束（没有余下的距离）时返回 `false`，由调用方开始一段新的过渡。
-    fn extend(&mut self, delta: (f32, f32)) -> bool {
+    /// 新一段的时长为 `base` 与上一段已经运行的时间之和，见 [`WHEEL_GLIDE_DURATION`]。方向相反
+    /// 或上一段已经结束（没有余下的距离）时返回 `false`，由调用方开始一段新的过渡。
+    fn extend(&mut self, delta: (f32, f32), base: Duration) -> bool {
         let left = self.rest();
         if left.0 * delta.0 + left.1 * delta.1 <= 0.0 {
             return false;
         }
         let ran = self.sampled.saturating_duration_since(self.started);
-        let duration = WHEEL_GLIDE_DURATION + ran;
+        let duration = base + ran;
         let distance = (left.0 + delta.0, left.1 + delta.1);
         let length = |(x, y): (f32, f32)| x.hypot(y);
         let (_, speed) = glide_curve(self.progress(self.sampled), self.speed);
@@ -159,7 +165,7 @@ impl WheelGlide {
 /// 滚轮与触控板滚动的状态。
 #[derive(Default)]
 pub struct Wheel {
-    /// 鼠标滚轮滚动的过渡状态；没有进行中的过渡时为 `None`。
+    /// 鼠标滚轮或触控板滚动的过渡状态，没有进行中的过渡时为 `None`。
     pub(crate) glide: Option<WheelGlide>,
     /// 调整字号时累计的滚动量（档），满一档调整一次。
     pub(in crate::app) zoom: f32,
@@ -246,7 +252,7 @@ impl App {
             && let Some(i) = self.lsp_tip_at(x, y)
             && self.hits.lsp_tips[i].max_scroll() > 0.0
         {
-            self.lsp_tip_wheel(i, delta);
+            self.lsp_tip_wheel(i, delta, false);
             return;
         }
         self.dismiss_hover_card();
@@ -291,8 +297,8 @@ impl App {
     /// 处理滚轮事件 `delta`：滚动鼠标所在区域对应的内容。
     ///
     /// `gesture` 为 `true` 时触控板的滚动在整个手势中只沿手势开始时的主方向（见
-    /// [`Self::note_wheel_gesture`]）；鼠标滚轮按每个事件的主方向。鼠标滚轮的整格滚动分多帧完成
-    /// （[`WheelGlide`]），触控板的滚动量立即生效。
+    /// [`Self::note_wheel_gesture`]），鼠标滚轮按每个事件的主方向。鼠标滚轮的整格滚动和以
+    /// `LineDelta` 上报的触控板滚动分多帧完成（[`WheelGlide`]），`PixelDelta` 的滚动量立即生效。
     pub(in crate::app) fn scroll_by_wheel(&mut self, delta: MouseScrollDelta, gesture: bool) {
         self.dismiss_hint();
         self.dismiss_lsp_hover();
@@ -334,8 +340,8 @@ impl App {
         // 滚轮和触控板由用户直接控制：该区域的跳转过渡停在屏幕上显示的位置，从该位置继续。
         self.settle_glide_of(target);
         self.scroll.fling = None;
-        if !continuous && self.wheel_glides(delta) && self.next_wheel_glide() {
-            self.start_wheel_glide((dx, dy));
+        if self.wheel_glides(delta, continuous) && self.next_wheel_glide() {
+            self.start_wheel_glide((dx, dy), continuous);
         } else {
             self.scroll.wheel.glide = None;
             let shift = self.wheel_shift(dx, !continuous);
@@ -352,33 +358,47 @@ impl App {
         self.pointer.modifiers.shift_key() && dx == 0.0 && line
     }
 
-    /// 鼠标滚轮每格滚动距离的倍数：按住 `Alt`（`⌥`）时为 [`FAST_WHEEL`]，否则为 1。
-    ///
-    /// 只用于鼠标滚轮，触控板不加倍，原因同 [`Self::wheel_shift`]。终端中不加倍：滚轮可能上报给
-    /// 终端中的程序，修饰键的含义由程序决定。
-    fn wheel_speed(&self) -> f32 {
-        let (x, y) = self.pointer.mouse;
-        if self.pointer.modifiers.alt_key()
-            && (self.covered_by_overlay(x, y) || !self.terminal_contains(x, y))
-        {
-            FAST_WHEEL
-        } else {
+    /// 鼠标滚轮按设置调整滚动距离，触控板保持原有距离。
+    pub(in crate::app) fn wheel_sensitivity(&self, continuous: bool) -> f32 {
+        if continuous {
             1.0
+        } else {
+            self.config.mouse_wheel_scroll_sensitivity.unwrap_or(1.0)
         }
     }
 
-    /// 是否对滚动量 `delta` 使用过渡：仅限鼠标滚轮的整格滚动。
+    /// 鼠标滚轮每格滚动距离的倍数：设置的倍数，按住 `Alt`（`⌥`）时再乘 [`FAST_WHEEL`]。
     ///
-    /// 不足一格的滚动来自高精度设备，例如 Windows 的高精度触控板，事件已足够密集。鼠标位于终端时
+    /// 只用于鼠标滚轮，触控板不加倍，原因同 [`Self::wheel_shift`]。终端中 `Alt` 不加倍：滚轮可能
+    /// 上报给终端中的程序，修饰键的含义由程序决定。由程序处理的滚轮也不按设置加倍。
+    fn wheel_speed(&self) -> f32 {
+        let (x, y) = self.pointer.mouse;
+        let speed = self.wheel_sensitivity(false);
+        if !self.covered_by_overlay(x, y) && self.terminal_contains(x, y) {
+            let program = self.scroll_target_at(x, y) == ScrollTarget::Terminal
+                && (self.terminal_reports_mouse_at(x, y)
+                    || self.terminal_alternate_screen_at(x, y));
+            if program { 1.0 } else { speed }
+        } else if self.pointer.modifiers.alt_key() {
+            speed * FAST_WHEEL
+        } else {
+            speed
+        }
+    }
+
+    /// 是否对滚动量 `delta` 使用过渡：鼠标滚轮的整格滚动，以及以 `LineDelta` 上报的触控板滚动
+    /// （`continuous`）。
+    ///
+    /// Windows 的高精度触控板上报的事件与屏幕刷新不同步，立即生效时部分帧没有位移。鼠标位于终端时
     /// 不使用过渡：终端把每格滚动转换为发给程序的按键，不可拆分。
-    pub(in crate::app) fn wheel_glides(&self, delta: MouseScrollDelta) -> bool {
+    fn wheel_glides(&self, delta: MouseScrollDelta, continuous: bool) -> bool {
         let MouseScrollDelta::LineDelta(x, y) = delta else {
             return false;
         };
         let (mouse_x, mouse_y) = self.pointer.mouse;
         let over_terminal =
             !self.covered_by_overlay(mouse_x, mouse_y) && self.terminal_contains(mouse_x, mouse_y);
-        (x.abs() >= 1.0 || y.abs() >= 1.0) && !over_terminal
+        (continuous || x.abs() >= 1.0 || y.abs() >= 1.0) && !over_terminal
     }
 
     /// 鼠标滚轮滚动一格的距离（逻辑像素），依次为横向和竖直。
@@ -420,7 +440,7 @@ impl App {
         }
     }
 
-    /// 是否对鼠标滚轮使用过渡。
+    /// 是否对鼠标滚轮和触控板使用过渡。
     ///
     /// 只有存在显示链接、开着平滑滚动（`editor.smoothScrolling`）和界面动画时使用过渡。
     /// Windows 和 macOS 14 起按显示器的刷新率绘制；其他系统上按计时器绘制，帧与屏幕刷新不同步，
@@ -436,26 +456,31 @@ impl App {
             && self.animations_on()
     }
 
-    /// 鼠标滚轮是否平滑滚动（`editor.smoothScrolling`，没写时为是）。
+    /// 鼠标滚轮和以 `LineDelta` 上报的触控板是否平滑滚动（`editor.smoothScrolling`，没写时为是）。
     pub(in crate::app) fn smooth_scrolling(&self) -> bool {
         self.config.smooth_scrolling != Some(false)
     }
 
-    /// 在鼠标所在的区域追加滚动距离 `delta`（逻辑像素）。
+    /// 在鼠标所在的区域追加滚动距离 `delta`（逻辑像素），`continuous` 表示来自触控板。
     ///
     /// 进行中的过渡滚动同一区域且方向相同时，从当前画面位置继续并累积目标；方向相反时从当前
     /// 位置重新开始。滚动其他区域时，未完成的距离立即作用于原来的区域，原来的区域在另一个
     /// 窗格里时丢掉。
-    fn start_wheel_glide(&mut self, delta: (f32, f32)) {
+    fn start_wheel_glide(&mut self, delta: (f32, f32), continuous: bool) {
         let origin = self.pointer.mouse;
         let target = self.scroll_target_at(origin.0, origin.1);
-        let shift = self.wheel_shift(delta.0, true);
+        let shift = self.wheel_shift(delta.0, !continuous);
+        let duration = if continuous {
+            TOUCHPAD_GLIDE_DURATION
+        } else {
+            WHEEL_GLIDE_DURATION
+        };
         let now = Instant::now();
         let pane = self.editor.panes.focused;
         let mut continued = false;
         if let Some(mut glide) = self.scroll.wheel.glide.take().filter(|g| g.pane == pane) {
             let same_place = glide.target == target && glide.shift == shift;
-            if same_place && glide.extend(delta) {
+            if same_place && glide.extend(delta, duration) {
                 self.scroll.wheel.glide = Some(glide);
                 continued = true;
             } else if !same_place
@@ -470,7 +495,7 @@ impl App {
                 applied: 0.0,
                 speed: GLIDE_SPEED,
                 started: now,
-                duration: WHEEL_GLIDE_DURATION,
+                duration,
                 sampled: now,
                 target,
                 origin,
@@ -568,7 +593,7 @@ mod tests {
                 steps.push(dy);
             }
             if ms % 80 == 0 && ms <= 720 {
-                assert!(glide.extend((0.0, 60.0)));
+                assert!(glide.extend((0.0, 60.0), WHEEL_GLIDE_DURATION));
             }
         }
         assert!((moved - 600.0).abs() < 0.1, "{moved}");

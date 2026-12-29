@@ -4,6 +4,30 @@
 use super::*;
 use winc_config::Tab;
 
+/// 新窗口尚无工作区或连接时，克隆位置决定目标发行版；更换位置也要更新目标。
+#[cfg(windows)]
+#[test]
+fn clone_destination_follows_the_selected_wsl_share() {
+    let mut app = blank_app(false);
+    app.open_clone_dialog();
+    app.edit_field(|field| field.insert("https://example.org/50%25.git"));
+    for (share, distro) in [
+        (r"\\wsl$\First\home\user", "First"),
+        (r"\\wsl.localhost\Second\home\user", "Second"),
+    ] {
+        app.on_picked(Pick::WorktreeFolder, Some(share.into()));
+        let plan = app.form_plan(app.overlays.form_dialog.as_ref().unwrap());
+        assert!(plan.enabled, "{:?}", plan.problem);
+        let at = winc_backend::locate(&plan.dir.unwrap()).unwrap();
+        assert_eq!(at.target.distro(), Some(distro));
+        assert_eq!(at.path, b"/home/user/50%25");
+    }
+    let local = sample_folder("clone-local-parent");
+    app.on_picked(Pick::WorktreeFolder, Some(local.clone()));
+    let plan = app.form_plan(app.overlays.form_dialog.as_ref().unwrap());
+    assert_eq!(plan.dir, Some(local.join("50%25")));
+}
+
 #[test]
 fn restoring_a_session_whose_active_tab_is_outside_the_front_pane() {
     let dir = sample_folder("session-panes-missing");
@@ -557,6 +581,32 @@ fn a_file_opened_while_tabs_are_restored_stays_current() {
         app.editor.active().unwrap().path.as_deref(),
         Some(second.as_path())
     );
+}
+
+#[test]
+fn startup_prunes_missing_recents_but_keeps_the_session_and_remote_paths() {
+    let dir = sample_folder("prune-recents");
+    let gone = dir.join("gone");
+    let file = dir.join("a.txt");
+    let target = winc_backend::Target::new("host").unwrap();
+    let remote = winc_backend::virtual_path(&target, b"/project");
+    let mut app = blank_app(false);
+    app.state.recent = vec![gone.clone(), remote.clone(), dir.clone()];
+    app.state.recent_files = vec![gone.join("a.txt"), file.clone()];
+    app.state.set_session(Session {
+        folder: gone.clone(),
+        tabs: vec![Tab::File(gone.join("a.txt"))],
+        ..Session::default()
+    });
+    app.state.set_recent_alias(&gone, "Project");
+    app.open_recent_folders();
+    app.check_recent_paths();
+
+    assert_eq!(app.state.recent, [remote, dir]);
+    assert_eq!(app.state.recent_files, [file]);
+    assert_eq!(app.overlays.picker.hits, [0, 1, 2]);
+    assert_eq!(app.state.session_for(&gone).unwrap().tabs.len(), 1);
+    assert_eq!(app.state.recent_alias(&gone), Some("Project"));
 }
 
 #[test]

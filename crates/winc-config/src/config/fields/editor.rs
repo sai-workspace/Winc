@@ -31,6 +31,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("italicComments", editor_italic_comments),
     bool_field!("wheelZoom", wheel_zoom),
     bool_field!("httpResponseBeside", http_split_response),
+    bool_field!("openPlacesBeside", open_places_beside),
     Field {
         key: "rulers",
         hint: Hint::Array,
@@ -267,6 +268,16 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("highlightActiveBracketPair", highlight_active_bracket_pair),
     bool_field!("smoothScrolling", smooth_scrolling),
     Field {
+        key: "mouseWheelScrollSensitivity",
+        hint: Hint::Number,
+        read: |config, value, name, problems| {
+            let label = t!("settings-mouse-wheel-speed");
+            config.mouse_wheel_scroll_sensitivity =
+                read_number(value, name, Config::WHEEL_SPEED_RANGE, label, problems)
+        },
+        write: |config| config.mouse_wheel_scroll_sensitivity.map(number),
+    },
+    Field {
         key: "smoothCaretMovement",
         hint: Hint::String,
         read: |config, value, name, problems| {
@@ -294,6 +305,20 @@ pub(super) const EDITOR: &[Field] = &[
             }
         },
         write: |config| Some(Json::String(config.outline_position?.key().into())),
+    },
+    bool_field!("openEditors", open_editors),
+    Field {
+        key: "openEditorsPosition",
+        hint: Hint::String,
+        read: |config, value, name, problems| {
+            let found = (OutlinePosition::ALL.into_iter())
+                .find(|position| value.as_str() == Some(position.key()));
+            match found {
+                Some(position) => config.open_editors_position = Some(position),
+                None => problems.push(t!("config-outline-position-invalid", name = name)),
+            }
+        },
+        write: |config| Some(Json::String(config.open_editors_position?.key().into())),
     },
     Field {
         key: "renderWhitespace",

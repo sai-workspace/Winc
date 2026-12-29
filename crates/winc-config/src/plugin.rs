@@ -56,7 +56,7 @@ pub use discover::{
     Browse, Discover, MAX_CHOICE_CHARS, MAX_DISCOVER_PATTERNS, MAX_DISCOVERED, SystemList,
     SystemText, glob_matches, parse_discovered_line,
 };
-pub use file_icons::{FileIcon, MAX_FILE_ICON_NAMES};
+pub use file_icons::{DirectoryIcon, FileIcon, MAX_FILE_ICON_NAMES};
 pub use git::{PluginGitUrlError, valid_git_url, validate_git_url};
 pub use icons::BUILTIN_ICONS;
 pub use inputs::{
@@ -131,6 +131,8 @@ pub struct Plugin {
     pub definitions: Vec<PluginLanguage>,
     /// 文件图标。
     pub file_icons: Vec<FileIcon>,
+    /// 目录图标。
+    pub directory_icons: Vec<DirectoryIcon>,
     /// 相对于插件目录的共用语法片段文件。
     pub grammar_fragments: Vec<PathBuf>,
     /// 插件声明的设置。
@@ -334,6 +336,7 @@ impl Plugin {
                 languages: Vec::new(),
                 definitions: Vec::new(),
                 file_icons: Vec::new(),
+                directory_icons: Vec::new(),
                 grammar_fragments: Vec::new(),
                 settings: Vec::new(),
                 inputs: Vec::new(),
@@ -408,6 +411,7 @@ impl Plugin {
             languages: Vec::new(),
             definitions: Vec::new(),
             file_icons: Vec::new(),
+            directory_icons: Vec::new(),
             grammar_fragments: Vec::new(),
             settings: Vec::new(),
             inputs: Vec::new(),
@@ -503,6 +507,9 @@ impl Plugin {
         self.file_icons = items(contributes, "fileIcons", report, |item, notes| {
             FileIcon::parse(item, &mut taken, notes)
         });
+        self.directory_icons = items(contributes, "directoryIcons", report, |item, notes| {
+            DirectoryIcon::parse(item, &mut taken, notes)
+        });
         let mut setting_keys = std::collections::BTreeSet::new();
         self.settings = items(contributes, "settings", report, |item, notes| {
             let setting = Setting::parse(item, notes)?;
@@ -528,6 +535,7 @@ impl Plugin {
                 discover::parse_commands(discover, &Scope { settings, ..base }, notes)
             },
         );
+        setting_conditions(contributes, report, &mut settings);
         let mut input_keys = std::collections::BTreeSet::new();
         let mut count = 0;
         self.inputs = items(contributes, "inputs", report, |item, notes| {
@@ -993,6 +1001,35 @@ fn item_target(
     match invalid_target(target, plugin, invalid) {
         Some(reason) => Err(Issue::from(reason).at("command")),
         None => Ok(()),
+    }
+}
+
+/// 检查各设置 `when` 中引用的设置与取值；无效的设置去掉。
+fn setting_conditions(contributes: &Json, report: &mut Report, settings: &mut Vec<Setting>) {
+    let listed = contributes.get("settings").and_then(Json::as_array);
+    loop {
+        let failed = (0..settings.len()).find_map(|index| {
+            settings[index]
+                .when
+                .check_settings_for(settings, Some(&settings[index].key))
+                .map_err(|issue| issue.at("when"))
+                .err()
+                .map(|issue| (index, issue))
+        });
+        let Some((index, issue)) = failed else {
+            break;
+        };
+        let key = settings[index].key.clone();
+        let found = (listed.into_iter().flatten().enumerate())
+            .find(|(_, item)| item.get("key").and_then(Json::as_str) == Some(key.as_str()));
+        match found {
+            Some((at, item)) => {
+                report.entry("settings", at, item, issue, true);
+                report.withdraw("settings", at, item);
+            }
+            None => report.top(issue.at("settings").at("contributes"), true),
+        }
+        settings.remove(index);
     }
 }
 

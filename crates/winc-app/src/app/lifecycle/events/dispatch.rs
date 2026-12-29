@@ -75,6 +75,8 @@ impl App {
     /// 窗口获得或失去焦点时的处理：光标闪烁、检查磁盘上的改动、自动保存等。
     pub(in crate::app) fn focus_changed(&mut self, focused: bool) {
         self.window.focused = focused;
+        // 其他窗口可能改过候选窗的位置，下一帧重新设置。
+        self.ime.last_area = None;
         if !focused && self.plugins.is_some() {
             self.page_interaction(None);
             self.report_page_focus();
@@ -168,7 +170,7 @@ impl App {
             UserEvent::CopyError(text) => self.set_clipboard(text, false),
             UserEvent::RemoteStage => self.remote_stage_changed(),
             UserEvent::RemoteHealth => self.request_redraw(),
-            UserEvent::RemoteClosed(target) => self.remote_closed(&target),
+            UserEvent::RemoteClosed(target) => self.check_remote(Some(&target)),
             UserEvent::PortForwarded(done) => self.port_forwarded(*done),
             UserEvent::RemoteShells => {
                 self.relayout();
@@ -230,7 +232,7 @@ impl App {
             UserEvent::GitForcePush => self.run_git_sync(true),
             UserEvent::GitForcePushDialog => self.submit_forced_push(),
             UserEvent::GitCommitTodo(ok) => self.todo_confirmed(ok),
-            UserEvent::GitPushConfirmed(intent, never) => self.push_confirmed(intent, never),
+            UserEvent::GitSyncConfirmed(never) => self.sync_confirmed(never),
             UserEvent::GitShowLog => self.git_show_log(),
             UserEvent::GitOutput => self.refresh_git_output(),
             UserEvent::GitProgress => self.clone_progressed(),
@@ -245,7 +247,12 @@ impl App {
                 self.git_commit_and_sync();
             }
             UserEvent::GitUndoCommit => self.undo_last_commit(),
-            UserEvent::ReplaceAllConfirmed(total) => self.replace_all_confirmed(total),
+            UserEvent::ReplaceAllConfirmed(version, replacement) => {
+                self.replace_all_confirmed(version, replacement)
+            }
+            UserEvent::ClearListedBookmarks(first, digest) => {
+                self.clear_listed_bookmarks(first, digest)
+            }
             UserEvent::RunApproved(plan) => {
                 let (entry, stages) = *plan;
                 self.approved_run(entry, stages);
@@ -275,6 +282,7 @@ impl App {
             },
             UserEvent::CloseConfirmed(ok) => self.close_confirmed(ok),
             UserEvent::ClearRecent => self.clear_recent(),
+            UserEvent::RecentChecked(change) => self.change_recent(change),
             UserEvent::StateStored(request, state, lsp_ticket) => {
                 self.state_stored(request, *state, lsp_ticket);
             }
@@ -369,6 +377,9 @@ impl App {
             UserEvent::PluginUpdatesChecked(report) => self.plugin_updates_checked(*report),
             UserEvent::PluginUpdateNext => self.next_plugin_update(),
             UserEvent::PluginDoc(event) => self.plugin_doc_event(*event),
+            UserEvent::RiskFeedLoaded => self.risk_feed_loaded(),
+            UserEvent::PluginReportFinished(result) => self.plugin_report_finished(result),
+            UserEvent::PluginRiskConfirmed(proceed) => self.confirm_plugin_risk(*proceed),
             UserEvent::InstallDeprecated(id, commit) => self.install_deprecated(&id, &commit),
             UserEvent::CommunityPluginsAllowed => self.allow_community_plugins(),
             UserEvent::CommunityPluginsLoaded(id, outcome) => {
@@ -431,6 +442,17 @@ impl App {
             }
             #[cfg(target_os = "macos")]
             UserEvent::NativeText(text) => self.insert_native_text(text),
+            #[cfg(target_os = "macos")]
+            UserEvent::DirectTouch(touch) => self.on_touch(touch),
+            #[cfg(target_os = "macos")]
+            UserEvent::LookUp => {
+                if let (Some((text, (x, y), size)), Some(window)) =
+                    (self.look_up_target(), &self.window.handle)
+                {
+                    let zoom = self.zoom();
+                    crate::macos::show_definition(window, &text, (x * zoom, y * zoom), size * zoom);
+                }
+            }
             UserEvent::InstallShellCommand => self.install_shell_command(),
             UserEvent::OpenReleaseNotes => {
                 self.open_release_notes(crate::release_notes::Scope::All);
@@ -456,7 +478,12 @@ impl App {
             UserEvent::CommandMenu(tag) => self.run_command_menu(tag),
             #[cfg(not(target_os = "macos"))]
             UserEvent::CommandMenu(_) => {}
-            UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
+            UserEvent::Delete(paths, permanent) => {
+                // 询问期间工作区可能发生变化，不能再删除已移出工作区或成为根目录的项目。
+                if paths.iter().all(|p| self.can_delete_entry(p)) {
+                    self.delete_entries(paths, permanent);
+                }
+            }
             UserEvent::DeleteTheme(path) => self.delete_theme(&path),
             UserEvent::DeleteAgentSession {
                 backend,
@@ -485,6 +512,9 @@ impl App {
             UserEvent::ImageReady => self.poll_images(),
             // 帧由定时处理统一接收，暂停期间无需重绘。
             UserEvent::GifReady => {}
+            // 输入法的消息由定时处理统一接收。
+            #[cfg(all(unix, not(target_os = "macos")))]
+            UserEvent::InputMethod => {}
             UserEvent::Terminal => self.poll_terminal(),
         }
     }

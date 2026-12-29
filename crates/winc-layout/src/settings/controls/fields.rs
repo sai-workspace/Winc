@@ -15,6 +15,7 @@ impl Setting {
                 | Setting::EditorRulers
                 | Setting::WordSeparators
                 | Setting::FilesExclude
+                | Setting::FilesFallbackEncodings
                 | Setting::AiHeader(_)
                 | Setting::GithubToken
                 | Setting::RemoteServerDir

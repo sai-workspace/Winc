@@ -109,7 +109,7 @@ impl EditorState {
             "",
             &Arc::new(mark.text.to_string()),
             mark.text.chars().count(),
-            true,
+            (true, 4),
             pages::controls::InputKind::Text,
             false,
             None,

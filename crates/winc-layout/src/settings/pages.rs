@@ -224,6 +224,7 @@ impl SettingsPage {
                 if cfg!(any(windows, target_os = "macos")) {
                     interface.push(S::SmoothScrolling);
                 }
+                interface.push(S::MouseWheelSpeed);
                 if !cfg!(target_os = "macos") {
                     interface.push(S::SystemTitleBar);
                 }
@@ -356,6 +357,7 @@ impl SettingsPage {
                         S::TabActionCloseVisibility,
                         S::MaxTabs,
                         S::HttpResponseBeside,
+                        S::OpenPlacesBeside,
                     ],
                 ),
                 group(
@@ -363,12 +365,14 @@ impl SettingsPage {
                     vec![
                         S::TreeSortOrder,
                         S::TreeDetails,
+                        S::TreeGitStatus,
                         S::TreeStickyScroll,
                         S::TreeIndentGuides,
                         S::ExpandLongNames,
                         S::CompactFolders,
                         S::AutoReveal,
                         S::ConfirmDragAndDrop,
+                        S::ConfirmDelete,
                     ],
                 ),
                 group(
@@ -379,6 +383,14 @@ impl SettingsPage {
                         S::FilesExclude,
                         S::DropFolder,
                     ],
+                ),
+                group(
+                    t!("settings-group-encoding"),
+                    vec![S::FilesEncoding, S::FilesFallbackEncodings],
+                ),
+                group(
+                    t!("settings-group-open-editors"),
+                    vec![S::OpenEditors, S::OpenEditorsPosition],
                 ),
                 group(
                     t!("settings-group-outline"),
@@ -678,6 +690,7 @@ impl SettingsPage {
                     t!("settings-group-updates"),
                     vec![S::CheckUpdates, S::Updates],
                 ),
+                group(t!("settings-group-privacy"), vec![S::Telemetry]),
                 group(
                     t!("settings-group-links"),
                     vec![

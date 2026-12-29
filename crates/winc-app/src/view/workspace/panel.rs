@@ -6,7 +6,7 @@ use cpui_render::{Font, Frame, Rect};
 use winc_i18n::t;
 
 use super::*;
-use crate::app::{Focus, OutlineTarget, ResultRow, SyncState};
+use crate::app::{Focus, OutlineTarget, PickerPart, ResultRow, SearchHistorySource, SyncState};
 use winc_layout::{
     PANEL_CHEVRON, PANEL_LEFT, PANEL_TEXT, PanelButton, PanelParts, PanelTool, RowAction,
     SearchButton, SidebarView, row_actions,
@@ -208,20 +208,17 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
     let p = &*app.palette;
     let header = parts.header;
 
-    let has_results = !app.panels.global.engine.results.is_empty();
-
     for (rect, tool) in parts.tools {
-        // 没有结果时「清除」「全部折叠」置灰；显示方式随时可以切换，下次搜索沿用。对话框只搜
-        // 目录，没有打开目录时置灰。
-        let enabled = match tool {
-            PanelTool::Refresh | PanelTool::Layout => true,
-            PanelTool::OpenDialog => app.editor.workspace.is_some(),
-            PanelTool::Clear | PanelTool::OpenInEditor | PanelTool::CollapseAll => has_results,
-        };
+        if rect.w == 0.0 {
+            continue;
+        }
+        let enabled = app.panel_tool_enabled(tool);
+        let open = tool == PanelTool::More
+            && app.overlays.menu_button == Some(crate::app::MenuButton::SearchMore);
         let hovered = enabled && app.pointer.hover == Hover::Panel(PanelButton::Tool(tool));
-        draw_button(frame, p, rect, header, hovered, false);
+        draw_button(frame, p, rect, header, hovered, open);
 
-        let color = match (enabled, hovered) {
+        let color = match (enabled, hovered || open) {
             (false, _) => p.text_dim,
             (true, true) => p.text,
             (true, false) => p.text_muted,
@@ -229,6 +226,7 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
         let c = center(rect);
 
         match tool {
+            PanelTool::More => icons::more(frame, c, color, header),
             PanelTool::Refresh => icons::refresh(frame, c, color, header),
             PanelTool::Clear => icons::clear_results(frame, c, color, header),
             PanelTool::OpenInEditor => icons::open_file(frame, c, color, header),
@@ -292,7 +290,7 @@ fn draw_panel_inputs(
         parts.history,
         panel,
         hovered(PanelButton::History),
-        true,
+        SearchHistorySource::Panel,
     );
 
     // 过渡途中文字按过渡结束后的高度排版，只绘制在当前的框内。
@@ -509,6 +507,12 @@ fn draw_summary(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
                 total = total,
                 more = more
             )
+        };
+        // 没有语义引用能力时按名字搜索，结果中也可能包含同名的其他符号。
+        let text = if g.saved_options.is_some() {
+            t!("workspace-search-text-matches", summary = text.as_str())
+        } else {
+            text
         };
         (text, p.text_muted)
     };

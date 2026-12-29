@@ -86,7 +86,9 @@ impl App {
                 }
             }
             Some(SettingsPart::Field(s))
-                if s.control() == SettingControl::Font || editing == Some(s) =>
+                if s.control() == SettingControl::Font
+                    || s.is_font_weight()
+                    || editing == Some(s) =>
             {
                 CursorIcon::Text
             }

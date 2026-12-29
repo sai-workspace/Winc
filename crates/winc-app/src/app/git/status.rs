@@ -317,6 +317,7 @@ impl App {
         self.git_take_line_counts();
         self.take_push_preview();
         self.take_transfer_commits();
+        self.take_branch_suggestions();
         self.take_clone_check();
         self.take_auto_fetch();
         // 其他仓库的状态由后台直接写入，读完时同样到达这里：列着其他仓库时重新绘制。
@@ -349,10 +350,10 @@ impl App {
                         .status
                         .as_ref()
                         .is_some_and(|old| old.oid != status.oid);
+                    let refs = outcome.refs.as_ref();
+                    let branches_changed = refs.is_some_and(|r| *self.git.branches != r.branches);
                     let refs_moved = self.git.status.is_some()
-                        && outcome.refs.as_ref().is_some_and(|refs| {
-                            self.git.branches != refs.branches || self.git.tags != refs.tags
-                        });
+                        && (branches_changed || refs.is_some_and(|r| self.git.tags != r.tags));
                     let forced_reload = std::mem::take(&mut self.git.logs_outdated);
                     if let Some(watcher) = &self.disk.watcher {
                         watcher.set_own_git_dir(status.git_dir.as_deref());
@@ -390,14 +391,17 @@ impl App {
                     self.carry_checks_in();
                     self.carry_commit_rows(old, rows);
                     if let Some(refs) = outcome.refs {
-                        let before = std::mem::replace(&mut self.git.branches, refs.branches);
+                        let before =
+                            std::mem::replace(&mut self.git.branches, Arc::new(refs.branches));
                         self.prune_favorite_branches();
                         self.git.stashes = refs.stashes;
                         self.git.tags = refs.tags;
                         self.git.recent_branches = refs.recent_branches;
                         self.git.refs_version += 1;
+                        let mut remotes_changed = false;
                         if let Some(cfg) = refs.config {
-                            self.git.remotes = cfg.sync.remotes;
+                            remotes_changed = *self.git.remotes != cfg.sync.remotes;
+                            self.git.remotes = Arc::new(cfg.sync.remotes);
                             self.git.remote_list = cfg.sync.remote_list;
                             self.git.publish_remote = cfg.sync.publish_remote;
                             self.git.pull_rebase = cfg.sync.pull_rebase;
@@ -427,6 +431,9 @@ impl App {
                             self.git.commit.message_history_changed();
                         }
                         self.branch_picker_refreshed(&before);
+                        if branches_changed || remotes_changed {
+                            self.refresh_branch_suggestions();
+                        }
                         let mut listed = false;
                         if let Some(worktrees) = refs.worktrees
                             && self.git.worktrees != worktrees

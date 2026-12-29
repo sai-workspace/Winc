@@ -8,7 +8,27 @@ use winc_i18n::t;
 
 use super::*;
 
+use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
 use crate::app::scroll::set_scroll_line;
+
+/// 单行查找内容的预填字符数上限。
+pub(in crate::app) const MAX_SEED_CHARS: usize = 5_000;
+
+/// 状态文件中每条搜索记录的字节上限，超过时不保存，避免截断后查询含义改变。
+const MAX_HISTORY_BYTES: usize = 4096;
+
+/// 打开搜索历史菜单的查询框。选取记录时只更新该查询框所属的搜索。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchHistorySource {
+    FindBar,
+    Panel,
+    Dialog,
+}
+
+/// 预填内容须能放在一行内，超出上限时不再检查余下的文字。
+pub(in crate::app) fn single_line_seed(text: &str) -> bool {
+    text.chars().nth(MAX_SEED_CHARS).is_none() && !text.contains(['\n', '\r'])
+}
 
 /// 返回用于输入分支名、标签名的输入框。
 ///
@@ -17,7 +37,56 @@ pub(in crate::app) fn ref_name_field() -> TextField {
     TextField::with_filter(|c| !c.is_whitespace() && !"~^:?*[\\".contains(c))
 }
 
+/// 以文档标识而非标签下标保存查找条。拆分视图绘制时临时切换文档，只移动状态，不复制匹配。
+#[derive(Default)]
+pub(in crate::app) struct FindSessions {
+    owner: Option<DocumentId>,
+    parked: std::collections::HashMap<DocumentId, (FindBar, Search)>,
+}
+
 impl App {
+    pub(in crate::app) fn sync_document_find(&mut self) {
+        let active = self.editor.active().map(|doc| doc.id);
+        let bars = &mut self.bars;
+        let sessions = &mut bars.sessions;
+        if sessions.owner == active {
+            return;
+        }
+        let previous = std::mem::replace(&mut sessions.owner, active);
+        let next = active.and_then(|id| sessions.parked.remove(&id));
+        let keep = previous.filter(|_| {
+            bars.find.open || !bars.search.query.is_empty() || !bars.search.replacement.is_empty()
+        });
+        // 未用过查找的文档之间切换（包括绘制后台窗格）无需创建输入框。
+        if keep.is_none() && next.is_none() {
+            return;
+        }
+        let fresh = next.is_none();
+        let (mut find, search) = next.unwrap_or_default();
+        find.input.take_history_from(&mut bars.find.input);
+        let old_find = std::mem::replace(&mut bars.find, find);
+        let old_search = std::mem::replace(&mut bars.search, search);
+        if let Some(id) = keep {
+            sessions.parked.insert(id, (old_find, old_search));
+        }
+        if fresh {
+            self.restore_find_options();
+        }
+    }
+
+    pub(in crate::app) fn forget_document_find(&mut self, id: DocumentId) {
+        if self.bars.sessions.owner == Some(id) {
+            self.sync_document_find();
+        }
+        self.bars.sessions.parked.remove(&id);
+    }
+
+    fn restore_find_options(&mut self) {
+        self.bars.search.case_sensitive = self.state.search_case_sensitive;
+        self.bars.search.whole_word = self.state.search_whole_word;
+        self.bars.search.regex = self.state.search_regex;
+    }
+
     /// 打开查找条。
     ///
     /// `replace` 为 `true` 时同时展开替换；此时如果已有查找内容，焦点直接放到替换输入框。
@@ -29,6 +98,7 @@ impl App {
     /// 打开查找条：`seed` 为真时预填选中的文字或光标下的词（见 [`Self::search_seed`]），否则
     /// 清空查找内容，打开时不查找。
     pub(in crate::app) fn open_find(&mut self, replace: bool, seed: bool) {
+        self.sync_document_find();
         // 差异中查找该侧的文字，不为此打开右侧的文件（见 `update_diff_find`）。只读的差异快照
         // 不能替换，按只查找打开。
         let snapshot = self.diff_active() || self.combined_active();
@@ -45,16 +115,28 @@ impl App {
         }
         self.finish_name_input();
         self.sync_search_history_fields();
+        if self.bars.find.vim_highlighted {
+            self.bars.find.vim_highlighted = false;
+            self.restore_find_options();
+        }
 
+        let mut start = None;
         if !seed {
             self.bars.find.input.set_text("");
             self.bars.search.query.clear();
-        } else if let Some(seed) = self.search_seed() {
+        } else if let Some((seed, from)) = self.find_seed() {
+            start = from;
             // 被替换的旧查找内容记入历史，按 `↑` 可以恢复。
             self.bars.find.input.remember();
             self.bars.find.input.set_text(&seed);
             self.bars.search.query = seed;
         } else {
+            if self.bars.search.query.is_empty()
+                && let Some(last) = self.state.search_history.first()
+            {
+                self.bars.find.input.set_text(last);
+                self.bars.search.query.clone_from(last);
+            }
             // 全选已有的查找内容，后续键入会直接替换该内容。
             self.bars.find.input.select_all();
         }
@@ -70,7 +152,7 @@ impl App {
         };
         self.set_focus(focus);
         self.relayout();
-        self.search_changed();
+        self.search_changed_from(start);
         self.reset_blink();
     }
 
@@ -85,20 +167,24 @@ impl App {
 
     /// 返回打开查找时预填的内容：选区的文字，没有选区时取光标所在的词；不适合预填时返回 `None`。
     ///
-    /// 选区只在单行、少于 200 个字符时采用；没有选区时，词必须只由字母、数字和下划线组成。
-    /// 范围达到 1024 个字符及以上时直接放弃。两个上限取自调参：更长的文字不适合显示在
-    /// 单行输入框中，通常也不是要查找的内容。
+    /// 只采用不超过 `MAX_SEED_CHARS` 个字符的单行文字。没有选区时，词必须只由字母、数字、
+    /// 下划线和附着字符组成。
     pub(in crate::app) fn search_seed(&self) -> Option<String> {
+        self.find_seed().map(|(text, _)| text)
+    }
+
+    /// 编辑器和差异视图同时返回预填范围的起点，使首次查找从光标所在的词首开始。
+    fn find_seed(&self) -> Option<(String, Option<usize>)> {
         if self.table_find_subject() {
-            return self.table_search_seed();
+            return self.table_search_seed().map(|text| (text, None));
         }
         if self.markdown_focused() {
             let text = self.markdown_selected_text()?;
-            return (text.chars().count() < 200 && !text.contains('\n')).then_some(text);
+            return single_line_seed(&text).then_some((text, None));
         }
         if self.document_findable() {
             let text = self.document_selected(self.keyboard_page()?)?;
-            return (text.chars().count() < 200 && !text.contains(['\n', '\r'])).then_some(text);
+            return single_line_seed(&text).then_some((text, None));
         }
         // 差异中取只读一侧的选区，光标在右侧文件中时取该文件的选区。
         let active = self.editor.active()?;
@@ -113,7 +199,8 @@ impl App {
                     let range = seed_range(text, selection);
                     return usable_seed(range, selection, |from, to| {
                         Some(text.slice(from..to).to_string())
-                    });
+                    })
+                    .map(|text| (text, Some(range.0)));
                 }
             },
             None => active,
@@ -121,6 +208,7 @@ impl App {
         let selection = doc.selection;
         let range = seed_range(doc.text(), selection);
         usable_seed(range, selection, |from, to| doc.text_range(from, to))
+            .map(|text| (text, Some(range.0)))
     }
 
     /// 固定或取消光标下的词；查找条、选区和滚动位置保持原样。
@@ -185,19 +273,34 @@ impl App {
     }
 
     fn remember_search(&mut self) {
-        self.bars.find.input.remember();
         self.bars.find.replace_input.remember();
-        let query = self.bars.find.input.text().to_owned();
-        self.record_search_history(&query);
+        self.remember_query(SearchHistorySource::FindBar);
+    }
+
+    /// 打开搜索历史菜单的查询框。
+    fn query_field(&mut self, source: SearchHistorySource) -> &mut TextField {
+        match source {
+            SearchHistorySource::FindBar => &mut self.bars.find.input,
+            SearchHistorySource::Panel => &mut self.panels.global.query,
+            SearchHistorySource::Dialog => &mut self.search_dialog.query,
+        }
+    }
+
+    /// 清空历史后未再编辑的查询，关闭输入框时不写回状态文件。
+    pub(in crate::app) fn remember_query(&mut self, source: SearchHistorySource) {
+        let field = self.query_field(source);
+        if field.remember() {
+            let query = field.text().to_owned();
+            self.record_search_history(query);
+        }
     }
 
     /// 将非空搜索词 `query` 持久化到状态文件，并同步给查找条、全局搜索和搜索对话框的历史。
-    pub(in crate::app) fn record_search_history(&mut self, query: &str) {
-        if query.is_empty() {
+    fn record_search_history(&mut self, query: String) {
+        if query.is_empty() || query.len() > MAX_HISTORY_BYTES {
             return;
         }
-        let owned = query.to_owned();
-        self.update_state(move |state| state.remember_search(&owned));
+        self.update_state(move |state| state.remember_search(&query));
         self.sync_search_history_fields();
     }
 
@@ -209,56 +312,71 @@ impl App {
         self.search_dialog.query.set_history(oldest_first);
     }
 
-    /// 查找条（`global = false`）或全局搜索（`global = true`）的搜索历史下拉菜单是否正打开。
-    pub(crate) fn search_history_open(&self, global: bool) -> bool {
-        self.overlays.context_menu.as_ref().is_some_and(|m| {
-            m.target == crate::app::input::context_menu::MenuTarget::SearchHistory(global)
-        })
-    }
-
-    /// 展开查找条或全局搜索面板的搜索历史下拉菜单；已展开时再次点击收起。
-    pub(in crate::app) fn open_search_history(&mut self, global: bool) {
-        use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
-        let (x, y) = if global {
-            let query = self.panel_parts().query;
-            (query.x, menu_below(query).1)
-        } else {
-            let parts = self.layout.search_parts();
-            (parts.history.x, menu_below(self.layout.search).1)
+    /// 在查询框下方展开共用的搜索历史菜单。
+    pub(in crate::app) fn open_search_history(&mut self, source: SearchHistorySource) {
+        let at = match source {
+            SearchHistorySource::FindBar => (
+                self.layout.search_parts().history.x,
+                menu_below(self.layout.search).1,
+            ),
+            SearchHistorySource::Panel => menu_below(self.panel_parts().query),
+            SearchHistorySource::Dialog => menu_below(self.search_dialog_parts().history),
         };
+        // 菜单打开期间，另一窗口写回的历史可能改变条目顺序。
+        let entries = self.state.search_history.iter().take(20).cloned().collect();
         self.open_button_menu(
-            MenuButton::SearchHistory(global),
-            MenuTarget::SearchHistory(global),
-            (x, y),
+            MenuButton::SearchHistory(source),
+            MenuTarget::SearchHistory(source, entries),
+            at,
         );
     }
 
-    /// 从搜索历史菜单中选择第 `index` 条记录并立即重新搜索。
-    pub(in crate::app) fn pick_search_history(&mut self, global: bool, index: usize) {
-        let Some(query) = self.state.search_history.get(index).cloned() else {
-            return;
-        };
-        if global {
-            self.panels.global.query.set_text(&query);
-            self.panels.global.query.set_caret(query.len(), false);
-            self.set_focus(Focus::GlobalQuery);
-            self.global_changed(true);
-        } else {
-            self.bars.find.input.set_text(&query);
-            self.bars.find.input.set_caret(query.len(), false);
-            self.bars.search.query = query.clone();
-            self.set_focus(Focus::Search);
-            self.search_changed();
+    /// 在打开菜单的查询框填入所选记录，沿用该查询框的范围和选项重新搜索。
+    pub(in crate::app) fn pick_search_history(&mut self, source: SearchHistorySource, query: &str) {
+        let field = self.query_field(source);
+        field.set_text(query);
+        field.set_caret(field.text().len(), false);
+        match source {
+            SearchHistorySource::FindBar => {
+                query.clone_into(&mut self.bars.search.query);
+                self.set_focus(Focus::Search);
+                self.search_changed();
+            }
+            SearchHistorySource::Panel => {
+                self.set_focus(Focus::GlobalQuery);
+                self.global_changed(true);
+            }
+            SearchHistorySource::Dialog => {
+                self.search_dialog.vim_normal = false;
+                self.set_focus(Focus::SearchDialog);
+                self.search_dialog_changed(true);
+            }
         }
-        self.record_search_history(&query);
+        self.record_search_history(query.to_owned());
         self.request_redraw();
     }
 
     /// 清空全部搜索历史。
     pub(in crate::app) fn clear_search_history(&mut self) {
         self.update_state(|state| state.search_history.clear());
-        self.sync_search_history_fields();
+        self.clear_search_history_fields();
         self.request_redraw();
+    }
+
+    /// 本窗口或其他窗口清空历史后，已打开和暂存的查询都不应在关闭时重新写回。
+    pub(in crate::app) fn clear_search_history_fields(&mut self) {
+        if matches!(
+            self.overlays.menu_button,
+            Some(MenuButton::SearchHistory(_))
+        ) {
+            self.dismiss_popup();
+        }
+        self.bars.find.input.clear_history();
+        for (find, _) in self.bars.sessions.parked.values_mut() {
+            find.input.clear_history();
+        }
+        self.panels.global.query.clear_history();
+        self.search_dialog.query.clear_history();
     }
 
     /// 关闭查找条，并把焦点还给编辑区。Vim 等着的查找在下一次同步时放弃（见 `App::vim_sync`）。
@@ -341,13 +459,6 @@ impl App {
         if !self.bars.find.filter_lines {
             return;
         }
-        // 切换标签后，其他文档取消筛选，只筛选当前文档。
-        let active = self.editor.active;
-        for (i, doc) in self.editor.documents.iter_mut().enumerate() {
-            if Some(i) != active && doc.folds().is_filtered() {
-                doc.filter_lines(None, 0);
-            }
-        }
         let Some(doc) = self.editor.active().filter(|d| d.shows_text()) else {
             return;
         };
@@ -402,7 +513,7 @@ impl App {
 
                 self.relayout();
             }
-            SearchButton::History => self.open_search_history(false),
+            SearchButton::History => self.open_search_history(SearchHistorySource::FindBar),
             SearchButton::Case => {
                 self.bars.search.case_sensitive = !self.bars.search.case_sensitive
             }
@@ -424,7 +535,22 @@ impl App {
             button,
             SearchButton::Case | SearchButton::Word | SearchButton::Regex
         ) {
-            self.search_changed();
+            if self.bars.find.vim.is_none() {
+                self.bars.find.vim_highlighted = false;
+                let (case, word, regex) = (
+                    self.bars.search.case_sensitive,
+                    self.bars.search.whole_word,
+                    self.bars.search.regex,
+                );
+                self.remember_search_options(case, word, regex);
+            }
+            // 计数或填充窗口期间选区尚未移动，沿用等待中的跳转起点。
+            if self.bars.find.pending_jump.is_some() {
+                self.bars.find.filter_key = None;
+                self.advance_search();
+            } else {
+                self.search_changed();
+            }
         }
 
         self.request_redraw();
@@ -509,13 +635,22 @@ impl App {
 
     /// 处理查找内容的变化：重新搜索，并选中光标处或其后的第一个结果。
     pub(in crate::app) fn search_changed(&mut self) {
+        self.search_changed_from(None);
+    }
+
+    fn search_changed_from(&mut self, start: Option<usize>) {
         // 不同的查找内容可能匹配相同数量的行，筛选不沿用之前的结果。
         self.bars.find.filter_key = None;
         if self.document_find(None) {
             return;
         }
         if let Some((_, selection)) = self.update_diff_find() {
-            self.jump_to_match(selection.from(), false);
+            let from = if self.combined_active() {
+                start.and_then(|pos| self.combined_find_caret(Some(pos)).map(|(from, _)| from))
+            } else {
+                start
+            };
+            self.jump_to_match(from.unwrap_or(selection.from()), false);
             self.request_redraw();
             return;
         }
@@ -538,7 +673,7 @@ impl App {
             return;
         };
         self.bars.search.update(doc);
-        self.jump_to_match(doc.selection.from(), false);
+        self.jump_to_match(start.unwrap_or(doc.selection.from()), false);
         self.request_redraw();
     }
 
@@ -868,17 +1003,24 @@ impl App {
             return;
         };
         let start = doc.text().line_col_to_pos(line, col);
+        // 文件可能在查出位置之后变短。
+        let end = (start + len).min(doc.text().end_pos());
         self.jumps.navigation.mark_jump();
         self.scroll_to_line(line, 1.0 / 3.0, false);
-        self.select_target(start, start + len);
+        self.select_target(start, end);
     }
 }
 
-/// 返回固定高亮的内容：选中的文字，没有选区时取光标所在的词；规则同 [`App::search_seed`]。
+/// 返回固定高亮的内容，优先取选中的文字，没有选区时取光标所在的词。
 ///
 /// 选中的文字按字面匹配，可以是词的一部分；光标所在的词只匹配完整的词。
 fn highlight_seed(text: &impl Lines, selection: Selection) -> Option<WordHighlight> {
     let range = seed_range(text, selection);
+    // 固定高亮每帧逐处比较可见文字，保留独立的长度限制。
+    let limit = if selection.is_empty() { 1023 } else { 199 };
+    if range.1 - range.0 > limit {
+        return None;
+    }
     let seed = usable_seed(range, selection, |from, to| Some(text.substring(from, to)))?;
     let chars: Vec<char> = seed.chars().collect();
     let whole_word = selection.is_empty();
@@ -902,7 +1044,7 @@ fn usable_seed(
     selection: Selection,
     read: impl FnOnce(usize, usize) -> Option<String>,
 ) -> Option<String> {
-    if from >= to || to - from >= 1024 {
+    if from >= to || to - from > MAX_SEED_CHARS {
         return None;
     }
     let text = read(from, to)?;
@@ -910,7 +1052,7 @@ fn usable_seed(
         let attached = winc_core::movement::is_attached;
         (text.chars()).all(|c| c.is_alphanumeric() || c == '_' || attached(c))
     } else {
-        text.chars().count() < 200 && !text.contains(['\n', '\r'])
+        !text.contains(['\n', '\r'])
     };
     usable.then_some(text)
 }
@@ -934,6 +1076,8 @@ pub struct FindBar {
     /// 查找条由 Vim 的 `/`、`?` 打开时的查找方向和打开时的大小写选项：回车时把查找内容交给
     /// Vim 查找，`Esc` 时放弃（见 `App::vim_open_find`）。
     pub(in crate::app) vim: Option<crate::app::vim::VimFind>,
+    /// 查找条当前的选项是最近一次 Vim `/`、`?` 搜索写入的，下次打开普通查找条时恢复用户的常态选项。
+    pub(in crate::app) vim_highlighted: bool,
 }
 
 impl Default for FindBar {
@@ -949,6 +1093,43 @@ impl Default for FindBar {
             replace_input: TextField::multiline().keeping_tabs(),
             field_lines: (1, 1),
             vim: None,
+            vim_highlighted: false,
         }
+    }
+}
+
+impl App {
+    /// 将保存的选项同步到各个搜索入口，保留 Vim 和侧栏的临时选项。
+    pub(in crate::app) fn apply_saved_search_options(&mut self) {
+        let (case, word, regex) = (
+            self.state.search_case_sensitive,
+            self.state.search_whole_word,
+            self.state.search_regex,
+        );
+        if !self.bars.find.vim_highlighted && self.bars.find.vim.is_none() {
+            self.restore_find_options();
+        }
+        if self.panels.global.saved_options.is_none() {
+            (
+                self.panels.global.case_sensitive,
+                self.panels.global.whole_word,
+                self.panels.global.regex,
+            ) = (case, word, regex);
+        }
+        (
+            self.search_dialog.case_sensitive,
+            self.search_dialog.whole_word,
+            self.search_dialog.regex,
+        ) = (case, word, regex);
+    }
+
+    /// 记住用户手动切换的搜索选项，跨重启保留，并同步到其余未处于临时覆盖态的搜索入口。
+    pub(in crate::app) fn remember_search_options(&mut self, case: bool, word: bool, regex: bool) {
+        self.update_state(move |state| {
+            state.search_case_sensitive = case;
+            state.search_whole_word = word;
+            state.search_regex = regex;
+        });
+        self.apply_saved_search_options();
     }
 }

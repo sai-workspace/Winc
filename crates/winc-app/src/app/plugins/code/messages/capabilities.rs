@@ -181,10 +181,13 @@ fn limits() -> Json {
         ("terminalReads", number(terminals::MAX_READS)),
         ("terminalEnv", number(terminals::MAX_ENV)),
         ("terminalOutput", number(terminals::MAX_OUTPUT)),
+        ("terminalPaste", number(terminals::MAX_PASTE)),
         ("lspRequestMs", number(language::TIMEOUT_MS)),
         ("lspRequests", number(language::MAX_CALLS)),
         ("lspResultBytes", number(language::MAX_RESULT)),
         ("sendKeysBytes", number(code::commands::MAX_KEYS)),
+        ("ghostBytes", number(code::ghost::MAX_GHOST_BYTES)),
+        ("ghostLines", number(code::ghost::MAX_GHOST_LINES)),
         ("completionItems", number(completion::MAX_ITEMS)),
         ("completionTransformItems", number(completion::MAX_SENT)),
         ("completionReplyBytes", number(completion::MAX_REPLY)),
@@ -233,7 +236,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(46.0)),
+        ("revision", Json::Number(47.0)),
         ("documentView", code::views::capability()),
         ("canvas", code::views::canvas_capability()),
         ("fileMarkRemoval", Json::Bool(true)),
@@ -291,6 +294,8 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/decorationClicked",
                 "winc/diffClosed",
                 "winc/terminalExited",
+                "winc/ghostTextAccepted",
+                "winc/ghostTextDismissed",
                 "$/cancelRequest",
                 "winc/saveFinished",
                 "winc/releaseView",
@@ -326,20 +331,26 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("canvas", "id version formats height hover label"),
                 ("heading", "id text"),
                 ("text", "id text muted spans mono tone"),
-                ("separator", "id"),
-                ("button", "id text primary disabled tooltip icon compact"),
-                ("code", "id text language editable label disabled tooltip"),
+                ("separator", "id bleed"),
+                (
+                    "button",
+                    "id text primary subtle style dismiss disabled tooltip icon compact",
+                ),
+                (
+                    "code",
+                    "id text language editable label disabled tooltip action action.id action.icon action.tooltip",
+                ),
                 ("link", "id text url"),
                 ("list", "id items ordered"),
-                ("progress", "id value text tone"),
+                ("progress", "id kind value text tone bleed"),
                 (
                     "input",
-                    "id label tooltip disabled kind multiline submit placeholder value keys images",
+                    "id label tooltip disabled kind multiline minLines submit placeholder value keys images",
                 ),
                 ("checkbox", "id label tooltip disabled value toggle"),
                 (
                     "select",
-                    "id label tooltip disabled kind options value compact icon opens",
+                    "id label tooltip disabled kind options options.label options.group value compact icon opens",
                 ),
                 (
                     "slider",
@@ -360,9 +371,12 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "box",
-                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop",
+                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop reveal open float",
                 ),
-                ("tabs", "id kind titles children selected"),
+                (
+                    "tabs",
+                    "id kind titles children selected bleed loading closable",
+                ),
                 (
                     "tree",
                     "id selected items items.id items.text items.detail items.icon items.file items.mark items.count items.tooltip items.expanded items.expandable items.items",
@@ -376,7 +390,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("select", "value"),
                 ("slider", "value"),
                 ("play", "value playing repeat"),
-                ("tabs", "selected"),
+                ("tabs", "selected close"),
                 ("tree", "selected expanded"),
             ]),
         ),
@@ -521,6 +535,11 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/killTerminal", "id"),
                 ("winc/releaseTerminal", "id"),
                 ("winc/terminalExited", "id code signal"),
+                (
+                    "winc/listTerminals",
+                    "terminals terminals.tab terminals.title terminals.process terminals.active terminals.id",
+                ),
+                ("winc/pasteTerminalText", "tab text show"),
                 ("winc/setDirty", "page tab dirty version edits checkpoint"),
                 ("winc/setFileMarks", "replace"),
                 (
@@ -544,6 +563,18 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "title id left.text.path left.text.remote right.text.path right.text.remote",
                 ),
                 ("winc/setColors", "lines"),
+                (
+                    "winc/setGhostText",
+                    "document revision position.line position.column text",
+                ),
+                (
+                    "winc/ghostTextAccepted",
+                    "document position.line position.column",
+                ),
+                (
+                    "winc/ghostTextDismissed",
+                    "document position.line position.column reason",
+                ),
                 ("winc/openFile", "view line column"),
                 ("winc/openFolder", "path remote newWindow"),
                 ("winc/worktreeCreated", "worktree repository branch"),

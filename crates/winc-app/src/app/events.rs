@@ -1,4 +1,5 @@
 //! 应用事件循环消息类型。
+use crate::app::RecentChange;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -50,9 +51,15 @@ pub enum UserEvent {
     /// 菜单栏的「设置…」（或 ⌘,）被触发；设置已打开时关闭设置。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     OpenSettings,
-    /// macOS 内容视图在按键以外收到的文本提交。
+    /// macOS 输入法未通过键盘事件派发的文本。
     #[cfg(target_os = "macos")]
     NativeText(String),
+    /// `AppKit` 直接触屏接触点，位置为内容视图内的物理像素。
+    #[cfg(target_os = "macos")]
+    DirectTouch(winit::event::Touch),
+    /// macOS 上在指针处查询释义（三指轻点）。
+    #[cfg(target_os = "macos")]
+    LookUp,
     /// 菜单栏的「更新日志」被触发。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     OpenReleaseNotes,
@@ -102,6 +109,9 @@ pub enum UserEvent {
     /// Windows 顶栏标签区空白处双击，开启 `editor.newFileOnDoubleClick` 时新建未命名文件。
     #[cfg(windows)]
     TitleBarNewFile,
+    /// X11 输入法的消息已到达（见 `crate::x11::xim`）。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    InputMethod,
     /// Linux 上桌面的窗口按钮排布变了，参数是新的排布（见 `crate::gnome`）。
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     WindowControlsChanged(WindowControls),
@@ -153,6 +163,12 @@ pub enum UserEvent {
     PluginGitFinished(u64, Box<plugins::PluginGitOutcome>),
     /// 用户已同意从 Winc 官方获取插件列表。
     CommunityPluginsAllowed,
+    /// 后台已完成插件安全风险清单的拉取与验签。
+    RiskFeedLoaded,
+    /// 后台已完成插件举报提交。
+    PluginReportFinished(Result<(), String>),
+    /// 用户在安全风险警告弹窗中选择继续执行原操作。
+    PluginRiskConfirmed(Box<plugins::RiskProceed>),
     /// 用户确认安装指定的已弃用版本。
     InstallDeprecated(String, String),
     /// 后台已完成社区插件列表的获取和解析。
@@ -322,8 +338,8 @@ pub enum UserEvent {
     GitCommitStageAll(bool, bool),
     /// 没有冲突标记的冲突文件的确认框：按工作区里的版本提交这些文件，或取消（`None`）。
     GitCommitUnmarked(Option<Vec<PathBuf>>),
-    /// 提示框中确认发布、推送或同步当前分支；为 `true` 时勾选了「不再询问」。
-    GitPushConfirmed(crate::app::git::commit::PushIntent, bool),
+    /// 确认同步当前分支，参数表示是否勾选「不再询问」。
+    GitSyncConfirmed(bool),
     /// 推送的确认框里选了「查看提交」：打开 Git 日志。
     GitShowLog,
     /// Git 输出有了新的内容：开着的输出标签继续显示。
@@ -416,6 +432,8 @@ pub enum UserEvent {
     FolderDropped(PathBuf, Option<PathBuf>, bool, bool),
     /// 确认清空最近列表。
     ClearRecent,
+    /// 启动时在后台查出了已不存在的最近目录和文件。
+    RecentChecked(RecentChange),
     /// 后台已计算完一个文档的逐行追溯。
     GitBlame,
     /// 后台已编译完一个 LaTeX 文档。
@@ -464,6 +482,8 @@ pub enum UserEvent {
     FilesCompared,
     /// 后台已找出与当前文件相关的下一个文件。
     RelatedFound,
-    /// 确认框上确认了全部替换；参数为弹出确认框时结果列表中的匹配总数。
-    ReplaceAllConfirmed(usize),
+    /// 确认框上确认了全部替换；参数为弹出确认框时的结果版本号和替换文字。
+    ReplaceAllConfirmed(u64, String),
+    /// 确认清空书签列表时，核对发起列出的文档和弹出确认框时的书签摘要。
+    ClearListedBookmarks(DocumentId, u64),
 }

@@ -2,6 +2,8 @@
 
 terminal-dock-bottom = Dock to bottom
 terminal-dock-right = Dock to right
+terminal-tabs-top = Tabs at top
+terminal-tabs-right = Tabs on right
 terminal-maximize-panel = Maximize panel
 terminal-restore-panel = Restore panel
 terminal-move-to-editor = Move terminal to editor area
@@ -9,6 +11,8 @@ terminal-move-to-panel = Move terminal to panel
 terminal-tab-default-name = Terminal
 terminal-tab-remote = { $name } ({ $host })
 terminal-new = New Terminal
+terminal-more = More Actions
+terminal-switch = Switch Terminal
 terminal-module-disabled = The terminal module isn’t enabled
 
 ## Terminal helper
@@ -109,6 +113,8 @@ terminal-image-saved-elsewhere = Saved the clipboard image to { $path }
 ## 运行配置。
 
 terminal-shell-select = Select Shell
+terminal-run-menu = Run
+terminal-run-init = Initialize Run Configurations
 terminal-run-select = Select Run Configuration
 terminal-run-again = Run Again
 terminal-run-confirm = Run “{ $name }”?

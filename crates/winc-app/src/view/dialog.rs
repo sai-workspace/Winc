@@ -5,6 +5,8 @@
 //! 置灰，原因显示在输入框右端（[`FormPlan`]）。`Tab` 焦点在名称以外的部件上时绘制强调色细线，
 //! `git` 执行期间主按钮显示「正在创建…」，`git` 拒绝时原因显示在表单和操作按钮之间。
 
+mod branches;
+
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use cpui_render::{Font, Frame, Rect, Stroke};
@@ -66,6 +68,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_card(app, frame, &layout);
         draw_error(app, frame, &layout);
     });
+    branches::draw(app, frame, layout.branch);
 }
 
 /// 关闭后淡出期间绘制：遮罩和卡片一起淡出。
@@ -115,6 +118,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     );
     let remote_base = app.branch_remote_base(dialog).map(str::to_owned);
     let (running, focus, keyboard) = (dialog.running.is_some(), dialog.focus, dialog.keyboard);
+    let review = dialog.review_target();
     let empty = dialog.name.text().trim().is_empty();
     let transfer = matches!(dialog.kind, FormKind::Transfer(_));
     let pull = matches!(&dialog.kind, FormKind::Transfer(f) if f.direction == Direction::Pull);
@@ -243,6 +247,11 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
                 t!("git-push-form-tags"),
                 copy,
                 Some(Cow::Borrowed(t!("git-push-form-tags-hint"))),
+            ),
+            (DialogPart::Checkout, true) => (
+                t!("git-push-form-review"),
+                review,
+                Some(Cow::Borrowed(winc_editor::git::REVIEW_PREFIX)),
             ),
             (DialogPart::Track, true) => (
                 t!("git-push-form-force"),

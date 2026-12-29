@@ -15,13 +15,13 @@ impl App {
         columns: bool,
     ) {
         let (origin, units) = press;
-        let held = self.pointer.modifiers.alt_key()
-            && (self.pointer.modifiers.shift_key() || Self::alt_drag_selects_columns());
+        let held = self.drag_column_modifiers();
         if held != columns {
             self.pointer.drag = Drag::SelectSwitch {
                 origin,
                 units,
                 columns: held,
+                pending: None,
             };
             if let Some(doc) = self.editor.active_mut() {
                 if held {
@@ -39,12 +39,34 @@ impl App {
         }
     }
 
+    fn drag_column_modifiers(&self) -> bool {
+        self.pointer.modifiers.alt_key()
+            && (self.pointer.modifiers.shift_key() || Self::alt_drag_selects_columns())
+    }
+
     /// 修饰键变化时，无修饰键的单击拖选按新的修饰键状态在普通选区与列选择之间切换。
     pub(in crate::app) fn text_drag_modifiers_changed(&mut self) {
-        if matches!(self.pointer.drag, Drag::SelectSwitch { .. }) {
-            let (x, y) = self.pointer.mouse;
-            self.on_mouse_move(x, y);
+        let held = self.drag_column_modifiers();
+        let Drag::SelectSwitch {
+            columns,
+            ref mut pending,
+            ..
+        } = self.pointer.drag
+        else {
+            return;
+        };
+        if cfg!(target_os = "macos") && !columns {
+            // 单独按修饰键时保留普通选区，继续拖动才允许转为列选择。
+            *pending = held.then_some(self.pointer.mouse);
+            return;
         }
+        let (x, y) = self.pointer.mouse;
+        self.on_mouse_move(x, y);
+    }
+
+    pub(super) fn within_drag_slop(&self, origin: (f32, f32), x: f32, y: f32) -> bool {
+        let slop = self.repeat_slop();
+        (x - origin.0).abs() < slop && (y - origin.1).abs() < slop
     }
 
     /// 处理拖选：鼠标拖到编辑区上下边缘之外时自动滚动。
@@ -193,6 +215,7 @@ impl App {
         }
         // 在选区上按下、还没有开始拖动文字时不滚动。
         let selecting = self.pointer.drag.on_text()
+            && !self.pointer.drag.pending_selection()
             && !matches!(self.pointer.drag, Drag::MoveText { moving: false, .. });
         let (t, (x, y)) = (self.layout.text, self.pointer.mouse);
         let Some(doc) = self.editor.active() else {

@@ -43,6 +43,8 @@ pub(in crate::app) enum Need {
     Selection,
     /// 命令读取或写入文本文档，当前没有文本文档。
     Document,
+    /// 命令读取围栏代码块，目标不是 Markdown 文档。
+    Markdown,
     /// 命令引用光标或选区的行号或列号，当前没有打开的文件。
     Line,
     /// 命令引用项目目录，当前没有打开项目。
@@ -147,35 +149,28 @@ pub(super) fn blocked(
         return Some(Blocked::Duplicate);
     }
     if !plugin.development
-        && state
+        && (state
             .plugin_source(&manifest.id)
             .and_then(winc_config::PluginSource::registry_status)
             == Some(&winc_config::RegistryStatus::Blocked)
+            || super::risks::is_blocked(&manifest.id, state.plugin_source(&manifest.id)))
     {
         return Some(Blocked::Revoked);
     }
     if !manifest.compatible {
         return Some(Blocked::Incompatible);
     }
-    let global_set = global.contains_key(&manifest.id);
-    let global = global.get(&manifest.id).copied().unwrap_or(false);
+    let enabled = global.get(&manifest.id) == Some(&true);
     let requested = project.and_then(|project| {
         let active = project.active.get(&manifest.id)?;
         Some((&project.root, *active))
     });
     // 没有任何一处要求开启的插件只是未开启，是否批准过与它不显示无关。
     let loading = project.is_some_and(|project| !project.loaded);
-    if !global && !loading && !matches!(requested, Some((_, true))) {
+    if !enabled && !loading && !matches!(requested, Some((_, true))) {
         return Some(Blocked::Off);
     }
-    // 官方插件自动安装时的批准只用于其工具，不能直接放行项目的启用请求。
-    let tools_only_approval = official::provides(plugin, state) && !global_set;
-    let key = plugin.approval_key(&manifest.id);
-    if tools_only_approval
-        || state
-            .plugin_grants(key, &manifest.version, &manifest.permissions)
-            .is_none()
-    {
+    if !plugin.approved(state, global) {
         return Some(Blocked::NotApproved);
     }
     if loading {
@@ -184,7 +179,7 @@ pub(super) fn blocked(
     match requested {
         Some((root, true)) => {
             let key = project_switch_key(root, &manifest.id);
-            let allowed = global
+            let allowed = enabled
                 || state.command_approved(
                     &key,
                     &project_allowed(
@@ -196,8 +191,8 @@ pub(super) fn blocked(
                 );
             (!allowed).then_some(Blocked::ProjectPending)
         }
-        Some((_, false)) if global => Some(Blocked::ProjectOff),
-        None if global => None,
+        Some((_, false)) if enabled => Some(Blocked::ProjectOff),
+        None if enabled => None,
         _ => Some(Blocked::Off),
     }
 }
@@ -306,6 +301,7 @@ pub(super) fn need_text(
         Need::Targets => t!("settings-plugin-hidden-targets").to_owned(),
         Need::Selection => t!("settings-plugin-hidden-selection").to_owned(),
         Need::Document => t!("settings-plugin-hidden-document").to_owned(),
+        Need::Markdown => t!("settings-plugin-hidden-markdown").to_owned(),
         Need::Line => t!("settings-plugin-hidden-line").to_owned(),
         Need::Root => t!("settings-plugin-hidden-root").to_owned(),
         Need::HostOs => t!("settings-plugin-hidden-host-os").to_owned(),

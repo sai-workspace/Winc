@@ -149,6 +149,8 @@ pub(in crate::app) enum Target {
     GitPanel(crate::app::git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿。
     OutlineDivider,
+    /// 文件视图中「已打开」标题行的上沿。
+    OpenEditorsDivider,
     /// 文件树下方第几个插件收缩栏的上沿。
     SectionDivider(usize),
     /// 提交视图中工作树或储藏区域的上沿分隔线。

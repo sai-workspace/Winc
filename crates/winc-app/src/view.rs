@@ -114,6 +114,9 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
         editor::draw_split(app, frame);
         preview::markdown::draw_diagram_view(app, frame);
         git::merge::draw_side_panes(app, frame);
+        if !front && app.layout.search.h > 0.0 {
+            draw_search(app, frame);
+        }
     }
 }
 
@@ -160,6 +163,7 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
 /// 绘制顺序为：先绘制底色（[`base`]）和侧栏、顶栏、编辑区、状态栏，再绘制查找条、跳转条、
 /// 快速打开卡片、提示条等浮层；设置浮层打开时覆盖整个窗口并直接返回，其余情况最后绘制悬停提示。
 pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
+    app.sweep_ghost_text();
     draw_contents(app, frame);
     draw_linux_window_border(app, frame);
 }
@@ -269,8 +273,12 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
 
     // 拆分后最后画前台窗格：浮层和各区域记下的位置都是它的。
     app.draw_panes(|app, front| draw_pane(app, frame, front));
-    plugin_page::draw_plugin_panel(app, frame);
-    app.finish_page_frame();
+    if !partial || frame.damaged(layout.plugin_panel) {
+        plugin_page::draw_plugin_panel(app, frame);
+    }
+    if !partial {
+        app.finish_page_frame();
+    }
     draw_pane_dividers(app, frame);
     // 窗格增减后，变化之前的画面在新布局上淡出。
     app.draw_pane_motion(frame);
@@ -494,7 +502,7 @@ fn round_island(app: &App, frame: &mut Frame<'_>, rect: Rect) {
 }
 
 /// 返回文本在 `rect` 内垂直居中时的基线 y 坐标（逻辑像素，取整）。
-fn baseline_in(rect: Rect, ascent: f32, descent: f32) -> f32 {
+pub(crate) fn baseline_in(rect: Rect, ascent: f32, descent: f32) -> f32 {
     (rect.y + (rect.h - (ascent + descent)) / 2.0 + ascent).round()
 }
 
@@ -847,7 +855,7 @@ fn draw_file_icon(
 ) -> f32 {
     let center = (x + icons::FILE_WIDTH / 2.0, cy);
     let plugin = app.plugin_file_icon(file_name);
-    if plugin.is_some_and(|index| app.draw_plugin_file_icon(frame, index, center, clip)) {
+    if plugin.is_some_and(|index| app.draw_plugin_icon(frame, index, center, clip)) {
         return x + icons::FILE_WIDTH;
     }
     let (glyph, color) = app.palette.file_icon(file_name);
@@ -855,6 +863,32 @@ fn draw_file_icon(
     // 比同一行的侧栏开关、修改圆点、加号低约半个像素。
     icons::file(frame, (x, cy - 7.5), glyph, color, clip);
     x + icons::FILE_WIDTH
+}
+
+/// 绘制目录图标，垂直中心在 `cy`；`x` 是 15 像素宽的目录图标位的左边。
+///
+/// 插件为该目录名提供了图标时绘制插件图标，未提供或尚未栅格化时绘制内置的目录图标，`open` 为真
+/// 时是打开的目录。插件图标不区分打开与收起，两种状态绘制同一个图标。
+fn draw_directory_icon(
+    frame: &mut Frame<'_>,
+    app: &App,
+    (x, cy): (f32, f32),
+    name: &str,
+    open: bool,
+    clip: Rect,
+) {
+    let center = (x + icons::FOLDER_WIDTH / 2.0, cy);
+    let plugin = app.plugin_directory_icon(name);
+    if plugin.is_some_and(|index| app.draw_plugin_icon(frame, index, center, clip)) {
+        return;
+    }
+    icons::folder(
+        frame,
+        (x, (cy - 6.0).round()),
+        open,
+        app.palette.folder,
+        clip,
+    );
 }
 
 fn center(rect: Rect) -> (f32, f32) {

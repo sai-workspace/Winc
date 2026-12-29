@@ -223,6 +223,8 @@ impl App {
         let e = m.edit.as_mut()?;
         if let Some(book) = &m.book {
             e.bar.show_zoom(m.port.zoom, book.zoom_range());
+            let current = m.port.first(book, m.port.area.y + m.port.area.h * 0.5);
+            e.bar.show_page(current + 1, book.pages.len());
         }
         e.bar.undo = e.history.undo || !e.queue.is_empty();
         e.bar.redo = e.history.redo;

@@ -304,10 +304,7 @@ pub(super) fn draw_row(
             }
             None
         }
-        SettingControl::Stepper => {
-            draw_stepper(app, frame, row, clip);
-            None
-        }
+        SettingControl::Stepper => draw_stepper(app, frame, row, clip),
         SettingControl::Themes => {
             draw_mode(app, frame, row, clip);
             None

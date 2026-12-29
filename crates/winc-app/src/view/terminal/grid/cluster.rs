@@ -97,7 +97,7 @@ pub(in crate::view::terminal) fn draw_preedit(
     frame.surface_clipped(
         Rect::new(x, y, width, app.fonts.terminal_line_height),
         0.0,
-        p.editor_bg,
+        p.terminal_bg,
         clip,
     );
     let mut px = x;
@@ -114,7 +114,7 @@ pub(in crate::view::terminal) fn draw_preedit(
                     (font.0, cell, width as f32 * cell),
                     at,
                     (&chars, col),
-                    p.text,
+                    p.terminal_preedit,
                     clip,
                 );
         }
@@ -130,7 +130,7 @@ pub(in crate::view::terminal) fn draw_preedit(
     if app.blink.visible {
         let lh = app.fonts.terminal_line_height;
         let bar = Rect::new(at.round(), y + 1.0, 2.0, lh - 2.0);
-        frame.rect_clipped(bar, 1.0, p.caret, clip);
+        frame.rect_clipped(bar, 1.0, p.terminal_cursor, clip);
     }
     Some(at)
 }

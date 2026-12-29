@@ -601,8 +601,10 @@ fn read_registry_env_string(
     if status != ERROR_SUCCESS {
         return None;
     }
-    let len = (bytes as usize / 2).saturating_sub(1);
-    Some(String::from_utf16_lossy(&buf[..len.min(buf.len())]))
+    // 注册表中的值可以带有多个结尾的 NUL，`bytes` 把它们都计入。
+    let text = &buf[..(bytes as usize / 2).min(buf.len())];
+    let len = text.iter().position(|&unit| unit == 0);
+    Some(String::from_utf16_lossy(&text[..len.unwrap_or(text.len())]))
 }
 
 /// 运行配置可能在登录环境就绪前就已排队，向辅助进程发送时才补上套接字。
@@ -610,6 +612,28 @@ pub(super) fn apply_agent(env: &mut Vec<(Vec<u8>, Vec<u8>)>) {
     if let Some(socket) = winc_backend::remote::agent_socket() {
         env.retain(|(k, _)| k != b"SSH_AUTH_SOCK");
         env.push((b"SSH_AUTH_SOCK".to_vec(), os_bytes(&socket)));
+    }
+}
+
+/// `host` 是本机的容器时，从登录 shell 的环境 `vars` 补上启动 `docker` 所需的变量：查找程序的
+/// `PATH`，以及以 `DOCKER_` 开头的设置。
+///
+/// Windows 上终端的环境已是系统当前记录的环境，不需要补。
+pub(super) fn apply_docker(
+    env: &mut Vec<(Vec<u8>, Vec<u8>)>,
+    host: Option<&winc_backend::Target>,
+    vars: Option<&[(std::ffi::OsString, std::ffi::OsString)]>,
+) {
+    let container = host.and_then(winc_backend::Target::container);
+    if cfg!(windows) || !matches!(container, Some((_, None))) {
+        return;
+    }
+    for (key, value) in vars.into_iter().flatten() {
+        let key = os_bytes(key);
+        if key == b"PATH" || key.starts_with(b"DOCKER_") {
+            env.retain(|(k, _)| *k != key);
+            env.push((key, os_bytes(value)));
+        }
     }
 }
 
@@ -668,5 +692,46 @@ mod tests {
             merged,
             r"C:\Custom\bin;C:\Windows\System32\;C:\Program Files\Git\cmd;C:\Users\me\.cargo\bin"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn apply_docker_only_updates_local_container_env() {
+        use std::ffi::OsString;
+
+        let vars = vec![
+            (
+                OsString::from("PATH"),
+                OsString::from("/Users/me/.kiri/bin:/usr/bin"),
+            ),
+            (OsString::from("DOCKER_CONTEXT"), OsString::from("kiri")),
+            (OsString::from("OTHER"), OsString::from("ignored")),
+        ];
+        let local = winc_backend::Target::docker("my-dev", None).unwrap();
+        let ssh = winc_backend::Target::new("devbox").unwrap();
+        let remote = winc_backend::Target::docker("my-dev", Some(&ssh)).unwrap();
+
+        let base = || {
+            vec![
+                (b"PATH".to_vec(), b"/usr/bin".to_vec()),
+                (b"DOCKER_CONTEXT".to_vec(), b"default".to_vec()),
+            ]
+        };
+
+        let mut env = base();
+        super::apply_docker(&mut env, Some(&local), Some(&vars));
+        assert_eq!(
+            env,
+            vec![
+                (b"PATH".to_vec(), b"/Users/me/.kiri/bin:/usr/bin".to_vec()),
+                (b"DOCKER_CONTEXT".to_vec(), b"kiri".to_vec()),
+            ]
+        );
+
+        for other in [None, Some(&ssh), Some(&remote)] {
+            let mut env = base();
+            super::apply_docker(&mut env, other, Some(&vars));
+            assert_eq!(env, base());
+        }
     }
 }

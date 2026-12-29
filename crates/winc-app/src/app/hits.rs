@@ -103,10 +103,14 @@ pub struct Hits {
     pub(crate) placeholder: Vec<(Rect, PlaceholderAction)>,
     /// 插件页面中各按钮的位置和标识。
     pub(crate) plugin_page: Vec<(Rect, crate::app::plugins::page_input::PageHit)>,
+    /// 插件页面中悬浮弹层的矩形范围与对应的 `plugin_page` 命中区间，按绘制顺序排列。
+    pub(crate) page_popovers: Vec<(Rect, std::ops::Range<usize>)>,
     /// 插件页面中接收放下的文件的输入框和容器，绘制时记录。
     pub(crate) page_drops: Vec<crate::app::plugins::page_input::PageDrop>,
     /// 只在指针进入图片时检查其中的热点。
     pub(crate) page_images: Vec<crate::app::plugins::page_input::ImageHit>,
+    /// 插件页面中本帧绘制的可见图片区域，右键菜单据此提供「复制图片」。
+    pub(crate) page_media: Vec<(Rect, DocumentId, crate::app::plugins::pages::MediaSource)>,
     /// 插件页面的树形列表中本帧绘制的各行：所示的项的标识，文字是否没有完整显示。
     pub(crate) page_items: Vec<(std::sync::Arc<str>, bool)>,
     /// 插件页面中比正文列宽、可以横向滚动的表格的位置。
@@ -127,6 +131,8 @@ pub struct Hits {
     pub(crate) conflict_card: Option<(Rect, Vec<(Rect, ConflictAction)>)>,
     /// 侧栏标题行项目名的可点击区域，绘制时填入。
     pub(crate) project: Rect,
+    /// 侧栏顶部项目按钮的预留右边界，供搜索与提交工具栏布局使用。
+    pub(crate) project_right: f32,
     /// 差异标签中的可点击区域（标题栏按钮、折叠的行），绘制时更新。
     pub(crate) diff: Vec<(Rect, DiffTarget)>,
     /// 状态栏右侧各可点击项的区域。
@@ -136,6 +142,8 @@ pub struct Hits {
     pub(crate) plugin_status: Vec<(Rect, usize)>,
     /// 文件树标题行上插件按钮的区域。
     pub(crate) plugin_sidebar: Vec<(Rect, usize)>,
+    /// 状态栏路径绘制时的文档、文件路径和段数摘要，核对点击是否还对应同一段。
+    pub(crate) crumb_key: Option<u64>,
     /// 状态栏路径中各段的可点击区域，以及段序号。
     pub(crate) crumbs: Vec<(Rect, usize)>,
     /// 文件树工具栏各按钮的位置，绘制时填入，点击时使用。
@@ -266,6 +274,15 @@ pub struct Hits {
 }
 
 impl Hits {
+    /// 返回覆盖窗口坐标 (`x`, `y`) 的最顶层插件悬浮弹层及其命中区间。
+    pub(crate) fn page_popover_at(&self, x: f32, y: f32) -> Option<(Rect, std::ops::Range<usize>)> {
+        self.page_popovers
+            .iter()
+            .rev()
+            .find(|(rect, _)| rect.contains(x, y))
+            .cloned()
+    }
+
     /// 清空全部记录，保留各列表已分配的内存；每帧开始绘制前调用。
     ///
     /// 字段在此逐个列出：新增字段而未在此处理时无法通过编译。
@@ -282,8 +299,10 @@ impl Hits {
             start,
             placeholder,
             plugin_page,
+            page_popovers,
             page_drops,
             page_images,
+            page_media,
             page_items,
             page_tables,
             folded,
@@ -294,11 +313,13 @@ impl Hits {
             search_open_folder,
             conflict_card,
             project,
+            project_right,
             diff,
             status,
             status_buttons,
             plugin_status,
             plugin_sidebar,
+            crumb_key,
             crumbs,
             tree_tools,
             tree_more,
@@ -377,8 +398,10 @@ impl Hits {
         suggest.clear();
         placeholder.clear();
         plugin_page.clear();
+        page_popovers.clear();
         page_drops.clear();
         page_images.clear();
+        page_media.clear();
         page_items.clear();
         page_tables.clear();
         folded.clear();
@@ -389,11 +412,13 @@ impl Hits {
         *search_open_folder = None;
         *conflict_card = None;
         *project = Rect::default();
+        *project_right = 0.0;
         diff.clear();
         status.clear();
         status_buttons.clear();
         plugin_status.clear();
         plugin_sidebar.clear();
+        *crumb_key = None;
         crumbs.clear();
         tree_tools.clear();
         *tree_more = None;

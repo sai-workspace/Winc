@@ -1,6 +1,8 @@
 //! 用户与项目配置的读取、校验、序列化和写回。
 
 use super::*;
+use crate::files::{write_atomic, write_private};
+use crate::json;
 
 impl Config {
     /// 编辑区字号的合法范围（点）。
@@ -13,6 +15,8 @@ impl Config {
     /// 留出约 0.2 个字号的间隙。上限 2 即双倍行距，取自调参：一屏的行数已降到默认的约 77%。
     /// 超出范围的值在读入时忽略并报告。
     pub const LINE_HEIGHT_RANGE: std::ops::RangeInclusive<f32> = 1.2..=2.0;
+    /// 鼠标滚轮每格滚动距离倍数的合法范围。
+    pub const WHEEL_SPEED_RANGE: std::ops::RangeInclusive<f32> = 0.25..=5.0;
     /// 界面字号的合法范围（点）。
     ///
     /// 超出范围的值在读入时忽略并报告；上下限取自调参。
@@ -182,6 +186,12 @@ impl Config {
             }
         }
         (Some(config), pending.finish(path, text))
+    }
+
+    /// 远端连接目标 `target` 是否命中 `remote.ignoreRecentHosts`，命中时不写入最近目录与最近
+    /// 文件列表。
+    pub fn ignores_recent_host(&self, target: &winc_backend::Target) -> bool {
+        fields::hosts::matches_ignored_host(&self.remote_ignore_recent_hosts, target)
     }
 
     /// 序列化为缩进 2 个空格的 JSON，只写出有值的项。

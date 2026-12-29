@@ -163,6 +163,24 @@ impl RichText {
     }
 }
 
+/// 代码块右上角的可选行内动作按钮（如复制到剪贴板、粘贴到终端）。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct CodeAction {
+    /// 点击时发回插件的标识。
+    pub id: Arc<str>,
+    /// 图标。
+    pub icon: super::ButtonImage,
+    /// 悬停提示。
+    pub tooltip: Option<Arc<str>>,
+}
+
+impl CodeAction {
+    /// 动作按钮在堆上占用的字节数，供节点树和布局内存计量共用。
+    pub(crate) fn bytes(&self) -> usize {
+        self.id.len() + self.icon.bytes() + self.tooltip.as_ref().map_or(0, |t| t.len())
+    }
+}
+
 /// 节点的种类和内容。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum NodeKind {
@@ -184,6 +202,8 @@ pub(crate) enum NodeKind {
         text: String,
         /// 语言标识，没有指定时为空串。
         language: String,
+        /// 右侧可选的紧凑图标按钮。
+        action: Option<CodeAction>,
     },
     /// 链接。
     Link {
@@ -199,14 +219,18 @@ pub(crate) enum NodeKind {
         /// 是否带序号。
         ordered: bool,
     },
-    /// 进度条。
+    /// 进度条或转圈加载指示器。
     Progress {
-        /// 进度，千分之几，范围 0 到 1000。
-        permille: u16,
+        /// 进度，千分之几，范围 0 到 1000；为 `None` 时表示不确定进度的加载条。
+        permille: Option<u16>,
         /// 条上方的说明，可以为空串。
         text: String,
-        /// 条的色调，没有时用强调色。
+        /// 条或转圈的色调，没有时用强调色（转圈默认用次要文字色）。
         tone: Option<Tone>,
+        /// 是否显示为行内 16×20 原生旋转圆弧。
+        spinner: bool,
+        /// 细加载条是否铺满面板左右边缘。
+        bleed: bool,
     },
     /// 按钮，点击时发回节点标识。
     Button {
@@ -218,6 +242,12 @@ pub(crate) enum NodeKind {
         compact: bool,
         /// 是否用强调色绘制。
         primary: bool,
+        /// 是否用轻量无底色样式绘制（悬停时显现底色）。
+        subtle: bool,
+        /// 是否用紧凑药丸标签样式绘制（自动换行、高度 24px）。
+        chip: bool,
+        /// 药丸标签右侧是否绘制内联关闭「×」记号。
+        dismiss: bool,
         /// 是否不可点击。
         disabled: bool,
         /// 悬停时的提示。
@@ -239,6 +269,8 @@ pub(crate) enum NodeKind {
         placeholder: String,
         /// 是否可以输入多行。
         multiline: bool,
+        /// 多行输入框默认最少显示的行数（1 到 12）。
+        min_lines: u8,
         /// 多行输入框中回车是否提交，此时 Shift+回车换行。
         enter_submits: bool,
         /// 获得焦点时不执行默认动作、改为通知插件的按键。
@@ -247,7 +279,10 @@ pub(crate) enum NodeKind {
         images: bool,
     },
     /// 分隔线。
-    Separator,
+    Separator {
+        /// 是否铺满面板左右边缘。
+        bleed: bool,
+    },
     /// Markdown、公式或表格，由排版引擎排版。
     Typeset(Typeset),
     /// 图片或 SVG。
@@ -270,6 +305,16 @@ pub(crate) enum NodeKind {
         gap: Option<u16>,
         /// 卡片的选中状态，普通容器没有此值。
         card: Option<bool>,
+        /// 是否用无边框轻底色表面绘制。
+        surface: bool,
+        /// 是否用左侧 1px 细竖线引导轨样式绘制。
+        rail: bool,
+        /// 是否用左齐平紧凑行样式绘制（不缩进内容，悬停底色向外扩出）。
+        flush: bool,
+        /// 是否作为悬浮弹层绘制在锚点上方，不占据文档流高度。
+        float_above: bool,
+        /// 是否展开（为假时收起为零高度，配合标识平滑过渡）。
+        open: bool,
         /// 容器的高度上限，单位为逻辑像素。
         max_height: Option<u32>,
         /// 滚动容器在末尾时随新增内容滚动。
@@ -278,6 +323,8 @@ pub(crate) enum NodeKind {
         grow: bool,
         /// 纵排的容器中子节点横向居中，占满剩余高度的容器中内容不足时纵向也居中。
         center: bool,
+        /// 仅在指针悬停或内部控件聚焦时绘制内容，其余时候保留占位但不显示。
+        hover_reveal: bool,
         /// 绘制在子节点之后、固定在容器可见区域正中的背景图，不参与交互和选择。
         backdrop: Option<Media>,
         /// 子节点。
@@ -287,6 +334,14 @@ pub(crate) enum NodeKind {
     Tabs {
         /// 是否为折叠面板，否则为标签组。
         accordion: bool,
+        /// 折叠面板是否使用轻量无底色披露行样式。
+        subtle: bool,
+        /// 标签条底部分隔线是否铺满面板左右边缘。
+        bleed: bool,
+        /// 标签条底部是否绘制平滑滑动的加载进度条。
+        loading: bool,
+        /// 标签条中每个标签右侧是否显示内联关闭按钮。
+        closable: bool,
         /// 各子节点的标题。
         titles: Arc<Vec<String>>,
         /// 插件给出的打开的子节点，折叠面板可以都不打开。
@@ -518,7 +573,7 @@ impl NodeKind {
                 anim.label_chars + anim.frames.iter().map(Media::text_len).sum::<usize>()
             }
             NodeKind::Box { backdrop, .. } => backdrop.as_ref().map_or(0, Media::text_len),
-            NodeKind::DocumentView(_) | NodeKind::Canvas(_) | NodeKind::Separator => 0,
+            NodeKind::DocumentView(_) | NodeKind::Canvas(_) | NodeKind::Separator { .. } => 0,
         }
     }
 
@@ -880,6 +935,9 @@ impl PageTree {
             let Some(&child) = path.get(level + 1) else {
                 return Some(node);
             };
+            if matches!(node.kind, NodeKind::Box { open: false, .. }) {
+                return None;
+            }
             if let NodeKind::Tabs {
                 accordion,
                 selected,
@@ -1219,6 +1277,7 @@ fn replace_at(
                 selected,
                 children,
                 accordion,
+                ..
             } = &mut Arc::make_mut(&mut parent.payload).kind
         {
             let at = usize::from(rest[0]);

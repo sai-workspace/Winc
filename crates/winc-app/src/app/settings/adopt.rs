@@ -9,6 +9,7 @@ impl App {
     /// 字号、Tab 宽度、主题和各开关，效果与在本窗口的设置页中修改相同，只是不再写文件。
     pub(crate) fn adopt_config(&mut self, config: Config) {
         let (lsp, debug) = (self.lsp_enabled(), self.debug_enabled());
+        let watch = self.workspace_watch_enabled();
         let old = std::mem::replace(&mut self.config, config);
         let lsp_module = self.lsp_enabled() != lsp;
         let debug_module = self.debug_enabled() != debug;
@@ -58,6 +59,10 @@ impl App {
         let tree_details = old.tree_show_details != new.tree_show_details;
         let exclude = old.files_exclude != new.files_exclude
             || old.git_ignored_repositories != new.git_ignored_repositories;
+        let encoding = old.files_encoding != new.files_encoding
+            || old.files_fallback_encodings != new.files_fallback_encodings;
+        let open_editors = old.open_editors != new.open_editors
+            || old.open_editors_position != new.open_editors_position;
         let diff_layout = old.diff_inline != new.diff_inline
             || old.diff_align_unchanged != new.diff_align_unchanged;
         let diff_collapse = old.diff_collapse_unchanged != new.diff_collapse_unchanged;
@@ -78,6 +83,8 @@ impl App {
             && new.git_remember_credentials == Some(false);
         let forget_passwords = old.remote_remember_passwords == Some(true)
             && new.remote_remember_passwords != Some(true);
+        let telemetry_changed =
+            (old.telemetry_enabled != Some(false)) != (new.telemetry_enabled != Some(false));
         let title_bar = old.ui_native_title_bar != new.ui_native_title_bar;
         let stop_terminal =
             old.terminal_enabled != new.terminal_enabled && new.terminal_enabled == Some(false);
@@ -186,6 +193,19 @@ impl App {
         }
         if exclude {
             self.refresh_exclude();
+        } else if encoding {
+            self.apply_encoding_settings();
+        }
+        if open_editors {
+            self.panels.open_editors.motion = None;
+            if self.config.open_editors.is_none() {
+                self.panels.open_editors.visible = false;
+            }
+            if !self.open_editors_docked() {
+                self.panels.open_editors.in_panel = false;
+            }
+            self.collapse_empty_docks(false);
+            self.relayout();
         }
         if diff_collapse {
             self.apply_diff_collapse();
@@ -220,6 +240,7 @@ impl App {
             self.sync_ai_commit_visibility();
         }
         if old.remote_hosts != self.config.remote_hosts {
+            self.update_workspace_watch(watch);
             self.refresh_host_rows();
         }
         if old.system_proxy != self.config.system_proxy
@@ -249,6 +270,9 @@ impl App {
         }
         if forget_passwords {
             crate::app::remote::passwords::forget_all();
+        }
+        if telemetry_changed {
+            crate::telemetry::set_enabled(self.config.telemetry_enabled != Some(false));
         }
         if stop_terminal {
             self.stop_terminal();

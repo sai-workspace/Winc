@@ -256,6 +256,7 @@ impl<'a> Reader<'a> {
                 titles,
                 selected,
                 accordion,
+                ..
             } => {
                 let mut kept = Vec::new();
                 let mut skipped = Vec::new();
@@ -322,7 +323,12 @@ fn exceeds_limits(item: &Json) -> bool {
         }
         "text" => over("text", MAX_RICH),
         "code" => {
-            over("language", MAX_LANGUAGE) || (!flag(item, "editable") && over("text", MAX_TEXT))
+            over("language", MAX_LANGUAGE)
+                || (!flag(item, "editable") && over("text", MAX_TEXT))
+                || item.get("action").is_some_and(|act| {
+                    act.get("id").is_some_and(|s| long(s, MAX_ID))
+                        || act.get("tooltip").is_some_and(|s| long(s, MAX_TOOLTIP))
+                })
         }
         "heading" | "button" | "progress" | "link" => over("text", MAX_TEXT),
         "list" => strings("items", MAX_LIST_ITEMS, MAX_TEXT),
@@ -336,10 +342,20 @@ fn exceeds_limits(item: &Json) -> bool {
         "input" => over("value", MAX_FIELD_TEXT) || over("placeholder", MAX_TEXT),
         "select" => {
             let max = match item.get("kind").and_then(Json::as_str) {
-                None | Some("dropdown") => controls::MAX_DROPDOWN,
+                None | Some("dropdown") | Some("menu") => controls::MAX_DROPDOWN,
                 _ => controls::MAX_OPTIONS,
             };
-            strings("options", max, MAX_TEXT) || list("value").len() > max
+            let opts = list("options");
+            opts.len() > max
+                || opts.iter().any(|entry| {
+                    if let Some(label) = entry.get("label") {
+                        long(label, MAX_TEXT)
+                            || entry.get("group").is_some_and(|g| long(g, MAX_TEXT))
+                    } else {
+                        long(entry, MAX_TEXT)
+                    }
+                })
+                || list("value").len() > max
         }
         "markdown" => item
             .get("source")
@@ -416,7 +432,9 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             super::views::declaration(item, |v| reader.icons.get(v)).map(NodeKind::DocumentView)
         }
         "canvas" => super::views::canvas_declaration(item).map(NodeKind::Canvas),
-        "separator" => Some(NodeKind::Separator),
+        "separator" => Some(NodeKind::Separator {
+            bleed: flag(item, "bleed"),
+        }),
         "markdown" => typeset::markdown(item, reader),
         "math" => typeset::math(item),
         "table" => typeset::table(item, strict),
@@ -426,10 +444,29 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
         "code" => {
             let language = (item.get("language").and_then(Json::as_str))
                 .map_or_else(String::new, |language| clip(language, MAX_LANGUAGE));
+            let action = item.get("action").and_then(|act| {
+                let id = act
+                    .get("id")
+                    .and_then(Json::as_str)
+                    .filter(|s| super::messages::valid_id(s))?;
+                let icon = reader.icons.get(act.get("icon")?)?;
+                let tooltip = act
+                    .get("tooltip")
+                    .and_then(Json::as_str)
+                    .map(|s| plain(s, MAX_TOOLTIP, true))
+                    .filter(|s| !s.trim().is_empty())
+                    .map(Arc::from);
+                Some(super::super::pages::CodeAction {
+                    id: Arc::from(id),
+                    icon,
+                    tooltip,
+                })
+            });
             if !flag(item, "editable") {
                 return Some(NodeKind::Code {
                     text: text()?,
                     language,
+                    action,
                 });
             }
             let source = item.get("text")?.as_str()?;
@@ -438,6 +475,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 return Some(NodeKind::Code {
                     text: format!("{label}\n{}", clip(source, MAX_TEXT)),
                     language,
+                    action,
                 });
             }
             Some(NodeKind::Input {
@@ -447,6 +485,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 value: Arc::new(source.to_owned()),
                 placeholder: String::new(),
                 multiline: true,
+                min_lines: 1,
                 enter_submits: false,
                 keys: InputKeys::default(),
                 images: false,
@@ -477,14 +516,29 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             })
         }
         "progress" => {
-            let value = item.get("value")?.as_number()?;
-            if value.is_nan() {
-                return None;
-            }
+            let spinner = match item.get("kind").and_then(Json::as_str) {
+                None | Some("bar") => false,
+                Some("spinner") => true,
+                Some(_) => return None,
+            };
+            let permille = match item.get("value") {
+                Some(Json::Null) => None,
+                Some(value) => {
+                    let value = value.as_number()?;
+                    if value.is_nan() {
+                        return None;
+                    }
+                    Some((value.clamp(0.0, 1.0) * 1000.0).round() as u16)
+                }
+                None if spinner => None,
+                None => return None,
+            };
             Some(NodeKind::Progress {
-                permille: (value.clamp(0.0, 1.0) * 1000.0).round() as u16,
+                permille,
                 text: text().unwrap_or_default(),
                 tone: tone(item),
+                spinner,
+                bleed: !spinner && flag(item, "bleed"),
             })
         }
         "button" => {
@@ -499,11 +553,15 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 text().unwrap_or_else(|| id.to_owned())
             };
             let icon = item.get("icon").and_then(|value| reader.icons.get(value));
+            let chip = item.get("style").and_then(Json::as_str) == Some("chip");
             Some(NodeKind::Button {
                 text,
-                compact: compact && icon.is_some(),
+                compact: !chip && compact && icon.is_some(),
                 icon,
-                primary: flag(item, "primary"),
+                primary: !chip && flag(item, "primary"),
+                subtle: !chip && flag(item, "subtle"),
+                chip,
+                dismiss: chip && flag(item, "dismiss"),
                 disabled: flag(item, "disabled"),
                 tooltip,
             })
@@ -512,6 +570,11 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
         "input" => {
             let kind = controls::input_kind(item)?;
             let multiline = flag(item, "multiline") && kind == InputKind::Text;
+            let min_lines = item
+                .get("minLines")
+                .and_then(Json::as_number)
+                .filter(|n| n.is_finite() && *n >= 1.0)
+                .map_or(4u8, |n| n.round().clamp(1.0, 12.0) as u8);
             let field = |key| item.get(key).and_then(Json::as_str).unwrap_or_default();
             Some(NodeKind::Input {
                 kind,
@@ -520,6 +583,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 value: Arc::new(super::messages::input_text(field("value"), multiline)),
                 placeholder: plain(field("placeholder"), MAX_TEXT, false),
                 multiline,
+                min_lines,
                 enter_submits: multiline && field("submit") == "enter",
                 keys: controls::input_keys(item)?,
                 images: flag(item, "images"),
@@ -537,16 +601,28 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 None | Some(Json::Null) => None,
                 Some(backdrop) => Some(media::backdrop(backdrop)?),
             };
-            let card = item.get("style").and_then(Json::as_str) == Some("card");
+            let style = item.get("style").and_then(Json::as_str);
+            let card = style == Some("card");
+            let surface = style == Some("surface");
+            let rail = style == Some("rail");
+            let flush = style == Some("flush");
+            let float_above = item.get("float").and_then(Json::as_str) == Some("above");
+            let open = item.get("open").and_then(Json::as_bool).unwrap_or(true);
             Some(NodeKind::Box {
                 activate: flag(item, "activate"),
                 click: flag(item, "click") && id.is_some(),
-                selected: !card && flag(item, "selected"),
+                selected: !card && !surface && !rail && flag(item, "selected"),
                 drop: flag(item, "drop") && id.is_some(),
                 card: card.then(|| flag(item, "selected")),
+                surface,
+                rail,
+                flush,
+                float_above,
+                open,
                 anchor_end: item.get("anchor").and_then(Json::as_str) == Some("end"),
                 grow: flag(item, "grow"),
                 center: item.get("align").and_then(Json::as_str) == Some("center"),
+                hover_reveal: item.get("reveal").and_then(Json::as_str) == Some("hover"),
                 max_height: item
                     .get("maxHeight")
                     .and_then(Json::as_number)
@@ -559,9 +635,10 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             })
         }
         "tabs" => {
-            let accordion = match item.get("kind").and_then(Json::as_str) {
-                None | Some("tabs") => false,
-                Some("accordion") => true,
+            let (accordion, subtle) = match item.get("kind").and_then(Json::as_str) {
+                None | Some("tabs") => (false, false),
+                Some("accordion") => (true, false),
+                Some("disclosure") => (true, true),
                 Some(_) => return None,
             };
             item.get("children")?.as_array()?;
@@ -582,6 +659,10 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             };
             Some(NodeKind::Tabs {
                 accordion,
+                subtle,
+                bleed: !accordion && flag(item, "bleed"),
+                loading: !accordion && flag(item, "loading"),
+                closable: !accordion && flag(item, "closable"),
                 titles: Arc::new(titles),
                 selected,
                 children: Default::default(),

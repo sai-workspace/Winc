@@ -49,6 +49,7 @@ pub(in crate::app) use drag::Drag;
 pub use editor::PromptKind;
 pub use editor::conflict::{ConflictAction, OverwriteChoice};
 pub use editor::editing::BraceKey;
+pub use editor::find::SearchHistorySource;
 pub use editor::folding::FoldMotion;
 pub(crate) use editor::folding::fold_column;
 pub use editor::format::{FormatState, ToolAnswer};
@@ -98,7 +99,9 @@ pub(crate) use plugins::rulers;
 pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::about::UpdateAction;
 pub(crate) use settings::shortcuts::KeyEdit;
-pub(crate) use settings::{CommunityInlineReadme, exclude_text, rulers_text};
+pub(crate) use settings::{
+    CommunityInlineReadme, exclude_text, fallback_encodings_text, rulers_text,
+};
 pub use settings::{DialogCache, SettingsState};
 pub(crate) use status::install_extension_languages;
 pub(crate) use status::language_picker::LanguageRow;
@@ -159,7 +162,7 @@ use crate::view;
 use winc_layout::{
     Layout, PanelButton, RowAction, Scrollbar, SearchButton, Setting, SettingControl,
     SettingsLayout, SettingsPage, SettingsPart, SidebarView, THEME_CHOICES, TreeTool,
-    editor_content_height, scroll_to_show,
+    scroll_content_height, scroll_to_show,
 };
 use winc_theme::*;
 
@@ -656,6 +659,7 @@ impl App {
     /// 在每帧绘制之前推进搜索：继续搜索一个时间片（上一帧之后按键时查过的这一帧不再续查）；
     /// 等待中的跳转已有结果时执行跳转，并按搜索结果过滤行。
     pub(in crate::app) fn advance_search(&mut self) {
+        self.sync_document_find();
         self.bars.search.begin_frame();
         self.preview.table_search.begin_frame();
         self.search_frame();

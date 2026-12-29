@@ -70,6 +70,8 @@ impl InputKeys {
 pub(crate) enum SelectKind {
     /// 下拉菜单。
     Dropdown,
+    /// 动作菜单（无勾选状态，点击项即触发）。
+    Menu,
     /// 单选钮。
     Radio,
     /// 单选列表。
@@ -197,6 +199,8 @@ pub(crate) enum Widget {
         kind: SelectKind,
         /// 选项文字。
         options: Arc<[String]>,
+        /// 选项可选分组名（与 `options` 等长），用于下拉菜单分组显示。
+        groups: Option<Arc<[Option<String>]>>,
         /// 升序的不重复序号。
         selected: Vec<u16>,
         /// 下拉菜单是否按当前值定宽并省去边框，其他排列方式恒为假。
@@ -407,7 +411,7 @@ impl PluginPage {
             return None;
         };
         match kind {
-            SelectKind::Dropdown => None,
+            SelectKind::Dropdown | SelectKind::Menu => None,
             SelectKind::Multi if self.controls.cursors.contains_key(id) => {
                 self.controls.cursors.get(id).copied()
             }

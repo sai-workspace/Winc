@@ -25,6 +25,31 @@ impl App {
         self.choose_page_tab(doc, key, value);
     }
 
+    /// 点击了可关闭标签组 `key` 第 `at` 个标签的关闭按钮：向插件发出 `property: "close"` 的变更事件。
+    pub(super) fn close_page_tab(&mut self, doc: DocumentId, key: &str, at: u16) {
+        let Some(page) = self.plugin_page(doc) else {
+            return;
+        };
+        let Some(info) = page.tabs_info(key) else {
+            return;
+        };
+        let plugin = (!page.detached()).then(|| page.plugin.clone());
+        if let Some(id) = info.id {
+            self.send_page_event(
+                doc,
+                PageEvent::Change {
+                    id: id.to_string(),
+                    property: "close",
+                    value: Json::Number(f64::from(at)),
+                },
+            );
+            if let Some(plugin) = plugin {
+                self.code_interacted(&plugin);
+            }
+        }
+        self.request_redraw();
+    }
+
     /// 折叠面板 `key` 展开或收起键盘作用的子节点，标签组不做什么。
     pub(super) fn toggle_page_tab(&mut self, doc: DocumentId, key: &str) {
         let Some(page) = self.plugin_page(doc) else {

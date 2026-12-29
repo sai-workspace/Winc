@@ -88,6 +88,8 @@ pub enum Failure {
     ProxyAuth,
     /// 服务器的证书无法验证。
     Certificate,
+    /// TLS 握手失败：无法与服务器建立安全连接。
+    Tls,
     /// 超过了等待时间。
     Timeout,
     /// 连不上服务器。
@@ -127,15 +129,22 @@ impl Failure {
             return Self::http_error(status);
         }
         let proxy = stderr.to_ascii_lowercase().contains("proxy");
+        // 代理以 407 拒绝 CONNECT 时，`curl` 只给出退出码 56（8.19 以前）或 7，原因只在错误输出里；
+        // 只认独立的 407，OpenSSL 1.0.x 的错误码（如 140770FC）里也有这三位。
+        let rejected = stderr
+            .split(|c: char| !c.is_ascii_digit())
+            .any(|t| t == "407");
         match code {
-            _ if stderr.contains("407") => Failure::ProxyAuth,
+            _ if rejected => Failure::ProxyAuth,
             Some(5 | 97) => Failure::Proxy,
             Some(7) if proxied => Failure::Proxy,
             Some(56) if proxied && proxy => Failure::Proxy,
             Some(6 | 7 | 52 | 55 | 56) => Failure::Network,
             Some(22) => Failure::Server,
             Some(28) => Failure::Timeout,
-            Some(35 | 51 | 58 | 60 | 77 | 83 | 90 | 91) => Failure::Certificate,
+            // 35 是握手失败（连接被重置、协议或密码套件不匹配等），不是证书无法验证。
+            Some(35) => Failure::Tls,
+            Some(51 | 58 | 60 | 77 | 83 | 90 | 91) => Failure::Certificate,
             _ => Failure::other(stderr, code),
         }
     }
@@ -174,6 +183,7 @@ impl Failure {
             Failure::Proxy => t!("net-proxy").to_owned(),
             Failure::ProxyAuth => t!("net-proxy-auth").to_owned(),
             Failure::Certificate => t!("net-certificate").to_owned(),
+            Failure::Tls => t!("net-tls").to_owned(),
             Failure::Timeout => t!("net-timeout").to_owned(),
             Failure::Network => t!("net-network").to_owned(),
             Failure::NotFound | Failure::Server => t!("net-server").to_owned(),
@@ -367,18 +377,88 @@ fn bounded_output(cmd: &mut Command, limit: u64) -> io::Result<Output> {
     bounded_output_with(cmd, limit, &mut None)
 }
 
+/// 校验网络请求端点：允许任意合法 `https://` 地址，以及仅限回环（`127.0.0.1`、`localhost`、
+/// `[::1]`）的 `http://` 地址；拒绝控制字符、空白、引号、反斜杠及 `@` 用户信息。
+pub(crate) fn resolve_endpoint(url: &str) -> Option<(String, &'static str)> {
+    let url = url.trim();
+    if url.is_empty()
+        || url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '\\'))
+    {
+        return None;
+    }
+    if let Some(rest) = url.strip_prefix("https://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        return (!authority.is_empty() && !authority.starts_with(':') && !authority.contains('@'))
+            .then(|| (url.to_owned(), "=https"));
+    }
+    let rest = url.strip_prefix("http://")?;
+    let authority = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let (host, port) = if let Some(after) = authority.strip_prefix("[::1]") {
+        match after {
+            "" => ("[::1]", None),
+            _ => ("[::1]", Some(after.strip_prefix(':')?)),
+        }
+    } else if let Some((h, p)) = authority.split_once(':') {
+        (h, Some(p))
+    } else {
+        (authority.as_str(), None)
+    };
+    let loopback = matches!(host, "127.0.0.1" | "localhost" | "[::1]");
+    let valid_port = port.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    (loopback && valid_port).then(|| (url.to_owned(), "=http"))
+}
+
+/// 运行外部请求命令并限制 stdout 读取上限（字节）；提供 `stdin_body` 时在独立线程中写入并
+/// 立即关闭 stdin，防止与排空 stdout/stderr 发生管道死锁。
+pub(crate) fn run_bounded(
+    cmd: &mut Command,
+    limit: u64,
+    stdin_body: Option<&[u8]>,
+) -> io::Result<Output> {
+    if stdin_body.is_some() {
+        cmd.stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+    bounded_output_inner(cmd, limit, stdin_body, &mut None)
+}
+
 /// 同时排空两条管道；超过 `limit` 时终止子进程，提供 `on_progress` 时汇报百分比进度（`0..=99`）。
 fn bounded_output_with(
     cmd: &mut Command,
     limit: u64,
     on_progress: &mut Option<&mut dyn FnMut(u8)>,
 ) -> io::Result<Output> {
+    bounded_output_inner(cmd, limit, None, on_progress)
+}
+
+fn bounded_output_inner(
+    cmd: &mut Command,
+    limit: u64,
+    stdin_body: Option<&[u8]>,
+    on_progress: &mut Option<&mut dyn FnMut(u8)>,
+) -> io::Result<Output> {
     let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let stdin = child.stdin.take();
     let mut stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let mut body = Vec::new();
     let mut last_percent = u8::MAX;
     let (read, diagnostics) = std::thread::scope(|scope| {
+        let _writer = stdin_body.zip(stdin).map(|(data, mut pipe)| {
+            scope.spawn(move || {
+                let _ = pipe.write_all(data);
+            })
+        });
         let errors = scope.spawn(|| read_diagnostics(stderr));
         let mut buf = [0u8; 32 * 1024];
         let mut read = Ok(());

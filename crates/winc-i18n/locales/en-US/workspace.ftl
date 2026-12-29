@@ -31,6 +31,7 @@ workspace-sidebar-search = Search
 workspace-outline-title = Outline
 workspace-outline-show = Show Outline
 workspace-open-editors = Open Editors
+workspace-show-hidden-files = Show Hidden Files
 workspace-aux-move-bottom = Move to Terminal
 workspace-aux-move-right = Move to Right Panel
 workspace-aux-show-bottom = Show Terminal
@@ -160,6 +161,7 @@ workspace-search-empty = Type to find in files
 workspace-search-no-folder = Open a folder to search all of its files
 workspace-search-hint-select = Select
 workspace-search-hint-open = Open
+workspace-search-text-matches = Text search · { $summary }
 workspace-search-summary = { $total ->
         [one] { $total }{ $more } result
        *[other] { $total }{ $more } results
@@ -339,6 +341,7 @@ workspace-remote-host-key-failed = Host key verification failed.
 workspace-picker-remote-new = New Host…
 workspace-picker-remote-containers = Docker Containers…
 workspace-picker-remote-containers-on = Containers on { $host }…
+workspace-picker-remote-no-docker = The docker command was not found
 workspace-picker-remote-no-containers = No running containers
 workspace-picker-remote-no-matching-containers = No matching containers
 workspace-remote-menu = Connect to SSH Host…
@@ -453,6 +456,7 @@ workspace-picker-files = { $count ->
         [one] { $count } file
        *[other] { $count } files
     }
+workspace-picker-files-incomplete = { $files }, index incomplete
 workspace-picker-placeholder = Search files by name…
 workspace-picker-recent-files = { $count ->
         [one] { $count } recent file
@@ -460,6 +464,7 @@ workspace-picker-recent-files = { $count ->
     }
 workspace-picker-recent-files-placeholder = Filter recent files…
 workspace-picker-no-folder = Enter a full path to open a file, or > for commands
+workspace-picker-watch-disabled = Directory watching is disabled. Enter a full path, or > for commands
 workspace-picker-indexing = Indexing files…
 workspace-restoring-tabs = Restoring tabs…
 workspace-picker-goto-line-column = Go to line { $line }, column { $column }
@@ -515,6 +520,10 @@ workspace-tip-git-refresh = Refresh
 workspace-tip-more-actions = More actions
 workspace-tip-more-buttons = More Buttons
 workspace-tip-file-details = { $size } · Modified { $time }
+workspace-tip-changed-files = { $count ->
+    [one] One changed file
+   *[other] { $count } changed files
+}
 workspace-tip-missed-notices = Missed notices
 workspace-tip-notices = Recent notices
 workspace-tip-show-as-tree = Show as Tree

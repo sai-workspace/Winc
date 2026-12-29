@@ -13,8 +13,16 @@ pub enum MenuTarget {
     ),
     /// 页面文字所在的标签和可选的输入框内容版本。
     PageCopy(DocumentId, Option<u64>),
-    /// 插件页面下拉菜单的标签、标识、打开时的选项和选中项。
-    PageSelect(DocumentId, String, std::sync::Arc<[String]>, Option<u16>),
+    /// 插件页面上右键点中的图片。
+    PageImage(DocumentId, crate::app::plugins::pages::MediaSource),
+    /// 插件页面下拉菜单的标签、标识、打开时的选项、可选分组名和选中项。
+    PageSelect(
+        DocumentId,
+        String,
+        std::sync::Arc<[String]>,
+        Option<std::sync::Arc<[Option<String>]>>,
+        Option<u16>,
+    ),
     /// 点击插件的标注后弹出的菜单。
     PluginNotes(std::sync::Arc<crate::app::plugins::code::NoteMenu>),
     /// 插件列表顶部的「添加插件」菜单。
@@ -37,18 +45,29 @@ pub enum MenuTarget {
     SearchDock(usize),
     /// 文件树下方大纲的标题行。
     OutlineHeader,
+    /// 「已打开的编辑器」的标题行。
+    OpenEditorsHeader,
     /// 文件树下方插件收缩栏的标题行。
     SectionHeader,
     /// 文件树中的一项，`None` 表示空白处，即根目录。
     Tree(Option<PathBuf>),
     /// 标签栏中的一个标签。
     Tab(DocumentId),
+    /// 比较命令的当前标签和可选的左栏标签。
+    CompareTabs(DocumentId, Vec<DocumentId>),
     /// 编辑区中当前标签的文字。
     Editor(DocumentId),
     /// 当前标签显示的图片（图片、SVG 的预览，含分栏预览右侧的 SVG）。
     Picture,
-    /// Markdown 预览（分栏右边，或只看预览时整个编辑区），可带有点中的链接。
-    Markdown(Option<MarkdownMenuLink>),
+    /// 右键打开 Markdown 菜单时的文档和选区。
+    Markdown {
+        link: Option<MarkdownMenuLink>,
+        stamp: DocStamp,
+        /// 可编辑预览的文档选区，含空选区。
+        live: Option<winc_core::Selection>,
+        /// 复制引用所用的源码选区，只读预览中由点击位置或预览选区映射得到。
+        reference: Option<winc_core::Selection>,
+    },
     /// Agent 工作区中打开右键菜单的目标。
     Agent(crate::app::agent::context_menu::AgentMenuTarget),
     /// Markdown 预览中块把手上的单元：一个顶层块，或顶层列表中的一项。带着弹出菜单时的文档
@@ -121,6 +140,10 @@ pub enum MenuTarget {
     SplitPreviewPosition,
     /// 设置中「大纲位置」的选项菜单。
     OutlinePosition,
+    /// 设置中「已打开的编辑器位置」的选项菜单。
+    OpenEditorsPosition,
+    /// 设置中「默认编码」的选项菜单。
+    FilesEncoding,
     /// 设置中「新建文件的默认语言」的选项菜单：纯文本和全部语言。
     DefaultLanguage,
     /// 设置的终端页中的「默认 Shell」。
@@ -181,6 +204,8 @@ pub enum MenuTarget {
     LastCommit,
     /// 文件树工具栏的「⋯」：收起的各个工具。
     TreeTools,
+    /// 搜索面板收起的工具。
+    SearchTools,
     /// 插件工具栏的「⋯」：放不下而收起的插件按钮。
     PluginOverflow,
     /// 标签栏最右端「⌄」弹出的标签列表。
@@ -191,8 +216,8 @@ pub enum MenuTarget {
     NewTab,
     /// 右键点击标签栏「+」按钮：新建文件、打开文件/目录、最近打开的文件等。
     NewTabContext,
-    /// 搜索历史下拉列表：`true` 为全局搜索面板，`false` 为编辑区查找条。
-    SearchHistory(bool),
+    /// 搜索历史菜单对应的查询框和打开菜单时的条目，最新的在前。
+    SearchHistory(SearchHistorySource, std::sync::Arc<[String]>),
     /// LaTeX 预览右上角的错误数弹出的错误列表。
     LatexProblems,
     /// 状态栏中的语言服务器菜单。
@@ -209,6 +234,10 @@ pub enum MenuTarget {
     DebugVariable(String),
     /// 终端面板标签栏上可选的 shell。
     TerminalShells,
+    /// 辅助栏右上角「⋯」更多菜单：所在的停靠面板和当前显示的辅助标签。
+    TerminalMore(crate::app::terminal::Dock, Option<crate::app::AuxTab>),
+    /// 右侧窄栏竖向模式下顶栏左侧弹出的终端会话列表。
+    TerminalPicker,
     /// 弹出菜单时的仓库和选区，后续刷新不改变命令目标。
     CommitFile(PathBuf, Vec<PathBuf>),
     /// 提交视图改动列表里的一个分组标题行（勾选式下管理自定义变更列表）：仓库根目录与分组。
@@ -256,6 +285,33 @@ pub enum MenuTarget {
 }
 
 impl MenuTarget {
+    /// 记录弹出菜单时的编辑目标；只读预览的选区独立于文档。
+    pub(in crate::app) fn markdown(app: &App, link: Option<MarkdownMenuLink>) -> Option<Self> {
+        let stamp = DocStamp::of(app)?;
+        let reference = app
+            .preview
+            .markdown
+            .menu_source
+            .and_then(|at| app.markdown_reference_selection(Some(at)));
+        Some(Self::Markdown {
+            link,
+            stamp,
+            live: Self::live_selection(app),
+            reference,
+        })
+    }
+
+    fn live_selection(app: &App) -> Option<winc_core::Selection> {
+        app.markdown_live()
+            .then_some(app.editor.active()?.selection)
+    }
+
+    /// 菜单打开后移动光标也会改变剪切、粘贴和插件命令的目标。
+    pub(super) fn markdown_target_changed(&self, app: &App) -> bool {
+        matches!(self, Self::Markdown { stamp, live, .. }
+            if !stamp.is_current(app) || *live != Self::live_selection(app))
+    }
+
     /// 菜单命令是否依赖当前仓库或仓库列表；仓库切换或移除后必须关闭以免跨仓库误操作。
     pub(in crate::app) fn is_git_repository_scoped(&self) -> bool {
         matches!(

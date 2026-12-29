@@ -53,6 +53,8 @@ pub(crate) enum HitKind {
     Repeat,
     /// 标签组中第几个子节点的标题，以及标题的标识，见 [`super::pages::title_mark`]。
     Tab(u16, u64),
+    /// 可关闭标签右侧的内联关闭按钮：子节点序号和标题散列。
+    TabClose(u16, u64),
     /// 树形列表的一行，值为所示的项在本帧各行中的序号。
     TreeRow(usize),
     /// Markdown 折叠块的标题，`id` 保存含开合标识的内部地址。
@@ -206,7 +208,9 @@ impl super::pages::PluginPage {
             HitKind::Toggle | HitKind::Play | HitKind::Repeat => {
                 self.action_of(id) == Some(PageAction::Control)
             }
-            HitKind::Tab(at, mark) => self.tab_mark(id, at) == Some(mark),
+            HitKind::Tab(at, mark) | HitKind::TabClose(at, mark) => {
+                self.tab_mark(id, at) == Some(mark)
+            }
             HitKind::Anim(_) => self.action_of(id) == Some(PageAction::Anim),
             HitKind::Details(scope) => !scrolled && self.has_visible_scope(scope),
             HitKind::Ink(..) | HitKind::TreeRow(_) => true,
@@ -448,6 +452,7 @@ impl App {
             | HitKind::Play
             | HitKind::Repeat => self.click_control(doc, &id, kind, rect),
             HitKind::Tab(at, _) => self.click_page_tab(doc, &id, at),
+            HitKind::TabClose(at, _) => self.close_page_tab(doc, &id, at),
             HitKind::TreeRow(at) => {
                 if let Some((item, _)) = self.hits.page_items.get(at).cloned() {
                     self.click_tree_item(doc, &id, &item);
@@ -594,6 +599,13 @@ impl App {
                     page.focus = None;
                     page.view.selection = None;
                 }
+                self.send_page_event(
+                    doc,
+                    PageEvent::Key {
+                        id: String::new(),
+                        key: "escape",
+                    },
+                );
             }
             _ => {}
         }
@@ -642,8 +654,8 @@ impl App {
             && layout.key.view == page.view.revision
             && matches!(&page.state, PageState::Ready(tree) if tree.revision == layout.key.revision)
         {
-            let pad = page_pad(page);
-            layout.reveal(page, key, None, (area.h, pad));
+            let (pad_top, pad_bottom) = page_pad(page);
+            layout.reveal(page, key, None, (area.h, pad_top, pad_bottom));
         } else {
             page.view.reveal = Some(Reveal::Node(key.to_owned()));
         }

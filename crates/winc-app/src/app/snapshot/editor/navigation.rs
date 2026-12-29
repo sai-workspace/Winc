@@ -2,7 +2,7 @@
 //! 后退与前进、快捷键、编辑命令，以及粘滞滚动。
 
 use super::*;
-use crate::app::editor::definition::PlacesKind;
+use crate::app::editor::definition::{PlacesKind, local_place};
 
 /// 将光标放在当前文档中 `word` 第 `nth` 次出现（从 0 起）的位置，偏移为词首之后 1 个字符。
 fn caret_on(app: &mut App, word: &str, nth: usize) {
@@ -218,4 +218,44 @@ fn definition_search_scopes_to_related_languages_and_skips_unrelated_assets() {
     assert!(app.overlays.picker.places().is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 单击用法默认在当前窗格打开。按住 Alt 单击时，无论设置如何都在旁边窗格打开。
+#[test]
+fn open_places_beside_controls_clicking_a_places_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.rs");
+    std::fs::write(&main, "fn run() {}\n").unwrap();
+    let usage = "run();\n";
+    let text = ropey::Rope::from_str(usage);
+    let items = ["first.rs", "second.rs"].map(|file| {
+        let path = dir.path().join(file);
+        std::fs::write(&path, usage).unwrap();
+        local_place(&path, file, &text, 0, 0, 3)
+    });
+
+    let mut app = app_with(&main, false);
+    let origin = app.editor.panes.focused;
+    let plain = ModifiersState::empty();
+    for (setting, modifiers, beside) in [
+        (None, plain, false),
+        (Some(false), plain, false),
+        (Some(false), ModifiersState::ALT, true),
+        (Some(true), plain, true),
+        (Some(true), ModifiersState::ALT, true),
+    ] {
+        app.config.open_places_beside = setting;
+        app.show_places(PlacesKind::Usages, "run".into(), items.to_vec());
+        let parts = crate::app::workspace::picker::picker_parts(&app, app.layout.picker);
+        let row = parts.row(1, app.overlays.picker.scroll);
+        app.pointer.modifiers = modifiers;
+        click(&mut app, (row.x + 12.0, row.y + row.h / 2.0));
+        app.pointer.modifiers = plain;
+
+        assert_eq!(active_name(&app), "second.rs");
+        let panes = &app.editor.panes;
+        assert_eq!(panes.is_split(), beside, "{setting:?} {modifiers:?}");
+        assert_eq!(panes.focused != origin, beside);
+        app.close_tab(app.editor.active.unwrap());
+    }
 }

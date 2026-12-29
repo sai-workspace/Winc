@@ -58,6 +58,9 @@ fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
             icon: None,
             compact: false,
             primary: true,
+            subtle: false,
+            chip: false,
+            dismiss: false,
             disabled: false,
             tooltip: None,
         }

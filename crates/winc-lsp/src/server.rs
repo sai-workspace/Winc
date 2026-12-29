@@ -7,19 +7,14 @@ use std::path::{Path, PathBuf};
 pub fn language_id<'a>(language: &'a str, file: &Path) -> &'a str {
     match language {
         "tsx" => "typescriptreact",
+        // Angular 语言服务器打开模板时只为 `html` 加载所属的项目。
+        "angular" => "html",
         "javascript"
             if file
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("jsx")) =>
         {
             "javascriptreact"
-        }
-        "json"
-            if file
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonc")) =>
-        {
-            "jsonc"
         }
         _ => language,
     }

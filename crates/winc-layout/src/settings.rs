@@ -79,6 +79,8 @@ pub enum Setting {
     WheelZoom,
     /// 在请求文件旁边的窗格里显示 HTTP 响应（`editor.httpResponseBeside`）。
     HttpResponseBeside,
+    /// 单击位置浮窗中的一项时在旁边的窗格打开（`editor.openPlacesBeside`）。
+    OpenPlacesBeside,
     /// Tab 宽度。
     TabWidth,
     /// 按 Tab 键时使用空格替代制表符（`editor.insertSpaces`）。
@@ -164,6 +166,10 @@ pub enum Setting {
     Outline,
     /// 大纲的位置：侧栏文件视图的底部，或编辑区右侧（`editor.outlinePosition`）。
     OutlinePosition,
+    /// 已打开的编辑器：当前打开的所有标签页列表（`editor.openEditors`）。
+    OpenEditors,
+    /// 「已打开」的位置：侧栏文件视图底部，或辅助栏标签（`editor.openEditorsPosition`）。
+    OpenEditorsPosition,
     /// 显示行号。
     LineNumbers,
     /// 差异单栏显示。
@@ -208,8 +214,10 @@ pub enum Setting {
     OpenFilesInNewWindow,
     /// 播放界面的过渡动画。
     Animations,
-    /// 鼠标滚轮平滑滚动（`editor.smoothScrolling`）。
+    /// 鼠标滚轮和 Windows 触控板平滑滚动（`editor.smoothScrolling`）。
     SmoothScrolling,
+    /// 鼠标滚轮每格滚动距离的倍数（`editor.mouseWheelScrollSensitivity`）。
+    MouseWheelSpeed,
     /// 窗口的背景图片（`ui.backgroundImage`）。
     BackgroundImage,
     /// 背景图片的显示方式（`ui.backgroundFit`）。
@@ -226,6 +234,8 @@ pub enum Setting {
     CopyRelativePathSeparator,
     /// 鼠标停在文件树的文件上时显示大小和修改时间（`tree.showDetails`）。
     TreeDetails,
+    /// 文件树在仓库根目录旁显示 Git 状态（`tree.showGitStatus`）。
+    TreeGitStatus,
     /// 滚动文件树时将上级目录固定在顶部（`tree.stickyScroll`）。
     TreeStickyScroll,
     /// 显示文件树的缩进参考线（`tree.showIndentGuides`）。
@@ -234,10 +244,16 @@ pub enum Setting {
     ExpandLongNames,
     /// 文件树、快速打开和全局搜索排除的条目（`files.exclude`）。
     FilesExclude,
+    /// 新建文件的默认编码与非 UTF-8 文件的首选解码编码（`files.encoding`）。
+    FilesEncoding,
+    /// 打开非 UTF-8 文件时按顺序尝试无损解码的候选编码列表（`files.fallbackEncodings`）。
+    FilesFallbackEncodings,
     /// 切换、打开文件时在文件树中定位该文件。
     AutoReveal,
     /// 在文件树中拖动移动文件或目录前确认（`tree.confirmDragAndDrop`）。
     ConfirmDragAndDrop,
+    /// 在文件树中移到废纸篓前确认（`tree.confirmDelete`）。
+    ConfirmDelete,
     /// 预览标签：在文件树中单击文件时在预览标签中打开。
     PreviewOnClick,
     /// Markdown 预览联网加载网址的图片。
@@ -288,6 +304,8 @@ pub enum Setting {
     ProxyGit,
     /// 提交信息的 AI 请求是否使用代理（`network.proxyAi`）。
     ProxyAi,
+    /// 是否发送轻量匿名统计（`telemetry.enabled`）。
+    Telemetry,
     /// 「关于」页的版本号，只读。
     Version,
     /// 「关于」页的更新状态和「检查更新」按钮。
@@ -523,6 +541,8 @@ pub enum Setting {
     PluginResetAll(usize),
     /// 插件全局设置的生效范围。
     PluginGlobalScope,
+    /// 当前项目是否使用单独的插件设置。
+    PluginOwnSettings(usize),
     /// 插件记住值所属的项目。
     PluginProject,
     /// 插件设置页中的一条问题说明。

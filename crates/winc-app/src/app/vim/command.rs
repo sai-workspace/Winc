@@ -261,6 +261,7 @@ impl App {
         let case_sensitive = self.config.vim_ignore_case != Some(true);
         let search = &mut self.bars.search;
         (search.regex, search.whole_word, search.case_sensitive) = (false, false, case_sensitive);
+        self.bars.find.vim_highlighted = true;
         self.bars.find.vim = Some(VimFind {
             forward,
             case_sensitive,
@@ -791,6 +792,7 @@ impl App {
     /// 设置由应用保存的选项：改动只在本次运行中生效，配置文件中的值记在 [`Kept`] 里。
     pub(super) fn vim_set_option(&mut self, option: HostOption, value: usize) {
         let on = value != 0;
+        let diff = self.diff_active() || self.combined_active();
         let tab_width = self.editor.active_tab_width();
         let config = &mut self.config;
         let Some(kept) = self.vim.as_mut().map(|state| &mut state.kept) else {
@@ -803,8 +805,12 @@ impl App {
                 self.relayout();
             }
             HostOption::Wrap => {
-                kept.word_wrap.get_or_insert(config.word_wrap);
-                config.word_wrap = Some(on);
+                if diff {
+                    kept.word_wrap.get_or_insert(config.word_wrap);
+                    config.word_wrap = Some(on);
+                } else if let Some(doc) = self.editor.active_mut() {
+                    doc.set_word_wrap_override(Some(on));
+                }
                 self.word_wrap_changed();
             }
             HostOption::List => {

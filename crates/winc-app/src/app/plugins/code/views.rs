@@ -7,7 +7,7 @@ mod gesture;
 mod objects;
 mod paint;
 use annotations::EditorState;
-pub(crate) use annotations::{Button, PALETTE, Tool, Toolbar};
+pub(crate) use annotations::{Button, PALETTE, SEP_HEIGHT, Tool, Toolbar};
 pub(crate) use canvas::CanvasSpec;
 pub(super) use canvas::{
     capability as canvas_capability, declaration as canvas_declaration, redraw as canvas_redraw,

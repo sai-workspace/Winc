@@ -394,7 +394,8 @@ fn menu_commands(app: &App) -> Vec<(MenuCommand, bool)> {
                 crate::app::input::context_menu::MenuEntry::Grid(commands) => {
                     out.extend(commands.iter().map(|c| (*c, true)));
                 }
-                crate::app::input::context_menu::MenuEntry::Separator => {}
+                crate::app::input::context_menu::MenuEntry::Separator
+                | crate::app::input::context_menu::MenuEntry::Header(_) => {}
             }
         }
     }
@@ -631,15 +632,6 @@ fn command_modifiers() -> winit::keyboard::ModifiersState {
         winit::keyboard::ModifiersState::SUPER
     } else {
         winit::keyboard::ModifiersState::CONTROL
-    }
-}
-
-/// 测试中的界面文字中回收站的叫法（中文）：macOS 上叫「废纸篓」，其他系统叫「回收站」。
-fn trash_name() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "废纸篓"
-    } else {
-        "回收站"
     }
 }
 

@@ -44,7 +44,15 @@ pub const REQUIREMENT_FIELDS: &[&str] = &["program", "fallback", "message", "url
 pub const PERMISSION_FIELDS: &[&str] = &["kind", "command", "args", "scope"];
 
 /// 权限的种类及其简写。
-pub const PERMISSION_KINDS: &[&str] = &["process", "file", "edit", "keys", "commands", "projects"];
+pub const PERMISSION_KINDS: &[&str] = &[
+    "process",
+    "file",
+    "edit",
+    "keys",
+    "commands",
+    "projects",
+    "terminals",
+];
 
 /// 文件权限的访问范围。
 pub const FILE_SCOPES: &[&str] = &["workspace", "all"];
@@ -55,6 +63,7 @@ pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "localizations",
     "languages",
     "fileIcons",
+    "directoryIcons",
     "grammarFragments",
     "settings",
     "inputs",
@@ -81,6 +90,9 @@ pub const LANGUAGE_FILE_FIELDS: &[&str] =
 
 /// 文件图标条目的键。
 pub const FILE_ICON_FIELDS: &[&str] = &["icon", "extensions", "fileNames"];
+
+/// 目录图标条目的键。
+pub const DIRECTORY_ICON_FIELDS: &[&str] = &["icon", "directoryNames"];
 
 /// 声明新语言的语言条目的键。
 pub const LANGUAGE_DEFINITION_FIELDS: &[&str] = &[
@@ -204,7 +216,13 @@ pub const COMMAND_FIELDS: &[&str] = &[
 pub const COMMAND_LOCATIONS: &[&str] = &["terminal", "background"];
 
 /// 命令 `stdin` 的取值。
-pub const COMMAND_STDIN: &[&str] = &["none", "selection", "document"];
+pub const COMMAND_STDIN: &[&str] = &[
+    "none",
+    "selection",
+    "document",
+    "selectionJson",
+    "codeBlockJson",
+];
 
 /// 命令 `save` 的取值。
 pub const COMMAND_SAVE: &[&str] = &["none", "file", "all"];
@@ -313,6 +331,7 @@ pub const SETTING_FIELDS: &[&str] = &[
     "offFlag",
     "discover",
     "page",
+    "when",
 ];
 
 /// 设置的 `page` 可取的值。

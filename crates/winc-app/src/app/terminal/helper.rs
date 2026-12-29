@@ -9,7 +9,7 @@ pub(super) use launch::{
     Integration, Launch, bytes_path, default_shell_applies, environment, launch, os_bytes,
     posix_dir, remote_command_launch,
 };
-use launch::{apply_agent, helper_path, integration_dir, local_cwd};
+use launch::{apply_agent, apply_docker, helper_path, integration_dir, local_cwd};
 #[cfg(all(test, unix))]
 use launch::{remote_launch, windows_launch};
 pub(in crate::app) use launch::{reported_path, terminal_path};
@@ -32,11 +32,10 @@ impl App {
         self.vertical_list_in(card)
     }
 
-    /// 竖向列表中的终端条目区域，顶部留给新建入口。
+    /// 竖向列表中的终端条目区域（纯会话树，顶部不混入「新建终端」行）。
     pub(crate) fn terminal_tab_rows(&self) -> Option<Rect> {
         let list = self.terminal_tab_list()?;
-        let top =
-            (list.y + winc_theme::TREE_ROW + strip::TAB_GAP + strip::LIST_GAP).min(list.bottom());
+        let top = (list.y + strip::TAB_GAP).min(list.bottom());
         Some(Rect::new(list.x, top, list.w, list.bottom() - top))
     }
 
@@ -635,6 +634,8 @@ impl App {
         let outputs_dir = self.terminal_outputs_dir();
         let open_host = self.open_folder_host();
         let right = self.terminal_right();
+        let docker_vars = self.format.formatter.shell().vars_now();
+        let docker_env = docker_vars.as_deref().map(Vec::as_slice);
         let t = &mut self.terminal;
         // 先拿出来：建标签时要改各栏，最后放回去。
         let Some(owned) = t.client.take() else {
@@ -716,6 +717,9 @@ impl App {
                 });
                 let mut env = environment(base.clone(), prompt, &python, git_editor);
                 apply_agent(&mut env);
+                apply_docker(&mut env, host.as_ref(), docker_env);
+                let mut tab = TermTab::new(id, size);
+                tab.set_launch_target(host, open_host.as_ref(), &launch);
                 let spawn = ToHelper::Spawn {
                     tab: id,
                     program: launch.program,
@@ -742,15 +746,12 @@ impl App {
                         rest: 0,
                     });
                 }
-                let mut tab = TermTab::new(id, size);
                 tab.instance = t.reserve_instance();
                 tab.slack = slack;
                 tab.name = names.get(i).cloned().unwrap_or_default();
                 tab.shell = chosen;
                 tab.typed = typed;
                 tab.output = output;
-                tab.set_host_shown(host.is_some() && host != open_host);
-                tab.set_remote_target(host);
                 // shell 报告当前目录之前先记下启动目录：此时重启标签或保存现场仍回到这里，
                 // 远端的终端不会因目录为空而换成本机的 shell。
                 tab.cwd = dir;
@@ -820,8 +821,13 @@ impl App {
                 {
                     apply_agent(&mut start.env);
                 }
+                let dir = start.entry.working_directory();
+                let host = winc_backend::locate(&dir).map(|at| at.target);
+                apply_docker(&mut start.env, host.as_ref(), docker_env);
                 let id = start.reserved.unwrap_or_else(|| t.reserve_id());
                 let instance = start.instance.unwrap_or_else(|| t.reserve_instance());
+                let mut tab = TermTab::new(id, size);
+                tab.set_launch_target(host, open_host.as_ref(), &start.launch);
                 let spawn = ToHelper::Spawn {
                     tab: id,
                     program: start.launch.program,
@@ -837,14 +843,9 @@ impl App {
                     record: None,
                 };
                 channel::start(client, start.launch.remote, spawn);
-                let mut tab = TermTab::new(id, size);
                 tab.instance = instance;
                 tab.slack = slack;
                 tab.name = start.label;
-                let dir = start.entry.working_directory();
-                let host = winc_backend::locate(&dir).map(|at| at.target);
-                tab.set_host_shown(host.is_some() && host != open_host);
-                tab.set_remote_target(host);
                 tab.cwd = os_bytes(dir.as_os_str());
                 tab.run = Some(start.entry);
                 match old {
@@ -1087,6 +1088,7 @@ impl App {
                     line,
                     col,
                 } => self.terminal_open(id, &path, directory, line, col),
+                Event::OpenUrl(url) => self.terminal_open_url(id, &url),
                 // 命令边界由辅助进程切成块再发（`Blocks`）。
                 Event::Command(_) => {}
             },
@@ -1199,7 +1201,7 @@ fn message_tab(message: &FromHelper) -> Option<u16> {
     match message {
         FromHelper::Hello { .. }
         | FromHelper::Event {
-            event: Event::Open { .. },
+            event: Event::Open { .. } | Event::OpenUrl(_),
             ..
         } => None,
         FromHelper::Frame { tab, .. }

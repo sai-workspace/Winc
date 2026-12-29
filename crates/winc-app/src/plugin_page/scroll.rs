@@ -71,7 +71,7 @@ impl PageLayout {
         page: &mut PluginPage,
         key: &str,
         caret: Option<(f32, f32)>,
-        (height, pad): (f32, f32),
+        (height, pad_top, pad_bottom): (f32, f32, f32),
     ) {
         let PageState::Ready(tree) = &page.state else {
             return;
@@ -122,11 +122,16 @@ impl PageLayout {
             None
         };
         if let Some((top, h)) = target {
-            let margin = caret
-                .map_or(pad, |(_, line)| line)
-                .min(((height - h) * 0.5).max(0.0));
-            page.scroll = expose(page.scroll, top + pad - margin, h, height - 2.0 * margin)
-                .clamp(0.0, self.max_scroll);
+            let cap = ((height - h) * 0.5).max(0.0);
+            let top_margin = caret.map_or(pad_top, |(_, line)| line).min(cap);
+            let bottom_margin = caret.map_or(pad_bottom, |(_, line)| line).min(cap);
+            page.scroll = expose(
+                page.scroll,
+                top + pad_top - top_margin,
+                h,
+                height - top_margin - bottom_margin,
+            )
+            .clamp(0.0, self.max_scroll);
         }
     }
 

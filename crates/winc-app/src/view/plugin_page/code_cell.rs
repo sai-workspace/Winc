@@ -22,7 +22,12 @@ impl FieldPaint {
         } else {
             wrap.caret.unwrap_or(wrap.preedit_span.1).0
         };
-        let room = height(wrap, input.language.is_some()) - 2.0 * FIELD_PAD;
+        let min_rows = if input.language.is_some() {
+            1
+        } else {
+            usize::from(input.min_lines)
+        };
+        let room = height(wrap, input.language.is_some(), min_rows) - 2.0 * FIELD_PAD;
         let top = row as f32 * AREA_LINE;
         let max = (wrap.lines() as f32 * AREA_LINE - room).max(0.0);
         let scroll = field
@@ -150,11 +155,16 @@ impl FieldPaint {
             }
             self.used = true;
             lines.materialise(field, limit);
+            let min_rows = if code {
+                1
+            } else {
+                usize::from(input.min_lines)
+            };
             if lines.wrap.end < lines.wrap.display.len() && lines.wrap.lines() < limit {
                 let rows = area_rows(frame, font, width, &lines.wrap.display, limit);
-                rows.max(if code { 1 } else { FIELD_LINES.0 }) as f32 * AREA_LINE + 2.0 * FIELD_PAD
+                rows.max(min_rows) as f32 * AREA_LINE + 2.0 * FIELD_PAD
             } else {
-                height(&lines.wrap, code)
+                height(&lines.wrap, code, min_rows)
             }
         } else {
             if stable
@@ -166,8 +176,13 @@ impl FieldPaint {
             self.lines = None;
             self.follow = None;
             let limit = if code { MAX_LINES } else { FIELD_LINES.1 };
+            let min_rows = if code {
+                1
+            } else {
+                usize::from(input.min_lines)
+            };
             let rows = area_rows(frame, font, width, field.text(), limit);
-            rows.max(if code { 1 } else { FIELD_LINES.0 }) as f32 * AREA_LINE + 2.0 * FIELD_PAD
+            rows.max(min_rows) as f32 * AREA_LINE + 2.0 * FIELD_PAD
         };
         self.measured = Some((input.revision, width, font, scale, cell, h));
         h
@@ -351,11 +366,11 @@ fn shifted(kinds: &[TokenKind], old: &str, new: &str) -> Vec<TokenKind> {
     moved
 }
 
-fn height(wrap: &AreaWrap<crate::field::Rows>, code: bool) -> f32 {
+fn height(wrap: &AreaWrap<crate::field::Rows>, code: bool, min_rows: usize) -> f32 {
     let lines = if code {
         wrap.lines().min(MAX_LINES)
     } else {
-        wrap.lines().clamp(FIELD_LINES.0, FIELD_LINES.1)
+        wrap.lines().clamp(min_rows, FIELD_LINES.1)
     };
     lines as f32 * AREA_LINE + 2.0 * FIELD_PAD
 }

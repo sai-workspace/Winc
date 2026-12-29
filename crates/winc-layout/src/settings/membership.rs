@@ -22,7 +22,7 @@ impl Setting {
             | S::CloseWhenEmpty
             | S::QuitOnLastWindowClose => SettingsPage::General,
             S::Proxy | S::ProxyGit | S::ProxyAi => SettingsPage::General,
-            S::CheckUpdates => SettingsPage::About,
+            S::CheckUpdates | S::Telemetry => SettingsPage::About,
             S::Theme
             | S::LightTheme
             | S::DarkTheme
@@ -32,7 +32,8 @@ impl Setting {
             S::Zoom | S::StatusBar | S::Animations | S::SmoothScrolling | S::SystemTitleBar => {
                 SettingsPage::Appearance
             }
-            S::BackgroundImage
+            S::MouseWheelSpeed
+            | S::BackgroundImage
             | S::BackgroundFit
             | S::BackgroundOpacity
             | S::NewTheme(_)
@@ -73,7 +74,8 @@ impl Setting {
             | S::TabBarNavigation
             | S::TabActionCloseVisibility
             | S::MaxTabs
-            | S::HttpResponseBeside => SettingsPage::Files,
+            | S::HttpResponseBeside
+            | S::OpenPlacesBeside => SettingsPage::Files,
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
                 SettingsPage::Editor
             }
@@ -83,16 +85,22 @@ impl Setting {
             | S::DropFolder
             | S::TreeSortOrder
             | S::TreeDetails
+            | S::TreeGitStatus
             | S::TreeStickyScroll
             | S::TreeIndentGuides
             | S::ExpandLongNames
             | S::FilesExclude
+            | S::FilesEncoding
+            | S::FilesFallbackEncodings
             | S::CompactFolders
             | S::ConfirmDragAndDrop
+            | S::ConfirmDelete
             | S::CopyPathSeparator
             | S::CopyRelativePathSeparator
             | S::Outline
             | S::OutlinePosition
+            | S::OpenEditors
+            | S::OpenEditorsPosition
             | S::FindInFiles => SettingsPage::Files,
             S::AutoReveal => SettingsPage::Files,
             S::MarkdownFont
@@ -206,6 +214,7 @@ impl Setting {
             | S::PluginReset(..)
             | S::PluginResetAll(_)
             | S::PluginGlobalScope
+            | S::PluginOwnSettings(_)
             | S::PluginProject
             | S::PluginProblem(..)
             | S::PluginRequired(..)

@@ -17,8 +17,23 @@ pub(crate) struct View {
     /// 文本显示的文档（差异、日志、十六进制）中，行号是显示行号。
     top: (usize, usize, f64),
     scroll_x: f32,
+    word_wrap_override: Option<bool>,
     wrap: Option<Wrap>,
     wrap_wanted: Option<WrapKey>,
+}
+
+impl View {
+    /// 复制光标、滚动位置与自动换行覆盖，不带入原窗格的断行表与临时多光标状态。
+    fn clone_position(&self) -> Self {
+        Self {
+            selection: self.selection,
+            goal_cell: self.goal_cell,
+            top: self.top,
+            scroll_x: self.scroll_x,
+            word_wrap_override: self.word_wrap_override,
+            ..Self::default()
+        }
+    }
 }
 
 /// 文档在各窗格里的视图状态：文档当前的字段属于 `live`，其余窗格的收在 `views` 里。
@@ -43,6 +58,7 @@ impl Parked {
                 selection: Selection::point(new.line_col_to_pos(line, col)),
                 top: view.top,
                 scroll_x: view.scroll_x,
+                word_wrap_override: view.word_wrap_override,
                 ..View::default()
             };
         }
@@ -141,6 +157,16 @@ impl Parked {
 }
 
 impl Document {
+    /// 当前窗格里该文档的自动换行覆盖；未指定时沿用窗口和语言的默认值。
+    pub fn word_wrap_override(&self) -> Option<bool> {
+        self.word_wrap_override
+    }
+
+    /// 设置当前窗格里该文档的自动换行覆盖，仅在本次打开期间生效。
+    pub fn set_word_wrap_override(&mut self, value: Option<bool>) {
+        self.word_wrap_override = value;
+    }
+
     /// 移到其他窗口时清除原窗口的窗格状态、后台断行请求和查找条筛选。
     pub(crate) fn detach_window(&mut self) {
         self.parked = Parked::default();
@@ -197,6 +223,7 @@ impl Document {
             grown: std::mem::take(&mut self.grown),
             top,
             scroll_x: self.scroll_x,
+            word_wrap_override: self.word_wrap_override,
             wrap: self.folds.take_wrap(),
             wrap_wanted: self.wrap_wanted.take(),
         };
@@ -213,13 +240,7 @@ impl Document {
             None => {
                 let copy =
                     from.and_then(|from| self.parked.views.iter().find(|(id, _)| *id == from));
-                copy.map_or_else(View::default, |(_, v)| View {
-                    selection: v.selection,
-                    goal_cell: v.goal_cell,
-                    top: v.top,
-                    scroll_x: v.scroll_x,
-                    ..View::default()
-                })
+                copy.map_or_else(View::default, |(_, v)| v.clone_position())
             }
         };
         let end = self.text.end_pos();
@@ -228,6 +249,7 @@ impl Document {
         self.extra = view.extra;
         self.cursor_memory = view.cursor_memory;
         self.grown = view.grown;
+        self.word_wrap_override = view.word_wrap_override;
         // 先恢复断行表，再按实际显示行数（含自动换行、折叠、日志、差异和十六进制）限制滚动位置。
         self.folds.put_wrap(view.wrap);
         self.wrap_wanted = view.wrap_wanted;
@@ -248,18 +270,13 @@ impl Document {
             .then(|| self.parked.views.iter().find(|(id, _)| *id == from))
             .flatten();
         let view = match parked {
-            Some((_, v)) => View {
-                selection: v.selection,
-                goal_cell: v.goal_cell,
-                top: v.top,
-                scroll_x: v.scroll_x,
-                ..View::default()
-            },
+            Some((_, v)) => v.clone_position(),
             None => View {
                 selection: self.selection,
                 goal_cell: self.goal_cell,
                 top: self.top(),
                 scroll_x: self.scroll_x,
+                word_wrap_override: self.word_wrap_override,
                 ..View::default()
             },
         };
@@ -283,6 +300,7 @@ impl Document {
 
     /// 接过 `old`（同一个标签换成了新读取的文档）保存的各窗格视图状态。
     pub(crate) fn adopt_parked(&mut self, old: &mut Document) {
+        self.set_word_wrap_override(old.word_wrap_override());
         self.parked = std::mem::take(&mut old.parked);
     }
 }

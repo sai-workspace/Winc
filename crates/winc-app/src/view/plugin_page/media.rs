@@ -89,6 +89,9 @@ pub(super) fn draw(
             return true;
         }
     }
+    app.hits
+        .page_media
+        .push((clip, paint.doc, media.source.clone()));
     if !media.hotspots.is_empty() {
         let index = app.hits.page_images.len();
         app.hits

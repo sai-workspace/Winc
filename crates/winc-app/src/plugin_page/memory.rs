@@ -77,7 +77,12 @@ impl PageRow {
             | RowKind::Progress { caption: lines, .. } => lines.bytes(),
             RowKind::Container { content, .. } => content.bytes(),
             RowKind::Rich(r) => r.bytes(),
-            RowKind::Code(lines) => lines.bytes(),
+            RowKind::Code(lines, action) => {
+                lines.bytes()
+                    + action
+                        .as_ref()
+                        .map_or(0, crate::app::plugins::pages::CodeAction::bytes)
+            }
             RowKind::List { items, .. } => {
                 bytes(items) + items.iter().map(|i| i.lines.bytes() + 32).sum::<usize>()
             }

@@ -112,11 +112,18 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, with_key(t!("cmd-settings"), Some(Action::Settings))))
         }
-        Hover::PickerPart(part @ crate::app::PickerPart::ConfigureShortcut(_)) => {
+        Hover::PickerPart(
+            part @ (PickerPart::ConfigureShortcut(_) | PickerPart::RemoveBookmarks(_)),
+        ) => {
             let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
-            Some((rect, t!("settings-keys-edit").to_owned()))
+            let tip = match part {
+                PickerPart::RemoveBookmarks(None) => t!("cmd-clear-bookmarks"),
+                PickerPart::RemoveBookmarks(Some(_)) => t!("menu-remove-bookmark"),
+                _ => t!("settings-keys-edit"),
+            };
+            Some((rect, tip.to_owned()))
         }
-        Hover::PickerPart(part @ crate::app::PickerPart::StarRow(row)) => {
+        Hover::PickerPart(part @ PickerPart::StarRow(row)) => {
             let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
             let branch = app.git.branches.get(app.picker_branch_at(row)?)?;
             let tip = if app.is_favorite_branch(branch) {
@@ -127,11 +134,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             Some((rect, tip.to_owned()))
         }
         // 分支选择器的拉取、推送、获取：写明会做什么（和谁差几个提交、推到哪里）；不能用时写原因。
-        Hover::PickerPart(
-            part @ (crate::app::PickerPart::Pull
-            | crate::app::PickerPart::Push
-            | crate::app::PickerPart::Fetch),
-        ) => {
+        Hover::PickerPart(part @ (PickerPart::Pull | PickerPart::Push | PickerPart::Fetch)) => {
             let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
             let command = app.picker_action_command(part);
             let label = app.menu_label(command);
@@ -519,22 +522,8 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Panel(PanelButton::Tool(tool)) => {
             let parts = app.panel_parts();
             let rect = parts.tools.iter().find(|(_, t)| *t == tool)?.0;
-            let label = match tool {
-                PanelTool::Refresh => t!("workspace-search-tool-refresh"),
-                PanelTool::Clear => t!("workspace-search-tool-clear"),
-                PanelTool::OpenInEditor => t!("workspace-search-tool-open-in-editor"),
-                PanelTool::OpenDialog => {
-                    let name = t!("workspace-search-tool-open-dialog");
-                    return Some((rect, with_key(name, Some(Action::OpenSearchDialog))));
-                }
-                PanelTool::Layout if app.search_tree() => t!("workspace-tip-show-as-list"),
-                PanelTool::Layout => t!("workspace-tip-show-as-tree"),
-                PanelTool::CollapseAll if app.panels.global.all_collapsed() => {
-                    t!("workspace-search-tool-expand-all")
-                }
-                PanelTool::CollapseAll => t!("workspace-search-tool-collapse-all"),
-            };
-            Some((rect, label.to_owned()))
+            let action = (tool == PanelTool::OpenDialog).then_some(Action::OpenSearchDialog);
+            Some((rect, with_key(app.panel_tool_label(tool), action)))
         }
         Hover::Panel(
             button @ (PanelButton::Expand

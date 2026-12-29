@@ -98,6 +98,10 @@ pub(super) fn draw_field(
             crate::app::exclude_text(&app.config.files_exclude),
             t!("settings-files-exclude-none"),
         ),
+        Setting::FilesFallbackEncodings => (
+            crate::app::fallback_encodings_text(&app.config.files_fallback_encodings),
+            t!("settings-files-fallback-encodings-none"),
+        ),
         Setting::AiBaseUrl => (
             app.config.ai_base_url.clone(),
             t!("settings-ai-base-url-default"),
@@ -224,9 +228,16 @@ pub(super) fn draw_switch(app: &App, frame: &mut Frame<'_>, row: &SettingRow, cl
 
 /// 绘制数值步进控件：「− 13 ＋」。
 ///
-/// 按钮平时没有底色，悬停时才有；到达可调范围的上下限时，对应一侧的按钮变淡。
-pub(super) fn draw_stepper(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
-    let p = &*app.palette;
+/// 按钮平时没有底色，悬停时才有，到达可调范围的上下限时，对应一侧的按钮变淡。可以直接输入的
+/// 数值悬停时铺底色，正在输入时换成输入框并返回光标矩形。
+pub(super) fn draw_stepper(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    row: &SettingRow,
+    clip: Rect,
+) -> Option<Rect> {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
     let parts = StepperParts::new(row.control);
     let (value, at_min, at_max) = app.setting_value(row.setting);
 
@@ -249,6 +260,19 @@ pub(super) fn draw_stepper(app: &App, frame: &mut Frame<'_>, row: &SettingRow, c
         }
     }
 
+    if let Some((setting, mut field)) = (app.settings.editing).take_if(|(s, _)| *s == row.setting) {
+        let rect = parts.value;
+        frame.rect_clipped(rect.inset(-1.5, -1.5), RADIUS_ROW + 1.5, p.accent, clip);
+        frame.rect_clipped(rect, RADIUS_ROW, p.editor_bg, clip);
+        let focused = app.focus == Focus::Setting;
+        let caret = draw_bar_field(app, frame, rect.inset(2.0, 0.0), &mut field, "", focused);
+        app.settings.editing = Some((setting, field));
+        return caret;
+    }
+
+    if app.settings.hover == Some(SettingsPart::Field(row.setting)) {
+        frame.rect_clipped(parts.value, RADIUS_ROW, p.hover, clip);
+    }
     let w = frame.measure(Font::ui(app.fonts.ui), &value);
     let x = (parts.value.x + (parts.value.w - w) / 2.0).round();
     caps_label(
@@ -260,6 +284,7 @@ pub(super) fn draw_stepper(app: &App, frame: &mut Frame<'_>, row: &SettingRow, c
         p.text,
         clip,
     );
+    None
 }
 
 /// 绘制「模式」：跟随系统、浅色、深色三段的分段控件，样式与顶栏的视图切换相同——一条底槽，

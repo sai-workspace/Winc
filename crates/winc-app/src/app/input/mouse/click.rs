@@ -167,6 +167,7 @@ impl App {
                     Scrollbar::Panel
                         | Scrollbar::Commit
                         | Scrollbar::Outline
+                        | Scrollbar::OpenEditors
                         | Scrollbar::CommitHistory
                         | Scrollbar::GitPanel
                         | Scrollbar::LogBranches
@@ -286,6 +287,10 @@ impl App {
                 _ if !self.layout.picker.contains(x, y) => self.close_picker(),
                 _ => {}
             }
+            return;
+        }
+
+        if self.click_branch_suggestions(x, y, button == MouseButton::Left && !control_click) {
             return;
         }
 
@@ -433,7 +438,7 @@ impl App {
             && self.active_shows_text()
             && self.editor.active().is_some_and(|d| d.diff.is_none())
         {
-            self.start_column_drag(x, y);
+            self.select_columns((x, y), Some((x, y)));
             return;
         }
         // 差异里可编辑一侧的文字上同样框出一列。
