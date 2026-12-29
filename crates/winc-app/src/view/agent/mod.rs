@@ -30,6 +30,7 @@ pub(crate) mod rows;
 pub(crate) mod sidebar;
 mod sidebar_bots;
 mod sidebar_selection;
+mod sticky_bar;
 pub(crate) mod sticky_fold;
 pub(crate) mod sticky_fold_meta;
 pub(crate) mod sticky_prompt;
@@ -47,10 +48,20 @@ pub(crate) mod user_rich_chips;
 pub(crate) mod user_rich_parse;
 pub(crate) mod wrap_cache;
 
-use cpui_render::{Font, Frame, Rect};
+use cpui_render::{Color, Font, Frame, Rect};
 
 use crate::app::App;
 use crate::view::{truncate_end, ui_text_small};
+
+/// 【时间线】【画布底色】按 app 的工作区模式和主题返回会话背景，供面板和吸顶遮罩共用。
+fn panel_background(app: &App) -> Color {
+    let p = &app.palette;
+    if app.agent_workspace_mode() && !p.dark {
+        p.popup_bg
+    } else {
+        p.editor_bg
+    }
+}
 
 /// 绘制右侧 Agent 停靠分栏（含可拖动分隔条与双栏/单栏自适应内容区）。
 ///
@@ -83,8 +94,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
         frame.rounded(grip, 1.5, p.accent);
     }
 
-    let background = if app.agent_workspace_mode() && !p.dark { p.popup_bg } else { p.editor_bg };
-    frame.surface(panel, background);
+    frame.surface(panel, panel_background(app));
 
     frame.within(panel, |frame| {
         if app.hub_page().is_some() {

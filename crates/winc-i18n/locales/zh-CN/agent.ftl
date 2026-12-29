@@ -116,6 +116,10 @@ agent-menu-worker-cancel = 取消当前回合
 agent-menu-worker-close = 关闭并清理 Worker
 agent-menu-copy-inspector = 复制当前标签页全部内容
 
+agent-sticky-turn = 第 { $turn } 轮
+agent-sticky-jump = 回到提问
+agent-sticky-collapse = 收起
+
 agent-context-compacted = 上下文已压缩
 agent-compaction-waiting = 正在压缩上下文…
 agent-compaction-streaming = 正在生成上下文摘要…

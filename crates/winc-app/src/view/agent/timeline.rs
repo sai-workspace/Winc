@@ -13,11 +13,9 @@ use super::rows::{
     RenderUnit, agent_markdown_roots_hash, draw_unit, group_entries, measure_unit_height,
     prepare_unit_assets,
 };
-use super::sticky_fold::{collect_sticky_fold_spans, draw_sticky_fold_header};
-use super::sticky_prompt::{
-    STICKY_BAR_H, STICKY_TOP_GAP, UserBubbleSpan, draw_sticky_prompt_bar,
-    resolve_sticky_prompt_for_viewport,
-};
+use super::sticky_bar;
+use super::sticky_fold::collect_sticky_fold_spans;
+use super::sticky_prompt::{UserBubbleSpan, resolve_sticky_prompt};
 use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
@@ -213,46 +211,26 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect, ca
         app.hits.agent.push(circle, AgentHit::HeaderAutoFollow);
     }
 
-    // 4. 顶部吸顶层级：先评估近期提问条，再绘制其下方超长展开块吸顶折叠栏（推离时自然滑入提问条后方），最后覆盖绘制提问条
-    let sticky_prompt = resolve_sticky_prompt_for_viewport(
-        rect,
-        content_w,
-        &entry_snapshot,
-        &user_spans,
-        scroll,
-        max_scroll,
-    );
-    let prompt_slot_h = if sticky_prompt.is_some() {
-        STICKY_TOP_GAP + STICKY_BAR_H
-    } else {
-        0.0
-    };
-    let fold_occupied = draw_sticky_fold_header(
-        app,
-        frame,
-        rect,
-        col_x,
-        content_w,
-        &units,
-        &fold_spans,
-        scroll,
-        max_scroll,
-        prompt_slot_h,
-    );
-    let prompt_occupied = if let Some(sticky) = sticky_prompt {
-        draw_sticky_prompt_bar(
+    // 4. 【时间线】【吸顶布局】提问和展开块共用一层，右侧状态栏和滚动条按实际可见高度避让
+    let sticky_h = if rect.h >= 140.0 && content_w >= 120.0 && max_scroll > 12.0 {
+        let prompt = resolve_sticky_prompt(
+            &entry_snapshot,
+            &user_spans,
+            scroll,
+            sticky_bar::PROMPT_BAND,
+        );
+        sticky_bar::draw(
             app,
             frame,
             rect,
-            col_x,
-            content_w,
-            sticky,
-            fold_occupied > prompt_slot_h + 2.0,
+            (col_x, content_w),
+            prompt,
+            &units,
+            &fold_spans,
         )
     } else {
         0.0
     };
-    let sticky_h = fold_occupied.max(prompt_occupied);
     app.hits.agent.sticky_prompt_height = sticky_h;
 
     // 5. 极细原生圆角滚动条（仅在窄屏吸顶条贴近滚动条时下移避让，宽屏下吸顶条收拢至正文列宽不遮挡滚动条）

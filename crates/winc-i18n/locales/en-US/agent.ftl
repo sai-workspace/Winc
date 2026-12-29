@@ -116,6 +116,10 @@ agent-menu-worker-cancel = Cancel Active Turn
 agent-menu-worker-close = Close & Clean Up Worker
 agent-menu-copy-inspector = Copy Full Inspector Tab
 
+agent-sticky-turn = Turn { $turn }
+agent-sticky-jump = Back to prompt
+agent-sticky-collapse = Collapse
+
 agent-context-compacted = Context compacted
 agent-compaction-waiting = Compacting context…
 agent-compaction-streaming = Summarizing context…

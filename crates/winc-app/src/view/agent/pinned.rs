@@ -1,5 +1,4 @@
-//! 【Winc Agent】【右上角悬浮状态面板】将执行计划、本轮改动文件与运行中子代理/后台任务收敛至
-//! 时间线右上角的紧凑悬浮胶囊栏，点击任意胶囊在正下方展开悬浮详情卡片，零占用对话区垂直空间。
+//! 【Winc Agent】【悬浮状态栏】在时间线右上角显示目标、计划和后台任务，点击各项可展开详情。
 
 use cpui_render::{Font, Frame, Rect};
 
@@ -9,10 +8,10 @@ use super::ui;
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use winc_theme::RADIUS_ROW;
-use crate::view::{truncate_end, ui_text_small};
+use crate::view::{draw_button, truncate_end, ui_text_small};
+use winc_theme::{BUTTON, RADIUS_ROW};
 
-/// 悬浮胶囊条目描述。
+/// 悬浮状态栏中的一项。
 struct HudChip {
     tab: u8,
     hit: AgentHit,
@@ -55,7 +54,7 @@ fn count_live_workers(app: &App) -> (usize, usize, usize, usize, usize) {
     (managed, managed_perm, active_sub, active_bg, active_tabs)
 }
 
-/// 判断当前时间线右上角是否需要展示悬浮状态胶囊栏（覆盖长程目标 Goal、执行计划与运行中 Worker/后台任务）。
+/// 判断当前时间线右上角是否需要展示悬浮状态栏。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -69,7 +68,7 @@ pub(super) fn has_floating_hud(app: &App) -> bool {
         || (managed + sub + bg + tabs) > 0
 }
 
-/// 在时间线 `timeline_rect` 右上角绘制紧凑悬浮状态胶囊条及可展开详情浮窗。
+/// 在时间线 `timeline_rect` 右上角绘制悬浮状态栏及可展开的详情浮窗。
 ///
 /// 参数:
 /// - `app`: 应用状态
@@ -124,7 +123,7 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
     };
     let font = Font::ui(app.fonts.ui_small);
 
-    // 1. 组装右上角胶囊栏各项宽度（Goal / 执行计划 / 内置 Worker 与后台任务）
+    // 1. 【时间线】【悬浮状态】计算目标、计划和后台任务各自的显示宽度
     let mut chips: Vec<HudChip> = Vec::with_capacity(3);
     if let Some(goal) = &app.agent.current_goal {
         let (st_lbl, _) = goal_status_meta(p, goal.status);
@@ -176,8 +175,7 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         });
     }
 
-    // 1.5 宽屏下将悬浮 HUD 收拢在居中正文阅读列右侧留白（`col_right + 14px`），避免飘在窗口最右侧且不遮挡正文；
-    //     若右侧留白不足以容纳全部胶囊，则平滑贴靠时间线右缘并在与吸顶条水平重叠时自动下移避让
+    // 2. 【时间线】【悬浮状态】优先使用正文右侧留白，空间不足时移至吸顶栏下方
     let (col_x, content_w) = super::timeline::column_span_for_timeline(app, timeline_rect);
     let col_right = (col_x + content_w).round();
     let max_bar_w = (timeline_rect.w - 20.0).max(120.0);
@@ -193,7 +191,6 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         }
     }
     let bar_w = total_w.min(max_bar_w);
-    let bar_h = 28.0;
     let gutter_gap = 14.0;
     let max_bar_x = (timeline_rect.right() - bar_w - 10.0).max(timeline_rect.x + 10.0);
     let bar_x = (col_right + gutter_gap).min(max_bar_x).round();
@@ -204,23 +201,11 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
     } else {
         8.0
     };
-    let bar = Rect::new(
-        bar_x,
-        (timeline_rect.y + hud_top_gap).round(),
-        bar_w,
-        bar_h,
-    );
+    let bar_y = (timeline_rect.y + hud_top_gap).round();
+    let bar = Rect::new(bar_x, bar_y, bar_w, BUTTON);
 
-    // 2. 绘制悬浮外框胶囊（柔和投影 + 1px 细描边）
-    ui::draw_elevated_card(
-        frame,
-        bar,
-        bar_h / 2.0,
-        ui::hairline(p),
-        ui::elevated_surface(p),
-        p.shadow,
-        timeline_rect,
-    );
+    // 3. 【时间线】【悬浮状态】与相邻吸顶栏共用浮层样式，分项沿用工具栏圆角
+    super::sticky_bar::draw_surface(frame, p, bar, timeline_rect);
 
     let mut cx = bar.x + 4.0;
     for (idx, chip) in chips.iter().take(visible_chips).enumerate() {
@@ -239,13 +224,10 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         let is_open = active_tab == Some(chip.tab);
         let hovered = hover == Some(chip.hit);
         if is_open {
-            frame.rect_clipped(r, r.h / 2.0, ui::neutral_selected(p, ui::elevated_surface(p)), bar);
-            if hovered {
-                frame.rect_clipped(r, r.h / 2.0, p.hover, bar);
-            }
-        } else if hovered {
-            frame.rect_clipped(r, r.h / 2.0, p.hover, bar);
+            let selected = ui::neutral_selected(p, ui::elevated_surface(p));
+            frame.rect_clipped(r, RADIUS_ROW, selected, bar);
         }
+        draw_button(frame, p, r, bar, hovered, false);
         let rcy = r.y + r.h / 2.0;
         match chip.tab {
             3 => {
@@ -327,7 +309,7 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         cx += cw;
     }
 
-    // 3. 若有激活标签，则在胶囊栏正下方绘制悬浮详情面板
+    // 4. 【时间线】【悬浮状态】在状态栏正下方绘制选中项的详情面板
     let Some(tab) = active_tab else {
         return;
     };

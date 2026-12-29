@@ -1,43 +1,32 @@
-//! 【Winc Agent】【超长展开块吸顶折叠标题栏】参考 CSS `position: sticky` 吸顶交互：
-//! - 当用户向下滚动浏览超长思考、展开工具卡片、探索聚合组、工作过程（`worked Xs`）或超长用户消息时，
-//!   将当前所处最内层展开块的标题栏稳固粘滞于时间线顶沿（若有顶部近期提问条则紧贴其下方），
-//!   随内容滚近底边平滑向上推离；
-//! - 点击悬浮标题栏即可一步收起该块并将视口平滑锚定回该块原位，无需回滚半屏寻找收起按钮；
-//! - 严格对齐居中正文阅读列宽，克制 28px 高度、统一 1px 细描边与原生矢量图标，无 Emoji 与左侧异色竖边。
+//! 【时间线】【吸顶折叠】选择最内层的长展开块，并绘制可就地收起的标题和阅读进度。
 
 use cpui_render::{Color, Font, Frame, Rect};
 use winc_agent::transcript::{EntryKind, ThoughtDisplay};
+use winc_theme::Palette;
 
 use super::entry_rows::user_bubble_max_w;
 use super::icons as agent_icons;
 use super::rows::RenderUnit;
-use super::sticky_fold_meta::{StickyFoldIcon, resolve_sticky_fold_meta};
+use super::sticky_bar::{self, Action};
+use super::sticky_fold_meta::{StickyFoldIcon, StickyFoldVisual};
 use super::tool_cards::{
     collect_expanded_read_group_child_spans, is_tool_open, tool_args_from_entry,
 };
 use super::ui;
 use super::user_rich_cache::get_or_layout_user_bubble;
-use crate::app::agent::AgentHit;
+use crate::app::App;
 use crate::app::agent::fold_state::{StickyFoldAction, StickyFoldTarget};
-use crate::app::{App, Hover};
-use crate::icons::{self, Direction};
-use winc_theme::Palette;
+use crate::icons;
 use crate::view::{truncate_end, ui_text_small};
 
-/// 吸顶折叠标题栏固定逻辑高度（紧凑克制，略低于 32px 的顶部提问条以形成主次层级）。
-pub(super) const STICKY_FOLD_BAR_H: f32 = 28.0;
-/// 吸顶折叠标题栏圆角半径（逻辑像素）。
-const STICKY_FOLD_RADIUS: f32 = 8.5;
-/// 吸顶折叠标题栏底边向下的柔和渐隐带高度（逻辑像素）。
-const STICKY_FOLD_FADE_H: f32 = 6.0;
+/// 展开块的标题高度，折叠行与工具栏按钮等高。
+const STICKY_FOLD_BAR_H: f32 = winc_theme::BUTTON;
+/// 至少为文字和图标保留一行高度，避免只剩半个标题仍可点击。
+const MIN_FOLD_H: f32 = 18.0;
+/// 原块底部的留白，推离坐标和阅读进度共用同一个终点。
+const END_GAP: f32 = 6.0;
 /// 触发吸顶折叠标题栏的最小展开块高度（短块无需悬浮吸顶，避免视觉干扰）。
 pub(super) const MIN_STICKY_BLOCK_H: f32 = 200.0;
-/// 无近期提问条时允许渲染吸顶折叠栏的最小时间线高度。
-const MIN_VIEWPORT_H: f32 = 160.0;
-/// 存在近期提问条时叠加第二条吸顶折叠栏所需的最小时间线高度（避免小窗口遮挡正文）。
-const MIN_VIEWPORT_WITH_PROMPT_H: f32 = 200.0;
-/// 允许渲染吸顶折叠栏所需的最小可滚余量。
-const MIN_SCROLL_OVERFLOW: f32 = 12.0;
 
 /// 单个可收起超长展开块在时间线内容坐标系中的纵向跨度（纯值拷贝类型，零堆分配）。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,8 +48,10 @@ pub(super) struct StickyFoldSpan {
 pub(super) struct ResolvedStickyFold {
     /// 胜出的目标展开块跨度
     pub(super) span: StickyFoldSpan,
-    /// 粘滞条顶部在内容坐标系中的实际纵坐标（临近块底时自动随底边向上推离）
-    pub(super) pinned_content_y: f32,
+    /// 临近展开块底部时逐渐缩短的可见行高
+    pub(super) height: f32,
+    /// 当前展开块的阅读进度，范围为 0 到 1
+    progress: f32,
 }
 
 /// 单遍扫描本帧时间线渲染单元，收集全部高度达标的展开可折叠块跨度（零字符串分配）。
@@ -245,12 +236,12 @@ pub(super) fn collect_sticky_fold_spans(
     spans
 }
 
-/// 根据当前滚动偏移与吸顶停靠偏移量，筛选唯一应当粘滞的展开块并计算平滑推离纵坐标。
+/// 根据当前滚动偏移与吸顶停靠偏移量，筛选当前展开块并计算可见高度及进度。
 ///
 /// 规则：
 /// 1. 仅当展开块总高不低于 `MIN_STICKY_BLOCK_H`、原标题已滚过吸顶基准线且主体仍在视口内时激活；
 /// 2. 多个嵌套展开块同时满足条件时，始终优先展示最内层（`depth` 最大，同层取更靠后的块）；
-/// 3. 临近展开块底部时，通过 `min(sticky_line, content_bottom - STICKY_FOLD_BAR_H - 6.0)` 平滑向上推离。
+/// 3. 临近展开块底部时，标题随底边上移而收窄，放不下整行时交还给外层。
 ///
 /// 参数:
 /// - `spans`: 本帧全部达标展开块跨度
@@ -274,8 +265,10 @@ pub(super) fn resolve_sticky_fold(
         if span.content_bottom - span.content_top < MIN_STICKY_BLOCK_H {
             continue;
         }
-        // 1. 原标题必须已滚出吸顶基准线上方至少 2px，且块底仍低于基准线至少 12px 才显示吸顶栏
-        if span.content_top >= sticky_line - 2.0 || span.content_bottom <= sticky_line + 12.0 {
+        // 1. 【时间线】【标题推离】原标题滚过停靠线后，剩余高度仍能容纳整行才吸顶
+        if span.content_top >= sticky_line - 2.0
+            || span.content_bottom - sticky_line < MIN_FOLD_H + END_GAP
+        {
             continue;
         }
         // 2. 嵌套优先级：内层优先（depth 更大），同层优先取 content_top 更靠后的块
@@ -292,231 +285,104 @@ pub(super) fn resolve_sticky_fold(
     }
 
     let span = best?;
-    let max_pin_y = span.content_bottom - STICKY_FOLD_BAR_H - 6.0;
-    let pinned_content_y = sticky_line.min(max_pin_y);
+    let end = span.content_bottom - END_GAP;
+    let range = end - span.content_top - STICKY_FOLD_BAR_H;
     Some(ResolvedStickyFold {
         span,
-        pinned_content_y,
+        height: (end - sticky_line).min(STICKY_FOLD_BAR_H).round(),
+        progress: ((sticky_line - span.content_top) / range).clamp(0.0, 1.0),
     })
 }
 
-/// 在时间线顶部绘制超长展开块吸顶折叠标题栏（位于近期提问条之下或独立占顶），返回实际占用的底部偏移高度。
-///
-/// 参数:
-/// - `app`: 应用状态
-/// - `frame`: 当前渲染帧
-/// - `rect`: 时间线可视区域
-/// - `col_x`: 居中阅读列左边界
-/// - `content_w`: 居中阅读列宽度
-/// - `units`: 本帧时间线渲染单元切片
-/// - `spans`: 本帧收集的展开块跨度列表
-/// - `scroll`: 当前时间线纵向滚动偏移
-/// - `max_scroll`: 当前时间线最大可滚距离
-/// - `prompt_h`: 上方近期提问吸顶条占据的高度（无提问条时为 `0.0`）
-///
-/// 返回:
-/// - 吸顶折叠栏底边相对 `rect.y` 的逻辑偏移量；未显示时返回 `0.0`
-#[allow(clippy::too_many_arguments)]
+/// 【时间线】【吸顶折叠】在 frame 的可见行 row 内居中排版标题 meta。
+/// 从 resolved 取出目标和进度，将停靠偏移 offset 写入 app 供收起回位，无返回值。
 pub(super) fn draw_sticky_fold_header(
     app: &mut App,
     frame: &mut Frame<'_>,
-    rect: Rect,
-    col_x: f32,
-    content_w: f32,
-    units: &[RenderUnit<'_>],
-    spans: &[StickyFoldSpan],
-    scroll: f32,
-    max_scroll: f32,
-    prompt_h: f32,
-) -> f32 {
-    app.hits.agent.sticky_fold = None;
-    let min_h = if prompt_h > 0.0 {
-        MIN_VIEWPORT_WITH_PROMPT_H
-    } else {
-        MIN_VIEWPORT_H
-    };
-    if rect.h < min_h || max_scroll <= MIN_SCROLL_OVERFLOW || content_w < 120.0 {
-        return 0.0;
+    row: Rect,
+    resolved: ResolvedStickyFold,
+    meta: StickyFoldVisual,
+    offset: f32,
+) {
+    let layout = sticky_bar::draw_row(app, frame, row, Action::Collapse);
+    let p = &app.palette;
+    draw_sticky_icon(frame, p, &meta, layout.icon, layout.hovered, row);
+
+    // 1. 【时间线】【阅读进度】只显示最内层的阅读百分比，预留最大宽度防止标题随滚动跳动
+    let size = app.fonts.ui_small;
+    let font = Font::ui(size);
+    let span = resolved.span;
+    let mut area = layout.text;
+    if area.w >= size * 20.0 {
+        let label = format!("{:.0}%", resolved.progress * 100.0);
+        let x = area.right() - frame.measure(font, &label);
+        ui_text_small(frame, app, x, row, &label, p.text_muted, row);
+        area.w -= frame.measure(font, "100%") + 12.0;
     }
 
-    let base_offset = if prompt_h > 0.0 {
-        prompt_h + 4.0
-    } else {
-        super::sticky_prompt::STICKY_TOP_GAP
-    };
-    let Some(resolved) = resolve_sticky_fold(spans, scroll, base_offset) else {
-        return 0.0;
-    };
-    let Some(meta) = resolve_sticky_fold_meta(
-        app,
-        frame,
-        units,
-        resolved.span.unit_idx,
-        resolved.span.action,
-        content_w,
-    ) else {
-        return 0.0;
-    };
-
-    // 1. 裁剪带限定于近期提问条正下方，使临近块底向上推离时自然滑入提问条背后不重叠
-    let clip_top = if prompt_h > 0.0 {
-        (rect.y + prompt_h).round()
-    } else {
-        rect.y
-    };
-    let fold_clip = Rect::new(rect.x, clip_top, rect.w, (rect.bottom() - clip_top).max(0.0));
-    if fold_clip.h < 12.0 {
-        return 0.0;
-    }
-
-    let bar_x = col_x.round().max(rect.x + 8.0);
-    let bar_right = (col_x + content_w).round().min(rect.right() - 8.0);
-    let bar_w = (bar_right - bar_x).max(120.0);
-    let bar_y = (rect.y + resolved.pinned_content_y - scroll).round();
-    let bar = Rect::new(bar_x, bar_y, bar_w, STICKY_FOLD_BAR_H);
-    let visible_bar = bar.intersect(fold_clip);
-    if visible_bar.h <= 4.0 {
-        return 0.0;
-    }
-
-    let palette = std::sync::Arc::clone(&app.palette);
-    let p = &*palette;
-    let hovered = matches!(app.pointer.hover, Hover::Agent(AgentHit::StickyFoldCollapse));
-
-    // 2. 顶部防漏缝遮罩与底边 3 阶柔和渐隐带（严格收拢在正文阅读列宽内）
-    let mask_h = (bar.y + STICKY_FOLD_RADIUS - fold_clip.y).max(0.0);
-    if mask_h > 0.5 {
-        let mask_r = Rect::new(
-            (bar.x - 2.0).max(rect.x),
-            fold_clip.y,
-            (bar.w + 4.0).min(rect.w),
-            mask_h,
-        );
-        frame.rect_clipped(mask_r, 0.0, p.editor_bg, fold_clip);
-    }
-    let fade_steps: [(f32, f32); 3] = if p.dark {
-        [(0.0, 0.40), (2.0, 0.18), (4.0, 0.05)]
-    } else {
-        [(0.0, 0.48), (2.0, 0.22), (4.0, 0.06)]
-    };
-    for (dy, alpha) in fade_steps {
-        let strip = Rect::new(bar.x, bar.bottom() + dy, bar.w, STICKY_FOLD_FADE_H / 3.0);
-        frame.rect_clipped(strip, 0.0, p.editor_bg.alpha(alpha), fold_clip);
-    }
-
-    // 3. 克制圆角表面与 1px 细描边（无左侧异色尖角描边，悬停时轻微提亮并点染边框）
-    let base_surface = ui::elevated_surface(p);
-    let tone = if meta.is_failed { p.error } else { p.accent };
-    let bar_bg = ui::tinted_surface(base_surface, tone, if hovered { 0.10 } else { 0.035 });
-    let bar_border = if hovered {
-        ui::tinted_surface(bar_bg, p.accent, if p.dark { 0.40 } else { 0.32 })
-    } else if meta.is_failed {
-        p.error.alpha(0.36)
-    } else {
-        ui::hairline(p)
-    };
-    let shadow_col = if p.dark {
-        p.shadow.alpha(p.shadow.a * 0.24)
-    } else {
-        p.shadow.alpha(p.shadow.a * 0.36)
-    };
-    let covered = frame.covered(bar, STICKY_FOLD_RADIUS);
-    frame.within(fold_clip, |frame| {
-        frame.shadow(bar, STICKY_FOLD_RADIUS, 5.0, 1.5, shadow_col, Some(covered));
-    });
-    ui::draw_bordered_card(frame, bar, STICKY_FOLD_RADIUS, bar_border, bar_bg, fold_clip);
-
-    let inner_clip = bar.intersect(fold_clip);
-    let cy = bar.y + bar.h / 2.0;
-    let font = Font::ui(app.fonts.ui_small);
-    // 4. 图标、标题与规模信息并排，图标底色沿用当前状态色
-    let icon_box = Rect::new(bar.x + 4.0, cy - 10.0, 20.0, 20.0);
-    frame.rect_clipped(icon_box, 6.0, tone.alpha(if p.dark { 0.16 } else { 0.10 }), inner_clip);
-    draw_sticky_icon(frame, p, meta.icon, (icon_box.x + 10.0, cy), meta.is_failed, meta.is_running, hovered, inner_clip);
-
-    // 5. 整行都可收起，右端分隔线与箭头固定，窄栏省略文字
-    let ink = if hovered { p.accent } else { p.text_muted };
-    let mut right = bar.right() - 24.0;
-    icons::chevron(frame, (bar.right() - 13.0, cy + 0.5), 5.0, Direction::Up, ink, inner_clip);
-    if bar.w >= 220.0 {
-        right -= frame.measure(font, "收起");
-        ui_text_small(frame, app, right, bar, "收起", ink, inner_clip);
-    }
-    right -= 10.0;
-    frame.rect_clipped(Rect::new(right, cy - 6.0, 1.0, 12.0), 0.5, ui::hairline(p), inner_clip);
-    right -= 10.0;
-
-    // 6. 【时间线】【阅读进度】按当前吸顶块的可滚距离计算，嵌套时只显示最内层进度
-    if bar.w >= 400.0 {
-        let span = resolved.span;
-        let range = span.content_bottom - span.content_top - bar.h - 6.0;
-        let progress = ((resolved.pinned_content_y - span.content_top) / range).clamp(0.0, 1.0);
-        let label = format!("{:.0}%", progress * 100.0);
-        let width = frame.measure(font, &label);
-        ui_text_small(frame, app, right - width, bar, &label, p.text_muted, inner_clip);
-        right -= frame.measure(font, "100%") + 6.0;
-        let track = Rect::new(right - 52.0, cy - 1.5, 52.0, 3.0);
-        frame.rect_clipped(track, 1.5, p.text_dim.alpha(0.20), inner_clip);
-        frame.rect_clipped(Rect { w: track.w * progress, ..track }, 1.5, tone, inner_clip);
-        right = track.x - 14.0;
-    }
-
-    // 7. 优先保障主标题，只有剩余空间足够时才显示紧随标题的规模信息
-    let text_x = icon_box.right() + 7.0;
-    let avail = (right - text_x).max(0.0);
-    let badge = meta.badge.as_deref().filter(|s| !s.is_empty())
+    // 2. 【时间线】【标题排版】优先保留可辨认的标题，状态与行数只占用剩余空间
+    let badge = meta
+        .badge
+        .as_deref()
+        .filter(|s| !s.is_empty())
         .map(|s| (s, frame.measure(font, s)))
-        .filter(|(_, w)| w + 96.0 <= avail);
-    let title_w = avail - badge.map_or(0.0, |(_, w)| w + 12.0);
-    let shown = truncate_end(frame, &meta.title, app.fonts.ui_small, title_w);
-    let text_box = Rect::new(text_x, bar.y, title_w, bar.h);
-    let text_clip = text_box.intersect(inner_clip);
+        .filter(|(_, w)| w + size * 8.0 <= area.w);
+    let title_w = area.w - badge.map_or(0.0, |(_, w)| w + 10.0);
+    let shown = truncate_end(frame, &meta.title, size, title_w);
+    let title = Rect { w: title_w, ..area };
+    let ink = if layout.hovered { p.text } else { p.text_muted };
     if meta.is_running {
-        ui::draw_shimmer_text(app, frame, text_x, text_box, &shown, p.text_dim, p.text, text_clip);
+        ui::draw_shimmer_text(
+            app,
+            frame,
+            title.x,
+            title,
+            &shown,
+            p.text_muted,
+            p.text,
+            title,
+        );
     } else {
-        ui_text_small(frame, app, text_x, text_box, &shown, p.text, text_clip);
+        ui_text_small(frame, app, title.x, row, &shown, ink, title);
     }
     if let Some((badge, w)) = badge {
-        let x = (text_x + frame.measure(font, &shown) + 12.0).min(right - w);
-        ui_text_small(frame, app, x, bar, badge, if meta.is_failed { tone } else { p.text_muted }, inner_clip);
+        let x = (title.x + frame.measure(font, &shown) + 10.0).min(area.right() - w);
+        let color = if meta.is_failed {
+            p.error
+        } else {
+            p.text_muted
+        };
+        ui_text_small(frame, app, x, row, badge, color, area);
     }
 
-    // 8. 登记本帧收起动作锚点与交互热区（裁剪于 `fold_clip` 绝不与上方近期提问条抢热区）
+    // 3. 【时间线】【收起回位】推离时仍按正常停靠位置还原标题
     app.hits.agent.sticky_fold = Some(StickyFoldTarget {
-        action: resolved.span.action,
-        content_top: resolved.span.content_top,
-        top_offset: base_offset,
+        action: span.action,
+        content_top: span.content_top,
+        top_offset: offset,
         tooltip: meta.tooltip,
     });
-    app.hits
-        .agent
-        .push(visible_bar, AgentHit::StickyFoldCollapse);
-
-    (bar.bottom() - rect.y).clamp(0.0, rect.h)
 }
 
-/// 按吸顶块语义绘制左侧对应矢量图标（与时间线内各卡片图标保持完全一致）。
-#[allow(clippy::too_many_arguments)]
+/// 【时间线】【折叠图标】用主题 p 和状态 meta、hovered 在 frame 的 pos 绘制图标，裁剪至 clip，无返回值。
 fn draw_sticky_icon(
     frame: &mut Frame<'_>,
     p: &Palette,
-    icon: StickyFoldIcon,
+    meta: &StickyFoldVisual,
     pos: (f32, f32),
-    is_failed: bool,
-    is_running: bool,
     hovered: bool,
     clip: Rect,
 ) {
-    let col: Color = if is_failed {
+    let col: Color = if meta.is_failed {
         p.error
-    } else if is_running {
+    } else if meta.is_running {
         p.accent
     } else if hovered {
         p.text
     } else {
         p.text_muted
     };
-    match icon {
+    match meta.icon {
         StickyFoldIcon::Thought => icons::stroke(frame, icons::Icon::Lightbulb, pos, col, clip),
         StickyFoldIcon::TurnWork => icons::stroke(frame, icons::Icon::List, pos, col, clip),
         StickyFoldIcon::CodeMode => agent_icons::code_sandbox(frame, pos, col, clip),
@@ -589,13 +455,16 @@ mod tests {
         // 3. 长块标题滚过基准线后稳定吸顶于 `scroll + base_offset`
         let mid = resolve_sticky_fold(&spans, 400.0, 42.0).expect("滚动进入长思考中部应吸顶");
         assert_eq!(mid.span.action, StickyFoldAction::Thought(2));
-        assert!((mid.pinned_content_y - 442.0).abs() < 0.01);
+        assert_eq!(mid.height, STICKY_FOLD_BAR_H);
+        assert!((0.0..1.0).contains(&mid.progress));
 
-        // 4. 滚近块底时按 `content_bottom - BAR_H - 6.0` 平滑向上推离
-        let near_end = resolve_sticky_fold(&spans, 860.0, 42.0).expect("临近块底应触发平滑推离");
-        assert!((near_end.pinned_content_y - (920.0 - STICKY_FOLD_BAR_H - 6.0)).abs() < 0.01);
+        // 4. 【时间线】【标题推离】标题底边跟随块底，进度保持在终点
+        let near_end = resolve_sticky_fold(&spans, 850.0, 42.0).expect("临近块底应触发平滑推离");
+        assert_eq!(near_end.height, 22.0);
+        assert_eq!(near_end.progress, 1.0);
 
-        // 5. 完全滚出块底后自动消失
+        // 5. 【时间线】【标题推离】剩余空间放不下文字时移除标题
+        assert!(resolve_sticky_fold(&spans, 860.0, 42.0).is_none());
         assert!(resolve_sticky_fold(&spans, 870.0, 42.0).is_none());
     }
 

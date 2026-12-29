@@ -1,6 +1,6 @@
 //! 【Winc Agent】【超长展开块吸顶折叠标题端到端回归测试】覆盖：
 //! 1. 超长展开思考过程向下滚动时于近期提问条下方稳固吸顶、悬停提示与点击一步收起并锚定回位（短块不误触发）；
-//! 2. 超长展开工具卡片（如 Code Mode / 读取预览）与近期提问条分层叠加无重叠，窄屏悬浮 HUD 自动避让双吸顶栏；
+//! 2. 提问和工具标题共用吸顶栏，窄屏时状态栏避开两行，标题移出时同步缩小点击范围。
 //! 3. 嵌套展开场景（`worked Xs` 内含展开长思考）遵循最内层优先，外层接管后点击可一键收起整段工作过程；
 //! 4. 展开态超长用户气泡自动独占顶位（不与近期提问条重复），点击一步收起；
 //! 5. 展开态连续只读探索组内嵌超长读取预览时 `depth=2` 优先吸顶，点击仅收起子项不误关探索组；
@@ -36,6 +36,52 @@ fn build_v26_app(name: &str, dark: bool) -> (App, PathBuf) {
     app.agent.transcript.title = Some("超长展开块吸顶标题验证".into());
     app.relayout();
     (app, dir)
+}
+
+/// 【时间线】【吸顶底色】从 app 的离屏画面读取 row 左内边距中点的颜色，避开图标和文字。
+fn sticky_row_color(app: &App, row: Rect) -> u32 {
+    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+    let x = ((row.x + 7.0) * SCALE).round() as usize;
+    let y = ((row.y + row.h / 2.0) * SCALE).round() as usize;
+    image.pixels[y * image.width as usize + x]
+}
+
+/// 【时间线】【吸顶交互】检查 app 中两行的接缝和底部占位，依次返回提问行和折叠行的点击范围。
+fn assert_sticky_rows(app: &App) -> (Rect, Rect) {
+    // 1. 【时间线】【吸顶交互】接缝两侧都应命中可见行，不能触发后面的正文
+    let prompt = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::StickyUserPrompt)
+        .expect("应显示近期提问行");
+    let fold = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::StickyFoldCollapse)
+        .expect("应显示展开块标题行");
+    let x = prompt.x + prompt.w * 0.5;
+    let edge = prompt.bottom();
+    assert_eq!(prompt.x, fold.x);
+    assert_eq!(prompt.w, fold.w);
+    assert_eq!(
+        app.hits.agent.hit_at(x, edge - 0.5),
+        Some(AgentHit::StickyUserPrompt)
+    );
+    assert_eq!(
+        app.hits.agent.hit_at(x, edge + 0.5),
+        Some(AgentHit::StickyFoldCollapse)
+    );
+    assert_eq!(edge, fold.y);
+
+    // 2. 【时间线】【吸顶交互】推离期间按实际可见高度为右上角状态栏留出空间
+    let timeline = app.hits.agent.timeline_rect;
+    assert_eq!(prompt.intersect(timeline), prompt);
+    assert_eq!(fold.intersect(timeline), fold);
+    assert_eq!(
+        app.hits.agent.sticky_prompt_height,
+        fold.bottom() - timeline.y
+    );
+    (prompt, fold)
 }
 
 #[test]
@@ -98,25 +144,8 @@ fn sticky_fold_pins_long_thought_and_anchors_scroll_on_collapse() {
 
     // 3. 向下滚动至超长思考块中部：应同时呈现近期提问条与紧贴其下方的思考吸顶折叠栏
     app.agent.timeline_scroll = 460.0;
-    paint(&mut app);
-    let prompt_r = app
-        .hits
-        .agent
-        .hit_rect(AgentHit::StickyUserPrompt)
-        .expect("用户提问滚出顶沿后应显示近期提问条");
-    let fold_r = app
-        .hits
-        .agent
-        .hit_rect(AgentHit::StickyFoldCollapse)
-        .expect("滚入超长思考中部时应显示吸顶折叠标题栏");
-    assert!(
-        fold_r.y >= prompt_r.bottom() + 2.0,
-        "吸顶折叠栏应紧贴在近期提问条下方且不重叠：prompt={prompt_r:?}, fold={fold_r:?}"
-    );
-    assert!(
-        (fold_r.x - prompt_r.x).abs() <= 1.0 && (fold_r.w - prompt_r.w).abs() <= 1.0,
-        "吸顶折叠栏应与近期提问条严格共享同一居中阅读列宽：prompt={prompt_r:?}, fold={fold_r:?}"
-    );
+    shoot_if_asked(&mut app, "sticky-thought-light");
+    let (prompt_r, fold_r) = assert_sticky_rows(&app);
     let target = app
         .hits
         .agent
@@ -126,10 +155,14 @@ fn sticky_fold_pins_long_thought_and_anchors_scroll_on_collapse() {
     assert_eq!(target.action, StickyFoldAction::Thought(1003));
 
     // 4. 悬停验证：应具备手形指针、可悬停提示状态与准确中文提示文案
+    let base = sticky_row_color(&app, prompt_r);
+    assert_eq!(base, sticky_row_color(&app, fold_r));
     let cx = fold_r.x + fold_r.w / 2.0;
     let cy = fold_r.y + fold_r.h / 2.0;
     app.on_mouse_move(cx, cy);
-    paint(&mut app);
+    shoot_if_asked(&mut app, "sticky-thought-hover");
+    assert_eq!(base, sticky_row_color(&app, prompt_r));
+    assert_ne!(base, sticky_row_color(&app, fold_r));
     assert_eq!(app.pointer.hover, Hover::Agent(AgentHit::StickyFoldCollapse));
     assert!(AgentHit::StickyFoldCollapse.has_tooltip());
     assert!(AgentHit::StickyFoldCollapse.is_pointer());
@@ -196,7 +229,7 @@ fn sticky_fold_stacks_under_prompt_for_long_tool_and_hud_avoids_both() {
     });
     app.agent.transcript.entries.push(Entry {
         id: 2003,
-        text: (1..=16)
+        text: (1..=36)
             .map(|i| format!("巡检收尾说明第 {i} 条：所有模块已完成基线校验。"))
             .collect::<Vec<_>>()
             .join("\n\n"),
@@ -225,25 +258,12 @@ fn sticky_fold_stacks_under_prompt_for_long_tool_and_hud_avoids_both() {
     app.agent.timeline_scroll = 320.0;
     shoot_if_asked(&mut app, "tool-sticky-code");
 
-    let prompt_r = app
-        .hits
-        .agent
-        .hit_rect(AgentHit::StickyUserPrompt)
-        .expect("应展示近期提问条");
-    let fold_r = app
-        .hits
-        .agent
-        .hit_rect(AgentHit::StickyFoldCollapse)
-        .expect("应展示 Code Mode 工具吸顶折叠栏");
+    let (prompt_r, fold_r) = assert_sticky_rows(&app);
     let hud_plan = app
         .hits
         .agent
         .hit_rect(AgentHit::TogglePlan)
         .expect("应展示右上角悬浮计划 HUD");
-    assert!(
-        fold_r.y >= prompt_r.bottom() + 2.0,
-        "工具吸顶栏应位于近期提问条下方：prompt={prompt_r:?}, fold={fold_r:?}"
-    );
     assert!(
         hud_plan.y >= fold_r.bottom() + 4.0,
         "右侧留白不足时悬浮 HUD 应同时避让近期提问条与吸顶折叠栏：hud={hud_plan:?}, fold={fold_r:?}"
@@ -253,13 +273,94 @@ fn sticky_fold_stacks_under_prompt_for_long_tool_and_hud_avoids_both() {
         Some(StickyFoldAction::Tool(2002))
     );
 
-    // 3. 点击吸顶栏收起 Code Mode 工具卡片
-    click(&mut app, (fold_r.x + fold_r.w / 2.0, fold_r.y + fold_r.h / 2.0));
+    // 3. 【时间线】【标题推离】让工具末尾接近提问行，确认收起热区与可见部分同步变小
+    let tool = app
+        .hits
+        .agent
+        .tool_rects
+        .iter()
+        .find(|(_, id)| *id == 2002)
+        .unwrap()
+        .0;
+    app.agent.timeline_scroll += tool.bottom() - fold_r.bottom() + 2.0;
+    assert!(app.agent.timeline_scroll < app.agent.timeline_max_scroll);
+    shoot_if_asked(&mut app, "sticky-tool-push-out");
+    let (prompt_after, partial) = assert_sticky_rows(&app);
+    assert_eq!(prompt_after, prompt_r);
+    assert!(
+        partial.h > 0.0 && partial.h < fold_r.h,
+        "推离前后高度 {fold_r:?} {partial:?}"
+    );
+    assert!(app.hits.agent.hit_rect(AgentHit::TogglePlan).unwrap().y > partial.bottom());
+
+    // 4. 点击尚未滚出视口的部分仍可收起正确的工具
+    click(
+        &mut app,
+        (partial.x + partial.w / 2.0, partial.y + partial.h / 2.0),
+    );
     assert!(
         !app.agent.expanded_tools.contains(&2002),
         "点击吸顶折叠栏应收起展开中的工具卡片"
     );
 
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 【时间线】【窄屏吸顶】缩放多轮会话，核对提问回跳与展开块的独立命中，无参数和返回值。
+#[test]
+fn sticky_rows_keep_distinct_actions_in_a_narrow_conversation() {
+    let dir = sample_folder("agent-sticky-narrow");
+    let mut app = app_with(&dir.join("short.rs"), true);
+    app.agent.open = true;
+    app.agent.activated = true;
+    app.agent.width = 320.0;
+    // 1. 【时间线】【停靠栏】使用两轮对话和长标题，滚入第二轮展开的思考正文
+    let chat = &mut app.agent.transcript;
+    chat.push_user("上次的检查结果如何？".into(), Vec::new());
+    chat.append_assistant("检查已完成。\n");
+    let question = "请核对会话恢复后工具输出的位置，并给出改动范围和验证结果。";
+    chat.push_user(question.into(), Vec::new());
+    let prompt_id = chat.entries.last().unwrap().id;
+    chat.entries.push(Entry {
+        id: 7001,
+        text: "对照历史记录，检查工具输出是否按原始顺序还原。\n".repeat(45),
+        kind: EntryKind::Thought {
+            elapsed: Some(Duration::from_secs(3)),
+            display: ThoughtDisplay::Collapsed,
+            started: Instant::now(),
+        },
+    });
+    app.agent.expanded_thoughts.insert(7001);
+    app.agent.auto_follow = false;
+    app.agent.timeline_scroll = 520.0;
+
+    shoot_if_asked(&mut app, "sticky-dock");
+    assert!(!app.agent_workspace_mode() && app.layout.editor.w > 0.0);
+    assert_sticky_rows(&app);
+
+    // 2. 【时间线】【工作区】先检查常规宽度，再缩至仅保留图标操作的窄栏
+    app.set_agent_workspace_mode(true);
+    for (width, name) in [(820.0, "sticky-turn"), (244.0, "sticky-narrow")] {
+        app.frame.renderer = Some(offscreen(&app, (width, 640.0), SCALE));
+        shoot_if_asked(&mut app, name);
+        assert_sticky_rows(&app);
+        assert_eq!(app.hits.agent.sticky_prompt_text.as_deref(), Some(question));
+        assert_eq!(app.hits.agent.sticky_prompt_entry_id, Some(prompt_id));
+    }
+
+    // 3. 【时间线】【提问回跳】点击右侧回跳图标只能定位提问，不能收起下方思考
+    let (prompt, fold) = assert_sticky_rows(&app);
+    let base = sticky_row_color(&app, fold);
+    assert_eq!(base, sticky_row_color(&app, prompt));
+    let at = (prompt.right() - 16.0, prompt.y + prompt.h * 0.5);
+    app.on_mouse_move(at.0, at.1);
+    shoot_if_asked(&mut app, "sticky-narrow-hover");
+    assert_eq!(base, sticky_row_color(&app, fold));
+    assert_ne!(base, sticky_row_color(&app, prompt));
+    assert_eq!(app.pointer.hover, Hover::Agent(AgentHit::StickyUserPrompt));
+    click(&mut app, at);
+    assert!(app.agent.timeline_scroll_target.unwrap() < app.agent.timeline_scroll);
+    assert!(app.agent.expanded_thoughts.contains(&7001));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -314,7 +415,7 @@ fn sticky_fold_handles_nested_turn_work_and_long_user_bubble() {
     app.agent.fold_state.toggle_user_bubble(3001);
     app.agent.auto_follow = false;
     app.agent.timeline_scroll = 260.0;
-    paint(&mut app);
+    shoot_if_asked(&mut app, "sticky-user-only-light");
     let tl = app.hits.agent.timeline_rect;
     assert!(
         app.hits.agent.hit_rect(AgentHit::StickyUserPrompt).is_none(),
