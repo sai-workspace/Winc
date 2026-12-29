@@ -34,11 +34,12 @@ pub(super) fn draw_sidebar_bots_section(
     surface: Color,
     hover: Option<AgentHit>,
 ) -> f32 {
-    if app.agent_workspace_mode() {
-        return draw_workspace_bots(app, frame, area, top_y, surface, hover);
-    }
+    // 1. 【Winc Agent】【Bot 导航】没有常驻 Bot 时让出整个分区，工具栏仍可进入管理页
     if app.agent.sidebar_bots.is_empty() || area.bottom() - top_y < 52.0 {
         return top_y;
+    }
+    if app.agent_workspace_mode() {
+        return draw_workspace_bots(app, frame, area, top_y, surface, hover);
     }
 
     let palette = std::sync::Arc::clone(&app.palette);
@@ -167,6 +168,20 @@ fn draw_workspace_bots(
     use crate::view::{center, ui_text};
     let p = &*app.palette;
     let query = app.agent.sidebar_filter.text().trim().to_lowercase();
+    let mut matches = app
+        .agent
+        .sidebar_bots
+        .iter()
+        .enumerate()
+        .filter(|(_, bot)| {
+            query.is_empty()
+                || bot.name.to_lowercase().contains(&query)
+                || bot.bot_id.to_lowercase().contains(&query)
+        })
+        .peekable();
+    if matches.peek().is_none() {
+        return top;
+    }
     let collapsed = app.agent.workspace_ui.bots_collapsed && query.is_empty();
     let head = Rect::new(area.x + 9.0, top, area.w - 18.0, 25.0);
     let manage = Rect::new(head.right() - 24.0, top, 24.0, 24.0);
@@ -195,13 +210,7 @@ fn draw_workspace_bots(
     app.hits.agent.push(manage, add);
     let mut y = head.bottom() + 2.0;
     if !collapsed {
-        for (idx, bot) in app.agent.sidebar_bots.iter().enumerate() {
-            if !query.is_empty()
-                && !bot.name.to_lowercase().contains(&query)
-                && !bot.bot_id.to_lowercase().contains(&query)
-            {
-                continue;
-            }
+        for (idx, bot) in matches {
             let main_chat = y + 72.0 <= area.bottom() - 92.0;
             if y + 45.0 > area.bottom() - 92.0 {
                 break;

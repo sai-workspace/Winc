@@ -5,10 +5,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::app::agent::sessions::{ThreadListRow, ThreadStatusKind};
 use winc_agent::backend_id::session_timestamp_millis;
+use winc_i18n::t;
 
-/// 根据会话行 `row` 返回显示文字，并将最早的文字变化时刻写入 `refresh`
-pub(super) fn subtitle<'a>(row: &'a ThreadListRow, refresh: &mut Option<Instant>) -> Cow<'a, str> {
-    if let Some(label) = history_time(row, refresh) {
+/// 【Winc Agent】【会话时间】按 compact 选择 row 的时间格式或返回原始副标题，向 refresh 写入最早变化时刻。
+pub(super) fn subtitle<'a>(
+    row: &'a ThreadListRow,
+    refresh: &mut Option<Instant>,
+    compact: bool,
+) -> Cow<'a, str> {
+    if let Some(label) = history_time(row, refresh, compact) {
         return Cow::Owned(label);
     }
     if row.subtitle == "未选择模型" {
@@ -22,38 +27,57 @@ pub(super) fn subtitle<'a>(row: &'a ThreadListRow, refresh: &mut Option<Instant>
 /// 参数:
 /// - `row`: 侧栏线程行摘要
 /// - `refresh`: 记录最早需要刷新时刻的可变槽位
+/// - `compact`: 窄栏下使用短时间格式
 ///
 /// 返回:
 /// - 可展示的相对时间文字
-pub(super) fn history_time(row: &ThreadListRow, refresh: &mut Option<Instant>) -> Option<String> {
+fn history_time(
+    row: &ThreadListRow,
+    refresh: &mut Option<Instant>,
+    compact: bool,
+) -> Option<String> {
     if row.status != ThreadStatusKind::Inactive {
         return None;
     }
     let updated = session_timestamp_millis(&row.subtitle)?;
     let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
     let now = i64::try_from(elapsed.as_millis()).ok()?;
-    let (label, delay) = relative_time(now.saturating_sub(updated));
+    let (label, delay) = relative_time(now.saturating_sub(updated), compact);
     let next = Instant::now() + delay;
     *refresh = Some(refresh.map_or(next, |current| current.min(next)));
     Some(label)
 }
 
-/// 将会话距现在的毫秒数 `age_ms` 换算为相对时间文字与下次变化前的等待时长
-fn relative_time(age_ms: i64) -> (String, Duration) {
+/// 【Winc Agent】【会话时间】按 compact 将会话距今的毫秒数 `age_ms` 换算为相对时间文字与下次变化前的等待时长。
+fn relative_time(age_ms: i64, compact: bool) -> (String, Duration) {
     // 1. 兼容后端时钟偏快，避免负数和无意义的高频刷新
     if age_ms < 1_000 {
         let delay = 1_000 - age_ms.max(-86_400_000);
-        return ("刚刚".into(), Duration::from_millis(delay as u64));
+        return (
+            t!("agent-sidebar-now").into(),
+            Duration::from_millis(delay as u64),
+        );
     }
     // 2. 仅在跨过下一个完整时间单位时刷新
-    let (unit, name) = match age_ms {
-        ..60_000 => (1_000, "秒"),
-        60_000..3_600_000 => (60_000, "分钟"),
-        3_600_000..86_400_000 => (3_600_000, "小时"),
-        _ => (86_400_000, "天"),
+    let unit = match age_ms {
+        ..60_000 => 1_000,
+        60_000..3_600_000 => 60_000,
+        3_600_000..86_400_000 => 3_600_000,
+        _ => 86_400_000,
+    };
+    let count = age_ms / unit;
+    let label = match (unit, compact) {
+        (1_000, true) => t!("agent-sidebar-short-seconds", count = count),
+        (1_000, false) => t!("agent-sidebar-seconds", count = count),
+        (60_000, true) => t!("agent-sidebar-short-minutes", count = count),
+        (60_000, false) => t!("agent-sidebar-minutes", count = count),
+        (3_600_000, true) => t!("agent-sidebar-short-hours", count = count),
+        (3_600_000, false) => t!("agent-sidebar-hours", count = count),
+        (_, true) => t!("agent-sidebar-short-days", count = count),
+        (_, false) => t!("agent-sidebar-days", count = count),
     };
     let delay = Duration::from_millis((unit - age_ms % unit) as u64);
-    (format!("{} {name}前", age_ms / unit), delay)
+    (label, delay)
 }
 
 #[cfg(test)]
@@ -75,7 +99,7 @@ mod tests {
             (172_800_000, "2 天前", 86_400_000),
         ] {
             assert_eq!(
-                relative_time(age),
+                relative_time(age, false),
                 (label.into(), Duration::from_millis(delay))
             );
         }
@@ -97,21 +121,22 @@ mod tests {
             unread_activity: false,
         };
         let mut refresh = None;
-        assert_eq!(subtitle(&row, &mut refresh), "GPT-6.3 Astra");
+        assert_eq!(subtitle(&row, &mut refresh, false), "GPT-6.3 Astra");
         assert!(refresh.is_none());
 
         row.status = ThreadStatusKind::Inactive;
         row.is_active = false;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         row.subtitle = (now.as_secs() - 5 * 3_600 - 30).to_string();
-        assert_eq!(subtitle(&row, &mut refresh), "5 小时前");
+        assert_eq!(subtitle(&row, &mut refresh, false), "5 小时前");
         let first = refresh.expect("历史会话应安排刷新");
         row.subtitle = (now.as_secs() - 3 * 60 - 10).to_string();
-        assert_eq!(subtitle(&row, &mut refresh), "3 分钟前");
+        assert_eq!(subtitle(&row, &mut refresh, false), "3 分钟前");
         let earliest = refresh.unwrap();
         assert!(earliest < first);
         row.subtitle = (now.as_secs() - 2 * 86_400 - 30).to_string();
-        assert_eq!(subtitle(&row, &mut refresh), "2 天前");
+        assert_eq!(subtitle(&row, &mut refresh, false), "2 天前");
+        assert_eq!(subtitle(&row, &mut refresh, true), "2天");
         assert_eq!(refresh, Some(earliest));
     }
 
@@ -152,11 +177,14 @@ mod tests {
             unread_activity: false,
         };
         let mut refresh = None;
-        assert_eq!(history_time(&row, &mut refresh), None);
+        assert_eq!(history_time(&row, &mut refresh, false), None);
         row.status = ThreadStatusKind::Inactive;
-        assert_eq!(history_time(&row, &mut refresh).as_deref(), Some("2 小时前"));
+        assert_eq!(
+            history_time(&row, &mut refresh, false).as_deref(),
+            Some("2 小时前")
+        );
         assert!(refresh.is_some());
         row.subtitle = "未选择模型".into();
-        assert_eq!(history_time(&row, &mut refresh), None);
+        assert_eq!(history_time(&row, &mut refresh, false), None);
     }
 }

@@ -2,6 +2,7 @@
 
 use super::App;
 use super::sessions::ThreadListRow;
+use winc_i18n::t;
 
 /// 来源条件始终按规范后端标识匹配，避免同名模型或同编号会话相互干扰。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -12,16 +13,34 @@ pub(crate) enum SourceFilter {
 }
 
 /// 侧栏筛选按钮，保留已有按钮编号，显示顺序按来源类别和具体后端分组。
-pub(crate) const FILTERS: [(u8, SourceFilter, &str); 6] = [
-    (0, SourceFilter::All, "全部"),
-    (1, SourceFilter::Backend("builtin"), "内置"),
-    (5, SourceFilter::Acp, "ACP"),
-    (2, SourceFilter::Backend("agy"), "AGY"),
-    (3, SourceFilter::Backend("codex"), "Codex"),
-    (4, SourceFilter::Backend("claude"), "Claude"),
+pub(crate) const FILTERS: [(u8, SourceFilter); 6] = [
+    (0, SourceFilter::All),
+    (1, SourceFilter::Backend("builtin")),
+    (5, SourceFilter::Acp),
+    (2, SourceFilter::Backend("agy")),
+    (3, SourceFilter::Backend("codex")),
+    (4, SourceFilter::Backend("claude")),
 ];
 
+/// 【Winc Agent】【来源名称】按规范标识 id 返回筛选项与会话行共用的后端名称。
+fn backend_label(id: &str) -> String {
+    if id == "builtin" {
+        t!("agent-sidebar-builtin").to_owned()
+    } else {
+        winc_agent::backend_display_badge(id)
+    }
+}
+
 impl SourceFilter {
+    /// 【Winc Agent】【来源筛选】返回当前筛选项在界面上显示的短名称。
+    pub(crate) fn label(self) -> String {
+        match self {
+            Self::All => t!("agent-sidebar-all").to_owned(),
+            Self::Acp => "ACP".to_owned(),
+            Self::Backend(id) => backend_label(id),
+        }
+    }
+
     /// 【Winc Agent】【来源筛选】返回按钮编号 slot 的条件，未知编号不改变当前选择。
     pub(crate) fn from_slot(slot: u8) -> Option<Self> {
         FILTERS
@@ -48,7 +67,7 @@ impl ThreadListRow {
 
     /// 【Winc Agent】【来源显示】返回徽标、搜索和悬停提示共用的来源名称。
     pub(crate) fn source_label(&self) -> String {
-        let label = winc_agent::backend_display_badge(&self.backend);
+        let label = backend_label(&self.backend);
         if self.is_acp() {
             format!("ACP · {label}")
         } else {

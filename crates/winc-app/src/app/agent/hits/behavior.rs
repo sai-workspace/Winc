@@ -130,6 +130,11 @@ impl AgentHit {
                 | Self::StickyUserPrompt
                 | Self::StickyFoldCollapse
                 | Self::SidebarAddWorkspace
+                | Self::SidebarFilterClear
+                | Self::SidebarProjectToggle
+                | Self::SidebarWorkspaceToggle(_)
+                | Self::SidebarDeleteSelected
+                | Self::SidebarClearSelection
                 | Self::SidebarWorkspaceNewThread(_)
                 | Self::ComposerPickWorkspace
                 | Self::ComposerGitBranch

@@ -1,16 +1,16 @@
 //! 【Winc Agent】【导航】工作区顶栏、新建对话、审批和自动化入口。
 
-use super::header::AGENT_HEADER_H;
 use super::icons as agent_icons;
 use super::ui;
 use crate::app::App;
 use crate::app::agent::{AgentHit, workspace_mode::WorkspaceAction as Action};
 use crate::icons;
-use crate::view::{center, ui_text, ui_text_small};
+use crate::view::{center, draw_button, ui_text, ui_text_small};
 use cpui_render::{Font, Frame, Rect};
-use winc_theme::RADIUS_ROW;
+use winc_i18n::t;
+use winc_theme::{BUTTON_SMALL, RADIUS_ROW};
 
-/// 【Winc Agent】【导航顶栏】按所在区域 area、IDE 侧栏标记 `in_sidebar` 和悬停项 hover 绘制 app 的顶栏到 frame，返回搜索框纵坐标。
+/// 【Winc Agent】【导航顶栏】在 frame 的 area 内根据 `in_sidebar` 和 hover 绘制 app 的标题与新建入口，返回搜索框起点。
 pub(super) fn draw_top(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -18,70 +18,49 @@ pub(super) fn draw_top(
     in_sidebar: bool,
     hover: Option<AgentHit>,
 ) -> f32 {
-    let palette = std::sync::Arc::clone(&app.palette);
-    let p = &*palette;
-    // 1. 顶部静谧标题与「新建对话」专属动作行
-    let top_h = if in_sidebar {
-        app.layout.sidebar_header.h.max(28.0)
+    let p = &*app.palette;
+    let toggle = app.layout.sidebar_button;
+    let mut left = area.x + 10.0;
+    let mut right = area.right() - 8.0;
+    // 1. 【Winc Agent】【导航顶栏】编辑器模式合并标题和新建行，工作区模式避开系统按钮
+    let head = if in_sidebar {
+        let row = app.layout.sidebar_header;
+        left = ui_text(
+            frame,
+            app,
+            left + 4.0,
+            row,
+            t!("agent-sidebar-title"),
+            p.text,
+            area,
+        ) + 8.0;
+        row
     } else {
-        AGENT_HEADER_H
-    };
-    let head = Rect::new(area.x, area.y, area.w, top_h);
-    let mut head_left = head.x + 14.0;
-    if !in_sidebar
-        && app.layout.sidebar_button.w > 0.0
-        && app.layout.sidebar_button.y < head.bottom()
-        && app.layout.sidebar_button.right() > head.x
-    {
-        head_left = head_left.max(app.layout.sidebar_button.right() + 6.0);
-    }
-    if app.agent_workspace_mode() {
-        let right = if app.layout.controls.w > 0.0 {
-            head.right().min(app.layout.controls.x)
-        } else {
-            head.right()
-        };
-        let r = Rect::new(right - 34.0, app.layout.sidebar_button.y, 26.0, 26.0);
-        if r.x > head_left + 24.0 {
-            if hover == Some(AgentHit::HeaderNewThread) {
-                frame.rect_clipped(r, RADIUS_ROW, p.hover, area);
-            }
-            agent_icons::compose_square(frame, center(r), p.text_muted, r);
-            app.hits.agent.push(r, AgentHit::HeaderNewThread);
+        left = left.max(toggle.right() + 6.0);
+        if app.layout.controls.w > 0.0 {
+            right = right.min(app.layout.controls.x - 4.0);
         }
-        return app.layout.sidebar_button.bottom() + 9.0;
+        toggle
+    };
+    // 2. 【Winc Agent】【新建对话】空间不足时保留图标按钮与原有提示
+    if right - left >= BUTTON_SMALL {
+        let text = t!("agent-menu-new-thread");
+        let width = frame.measure(Font::ui(app.fonts.ui_small), text).ceil() + 30.0;
+        let full = width <= right - left;
+        let w = if full { width } else { BUTTON_SMALL };
+        let cy = center(head).1;
+        let button = Rect::new(right - w, cy - BUTTON_SMALL / 2.0, w, BUTTON_SMALL);
+        let hit = AgentHit::HeaderNewThread;
+        let hot = hover == Some(hit);
+        let ink = if hot { p.accent } else { p.text_muted };
+        draw_button(frame, p, button, area, hot, false);
+        agent_icons::compose_square(frame, (button.x + 12.0, cy), ink, button);
+        if full {
+            ui_text_small(frame, app, button.x + 23.0, button, text, ink, button);
+        }
+        app.hits.agent.push(button, hit);
     }
-    ui_text(frame, app, head_left, head, "对话", p.text, head);
-
-    let new_row = Rect::new(
-        area.x + 8.0,
-        head.bottom() + 2.0,
-        (area.w - 16.0).max(20.0),
-        29.0,
-    );
-    let new_hov = hover == Some(AgentHit::HeaderNewThread);
-    if new_hov {
-        frame.rect_clipped(new_row, RADIUS_ROW + 2.0, p.hover, area);
-    }
-    let ncy = new_row.y + new_row.h / 2.0;
-    agent_icons::compose_square(
-        frame,
-        (new_row.x + 12.0, ncy),
-        if new_hov { p.text } else { p.text_muted },
-        new_row,
-    );
-    ui_text(
-        frame,
-        app,
-        new_row.x + 25.0,
-        new_row,
-        "新建对话",
-        if new_hov { p.text } else { p.text_muted },
-        new_row,
-    );
-    app.hits.agent.push(new_row, AgentHit::HeaderNewThread);
-
-    new_row.bottom() + 6.0
+    head.bottom() + if in_sidebar { 4.0 } else { 9.0 }
 }
 
 /// 【Winc Agent】【快捷入口】在 frame 的 rail 中绘制 app 的纵向工具栏，返回会话列表可用区域。
@@ -168,50 +147,4 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
         app.hits.agent.push(r, hit);
     }
     Rect::new(w, rail.y, (rail.w - w).max(0.0), rail.h)
-}
-
-/// 【Winc Agent】【来源筛选】在 frame 的 strip 内按 app 的选择和悬停项 hover 绘制按钮，沿用侧栏底色 surface，返回列表起始纵坐标。
-pub(super) fn draw_backend_filter_strip(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    strip: Rect,
-    surface: cpui_render::Color,
-    hover: Option<AgentHit>,
-) -> f32 {
-    use crate::app::agent::sidebar_filter::FILTERS;
-    let p = &*app.palette;
-    let font = Font::ui(app.fonts.ui_small);
-    let widths = FILTERS.map(|(_, _, label)| (frame.measure(font, label) + 10.0).max(28.0));
-    let mut x = strip.x;
-    let mut y = strip.y;
-    // 1. 【Winc Agent】【来源筛选】单行放不下时优先将三种具体后端放在同一行
-    let wrap = widths.iter().sum::<f32>() + (widths.len() - 1) as f32 * 3.0 > strip.w;
-    for (index, ((slot, source, label), width)) in FILTERS.into_iter().zip(widths).enumerate() {
-        if x > strip.x && (x + width > strip.right() || (wrap && index == 3)) {
-            x = strip.x;
-            y += strip.h + 2.0;
-        }
-        let r = Rect::new(x, y, width.min(strip.w), strip.h);
-        let hit = AgentHit::SidebarBackendFilter(slot);
-        let active = app.agent.sidebar_backend_filter == source;
-        let hovered = hover == Some(hit);
-        // 2. 【Winc Agent】【来源筛选】绘制区域和点击区域始终使用相同的换行结果
-        if active || hovered {
-            let bg = if active {
-                ui::neutral_selected(p, surface)
-            } else {
-                p.hover
-            };
-            frame.rect_clipped(r, r.h / 2.0, bg, r);
-        }
-        let ink = if active || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        ui_text_small(frame, app, r.x + 5.0, r, label, ink, r);
-        app.hits.agent.push(r, hit);
-        x = r.right() + 3.0;
-    }
-    y + strip.h + 8.0
 }

@@ -271,7 +271,10 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         AgentHit::ChildView(crate::app::agent::subagent_view::ChildViewHit::OpenWorktreeInIde) => {
             "在 Winc 编辑器、差异视图与终端中一键接管此 Worker 的隔离 Git Worktree".to_owned()
         }
-        AgentHit::HeaderNewThread => with_key("新建对话线程", Some(Action::NewAgentThread)),
+        AgentHit::HeaderNewThread => with_key(
+            winc_i18n::t!("agent-menu-new-thread"),
+            Some(Action::NewAgentThread),
+        ),
         AgentHit::PermissionOption(idx) => {
             let perm = app.agent.permission.as_ref()?;
             let opt = perm.req.options.get(idx)?;
@@ -332,18 +335,39 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             .as_ref()
             .map(|t| t.tooltip.clone())
             .unwrap_or_else(|| "点击收起当前展开内容并返回顶部".to_owned()),
-        AgentHit::SidebarAddWorkspace => "向项目列表加入新的工作区目录".to_owned(),
+        AgentHit::SidebarAddWorkspace => winc_i18n::t!("agent-sidebar-add-project").to_owned(),
+        AgentHit::SidebarFilterClear => winc_i18n::t!("agent-sidebar-clear-search").to_owned(),
+        AgentHit::SidebarProjectToggle | AgentHit::SidebarWorkspaceToggle(_) => {
+            let index = match hit {
+                AgentHit::SidebarWorkspaceToggle(i) => i,
+                _ => 0,
+            };
+            app.agent_workspace_items()
+                .get(index)?
+                .path
+                .display()
+                .to_string()
+        }
+        AgentHit::SidebarDeleteSelected => {
+            winc_i18n::t!("agent-session-delete-selected").to_owned()
+        }
+        AgentHit::SidebarClearSelection => {
+            winc_i18n::t!("agent-session-cancel-selection").to_owned()
+        }
         AgentHit::SidebarBackendFilter(slot) => {
             use crate::app::agent::sidebar_filter::SourceFilter;
-            match SourceFilter::from_slot(slot)? {
-                SourceFilter::All => "显示全部来源的对话".to_owned(),
-                SourceFilter::Acp => "显示所有外部 ACP 对话，含自定义后端".to_owned(),
-                SourceFilter::Backend(id) => {
-                    format!("只显示{}对话", winc_agent::backend_display_badge(id))
+            let source = SourceFilter::from_slot(slot)?;
+            match source {
+                SourceFilter::All => winc_i18n::t!("agent-sidebar-all-tip").to_owned(),
+                SourceFilter::Acp => winc_i18n::t!("agent-sidebar-acp-tip").to_owned(),
+                SourceFilter::Backend(_) => {
+                    winc_i18n::t!("agent-sidebar-backend-tip", source = source.label())
                 }
             }
         }
-        AgentHit::SidebarWorkspaceNewThread(_) => "在此工作区中新建对话".to_owned(),
+        AgentHit::SidebarWorkspaceNewThread(_) => {
+            winc_i18n::t!("agent-menu-new-thread-in-ws").to_owned()
+        }
         AgentHit::ComposerPickWorkspace => "选择工作区并在指定工作区新建对话".to_owned(),
         AgentHit::ComposerGitBranch => {
             let br = app.agent_active_git_branch()?;
@@ -390,7 +414,7 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
             let (target, tip) = app.hits.agent.thread_tip.as_ref()?;
             (*target == hit).then(|| tip.clone())?
         }
-        AgentHit::ThreadClose(_) => "关闭此会话标签".to_owned(),
+        AgentHit::ThreadClose(_) => winc_i18n::t!("agent-sidebar-close-tab").to_owned(),
         AgentHit::NoticeCopy(_) => "复制错误信息".to_owned(),
         AgentHit::CodeCopy(_) => "复制代码到剪贴板".to_owned(),
         AgentHit::CodeInsert(_) => "插入当前焦点编辑器光标处".to_owned(),

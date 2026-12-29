@@ -315,3 +315,210 @@ fn session_sidebar_narrow_window_scroll_and_search() {
     point(&app, AgentHit::SidebarShowMore);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// 【Winc Agent】【来源布局】按 columns 核对 app 中每行的列宽、边界与命中位置，返回筛选区底边。
+fn check_filter_grid(app: &App, columns: usize) -> f32 {
+    let field = app
+        .hits
+        .agent
+        .hit_rect(AgentHit::SidebarFilterInput)
+        .unwrap();
+    let list = app.hits.agent.thread_list_rect;
+    let slots = [0, 1, 5, 2, 3, 4].map(|slot| {
+        let hit = AgentHit::SidebarBackendFilter(slot);
+        point(app, hit);
+        app.hits.agent.hit_rect(hit).unwrap()
+    });
+    for (i, r) in slots.iter().enumerate() {
+        assert!(r.y >= field.bottom() && r.bottom() <= list.y);
+        assert!(r.x >= field.x && r.right() <= field.right());
+        assert!((r.w - slots[0].w).abs() <= 1.0 && r.h >= 22.0);
+        assert_eq!(r.x, slots[i % columns].x);
+        assert_eq!(r.y, slots[i / columns * columns].y);
+        if i % columns != 0 {
+            assert!(r.x >= slots[i - 1].right());
+        }
+        if i >= columns {
+            assert!(r.y >= slots[i - columns].bottom());
+        }
+    }
+    assert!(slots[0].x - field.x <= 3.0 && field.right() - slots[5].right() <= 3.0);
+    slots[5].bottom()
+}
+
+/// 【Winc Agent】【导航布局】无参数，核对来源分段换行、空 Bot 分区与搜索框的热区，无返回值。
+#[test]
+fn session_sidebar_grid_tracks_width_and_search_focus() {
+    use crate::app::agent::workspace_mode::WorkspaceAction;
+    let (mut app, dir) = sample("session-sidebar-grid", false);
+    app.set_agent_workspace_mode(true);
+    paint(&mut app);
+    let bottom = check_filter_grid(&app, 3);
+    let list = app.hits.agent.thread_list_rect;
+    assert!(list.y - bottom < 16.0);
+    let toggle = AgentHit::Workspace(WorkspaceAction::ToggleBots);
+    assert!(app.hits.agent.hit_rect(toggle).is_none());
+    point(&app, AgentHit::Workspace(WorkspaceAction::ManageBots));
+    // 1. 聚焦和输入关键词都不移动列表，清空按钮只在有输入时出现
+    press(&mut app, AgentHit::SidebarFilterInput);
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::SidebarFilterClear)
+            .is_none()
+    );
+    app.agent.sidebar_filter.set_text("工作区");
+    app.on_agent_field_edited(crate::app::AgentFocus::SidebarFilter);
+    shoot_if_asked(&mut app, "session-agent-search");
+    assert_eq!(check_filter_grid(&app, 3), bottom);
+    assert_eq!(app.hits.agent.thread_list_rect.y, list.y);
+    assert_eq!(app.agent_thread_rows().len(), 2);
+    point(&app, AgentHit::RecentResume(1));
+    press(&mut app, AgentHit::SidebarFilterClear);
+    assert_eq!(app.agent_thread_rows().len(), 6);
+    // 2. 编辑器侧栏展开时单行排列，缩窄后保持每列对齐
+    app.set_agent_workspace_mode(false);
+    app.panels.sidebar.width = 360.0;
+    paint(&mut app);
+    check_filter_grid(&app, 6);
+    app.panels.sidebar.width = winc_theme::MIN_PANEL_WIDTH;
+    paint(&mut app);
+    check_filter_grid(&app, 3);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 【Winc Agent】【项目筛选】无参数，核对筛选跳过空项目后保留原项目编号、折叠和新建入口，无返回值。
+#[test]
+fn session_sidebar_filtered_projects_keep_original_actions() {
+    let (mut app, dir) = sample("session-sidebar-groups-search", true);
+    let other = dir.join("second-project");
+    app.agent.workspaces.push(other.clone());
+    app.agent.recent_sessions.last_mut().unwrap().cwd = other.to_string_lossy().into_owned();
+    app.set_agent_workspace_mode(true);
+    paint(&mut app);
+    let second = AgentHit::SidebarWorkspaceToggle(1);
+    let first = AgentHit::SidebarProjectToggle;
+    point(&app, first);
+    point(&app, second);
+    shoot_if_asked(&mut app, "session-agent-projects");
+    // 1. 只匹配第二个项目，项目计数和新建按钮共用一列，折叠箭头仍可点击
+    app.agent.sidebar_filter.set_text("发布");
+    app.on_agent_field_edited(crate::app::AgentFocus::SidebarFilter);
+    paint(&mut app);
+    assert!(app.hits.agent.hit_rect(first).is_none());
+    let pos = point(&app, second);
+    app.on_mouse_move(pos.0, pos.1);
+    shoot_if_asked(&mut app, "session-agent-project-hover");
+    point(&app, AgentHit::SidebarWorkspaceNewThread(1));
+    app.overlays.tooltip.since = Some(Instant::now() - Duration::from_secs(2));
+    paint(&mut app);
+    {
+        let last = app.overlays.tooltip.last.borrow();
+        let (_, tip, _, _) = last.as_ref().expect("项目提示应保留完整目录");
+        assert_eq!(tip, &other.display().to_string());
+    }
+    let folder = app.hits.agent.hit_rect(second).unwrap();
+    assert_eq!(
+        app.hits.agent.hit_at(folder.right() - 8.0, pos.1),
+        Some(second)
+    );
+    point(&app, AgentHit::RecentResume(0));
+    press(&mut app, second);
+    assert!(app.hits.agent.hit_rect(AgentHit::RecentResume(0)).is_none());
+    // 2. 没有匹配时清空滚动范围，清除查询后两组均恢复
+    app.agent.sidebar_filter.set_text("没有这条会话");
+    app.on_agent_field_edited(crate::app::AgentFocus::SidebarFilter);
+    shoot_if_asked(&mut app, "session-agent-empty");
+    assert_eq!(app.agent.thread_list_max_scroll, 0.0);
+    assert!(app.hits.agent.hit_rect(second).is_none());
+    press(&mut app, AgentHit::SidebarFilterClear);
+    point(&app, first);
+    point(&app, second);
+    point(&app, AgentHit::RecentResume(5));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 【Winc Agent】【标题检索】无参数，核对窄栏内标题末尾的命中片段和悬停原文，无返回值。
+#[test]
+fn session_sidebar_shows_search_match_beyond_title_cutoff() {
+    let (mut app, dir) = sample("session-sidebar-tail", false);
+    app.panels.sidebar.width = winc_theme::MIN_PANEL_WIDTH;
+    let title = "核对多工作区下的对话渲染和滚动位置，更新 LayoutCache";
+    app.agent.recent_sessions[0].title = title.into();
+    app.agent.recent_sessions[0].session_id = "session-tail".into();
+    let hit = AgentHit::RecentResume(0);
+    // 1. 按编号搜索时标题仍从开头显示，按末尾文字搜索时可见片段需要变化
+    app.agent.sidebar_filter.set_text("session-tail");
+    app.on_agent_field_edited(crate::app::AgentFocus::SidebarFilter);
+    paint(&mut app);
+    let prefix = right_pixels(&app, hit);
+    app.agent.sidebar_filter.set_text("cache");
+    app.on_agent_field_edited(crate::app::AgentFocus::SidebarFilter);
+    shoot_if_asked(&mut app, "session-ide-tail");
+    assert_eq!(app.agent_thread_rows()[0].session_id, "session-tail");
+    assert!(
+        prefix != right_pixels(&app, hit),
+        "搜索命中仍隐藏在省略号后"
+    );
+    // 2. 悬停显示完整原文，保留原始大小写和来源
+    let pos = point(&app, hit);
+    app.on_mouse_move(pos.0, pos.1);
+    paint(&mut app);
+    let (_, tip) = app.hits.agent.thread_tip.as_ref().unwrap();
+    assert!(tip.contains(title) && tip.contains("内置"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 【Winc Agent】【窄栏多选】无参数，检查大字号下的筛选换行、等待输入状态和批量操作位置，无返回值。
+#[test]
+fn session_sidebar_large_font_keeps_selection_actions_visible() {
+    let (mut app, dir) = sample("session-sidebar-large", true);
+    app.panels.sidebar.width = winc_theme::MIN_PANEL_WIDTH;
+    app.fonts = winc_theme::ViewFonts::new(app.fonts.code, 17.0, app.fonts.terminal);
+    app.frame.renderer = Some(offscreen(&app, (1040.0, 510.0), SCALE));
+    // 1. 待审批的前台标签应保留状态与关闭入口
+    app.agent.permission = Some(PermissionModalState::new(PermissionRequest {
+        rpc_id: json!(1),
+        session_id: "active".into(),
+        tool_call_id: "tc-1".into(),
+        title: "读取项目配置".into(),
+        kind: "read".into(),
+        raw_input: None,
+        options: vec![PermissionOption {
+            option_id: "allow".into(),
+            name: "允许本次".into(),
+            kind: "allow_once".into(),
+        }],
+        audit_escalation: None,
+    }));
+    shoot_if_asked(&mut app, "session-ide-waiting");
+    let bottom = check_filter_grid(&app, 2);
+    point(&app, AgentHit::ThreadClose(0));
+    assert!(
+        right_pixels(&app, AgentHit::RecentResume(1))
+            != right_pixels(&app, AgentHit::RecentResume(2)),
+        "大字号下同名会话应保留可区分的来源"
+    );
+    app.agent.permission = None;
+    // 2. 只校验删除按钮热区，点击取消退出多选
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    press(&mut app, AgentHit::RecentResume(1));
+    app.pointer.modifiers = ModifiersState::empty();
+    assert_eq!(app.sidebar_selected_session_count(), 1);
+    let delete = AgentHit::SidebarDeleteSelected;
+    let cancel = AgentHit::SidebarClearSelection;
+    point(&app, delete);
+    point(&app, cancel);
+    let first = app.hits.agent.hit_rect(delete).unwrap();
+    let second = app.hits.agent.hit_rect(cancel).unwrap();
+    let list = app.hits.agent.thread_list_rect;
+    assert!(first.y >= bottom && first.bottom() <= list.y);
+    assert!(first.x > list.x && first.right() <= second.x && second.right() <= list.right());
+    assert_eq!(first.w, winc_theme::BUTTON_SMALL);
+    assert!(app.agent.thread_list_max_scroll > 0.0);
+    shoot_if_asked(&mut app, "session-ide-selected");
+    press(&mut app, cancel);
+    assert_eq!(app.sidebar_selected_session_count(), 0);
+    assert!(app.hits.agent.hit_rect(delete).is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
