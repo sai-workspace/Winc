@@ -1,7 +1,7 @@
 //! 【Winc Agent】【/web 网络搜索配置端到端回归测试】覆盖：
 //! 1. /web 打开 GUI 配置浮层并渲染全部交互控件热区；
 //! 2. 切换 Keenable 搜索供应商、模式、禁用卡片与 API Key 后保存落盘；
-//! 3. 「设置 → AI」内嵌入口 Subpage::Web、非法超时校验与恢复默认清理 web 键。
+//! 3. 「设置 → AI」内嵌入口 `Subpage::Web`、非法超时校验与恢复默认清理 web 键。
 
 use std::path::PathBuf;
 

@@ -450,6 +450,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
 }
 
 /// 绘制小号字段标签。
+#[allow(clippy::too_many_arguments)]
 fn label(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -466,6 +467,7 @@ fn label(
 }
 
 /// 绘制单个文本字段行（标签 + 28px 输入框），返回下一行 y 坐标。
+#[allow(clippy::too_many_arguments)]
 fn draw_field_row(
     app: &mut App,
     frame: &mut Frame<'_>,

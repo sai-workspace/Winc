@@ -1,9 +1,9 @@
 //! 【Winc Agent】【/web 网络搜索多供应商配置状态与热重载】
 //! 专职负责读取、编辑、校验并持久化共享 agent.json -> web 配置段：
 //! 1. 默认搜索/抓取供应商与回退链、回退直连开关、全局超时；
-//! 2. DeepSeek 与 Keenable 的 API Key、接口地址；
+//! 2. `DeepSeek` 与 `Keenable` 的 API Key、接口地址；
 //! 3. Keenable 专属 mode / snippetMaxLength / moderation / disableCards / appTitle / fetchMaxAgeHours；
-//! 4. 校验通过后增量写入共享配置组并下发 __reload_web__ 原地热重载内置内核。
+//! 4. 校验通过后增量写入共享配置组并下发 `__reload_web__` 原地热重载内置内核。
 
 use std::path::PathBuf;
 
@@ -19,7 +19,7 @@ use super::App;
 use crate::app::Focus;
 use crate::field::TextField;
 
-/// /web 弹窗内的交互点击动作枚举（复用单一 AgentHit::Web 槽位）。
+/// /web 弹窗内的交互点击动作枚举（复用单一 `AgentHit::Web` 槽位）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WebHit {
     /// 选择默认搜索供应商（选项列表下标）。
@@ -30,7 +30,7 @@ pub enum WebHit {
     SelectMode(u8),
     /// 选择 Keenable 内容过滤级别（0=关闭 1=moderate 2=strict）。
     SelectModeration(u8),
-    /// 切换抓取失败回退内置 direct_http 开关。
+    /// 切换抓取失败回退内置 `direct_http` 开关。
     ToggleDirectFallback,
     /// 切换 Keenable 禁用卡片开关。
     ToggleDisableCards,
@@ -127,7 +127,7 @@ pub(crate) struct WebModalState {
     base_config: WebConfig,
     /// 搜索供应商可选项（内置 + 已配置自定义 ID）。
     pub(crate) search_options: Vec<String>,
-    /// 抓取供应商可选项（含 direct_http）。
+    /// 抓取供应商可选项（含 `direct_http`）。
     pub(crate) fetch_options: Vec<String>,
     /// 当前草稿选中的默认搜索供应商。
     pub(crate) search_provider: String,
@@ -158,23 +158,23 @@ pub(crate) struct WebModalState {
 }
 
 impl WebModalState {
-    /// 从给定共享 models.json 加载当前 WebConfig 并初始化弹窗草稿。
+    /// 从给定共享 models.json 加载当前 `WebConfig` 并初始化弹窗草稿。
     ///
     /// 参数:
-    /// - models_path: 共享 models.json 文件路径
+    /// - `models_path`: 共享 models.json 文件路径
     ///
     /// 返回:
-    /// - 初始化完成的 WebModalState
+    /// - 初始化完成的 `WebModalState`
     pub(crate) fn load(models_path: PathBuf) -> Self {
         let cfg = load_web_config(Some(&models_path));
         Self::from_config(models_path, cfg)
     }
 
-    /// 使用给定 WebConfig 构造弹窗草稿状态（供从磁盘加载与恢复默认共用）。
+    /// 使用给定 `WebConfig` 构造弹窗草稿状态（供从磁盘加载与恢复默认共用）。
     ///
     /// 参数:
-    /// - models_path: 共享 models.json 文件路径
-    /// - cfg: 作为草稿基准的 WebConfig
+    /// - `models_path`: 共享 models.json 文件路径
+    /// - cfg: 作为草稿基准的 `WebConfig`
     fn from_config(models_path: PathBuf, cfg: WebConfig) -> Self {
         let search_options = cfg.available_search_providers();
         let fetch_options = cfg.available_fetch_providers();
@@ -280,10 +280,10 @@ impl WebModalState {
         self.status_note = Some(("已还原默认 Web 搜索配置，点击「保存并热重载」后生效".to_owned(), false));
     }
 
-    /// 校验当前表单草稿并构造规范化后的 WebConfig。
+    /// 校验当前表单草稿并构造规范化后的 `WebConfig`。
     ///
     /// 返回:
-    /// - 合法时返回 WebConfig，非法时返回中文校验错误
+    /// - 合法时返回 `WebConfig`，非法时返回中文校验错误
     pub(crate) fn build_validated_config(&self) -> Result<WebConfig, String> {
         let mut cfg = self.base_config.clone();
         let search = self.search_provider.trim();
@@ -356,10 +356,10 @@ impl WebModalState {
             let snippet_raw = self.keenable_snippet_len.text().trim();
             if snippet_raw.is_empty() {
                 entry.extra.remove("snippetMaxLength");
-            } else if let Ok(len) = snippet_raw.parse::<u64>() {
-                if (180..=10_000).contains(&len) {
-                    entry.extra.insert("snippetMaxLength".into(), json!(len));
-                }
+            } else if let Ok(len) = snippet_raw.parse::<u64>()
+                && (180..=10_000).contains(&len)
+            {
+                entry.extra.insert("snippetMaxLength".into(), json!(len));
             }
             if self.keenable_disable_cards {
                 entry.extra.insert("disableCards".into(), json!(true));
@@ -375,10 +375,11 @@ impl WebModalState {
             let age_raw = self.keenable_fetch_max_age.text().trim();
             if age_raw.is_empty() || age_raw == "0" {
                 entry.extra.remove("fetchMaxAgeHours");
-            } else if let Ok(age) = age_raw.parse::<f64>() {
-                if age > 0.0 && age.is_finite() {
-                    entry.extra.insert("fetchMaxAgeHours".into(), json!(age));
-                }
+            } else if let Ok(age) = age_raw.parse::<f64>()
+                && age > 0.0
+                && age.is_finite()
+            {
+                entry.extra.insert("fetchMaxAgeHours".into(), json!(age));
             }
         });
         // 4. 额外校验 Keenable 数值字段，避免非法输入被静默忽略
@@ -563,7 +564,7 @@ impl App {
     /// 使用指定 models.json 路径打开 /web 配置弹窗（供入口与快照测试共用）。
     ///
     /// 参数:
-    /// - models_path: 目标 models.json 配置文件路径
+    /// - `models_path`: 目标 models.json 配置文件路径
     pub(crate) fn open_agent_web_modal_with_path(&mut self, models_path: PathBuf) {
         let st = WebModalState::load(models_path);
         self.agent.modal = Some(AgentModal::Web(st));
