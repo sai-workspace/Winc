@@ -33,8 +33,9 @@ jobs:
             os: ubuntu-24.04
           - name: Windows (x86_64)
             os: windows-2022
-          - name: macOS (arm64)
-            os: macos-latest
+          # Use the separate Intel pool to avoid macOS arm64 runner capacity timeouts.
+          - name: macOS (x86_64)
+            os: macos-15-intel
     steps:
       - name: Keep LF line endings
         run: git config --global core.autocrlf false
