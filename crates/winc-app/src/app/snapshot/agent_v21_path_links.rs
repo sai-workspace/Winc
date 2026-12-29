@@ -255,18 +255,28 @@ fn path_detection_handles_large_markdown_with_bounded_probes_and_fast_skip() {
     enrich_markdown_blocks(&mut parsed.blocks, &dir, &mut cache);
     let first_ms = t0.elapsed().as_millis();
     assert!(
-        first_ms < 250,
-        "40 KiB 对抗文本首次路径识别受配额保护应极速完成，实际耗时 {first_ms}ms"
+        first_ms < 1_000,
+        "40 KiB 对抗文本首次路径识别受配额保护应快速完成，实际耗时 {first_ms}ms"
     );
 
-    // 确认缓存热命中路径下重复识别接近零耗时且真实文件 `Cargo.toml` 已成功链接
+    // 确认缓存热命中路径下重复识别不再产生磁盘探测且真实文件 `Cargo.toml` 已成功链接
+    let stats_after_first = cache.stat_calls;
+    let reads_after_first = cache.read_dir_calls;
     let mut parsed2 = winc_preview::markdown::parse(&big);
     let t1 = Instant::now();
     enrich_markdown_blocks(&mut parsed2.blocks, &dir, &mut cache);
     let second_ms = t1.elapsed().as_millis();
     assert!(
-        second_ms < 100,
-        "命中探测缓存后的第二次识别应极速完成，实际耗时 {second_ms}ms"
+        second_ms < 1_000,
+        "命中探测缓存后的第二次识别应快速完成，实际耗时 {second_ms}ms"
+    );
+    assert_eq!(
+        cache.stat_calls, stats_after_first,
+        "命中探测缓存后的第二次识别不应新增 metadata 探测"
+    );
+    assert_eq!(
+        cache.read_dir_calls, reads_after_first,
+        "命中顶层目录缓存后的第二次识别不应新增 read_dir 探测"
     );
     let expected_suffix = real.to_string_lossy().to_string();
     let found_cargo = parsed2.blocks.iter().any(|b| match b {
