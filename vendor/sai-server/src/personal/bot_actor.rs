@@ -204,6 +204,7 @@ impl BotActorHandle {
             thinking,
             ExecutionMode::Default,
             &tools,
+            shared_cfg.agent_shell(),
             shared_cfg.tool_policy(),
             shared_cfg.skill_policy(),
             false,
