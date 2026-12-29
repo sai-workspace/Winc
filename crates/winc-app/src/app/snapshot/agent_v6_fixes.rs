@@ -322,7 +322,7 @@ fn fix4_tree_visual_branches_and_navigation_replays_updates_without_blank() {
         session_id: "sess-tree-v6".into(),
         session_title: "探索两种渲染方案".into(),
         cwd: dir.to_string_lossy().into_owned(),
-        active_leaf_id: Some("a-final".into()),
+        active_leaf_id: Some("a-end".into()),
         total_entries: 7,
         branch_count: 2,
         nodes: vec![
@@ -334,7 +334,7 @@ fn fix4_tree_visual_branches_and_navigation_replays_updates_without_blank() {
                 kind: SessionTreeNodeKind::Root,
                 has_tool_calls: false,
                 timestamp: String::new(),
-                summary: "会话起点".into(),
+                summary: "探索两种渲染方案".into(),
                 detail_markdown: String::new(),
                 user_text: None,
                 is_active_leaf: false,
@@ -372,16 +372,16 @@ fn fix4_tree_visual_branches_and_navigation_replays_updates_without_blank() {
                 child_count: 1,
             },
             SessionTreeNode {
-                id: "b1-u2".into(),
-                short_id: "b1u2".into(),
+                id: "b1-end".into(),
+                short_id: "b1end".into(),
                 parent_id: Some("b1-asst".into()),
                 depth: 3,
-                kind: SessionTreeNodeKind::User,
+                kind: SessionTreeNodeKind::TurnMetrics,
                 has_tool_calls: false,
                 timestamp: "23:12".into(),
-                summary: "这个分支太简略了，回退分叉吧".into(),
-                detail_markdown: "这个分支太简略了".into(),
-                user_text: Some("这个分支太简略了，回退分叉吧".into()),
+                summary: "回合统计 · test-model".into(),
+                detail_markdown: String::new(),
+                user_text: None,
                 is_active_leaf: false,
                 on_active_path: false,
                 child_count: 0,
@@ -424,8 +424,23 @@ fn fix4_tree_visual_branches_and_navigation_replays_updates_without_blank() {
                 kind: SessionTreeNodeKind::Assistant,
                 has_tool_calls: false,
                 timestamp: "23:14".into(),
-                summary: "方案 A（当前）：完整对齐 Magpie 双视图与等比校准".into(),
+                summary: "方案 A：完整对齐 Magpie 双视图与等比校准".into(),
                 detail_markdown: "方案 A 已验证".into(),
+                user_text: None,
+                is_active_leaf: false,
+                on_active_path: true,
+                child_count: 1,
+            },
+            SessionTreeNode {
+                id: "a-end".into(),
+                short_id: "aend".into(),
+                parent_id: Some("a-final".into()),
+                depth: 5,
+                kind: SessionTreeNodeKind::TurnMetrics,
+                has_tool_calls: false,
+                timestamp: "23:14".into(),
+                summary: "回合统计 · test-model".into(),
+                detail_markdown: String::new(),
                 user_text: None,
                 is_active_leaf: true,
                 on_active_path: true,
@@ -456,6 +471,7 @@ fn fix4_tree_visual_branches_and_navigation_replays_updates_without_blank() {
     match app.agent.modal.as_ref() {
         Some(AgentModal::Tree(tree)) => {
             let rows = tree.display_rows();
+            assert_eq!(tree.selected_node_id().as_deref(), Some("a-end"));
             assert!(
                 rows.iter().any(|r| r.topo().branch_children == 2),
                 "分支树拓扑应准确标出 2 路分叉点"
@@ -473,12 +489,23 @@ fn fix4_tree_visual_branches_and_navigation_replays_updates_without_blank() {
     app.relayout();
     shoot_v6(&mut app, "agent-v6-tree-branched-dark");
 
-    // 2. 派发 `SessionTreeNavigated` 并附带真实回放事件，校验切换节点后内容完整载入绝不空白
+    // 2. 【会话树】【选择节点】点击起点和非当前分支的终点，确认工具折叠不改变导航目标
+    for (row, expected) in [(0, "root"), (3, "b1-end")] {
+        let r = app.hits.agent.hit_rect(AgentHit::TreeItem(row)).unwrap();
+        click(&mut app, (r.x + r.w / 2.0, r.y + r.h / 2.0));
+        paint(&mut app);
+        let Some(AgentModal::Tree(tree)) = &app.agent.modal else {
+            panic!("单击节点应保留会话树和预览");
+        };
+        assert_eq!(tree.selected_node_id().as_deref(), Some(expected));
+    }
+
+    // 3. 派发 `SessionTreeNavigated` 并附带真实回放事件，校验切换节点后内容完整载入绝不空白
     app.handle_agent_acp_event(
         "builtin",
         AcpEvent::SessionTreeNavigated(SessionTreeNavigated {
             session_id: "sess-tree-v6".into(),
-            target_leaf_id: Some("b1-asst".into()),
+            target_leaf_id: Some("b1-end".into()),
             updates: vec![
                 SessionUpdate::UserMessageChunk {
                     sent_at_ms: None,

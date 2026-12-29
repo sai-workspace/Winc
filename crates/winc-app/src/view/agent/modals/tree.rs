@@ -231,7 +231,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                     );
                     agent_icons::status_dot(frame, (dot_x, rcy), radius, dot_col, list);
 
-                    let badge = node.kind.badge();
+                    let badge = node.badge();
                     let bx = ui::draw_pill_badge(
                         app,
                         frame,
@@ -334,7 +334,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
                     .map(str::trim)
                     .find(|l| !l.is_empty())
                     .unwrap_or(&n.short_id);
-                format!("#{} · [{}]  {}", n.short_id, n.kind.badge(), first_line)
+                format!("#{} · [{}]  {}", n.short_id, n.badge(), first_line)
             },
         ),
         Some(TreeDisplayRow::ToolGroup { count, summary, .. }) => {
