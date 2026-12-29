@@ -7,6 +7,7 @@ use winc_i18n::t;
 
 use super::{ui, wrap_text_lines};
 use crate::app::App;
+use crate::icons;
 use crate::view::{truncate_end, ui_text_small};
 
 const HEADER: f32 = 24.0;
@@ -49,7 +50,7 @@ impl LivePreview {
         let lines = if text.is_empty() {
             Arc::default()
         } else {
-            wrap_text_lines(frame, text, size, width - 12.0)
+            wrap_text_lines(frame, text, size, width - super::BODY_INSET - 4.0)
         };
         let room = ((height - HEADER - 24.0) / line_height).floor() as usize;
         let visible = lines.len().min(MAX_LINES).min(room);
@@ -84,12 +85,20 @@ impl LivePreview {
             frame,
             self.label,
             app.fonts.ui_small,
-            (rect.w - 8.0).max(0.0),
+            (rect.w - super::BODY_INSET - 4.0).max(0.0),
+        );
+        icons::spinner(
+            frame,
+            (head.x + 8.0, head.y + HEADER / 2.0),
+            4.5,
+            icons::spin_turn(),
+            p.accent,
+            clip,
         );
         ui::draw_shimmer_text(
             app,
             frame,
-            head.x + 4.0,
+            head.x + super::BODY_INSET,
             head,
             &label,
             p.text_muted,
@@ -100,7 +109,15 @@ impl LivePreview {
         for (i, line) in self.lines[first..].iter().enumerate() {
             let y = head.bottom() + i as f32 * self.line_height;
             let row = Rect::new(rect.x, y, rect.w, self.line_height);
-            ui_text_small(frame, app, rect.x + 4.0, row, line, p.text_muted, clip);
+            ui_text_small(
+                frame,
+                app,
+                rect.x + super::BODY_INSET,
+                row,
+                line,
+                p.text_muted,
+                clip,
+            );
         }
     }
 }

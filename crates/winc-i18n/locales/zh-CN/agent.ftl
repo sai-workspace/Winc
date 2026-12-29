@@ -120,7 +120,14 @@ agent-context-compacted = 上下文已压缩
 agent-compaction-waiting = 正在压缩上下文…
 agent-compaction-streaming = 正在生成上下文摘要…
 agent-compaction-retrying = 正在重新生成上下文摘要…
-agent-compaction-summary = 上下文已压缩 · 摘要
+agent-compaction-summary = 上下文已压缩 · 查看详情
+agent-compaction-expand = 上下文已压缩 · 展开全文
+agent-compaction-collapse = 上下文已压缩 · 收起
+agent-compaction-tools = 已折叠 { $count } 条工具结果
+agent-compaction-images = 已从上下文移除 { $count } 条记录中的图片
+agent-compaction-saved = 预计节省 { $count } Token
+agent-compaction-snip = 已裁剪较早的对话，保留近期消息
+agent-compaction-snip-before = 已裁剪较早的对话，保留近期消息。裁剪前约有 { $count } Token。
 
 agent-menu-delete-session = 删除历史会话
 agent-menu-select-session = 多选此对话

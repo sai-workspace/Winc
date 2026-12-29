@@ -105,7 +105,9 @@ impl LiveSessionState {
                     self.transcript
                         .append_user_chunk_at(text, images.clone(), *sent_at_ms);
                 }
-                SessionUpdate::ContextCompacted => self.transcript.push_context_compaction(),
+                SessionUpdate::ContextCompacted | SessionUpdate::CompactionReport(_) => {
+                    self.transcript.push_context_compaction();
+                }
                 SessionUpdate::TurnMetrics(metrics) => {
                     self.transcript.apply_turn_metrics(metrics.clone());
                     let _ = self.events_tx.send(ServerSessionEvent::TurnMetrics {
@@ -633,7 +635,8 @@ impl LiveSessionState {
                         chunk: chunk.clone(),
                     });
             }
-            SessionUpdate::ContextCompacted => {
+            // 【上下文压缩】【网关同步】内嵌网关可能继承桌面端的详情配置，仅广播压缩完成标记
+            SessionUpdate::ContextCompacted | SessionUpdate::CompactionReport(_) => {
                 self.transcript.push_context_compaction();
                 let _ = self.events_tx.send(ServerSessionEvent::ContextCompacted);
             }

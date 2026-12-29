@@ -143,6 +143,10 @@ pub(super) fn draw_timeline(app: &mut App, frame: &mut Frame<'_>, rect: Rect, ca
 
     let max_scroll = (total_h - rect.h).max(0.0);
     app.agent.timeline_max_scroll = max_scroll;
+    // 【上下文压缩】【阅读位置】展开时保留标题位置，收起后仅在视口回到底部时恢复跟随
+    if std::mem::take(&mut app.agent.fold_state.compaction_toggled) {
+        app.agent.auto_follow = app.agent.timeline_scroll >= max_scroll - 2.0;
+    }
     if app.agent.auto_follow {
         app.agent.timeline_scroll = max_scroll;
     } else {

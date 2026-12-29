@@ -232,7 +232,8 @@ impl HostBridgeClient {
                         text: text.clone(),
                     });
                 }
-                SessionUpdate::ContextCompacted => {
+                // 【上下文压缩】【宿主镜像】远端只接收完成标记，摘要留在本地会话
+                SessionUpdate::ContextCompacted | SessionUpdate::CompactionReport(_) => {
                     let _ = self.tx.send(HostBridgeUpstream::ContextCompacted {
                         session_id: session_id.to_owned(),
                     });

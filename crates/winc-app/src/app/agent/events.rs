@@ -285,7 +285,9 @@ impl App {
             AcpEvent::Update { session_id, update } => {
                 // 【上下文压缩】【会话归属】候选必须绑定真实会话，不接收空会话或恢复过程中的进度
                 let preview = matches!(update, SessionUpdate::CompactionProgress { .. });
-                if preview && session_id.is_empty() {
+                if session_id.is_empty()
+                    && (preview || matches!(update, SessionUpdate::CompactionReport(_)))
+                {
                     return;
                 }
                 let is_fg = is_active_backend

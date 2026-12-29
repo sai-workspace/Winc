@@ -119,9 +119,10 @@ impl App {
                 }
                 self.request_redraw();
             }
-            AgentHit::CompactionToggle(id) => {
-                if let Some(open) = self.agent.transcript.compaction_expanded(id) {
-                    self.agent.transcript.set_entry_expanded(id, !open);
+            AgentHit::CompactionToggle { id, expand } => {
+                if self.agent.transcript.compaction_expanded(id).is_some() {
+                    self.agent.transcript.set_entry_expanded(id, expand);
+                    self.agent.fold_state.compaction_toggled = true;
                     self.agent.timeline_scroll_target = None;
                     self.request_redraw();
                 }

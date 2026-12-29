@@ -623,6 +623,7 @@ impl App {
             None
         };
         BuiltinLaunchConfig {
+            compaction_reports: true,
             fallback_instruction_file: self.agent.prefs.instruction_file.as_ref().map(PathBuf::from),
             models_path: storage.models_path,
             sessions_dir: storage.sessions_dir,

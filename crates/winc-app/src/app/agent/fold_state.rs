@@ -58,6 +58,8 @@ pub(crate) struct TimelineFoldState {
     full_files: HashSet<u64>,
     /// 用户主动收起的回合末尾改动汇总卡 ID 集合（默认展开）
     collapsed_turn_changes: HashSet<u64>,
+    /// 【上下文压缩】【阅读位置】点击标题后，下一次排版按新高度决定是否继续跟随
+    pub(crate) compaction_toggled: bool,
     /// Bot 和 Worker 默认展示过程，每个回合保留独立的手动选择
     pub(crate) show_work: bool,
     work_overrides: HashMap<u64, bool>,

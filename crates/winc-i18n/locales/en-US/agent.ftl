@@ -120,7 +120,20 @@ agent-context-compacted = Context compacted
 agent-compaction-waiting = Compacting context…
 agent-compaction-streaming = Summarizing context…
 agent-compaction-retrying = Retrying context summary…
-agent-compaction-summary = Context compacted · Summary
+agent-compaction-summary = Context compacted · Show details
+agent-compaction-expand = Context compacted · Show more
+agent-compaction-collapse = Context compacted · Collapse
+agent-compaction-tools = { $count ->
+    [one] Folded one tool result
+   *[other] Folded { $count } tool results
+    }
+agent-compaction-images = { $count ->
+    [one] Removed images from one entry in the context
+   *[other] Removed images from { $count } entries in the context
+    }
+agent-compaction-saved = Estimated savings of { $count } tokens
+agent-compaction-snip = Trimmed earlier conversation and kept recent messages
+agent-compaction-snip-before = Trimmed earlier conversation and kept recent messages. About { $count } tokens before trimming.
 
 agent-menu-delete-session = Delete Session
 agent-menu-select-session = Select Conversation

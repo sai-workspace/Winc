@@ -2,10 +2,11 @@
 
 use super::*;
 use crate::ipc::host_bridge_client::HostBridgeClient;
+use sai_core::acp::CompactionReport;
 
-/// 【上下文压缩】【消息顺序】从 rx 读取 sid 的三条时间线事件并核对正文与分割线位置，无返回值。
+/// 【上下文压缩】【消息顺序】从 rx 读取 sid 的时间线事件并核对两种压缩标记的位置，无返回值。
 async fn check_boundary(rx: &mut mpsc::UnboundedReceiver<AcpEvent>, sid: &str) {
-    for expected in [Some("before"), None, Some("after")] {
+    for expected in [Some("before"), None, Some("between"), None, Some("after")] {
         let AcpEvent::Update { session_id, update } = rx.recv().await.unwrap() else {
             panic!("预期收到会话时间线更新");
         };
@@ -39,7 +40,7 @@ async fn context_compaction_reaches_attached_clients_and_survives_reattach() {
     let (host, _commands) =
         HostBridgeClient::spawn("winc", Some(root.join("remote-state/server.lock")));
     tokio::time::timeout(Duration::from_secs(5), async {
-        // 1. 【上下文压缩】【实时接收】先完成空快照回放，再由桌面端写入三条更新
+        // 1. 【上下文压缩】【实时接收】桌面端依次写入普通标记和带摘要的本地结果
         attach();
         assert!(matches!(
             rx.recv().await,
@@ -52,6 +53,8 @@ async fn context_compaction_reaches_attached_clients_and_survives_reattach() {
         for update in [
             SessionUpdate::AgentMessageChunk("before".into()),
             SessionUpdate::ContextCompacted,
+            SessionUpdate::AgentMessageChunk("between".into()),
+            SessionUpdate::CompactionReport(CompactionReport::Summary("仅本地可见".into())),
             SessionUpdate::AgentMessageChunk("after".into()),
         ] {
             host.mirror_acp_event(
@@ -66,7 +69,7 @@ async fn context_compaction_reaches_attached_clients_and_survives_reattach() {
         }
         check_boundary(&mut rx, sid).await;
 
-        // 2. 【上下文压缩】【重新连接】从网关的完整快照恢复同一条分割线
+        // 2. 【上下文压缩】【重新连接】从网关快照恢复两个标记，不转发本地摘要
         attach();
         check_boundary(&mut rx, sid).await;
         assert!(matches!(
