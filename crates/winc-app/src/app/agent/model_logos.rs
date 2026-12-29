@@ -1,6 +1,6 @@
 //! 【Winc Agent】【动态模型与供应商图标共享缓存】维护来自 `models.dev` 的单色 SVG 文本缓存、
 //! 跨视图 `logo_id` 去重/在途合并、主题色 `currentColor` 动态着色与 `HiDPI` 位图光栅化，
-//! 供输入台模型按钮、模型选择浮层与供应商接入面板统一复用。
+//! 供输入台模型按钮、模型选择浮层、供应商面板及侧栏内置产品图标复用。
 
 use std::collections::{HashMap, HashSet};
 
@@ -12,6 +12,13 @@ use winc_preview::image::Pixels;
 
 /// 光栅化位图内存缓存条目上限（超出时清理重建，避免主题/DPI 反复切换积累内存）。
 const MAX_RASTER_CACHE_ENTRIES: usize = 128;
+
+/// 【模型图标】【位图索引】本地产品标识不参与供应商查询，也不受同名下载结果的刷新影响。
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum RasterId {
+    Remote(String),
+    Embedded(&'static str),
+}
 
 /// 单个查询键对应的加载状态（实际 SVG 统一按规范 `logo_id` 存储在共享池中）。
 #[derive(Debug, Clone)]
@@ -34,7 +41,7 @@ pub(crate) struct ModelLogoCache {
     /// 按 `query_key` 索引的解析状态表
     queries: HashMap<String, QueryState>,
     /// 按 `(logo_id, 物理像素边长, 着色 RGBA u32)` 索引的非预乘 RGBA 光栅化缓存
-    rasters: HashMap<(String, u32, u32), Pixels>,
+    rasters: HashMap<(RasterId, u32, u32), Pixels>,
 }
 
 impl ModelLogoCache {
@@ -147,10 +154,34 @@ impl ModelLogoCache {
                 .find(|cand| self.svgs_by_logo_id.contains_key(cand.as_str()))?
                 .clone()
         };
-        let color_key = color_rgba_key(color);
-        let cache_key = (logo_id.clone(), px_size, color_key);
+        self.raster(RasterId::Remote(logo_id), None, px_size, color)
+    }
+
+    /// 【模型图标】【内置图标】按静态标识 id、物理边长 `px_size` 和主题色 color 返回 svg 的缓存位图，解析失败返回空。
+    pub(crate) fn raster_for_embedded(
+        &mut self,
+        id: &'static str,
+        svg: &'static str,
+        px_size: u32,
+        color: Color,
+    ) -> Option<&Pixels> {
+        self.raster(RasterId::Embedded(id), Some(svg), px_size, color)
+    }
+
+    /// 【模型图标】【缓存位图】按来源 id、物理边长 `px_size` 和颜色 color 复用位图，缺失时从内置 svg 或共享池绘制并返回结果。
+    fn raster(
+        &mut self,
+        id: RasterId,
+        svg: Option<&str>,
+        px_size: u32,
+        color: Color,
+    ) -> Option<&Pixels> {
+        let cache_key = (id, px_size, color_rgba_key(color));
         if !self.rasters.contains_key(&cache_key) {
-            let svg = self.svgs_by_logo_id.get(&logo_id)?;
+            let svg = match &cache_key.0 {
+                RasterId::Embedded(_) => svg?,
+                RasterId::Remote(id) => self.svgs_by_logo_id.get(id)?,
+            };
             let pixels = rasterize_tinted_svg(svg, px_size, color)?;
             if self.rasters.len() >= MAX_RASTER_CACHE_ENTRIES {
                 self.rasters.clear();
@@ -185,7 +216,9 @@ impl ModelLogoCache {
     pub(crate) fn on_fetched(&mut self, query_key: String, result: Option<ModelLogoFetchResult>) {
         match result {
             Some(fetched) if !fetched.svg.trim().is_empty() => {
-                self.rasters.retain(|(id, _, _), _| id != &fetched.logo_id);
+                self.rasters.retain(
+                    |(id, _, _), _| !matches!(id, RasterId::Remote(key) if key == &fetched.logo_id),
+                );
                 self.insert_ready(query_key, fetched);
             }
             _ => {
@@ -231,27 +264,6 @@ impl ModelLogoCache {
                 svg: svg.to_owned(),
             },
         );
-    }
-
-    /// 供测试直接按 `(logo_id, px_size, color)` 光栅化并缓存（生产渲染路径走 `raster_for_query`）。
-    #[cfg(test)]
-    pub(crate) fn raster_for(
-        &mut self,
-        logo_id: &str,
-        svg: &str,
-        px_size: u32,
-        color: Color,
-    ) -> Option<&Pixels> {
-        let color_key = color_rgba_key(color);
-        let cache_key = (logo_id.to_owned(), px_size, color_key);
-        if !self.rasters.contains_key(&cache_key) {
-            let pixels = rasterize_tinted_svg(svg, px_size, color)?;
-            if self.rasters.len() >= MAX_RASTER_CACHE_ENTRIES {
-                self.rasters.clear();
-            }
-            self.rasters.insert(cache_key.clone(), pixels);
-        }
-        self.rasters.get(&cache_key)
     }
 }
 
@@ -362,6 +374,41 @@ mod tests {
         );
     }
 
+    /// 【模型图标】【缓存隔离】无参数，验证同名供应商刷新只清理远程位图，保留内置产品图标，无返回值。
+    #[test]
+    fn embedded_logo_survives_same_name_provider_refresh() {
+        let mut cache = ModelLogoCache::default();
+        let tint = Color::hex(0x3574F0);
+        let svg = include_str!("../../../assets/acp-icons/opencode.svg");
+        // 1. 【模型图标】【内置缓存】内置资源不参与远程供应商候选匹配
+        let embedded = cache
+            .raster_for_embedded("opencode", svg, 28, tint)
+            .unwrap()
+            .rgba
+            .clone();
+        assert!(
+            cache
+                .raster_for_query("provider", &["opencode".into()], 28, tint)
+                .is_none()
+        );
+        // 2. 【模型图标】【远程刷新】为同名供应商注入另一种图形，检查更新前后缓存内容
+        let result = || ModelLogoFetchResult {
+            logo_id: "opencode".into(),
+            svg: SAMPLE_DEEPSEEK_SVG.into(),
+        };
+        cache.on_fetched("provider".into(), Some(result()));
+        let remote = cache.raster_for_query("provider", &[], 28, tint).unwrap();
+        assert!(remote.rgba != embedded);
+        assert_eq!(cache.rasters.len(), 2);
+        cache.on_fetched("provider".into(), Some(result()));
+        assert_eq!(cache.rasters.len(), 1);
+        let retained = cache
+            .raster_for_embedded("opencode", svg, 28, tint)
+            .unwrap();
+        assert!(retained.rgba == embedded);
+        assert_eq!(cache.rasters.len(), 1);
+    }
+
     #[test]
     fn shared_pool_reuses_svg_and_rasters_across_model_and_provider_views() {
         let mut cache = ModelLogoCache::default();
@@ -389,15 +436,16 @@ mod tests {
         };
         assert!(
             cache
-                .raster_for("deepseek", SAMPLE_DEEPSEEK_SVG, 28, tint)
+                .raster_for_query(&prov_key, &cands, 28, tint)
                 .is_some()
         );
         assert_eq!(cache.rasters.len(), 1);
-        assert!(
-            cache
-                .raster_for("deepseek", SAMPLE_DEEPSEEK_SVG, 28, tint)
-                .is_some()
+        let model_key = model_logo_query_key(
+            "workbuddy/deepseek-v4.1-flash",
+            "DeepSeek V4.1 Flash 1017",
+            "builtin",
         );
+        assert!(cache.raster_for_query(&model_key, &[], 28, tint).is_some());
         assert_eq!(cache.rasters.len(), 1);
     }
 }

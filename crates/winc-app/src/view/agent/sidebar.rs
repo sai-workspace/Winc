@@ -4,6 +4,7 @@ mod filters;
 mod groups;
 mod relative_time;
 mod row;
+mod source_icon;
 mod title;
 
 use std::collections::{HashMap, HashSet};

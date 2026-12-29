@@ -1,5 +1,6 @@
 //! 【Winc Agent】【会话行】按可用宽度布置标题、状态、来源和时间。
 
+use super::source_icon::{self, SourceIcon};
 use super::{relative_time, title};
 use crate::app::App;
 use crate::app::agent::AgentHit;
@@ -8,7 +9,7 @@ use crate::app::agent::sidebar_selection::sidebar_row_selection_key;
 use crate::icons;
 use crate::view::agent::{icons as agent_icons, ui};
 use crate::view::workspace::top_bar::{draw_tab_close, draw_tab_fill, tab_close};
-use crate::view::{center, icon_center_y, marked_label, truncate_end, ui_text_small};
+use crate::view::{icon_center_y, marked_label, truncate_end, ui_text_small};
 use cpui_render::{Color, Font, Frame, Rect};
 use winc_theme::RADIUS_TAB;
 
@@ -117,7 +118,9 @@ pub(super) fn draw_thread_row(
         Rect::new(left, item.y, (right - left).max(0.0), item.h)
     };
     let font = Font::ui(app.fonts.ui_small);
-    let compact = stacked && meta.w < font.size * 9.0;
+    // 【Winc Agent】【窄栏时间】按产品图标预留宽度，同一栏内各来源使用一致的时间格式
+    let icon_width = source_icon::size(font.size) + source_icon::GAP;
+    let compact = stacked && meta.w - icon_width < font.size * 9.0;
     let detail = relative_time::subtitle(row, &mut app.hits.agent.sidebar_time_refresh, compact);
     if hover == Some(select) {
         let mut tip = format!("{}\n{source}", row.title);
@@ -139,8 +142,9 @@ pub(super) fn draw_thread_row(
     };
     let limit = (meta.w - reserve - 6.0).clamp(0.0, font.size * 9.0);
     let short = source.strip_prefix("ACP · ").unwrap_or(&source);
-    let (_, color) = ui::backend_badge_colors(p, surface, &row.backend);
-    let edge = draw_source(app, frame, meta, short, limit, color, visible);
+    let icon = SourceIcon::for_backend(&row.backend, p);
+    let edge = draw_source(app, frame, meta, short, limit, icon, visible);
+    let p = &*app.palette;
     if stacked {
         let text = truncate_end(frame, &detail, font.size, (edge - left).max(0.0));
         ui_text_small(frame, app, left, meta, &text, p.text_muted, visible);
@@ -232,28 +236,46 @@ fn draw_indicator(
     }
 }
 
-/// 【Winc Agent】【来源标识】在 frame 的 meta 右端绘制 app 来源名称 text 及色点 color，限制在 limit 与 clip 内，返回剩余文字右边界。
+/// 【Winc Agent】【来源标识】在 frame 的 meta 右端绘制 app 来源名称 text 和图标 icon，限制在 limit 与 clip 内，返回剩余文字右边界。
 fn draw_source(
-    app: &App,
+    app: &mut App,
     frame: &mut Frame<'_>,
     meta: Rect,
     text: &str,
     limit: f32,
-    color: Color,
+    icon: SourceIcon,
     clip: Rect,
 ) -> f32 {
     let size = app.fonts.ui_small;
-    let dot_w = if meta.w < size * 9.0 { 0.0 } else { 10.0 };
-    let label = truncate_end(frame, text, size, (limit - dot_w).max(0.0));
-    let width = frame.measure(Font::ui(size), &label);
-    if width + dot_w > limit || label.is_empty() || label == "…" {
-        return meta.right();
+    let side = match icon {
+        SourceIcon::Dot(_) if meta.w < size * 9.0 => 0.0,
+        SourceIcon::Dot(_) => 6.0,
+        _ => source_icon::size(size),
+    };
+    // 1. 【Winc Agent】【来源对齐】同一列显示所有产品图标，避免不同长度的名称改变图标位置
+    let mut right = meta.right();
+    if side > 0.0 && side <= limit {
+        let at = (right - side / 2.0, icon_center_y(app, meta, size));
+        icon.draw(&mut app.agent.model_logos, frame, at, side, clip);
+        right -= side + source_icon::GAP;
     }
-    let left = meta.right() - width;
-    if dot_w > 0.0 {
-        let dot = Rect::new(left - dot_w, center(meta).1 - 2.5, 5.0, 5.0);
-        frame.rect_clipped(dot, 2.5, color, clip);
+    // 2. 【Winc Agent】【窄栏来源】完整产品名放不下时只显示图标，自定义后端仍保留能辨认的名称前缀
+    let available = (limit - (meta.right() - right)).max(0.0);
+    let label = truncate_end(frame, text, size, available);
+    if !label.is_empty()
+        && label != "…"
+        && (label == text || !matches!(icon, SourceIcon::Product(..)))
+    {
+        right -= frame.measure(Font::ui(size), &label);
+        ui_text_small(
+            frame,
+            app,
+            right,
+            meta,
+            &label,
+            app.palette.text_muted,
+            clip,
+        );
     }
-    ui_text_small(frame, app, left, meta, &label, app.palette.text_muted, clip);
-    left - dot_w - 6.0
+    right - 6.0
 }

@@ -1,6 +1,7 @@
 //! 【Winc Agent】【对话检索】搜索框和来源分段按钮共用侧栏左右边界。
 
-use crate::app::agent::sidebar_filter::FILTERS;
+use super::source_icon::{self, SourceIcon};
+use crate::app::agent::sidebar_filter::{FILTERS, SourceFilter};
 use crate::app::agent::{AgentFocus, AgentHit};
 use crate::app::{App, Focus};
 use crate::icons;
@@ -33,6 +34,8 @@ pub(super) fn draw(
         .into_iter()
         .find(|&n| width >= (widest + 3.0) * n as f32)
         .unwrap_or(1);
+    let side = source_icon::size(font.size);
+    let with_names = (width / columns as f32).floor() >= widest + side + source_icon::GAP + 4.0;
     let step = (font.size + 10.0).max(22.0);
     let height = step * (options.len() / columns) as f32 + 4.0;
     let track = Rect::new(field.x, field.bottom() + 6.0, field.w, height);
@@ -52,6 +55,7 @@ pub(super) fn draw(
             break;
         }
         let hit = AgentHit::SidebarBackendFilter(slot);
+        app.hits.agent.push(clip, hit);
         let hot = hover == Some(hit);
         let active = source == app.agent.sidebar_backend_filter;
         if active {
@@ -60,11 +64,34 @@ pub(super) fn draw(
         } else {
             draw_button(frame, p, r, clip, hot, false);
         }
-        let label = truncate_end(frame, &text, font.size, r.w - 2.0);
-        let left = (center(r).0 - frame.measure(font, &label) / 2.0).round();
+        // 3. 【Winc Agent】【产品筛选】空间不足时统一收起产品名称，保留分类文字和原有悬停提示
+        let mut label_area = r;
+        if let SourceFilter::Backend(id) = source
+            && let icon @ SourceIcon::Product(..) = SourceIcon::for_backend(id, p)
+        {
+            let (cx, cy) = center(r);
+            let offset = if with_names {
+                (frame.measure(font, &text) + source_icon::GAP) / 2.0
+            } else {
+                0.0
+            };
+            icon.draw(
+                &mut app.agent.model_logos,
+                frame,
+                (cx - offset, cy),
+                side,
+                clip,
+            );
+            if !with_names {
+                continue;
+            }
+            label_area.x += side + source_icon::GAP;
+            label_area.w -= side + source_icon::GAP;
+        }
+        let label = truncate_end(frame, &text, font.size, label_area.w - 2.0);
+        let left = (center(label_area).0 - frame.measure(font, &label) / 2.0).round();
         let ink = if active || hot { p.text } else { p.text_muted };
         ui_text_small(frame, app, left, r, &label, ink, clip);
-        app.hits.agent.push(clip, hit);
     }
     track.bottom() + 8.0
 }

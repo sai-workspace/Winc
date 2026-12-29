@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::agent::context_menu::AgentMenuCommand;
 use crate::app::input::context_menu::MenuCommand;
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 use winc_agent::acp::SessionSummary;
 use winit::keyboard::ModifiersState;
@@ -73,6 +74,135 @@ fn right_pixels(app: &App, hit: AgentHit) -> Vec<u32> {
         pixels.extend_from_slice(&image.pixels[offset + x..offset + end]);
     }
     pixels
+}
+
+/// 【Winc Agent】【图标轮廓】从 app 的离屏画面截取中心为 (x, y) 的图标，去掉底色、着色和留白后返回像素坐标。
+fn icon_shape(app: &App, x: f32, y: f32) -> HashSet<(usize, usize)> {
+    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+    let side = (16.0 * SCALE) as usize;
+    let x = ((x - 8.0) * SCALE).round() as usize;
+    let y = ((y - 8.0) * SCALE).round() as usize;
+    let pixel = |i, j| image.pixels[(y + j) * image.width as usize + x + i];
+    let bg = pixel(0, 0);
+    // 1. 【Winc Agent】【轮廓取样】以本图标最大色差的一半作为边界，排除抗锯齿和主题差异
+    let mut contrast = Vec::new();
+    for j in 0..side {
+        for i in 0..side {
+            let delta = [0, 8, 16].map(|s| ((pixel(i, j) >> s) & 255).abs_diff((bg >> s) & 255));
+            contrast.push(*delta.iter().max().unwrap());
+        }
+    }
+    let peak = *contrast.iter().max().unwrap();
+    assert!(peak > 40, "来源图标不可见");
+    // 2. 【Winc Agent】【轮廓比较】会话行与筛选项的图标起点可能相差半个逻辑像素
+    let points: Vec<_> = contrast
+        .iter()
+        .enumerate()
+        .filter(|(_, value)| **value > peak / 2)
+        .map(|(i, _)| (i % side, i / side))
+        .collect();
+    let left = points.iter().map(|p| p.0).min().unwrap();
+    let top = points.iter().map(|p| p.1).min().unwrap();
+    points
+        .into_iter()
+        .map(|(x, y)| (x - left, y - top))
+        .collect()
+}
+
+/// 【Winc Agent】【图形差异】返回轮廓 a 与 b 中不重合的像素占比，允许不同底色下抗锯齿边缘有少量取整差异。
+fn shape_difference(a: &HashSet<(usize, usize)>, b: &HashSet<(usize, usize)>) -> f32 {
+    let shared = a.intersection(b).count();
+    1.0 - shared as f32 / (a.len() + b.len() - shared) as f32
+}
+
+/// 【Winc Agent】【产品图标】无参数，核对各预设及自定义后端的图形，确保窄栏筛选图标匹配会话行，无返回值。
+#[test]
+fn session_sidebar_acp_icons_match_filters_and_distinguish_products() {
+    for (theme, dark) in [("light", false), ("dark", true)] {
+        let (mut app, dir) = sample(&format!("acp-icons-{theme}"), dark);
+        let backends = [
+            "antigravity",
+            "codex-acp",
+            "claude-code-acp",
+            "gemini-acp",
+            "opencode-acp",
+            "custom-backend",
+        ];
+        let template = app.agent.recent_sessions[0].clone();
+        app.agent.recent_sessions = backends
+            .map(|backend| SessionSummary {
+                backend: backend.into(),
+                ..template.clone()
+            })
+            .into();
+        // 1. 【Winc Agent】【图标区分】同编号、同名的会话仅按后端区分，别名应匹配对应预设
+        app.set_agent_workspace_mode(true);
+        paint(&mut app);
+        press(&mut app, AgentHit::SidebarBackendFilter(5));
+        app.on_mouse_move(700.0, 200.0);
+        shoot_if_asked(&mut app, &format!("session-acp-{theme}"));
+        let rows = app.agent_thread_rows();
+        assert_eq!(rows.len(), backends.len());
+        let expected = winc_agent::acp::BUILTIN_ACP_PRESET_IDS
+            .into_iter()
+            .chain(["custom-backend"]);
+        assert!(rows.iter().map(|row| row.backend.as_str()).eq(expected));
+        let mut shapes = Vec::new();
+        for (idx, row) in rows.iter().enumerate() {
+            let hit = AgentHit::RecentResume(idx);
+            let rect = app.hits.agent.hit_rect(hit).unwrap();
+            let shape = icon_shape(&app, rect.right() - 15.0, rect.bottom() - 11.5);
+            assert!(
+                shapes
+                    .iter()
+                    .all(|other| shape_difference(other, &shape) > 0.2),
+                "{} 的图标重复",
+                row.backend
+            );
+            shapes.push(shape);
+        }
+        // 2. 【Winc Agent】【窄栏图标】只比较图标区域，避免名称与时间影响结果
+        app.set_agent_workspace_mode(false);
+        app.panels.sidebar.width = winc_theme::MIN_PANEL_WIDTH;
+        shoot_if_asked(&mut app, &format!("session-acp-narrow-{theme}"));
+        for (idx, row) in rows.iter().enumerate() {
+            let rect = app
+                .hits
+                .agent
+                .hit_rect(AgentHit::RecentResume(idx))
+                .unwrap();
+            let shape = icon_shape(&app, rect.right() - 15.0, rect.bottom() - 11.5);
+            assert!(
+                shape_difference(&shape, &shapes[idx]) < 0.02,
+                "{} 的窄栏图标不匹配",
+                row.backend
+            );
+        }
+        for (idx, slot) in [2, 3, 4].into_iter().enumerate() {
+            let (x, y) = point(&app, AgentHit::SidebarBackendFilter(slot));
+            let shape = icon_shape(&app, x, y);
+            assert!(
+                shape_difference(&shape, &shapes[idx]) < 0.02,
+                "{} 的筛选图标不匹配",
+                rows[idx].backend
+            );
+        }
+        // 3. 【Winc Agent】【悬停来源】收起名称后仍显示完整的筛选目标和自定义后端标识
+        for (hit, label) in [
+            (AgentHit::SidebarBackendFilter(4), "Claude"),
+            (AgentHit::RecentResume(4), "ACP · OpenCode"),
+            (AgentHit::RecentResume(5), "ACP · custom-backend"),
+        ] {
+            let (x, y) = point(&app, hit);
+            app.on_mouse_move(x, y);
+            app.overlays.tooltip.since = Some(Instant::now() - Duration::from_secs(2));
+            paint(&mut app);
+            let last = app.overlays.tooltip.last.borrow();
+            let (_, tip, _, _) = last.as_ref().expect("窄栏应显示完整来源");
+            assert!(tip.contains(label), "{tip}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 /// 【Winc Agent】【来源显示】无参数，验证同名会话在明暗主题及两种工作区均有独立的来源标识和完整提示，无返回值。
