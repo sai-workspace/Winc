@@ -28,8 +28,7 @@ pub fn daemon_resolved_spec() -> ResolvedAcpSpec {
 
 impl AgentHost {
     /// 【宿主桥接】【复用或后台附着 `sai daemon`】若池中已存在 `"daemon"` 后端则直接复用并设为当前激活后端；
-    /// 否则在后台 Tokio 运行时异步探活或拉起 `sai daemon`（无 `sai` 环境自动回退 Winc 内嵌回环网关），
-    /// 并建立多会话 WebSocket 附着后端，GUI 主线程立即返回零等待。
+    /// 否则在后台 Tokio 运行时异步确保共享常驻进程并通过 BotService 兼容接口附着，GUI 主线程立即返回零等待。
     ///
     /// 参数:
     /// - `cwd`: 若需新拉起守护进程时使用的默认工作区目录
@@ -68,9 +67,8 @@ impl AgentHost {
             let client = match ensure_daemon_attach_client_async(cwd_path, launch_bg).await {
                 Ok(c) => c,
                 Err(err) => {
-                    let _ = acp_tx_err.send(AcpEvent::Error(format!(
-                        "连接本机 sai daemon 失败：{err}"
-                    )));
+                    let _ = acp_tx_err
+                        .send(AcpEvent::Error(format!("连接本机 sai daemon 失败：{err}")));
                     return;
                 }
             };
@@ -107,6 +105,8 @@ impl AgentHost {
                 spec: resolved.clone(),
                 epoch,
                 driver: BackendDriver::Queued(cmd_tx),
+                shared: true,
+                binding: None,
             },
         );
         self.launch = launch;

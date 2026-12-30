@@ -59,6 +59,62 @@ pub(crate) fn is_terminal_tool_status(status: &str) -> bool {
 }
 
 impl App {
+    /// 【共享服务】【接管回合】处理共享服务返回的活跃回合登记，只接管在途编号，绝不重发或重放输入。
+    ///
+    /// 参数:
+    /// - `backend`: 事件来源后端规范标识
+    /// - `session_id`: 活跃回合所属会话 ID
+    /// - `prompt_id`: 服务端正在执行的回合编号
+    pub(super) fn handle_agent_turn_joined(
+        &mut self,
+        backend: &str,
+        session_id: &str,
+        prompt_id: u64,
+    ) {
+        let canonical = winc_agent::canonical_backend_id(backend);
+        // 1. 【当前前台】命中前台会话（含正在恢复的待定会话）时接管在途编号并置忙
+        if self.active_agent_backend_id() == canonical
+            && (self.agent.transcript.session_id.as_deref() == Some(session_id)
+                || self.agent.pending_resume.as_deref() == Some(session_id))
+        {
+            let was_busy = self.agent.busy;
+            if !self.agent.in_flight_prompts.contains(&prompt_id) {
+                self.agent.in_flight_prompts.push_back(prompt_id);
+            }
+            self.agent.busy = true;
+            if !was_busy || self.agent.turn_started_at.is_none() {
+                self.agent.turn_started_at = Some(Instant::now());
+                self.agent.transcript.begin_turn();
+            }
+            self.agent.async_turn_last_event = None;
+            self.agent.async_turn_saw_usage = false;
+            // 【共享服务】【编号隔离】接管编号由服务生成，不推进本地发送序列
+            self.request_redraw();
+            return;
+        }
+        // 2. 【后台驻留】命中后台标签槽位时仅接管编号，不重新提交提示词
+        let matched = self.agent.parallel_sessions.values_mut().find(|slot| {
+            winc_agent::canonical_backend_id(&slot.backend) == canonical
+                && (slot.transcript.session_id.as_deref() == Some(session_id)
+                    || slot.pending_resume.as_deref() == Some(session_id))
+        });
+        if let Some(slot) = matched {
+            let was_busy = slot.busy;
+            if !slot.pending_prompts.contains(&prompt_id) {
+                slot.pending_prompts.push_back(prompt_id);
+            }
+            slot.busy = true;
+            if !was_busy || slot.turn_started_at.is_none() {
+                slot.turn_started_at = Some(Instant::now());
+                slot.transcript.begin_turn();
+            }
+            slot.async_turn_last_event = None;
+            slot.async_turn_saw_usage = false;
+            slot.last_activity = Instant::now();
+            self.request_redraw();
+        }
+    }
+
     /// 标记前台会话在 `busy == false` 期间收到服务端异步续答流式内容，开启静默收尾计时。
     pub(super) fn mark_foreground_async_turn_activity(&mut self) {
         if self.agent.busy || self.agent.connecting {
@@ -77,9 +133,7 @@ impl App {
 
     /// 在前台异步续答期间收到工具终态时刷新时间戳，避免长耗时 Code Mode 工具刚结束便误判静默超时。
     pub(super) fn refresh_foreground_async_turn_after_tool(&mut self) {
-        if !self.agent.busy
-            && !self.agent.connecting
-            && self.agent.async_turn_last_event.is_some()
+        if !self.agent.busy && !self.agent.connecting && self.agent.async_turn_last_event.is_some()
         {
             self.agent.async_turn_last_event = Some(Instant::now());
             self.agent.async_turn_saw_usage = false;

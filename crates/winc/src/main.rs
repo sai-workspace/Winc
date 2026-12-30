@@ -4,6 +4,26 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 fn main() {
+    // 1. 【Winc Agent】【独立后台】在进入窗口单实例逻辑前识别客户端启动的服务进程，不要求另行安装 sai
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some("app-server".as_ref())
+        && args.next().as_deref() == Some("serve".as_ref())
+        && args.next().as_deref() == Some("--cwd".as_ref())
+        && let Some(cwd) = args.next()
+        && args.next().is_none()
+    {
+        let result = tokio::runtime::Runtime::new()
+            .map_err(|err| err.to_string())
+            .and_then(|rt| {
+                rt.block_on(sai_app_server::serve(cwd.into()))
+                    .map_err(|err| err.to_string())
+            });
+        if let Err(err) = result {
+            eprintln!("【Winc Agent】【启动服务】{err}");
+            std::process::exit(1);
+        }
+        return;
+    }
     winc_app::run();
 }
 

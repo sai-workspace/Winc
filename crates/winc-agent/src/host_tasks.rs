@@ -5,8 +5,8 @@
 //! 3. 防重入合并的多后端磁盘历史会话异步扫描（`discover_sessions_async`）。
 
 use std::path::PathBuf;
-use std::sync::{Arc, mpsc as std_mpsc};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc as std_mpsc};
 
 use anyhow::Result;
 use tokio::runtime::Runtime;
@@ -120,15 +120,24 @@ impl AgentHost {
         let out_tx = self.tx.clone();
         let wake = self.wake_coalesced_fn();
         let flag = Arc::clone(&self.discovery_in_flight);
-        rt.spawn_blocking(move || {
+        let launch = self.launch.clone();
+        rt.spawn(async move {
             let _guard = InFlightGuard(flag);
-            let mut sessions = discover_all_backend_sessions_fast(
-                builtin_sessions_dir.as_deref(),
-                max_per_backend,
-            );
-            // 同步合入本机运行中 sai daemon 的在线非 Bot 会话（如脱离 Worker 或手机/TUI 常驻会话）
-            if let Some(live_daemon) = crate::daemon_client::probe_daemon_sessions() {
-                sessions.extend(live_daemon);
+            // 1. 【宿主桥接】【磁盘扫描】在阻塞线程池执行头尾截取快速扫描
+            let disk_dir = builtin_sessions_dir.clone();
+            let mut sessions = tokio::task::spawn_blocking(move || {
+                discover_all_backend_sessions_fast(disk_dir.as_deref(), max_per_backend)
+            })
+            .await
+            .unwrap_or_default();
+            // 2. 【共享服务】【在线会话】仅发现已运行共享服务并合入其在线普通会话，不自动拉起进程
+            if !cfg!(test)
+                && let Ok(client) = crate::host_shared::discover_shared_client().await
+                && let Ok(list) = client.list(&launch, None).await
+            {
+                sessions.extend(list.into_iter().filter(|s| {
+                    !s.session_id.trim().is_empty() && !s.session_id.starts_with("bot_")
+                }));
             }
             if out_tx
                 .send(AgentHostEvent::DiscoveredSessions(sessions))

@@ -10,6 +10,13 @@ homepage.workspace = true
 
 [dependencies]
 winc-app.workspace = true
+sai-app-server.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+winc-agent.workspace = true
+winc-config.workspace = true
+sai-client.workspace = true
 
 [lints]
 workspace = true

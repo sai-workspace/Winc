@@ -19,6 +19,15 @@ impl App {
         if backend == "daemon" {
             return;
         }
+        // 【共享服务】【跳过镜像】共享会话事件由常驻服务直接广播，不再重复上报旧宿主桥
+        if self
+            .agent
+            .host
+            .as_ref()
+            .is_some_and(|host| host.is_shared_backend(backend))
+        {
+            return;
+        }
         let is_active_backend = self.active_agent_backend_id() == backend;
         let fallback_cwd = self.agent_cwd();
 
@@ -112,6 +121,12 @@ impl App {
         if backend == "daemon" || session_id.trim().is_empty() || session_id.starts_with("bot_") {
             return;
         }
+        // 【共享服务】【跳过镜像】共享会话输入由服务端广播，避免经旧宿主桥重复提交
+        if self.agent.host.as_ref().is_some_and(|host| {
+            host.is_shared_backend(backend) || host.is_shared_session(session_id)
+        }) {
+            return;
+        }
         let cwd = self.agent_cwd();
         if let Some(host) = &mut self.agent.host {
             host.mirror_user_prompt(
@@ -126,6 +141,13 @@ impl App {
     /// 【Winc -> daemon】关闭标签页时通知 `sai daemon` 摘除对应镜像会话。
     pub(super) fn mirror_agent_tab_closed(&mut self, backend: &str, session_id: Option<&str>) {
         if backend == "daemon" {
+            return;
+        }
+        // 【共享服务】【跳过镜像】关闭标签不关闭共享会话，也不通知旧宿主桥摘除
+        if self.agent.host.as_ref().is_some_and(|host| {
+            host.is_shared_backend(backend)
+                || session_id.is_some_and(|sid| host.is_shared_session(sid))
+        }) {
             return;
         }
         if let Some(sid) = session_id
@@ -165,7 +187,9 @@ impl App {
                     && self.agent.transcript.session_id.as_deref() == Some(session_id.as_str())
                 {
                     if self.agent.busy {
-                        self.agent.transcript.push_steer_user(text.clone(), Vec::new());
+                        self.agent
+                            .transcript
+                            .push_steer_user(text.clone(), Vec::new());
                     } else {
                         self.agent.transcript.push_user(text.clone(), Vec::new());
                     }
@@ -234,10 +258,9 @@ impl App {
                 }
                 for slot in self.agent.parallel_sessions.values_mut() {
                     if slot.transcript.session_id.as_deref() == Some(session_id.as_str())
-                        && slot
-                            .permission
-                            .as_ref()
-                            .is_some_and(|p| p.req.session_id == session_id && p.req.rpc_id == rpc_id)
+                        && slot.permission.as_ref().is_some_and(|p| {
+                            p.req.session_id == session_id && p.req.rpc_id == rpc_id
+                        })
                     {
                         slot.permission = None;
                     }
@@ -258,20 +281,18 @@ impl App {
                 content,
             } => {
                 let canonical = winc_agent::canonical_backend_id(&backend);
-                if self
-                    .agent
-                    .elicitation
-                    .as_ref()
-                    .is_some_and(|e| !e.is_review() && e.req.session_id == session_id && e.req.rpc_id == rpc_id)
-                {
+                if self.agent.elicitation.as_ref().is_some_and(|e| {
+                    !e.is_review() && e.req.session_id == session_id && e.req.rpc_id == rpc_id
+                }) {
                     self.agent.elicitation = None;
                 }
                 for slot in self.agent.parallel_sessions.values_mut() {
                     if slot.transcript.session_id.as_deref() == Some(session_id.as_str())
-                        && slot
-                            .elicitation
-                            .as_ref()
-                            .is_some_and(|e| !e.is_review() && e.req.session_id == session_id && e.req.rpc_id == rpc_id)
+                        && slot.elicitation.as_ref().is_some_and(|e| {
+                            !e.is_review()
+                                && e.req.session_id == session_id
+                                && e.req.rpc_id == rpc_id
+                        })
                     {
                         slot.elicitation = None;
                     }
@@ -295,7 +316,8 @@ impl App {
                 value,
             } => {
                 let canonical = winc_agent::canonical_backend_id(&backend);
-                if config_id == "mode" || self.is_session_mode(&canonical, &session_id, &config_id) {
+                if config_id == "mode" || self.is_session_mode(&canonical, &session_id, &config_id)
+                {
                     self.send_session_mode(&canonical, &session_id, &value);
                 } else if let Some(host) = &self.agent.host {
                     let _ = host.send_to(

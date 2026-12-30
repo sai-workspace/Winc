@@ -1,4 +1,4 @@
-//! 【Winc Agent】【本地计划】绑定当前窗口的任务，关闭个人面板不丢失停止入口和执行结果。
+//! 【Winc Agent】【后台计划】显式任务提交到常驻后端，关闭个人面板或窗口不停止值守，仍可停止和查看终态。
 
 use super::*;
 use crate::app::UserEvent;
@@ -160,7 +160,10 @@ impl App {
                     && job.watch
                 {
                     job.stop();
-                    st.status_note = Some(("已请求停止，本轮结束后不再领取计划".into(), false));
+                    st.status_note = Some((
+                        "已请求停止，本轮结算后不再领取计划；后台任务进入终态前仍可查询".into(),
+                        false,
+                    ));
                 }
             }
             _ => {}
@@ -218,8 +221,95 @@ impl App {
         }
     }
 
+    /// 【Winc Agent】【重连查询】无参数，仅在计划页短暂探测既有后台服务并挂接活动任务，不自动启动服务。
+    #[cfg(not(test))]
+    fn poll_reconnected_schedule_jobs(&mut self) {
+        struct Probe {
+            rx: std::sync::mpsc::Receiver<
+                Result<Vec<winc_agent::schedule::ScheduleJobSnapshot>, String>,
+            >,
+        }
+        static PROBE: std::sync::OnceLock<std::sync::Mutex<Option<Probe>>> =
+            std::sync::OnceLock::new();
+        static LAST_SCAN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let slot = PROBE.get_or_init(|| std::sync::Mutex::new(None));
+        let mut finished = None;
+        {
+            let mut guard = slot.lock().unwrap_or_else(|error| error.into_inner());
+            if let Some(probe) = guard.as_mut() {
+                match probe.rx.try_recv() {
+                    Ok(result) => {
+                        finished = Some(result);
+                        *guard = None;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => *guard = None,
+                }
+            }
+        }
+        if let Some(Ok(jobs)) = finished {
+            let scheduler = match &self.agent.modal {
+                Some(AgentModal::PersonalHub(st)) => st.scheduler.clone(),
+                _ => return,
+            };
+            let Some(proxy) = self.link.proxy.clone() else {
+                return;
+            };
+            for snapshot in jobs {
+                if self.agent.schedule_jobs.contains_key(&snapshot.bot) {
+                    continue;
+                }
+                let wake_proxy = proxy.clone();
+                let job = winc_agent::schedule::ScheduleJob::attach(
+                    scheduler.clone(),
+                    snapshot.clone(),
+                    move || {
+                        let _ = wake_proxy.send_event(UserEvent::Agent);
+                    },
+                );
+                if let Ok(job) = job {
+                    self.agent.schedule_jobs.insert(snapshot.bot, job);
+                }
+            }
+        }
+        // 【Winc Agent】【面板重连】打开个人面板即探测活动任务，切到计划页可直接查询和停止
+        let panel_open = matches!(&self.agent.modal, Some(AgentModal::PersonalHub(_)));
+        if !panel_open {
+            return;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        if now.saturating_sub(LAST_SCAN.load(std::sync::atomic::Ordering::Relaxed)) < 1_000 {
+            return;
+        }
+        let Some(proxy) = self.link.proxy.clone() else {
+            return;
+        };
+        let mut guard = slot.lock().unwrap_or_else(|error| error.into_inner());
+        if guard.is_some() {
+            return;
+        }
+        LAST_SCAN.store(now, std::sync::atomic::Ordering::Relaxed);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("winc-schedule-probe".into())
+            .spawn(move || {
+                let result =
+                    winc_agent::schedule::probe_active_jobs().map_err(|error| error.to_string());
+                let _ = tx.send(result);
+                let _ = proxy.send_event(UserEvent::Agent);
+            });
+        if spawned.is_ok() {
+            *guard = Some(Probe { rx });
+        }
+    }
+
     /// 【Winc Agent】【处理回执】无参数，接收所有活动执行器的新事件，更新计划结果、收件箱计数和当前会话概览。
     pub(in crate::app::agent) fn receive_schedule_events(&mut self) {
+        #[cfg(not(test))]
+        self.poll_reconnected_schedule_jobs();
         let mut notes = Vec::new();
         self.agent.schedule_jobs.retain(|id, job| {
             while let Some(event) = job.next_event() {

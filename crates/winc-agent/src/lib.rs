@@ -18,7 +18,9 @@ mod daemon_workers;
 pub mod external_dir_scan;
 pub mod host;
 pub mod host_mirror;
+mod host_shared;
 mod host_tasks;
+mod host_workers;
 pub mod image_bridge;
 pub mod model_logos;
 pub mod provider_store;
@@ -40,11 +42,8 @@ pub use daemon_client::{
     DaemonBotRuntimeDto, daemon_detach_worker, daemon_start_bot, daemon_stop_bot,
     probe_daemon_bots, probe_daemon_sessions, resolve_sai_binary,
 };
-pub use external_dir_scan::{
-    ExternalDirEntry, ExternalDirScanResult, scan_external_dir_shallow,
-};
+pub use external_dir_scan::{ExternalDirEntry, ExternalDirScanResult, scan_external_dir_shallow};
 pub use host::{AgentHost, AgentHostEvent, ConnectDiscoveryEvent};
-pub use sai_server::protocol::host_bridge::HostBridgeDownstream;
 pub use model_logos::ModelLogoFetchResult;
 pub use sai_core::{
     AgentPrefs, BuiltinBackend, BuiltinLaunchConfig, DEFAULT_MAX_SESSIONS_PER_BACKEND,
@@ -53,6 +52,7 @@ pub use sai_core::{
     WorkerRpcRequest, WorkerRpcResponse, WorkerRuntimeEvent, WorkerRuntimeHandle, WorkerSummary,
     WorkerTranscriptLine, decode_base64, discover_sessions_from_roots, encode_base64,
 };
+pub use sai_server::protocol::host_bridge::HostBridgeDownstream;
 pub use session_delete::delete_local_session;
 pub use session_scan::{discover_all_backend_sessions_fast, scan_builtin_sessions_fast};
 

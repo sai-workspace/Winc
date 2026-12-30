@@ -51,6 +51,10 @@ impl AgentHost {
         model: Option<String>,
         mode: Option<String>,
     ) {
+        // 1. 【共享服务】【跳过镜像】共享会话本身已在服务端可见，不再重复上报旧宿主桥
+        if self.is_shared_backend(&backend) {
+            return;
+        }
         if let Some(client) = self.ensure_host_mirror() {
             client.sync_session(session_id, backend, cwd, title, running, model, mode);
         }
@@ -64,13 +68,27 @@ impl AgentHost {
         cwd: String,
         text: String,
     ) {
+        // 1. 【共享服务】【跳过镜像】共享会话输入由服务端直接广播，避免旧宿主桥回声
+        if self.is_shared_backend(&backend) {
+            return;
+        }
         if let Some(client) = self.ensure_host_mirror() {
             client.send_user_prompt(session_id, backend, cwd, text, Vec::new());
         }
     }
 
     /// 将 Winc 某个标签页收到的 `AcpEvent` 镜像至 `sai daemon`。
-    pub fn mirror_acp_event(&mut self, session_id: &str, backend: &str, cwd: &str, event: &AcpEvent) {
+    pub fn mirror_acp_event(
+        &mut self,
+        session_id: &str,
+        backend: &str,
+        cwd: &str,
+        event: &AcpEvent,
+    ) {
+        // 1. 【共享服务】【跳过镜像】共享会话事件不再重复镜像至旧宿主桥
+        if self.is_shared_backend(backend) {
+            return;
+        }
         if let Some(client) = self.ensure_host_mirror() {
             client.mirror_acp_event(session_id, backend, cwd, event);
         }
@@ -78,6 +96,10 @@ impl AgentHost {
 
     /// 通知 `sai daemon` Winc 已关闭指定标签页会话。
     pub fn mirror_close_session(&mut self, session_id: &str) {
+        // 1. 【共享服务】【跳过镜像】关闭 Winc 标签不关闭共享会话，也不向旧宿主桥摘除会话
+        if self.is_shared_session(session_id) {
+            return;
+        }
         if let Some(client) = &self.host_mirror {
             client.close_session(session_id);
         }

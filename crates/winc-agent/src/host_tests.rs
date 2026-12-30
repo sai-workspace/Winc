@@ -81,6 +81,8 @@ fn host_pool_keeps_multiple_backends_alive_and_routes_concurrent_events() {
             spec: resolve_acp_spec(Some("builtin"), "builtin"),
             epoch: 1,
             driver: BackendDriver::Direct(BackendHandle::dummy_for_test(tx_builtin)),
+            shared: false,
+            binding: None,
         },
     );
     host.backends.insert(
@@ -89,6 +91,8 @@ fn host_pool_keeps_multiple_backends_alive_and_routes_concurrent_events() {
             spec: resolve_acp_spec(Some("codex"), "builtin"),
             epoch: 2,
             driver: BackendDriver::Direct(BackendHandle::dummy_for_test(tx_codex)),
+            shared: false,
+            binding: None,
         },
     );
     host.next_epoch = 2;
@@ -153,12 +157,62 @@ fn host_pool_keeps_multiple_backends_alive_and_routes_concurrent_events() {
 
     // 4. ensure_backend 对已在线同规格后端直接复用且返回 newly_started == false
     let (ep, spec, newly_started) = host
-        .ensure_backend("/tmp".into(), Some("builtin"), BuiltinLaunchConfig::default())
+        .ensure_backend(
+            "/tmp".into(),
+            Some("builtin"),
+            BuiltinLaunchConfig::default(),
+        )
         .expect("reuse builtin");
     assert_eq!(ep, 1);
     assert!(spec.is_builtin);
     assert!(!newly_started);
     assert!(host.is_backend_started("codex"));
+}
+
+/// 【共享服务】【订阅代次】只登记当前订阅的会话；旧事件、缺少连接的快照和跨 Bot 操作不能取得控制权。
+#[test]
+fn stale_backend_events_cannot_bind_shared_workers() {
+    let mut host = AgentHost::new(Arc::new(|| {}));
+    let _rx = host.inject_recording_backend("builtin");
+    let epoch = {
+        let entry = host.backends.get_mut("builtin").unwrap();
+        entry.binding = Some(Arc::default());
+        entry.epoch
+    };
+    for (epoch, id) in [(epoch + 1, "stale"), (epoch, "live")] {
+        host.tx
+            .send(AgentHostEvent::Acp {
+                backend: "builtin".into(),
+                epoch,
+                event: AcpEvent::SessionReady {
+                    session_id: id.into(),
+                    config_options: vec![],
+                    modes: vec![],
+                    current_mode: None,
+                    current_model_name: None,
+                    tier: None,
+                    is_load: true,
+                },
+            })
+            .unwrap();
+    }
+    assert_eq!(host.drain().len(), 1);
+    assert!(!host.is_shared_session("stale"));
+    assert!(host.is_shared_session("live"));
+    host.daemon_workers.active_bot_id = Some("alice".into());
+    for parent in ["live", "bot_bob", "unknown"] {
+        assert!(
+            host.dispatch_worker_action(
+                Some(parent.into()),
+                "w-1".into(),
+                crate::WorkerRpcRequest::Cancel {
+                    target: "w-1".into()
+                },
+                None
+            )
+            .is_err()
+        );
+    }
 }
 
 #[test]
@@ -260,7 +314,10 @@ fn fast_builtin_session_scanner_handles_large_files_tail_rename_and_limit() {
     let host = AgentHost::new(Arc::new(move || {
         wakes_cb.fetch_add(1, Ordering::SeqCst);
     }));
-    assert!(host.discover_sessions_async(Some(root.clone()), 10).unwrap());
+    assert!(
+        host.discover_sessions_async(Some(root.clone()), 10)
+            .unwrap()
+    );
 
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     let mut got_discovered = false;
@@ -276,7 +333,10 @@ fn fast_builtin_session_scanner_handles_large_files_tail_rename_and_limit() {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(got_discovered, "discover_sessions_async 应回传 DiscoveredSessions");
+    assert!(
+        got_discovered,
+        "discover_sessions_async 应回传 DiscoveredSessions"
+    );
     assert!(wakes.load(Ordering::SeqCst) > 0);
 
     let _ = std::fs::remove_dir_all(&root);

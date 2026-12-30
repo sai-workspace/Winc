@@ -544,8 +544,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
  "serde",
+ "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -3226,6 +3228,56 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "sai-app-server"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "rand 0.8.8",
+ "sai-bots",
+ "sai-core",
+ "sai-protocol",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "sai-bots"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "hex",
+ "mime_guess",
+ "rand 0.8.8",
+ "reqwest",
+ "sai-core",
+ "serde",
+ "serde_json",
+ "sha2",
+ "similar",
+ "subtle",
+ "tokio",
+]
+
+[[package]]
+name = "sai-client"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "libc",
+ "sai-core",
+ "sai-protocol",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "sai-core"
 version = "0.3.1"
 dependencies = [
@@ -3252,6 +3304,22 @@ dependencies = [
  "urlencoding",
  "windows-sys 0.59.0",
  "winsplit",
+]
+
+[[package]]
+name = "sai-protocol"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "hmac",
+ "rand 0.8.8",
+ "rustix 1.1.7",
+ "sai-core",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]
@@ -4461,7 +4529,12 @@ dependencies = [
 name = "winc"
 version = "0.0.0"
 dependencies = [
+ "sai-app-server",
+ "sai-client",
+ "tokio",
+ "winc-agent",
  "winc-app",
+ "winc-config",
 ]
 
 [[package]]
@@ -4471,7 +4544,9 @@ dependencies = [
  "anyhow",
  "png",
  "reqwest",
+ "sai-client",
  "sai-core",
+ "sai-protocol",
  "sai-server",
  "serde_json",
  "tokio",

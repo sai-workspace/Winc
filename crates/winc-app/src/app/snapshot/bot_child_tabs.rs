@@ -349,7 +349,12 @@ fn bot_and_worker_show_completed_tools_and_keep_independent_folds() {
     paint(&mut app);
     click_hit(&mut app, AgentHit::ToolToggle(tool));
     click_hit(&mut app, AgentHit::TurnWorkToggle(answer));
-    assert!(app.hits.agent.hit_rect(AgentHit::ToolToggle(tool)).is_none());
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::ToolToggle(tool))
+            .is_none()
+    );
 
     let worker = &mut app.agent.managed_workers[0];
     worker.busy = false;
@@ -361,9 +366,19 @@ fn bot_and_worker_show_completed_tools_and_keep_independent_folds() {
         shoot(&mut app, "worker-tool-detail");
     }
     click_hit(&mut app, AgentHit::TurnWorkToggle(child_answer));
-    assert!(app.hits.agent.hit_rect(AgentHit::ToolToggle(child_tool)).is_none());
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::ToolToggle(child_tool))
+            .is_none()
+    );
     click_hit(&mut app, AgentHit::ChildView(ChildViewHit::Back));
-    assert!(app.hits.agent.hit_rect(AgentHit::ToolToggle(tool)).is_none());
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::ToolToggle(tool))
+            .is_none()
+    );
     click_hit(&mut app, AgentHit::TurnWorkToggle(answer));
     click_hit(&mut app, AgentHit::ToolToggle(tool));
 }
@@ -397,7 +412,13 @@ fn bot_review_resolved_elsewhere_closes_only_matching_request() {
             },
         );
         assert_eq!(app.agent.permission.is_some(), open);
-        assert_eq!(app.agent.elicitation.as_ref().is_some_and(|e| e.is_review()), open);
+        assert_eq!(
+            app.agent
+                .elicitation
+                .as_ref()
+                .is_some_and(|e| e.is_review()),
+            open
+        );
     }
 }
 
@@ -422,9 +443,20 @@ fn daemon_review_uses_existing_question_controls() {
         req.rpc_id = json!(format!("bot_review_ny-{i}"));
         app.handle_agent_acp_event("daemon", AcpEvent::PermissionRequested(req.clone()));
         paint(&mut app);
-        assert!(app.hits.agent.hit_rect(AgentHit::PermissionOption(0)).is_none());
+        assert!(
+            app.hits
+                .agent
+                .hit_rect(AgentHit::PermissionOption(0))
+                .is_none()
+        );
         let question = app.agent.elicitation.as_ref().unwrap();
-        assert!(question.current_field().unwrap().title.contains("cargo check"));
+        assert!(
+            question
+                .current_field()
+                .unwrap()
+                .title
+                .contains("cargo check")
+        );
         assert!(question.selections[0].is_empty());
         app.submit_agent_elicitation(true);
         assert!(rx.try_recv().is_err());
@@ -485,7 +517,12 @@ fn local_review_follows_parent_and_preserves_answers() {
     assert!(el.selections[0].is_empty());
     app.open_child_view_for_worker_idx(0);
     paint(&mut app);
-    assert!(app.hits.agent.hit_rect(AgentHit::ElicitationOption(1)).is_some());
+    assert!(
+        app.hits
+            .agent
+            .hit_rect(AgentHit::ElicitationOption(1))
+            .is_some()
+    );
     app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(vec![]));
     assert!(app.agent.elicitation.is_none());
 }
@@ -507,7 +544,9 @@ fn pending_review_waits_for_normal_question() {
             title: "选择目录".into(),
             description: String::new(),
             required: true,
-            kind: ElicitationFieldKind::Text { default: String::new() },
+            kind: ElicitationFieldKind::Text {
+                default: String::new(),
+            },
             other_key: None,
             other_title: String::new(),
         }],
@@ -524,4 +563,60 @@ fn pending_review_waits_for_normal_question() {
     let el = app.agent.elicitation.as_ref().unwrap();
     assert!(el.is_review());
     assert_eq!(el.req.rpc_id, json!("bot_review_ny-wait"));
+}
+
+/// 【共享服务】【跨端裁决】验证后台同名子任务与普通提问按会话、请求分别撤销，不改变前台选择。
+#[test]
+fn shared_snapshots_and_decisions_follow_their_parent() {
+    use crate::app::agent::sessions::ThreadSlot;
+    use winc_agent::acp::{AcpEvent, ElicitationRequest};
+    let mut app = app_with(&sample_folder("shared-review-parent"), false);
+    app.agent.host = Some(winc_agent::AgentHost::new(std::sync::Arc::new(|| {})));
+    app.agent.active_backend = "builtin".into();
+    app.agent.transcript.session_id = Some("front".into());
+    let mut transcript = winc_agent::Transcript::new();
+    transcript.session_id = Some("back".into());
+    let slot = ThreadSlot::for_test("builtin", transcript, true);
+    app.agent.parallel_sessions.insert("parked".into(), slot);
+    // 1. 两组快照刻意共用短编号与请求编号
+    for id in ["front", "back"] {
+        let mut worker = sample_workers().remove(0);
+        worker.summary.parent_session_id = id.into();
+        app.handle_agent_worker_snapshots("builtin", id.into(), vec![worker]);
+    }
+    assert!(app.agent.parallel_sessions["parked"].elicitation.is_some());
+    app.elicitation_toggle_option(1);
+    app.handle_agent_worker_snapshots("builtin", "back".into(), vec![]);
+    assert!(app.agent.parallel_sessions["parked"].elicitation.is_none());
+    assert!(app.agent.elicitation.as_ref().unwrap().selections[0].contains(&1));
+    assert_eq!(
+        app.agent.managed_workers[0].summary.parent_session_id,
+        "front"
+    );
+    // 2. 他端回复时，迟到的旧回执与同编号其他会话均不能关闭当前表单
+    for id in ["front", "back"] {
+        app.handle_agent_acp_event(
+            "builtin",
+            AcpEvent::ElicitationRequested(ElicitationRequest {
+                rpc_id: json!(77),
+                session_id: id.into(),
+                mode: "form".into(),
+                elicitation_id: "ask".into(),
+                message: String::new(),
+                url: None,
+                fields: vec![],
+            }),
+        );
+    }
+    let resolved = |id: &str, rpc| AcpEvent::PermissionResolved {
+        session_id: id.into(),
+        rpc_id: json!(rpc),
+    };
+    assert!(app.agent.parallel_sessions["parked"].elicitation.is_some());
+    app.handle_agent_acp_event("builtin", resolved("back", 77));
+    assert!(app.agent.parallel_sessions["parked"].elicitation.is_none());
+    app.handle_agent_acp_event("builtin", resolved("front", 76));
+    assert!(!app.agent.elicitation.as_ref().unwrap().is_review());
+    app.handle_agent_acp_event("builtin", resolved("front", 77));
+    assert!(app.agent.elicitation.as_ref().unwrap().is_review());
 }

@@ -88,6 +88,7 @@ impl App {
                 if slot.busy
                     && let Some(sid) = slot.transcript.session_id.as_deref()
                     && let Some(host) = &self.agent.host
+                    && !host.is_shared_backend(&backend)
                 {
                     let _ = host.send_to(
                         &backend,
@@ -114,10 +115,12 @@ impl App {
         let closing_backend = self.active_agent_backend_id();
         let closing_sid = self.agent.transcript.session_id.clone();
         self.mirror_agent_tab_closed(&closing_backend, closing_sid.as_deref());
-        let closing_connecting = self.agent.connecting && self.agent.transcript.session_id.is_none();
+        let closing_connecting =
+            self.agent.connecting && self.agent.transcript.session_id.is_none();
         if self.agent.busy
             && let Some(sid) = self.agent.transcript.session_id.clone()
             && let Some(host) = &self.agent.host
+            && !host.is_shared_backend(&closing_backend)
         {
             let _ = host.send_to(&closing_backend, AcpCommand::Cancel { session_id: sid });
         }

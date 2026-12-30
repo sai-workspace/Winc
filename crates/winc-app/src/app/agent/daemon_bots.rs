@@ -37,10 +37,8 @@ impl App {
         self.agent.sidebar_bots = list
             .into_iter()
             .map(|p| {
-                let (online, active_workers) = prev_online
-                    .get(&p.config.id)
-                    .copied()
-                    .unwrap_or((false, 0));
+                let (online, active_workers) =
+                    prev_online.get(&p.config.id).copied().unwrap_or((false, 0));
                 SidebarBotEntry {
                     bot_id: p.config.id,
                     name: p.config.name,
@@ -94,19 +92,14 @@ impl App {
     /// 参数:
     /// - `idx`: `self.agent.sidebar_bots` 下标
     pub(crate) fn click_agent_sidebar_bot(&mut self, idx: usize) {
-        let Some(bot_id) = self
-            .agent
-            .sidebar_bots
-            .get(idx)
-            .map(|b| b.bot_id.clone())
-        else {
+        let Some(bot_id) = self.agent.sidebar_bots.get(idx).map(|b| b.bot_id.clone()) else {
             return;
         };
         self.bind_agent_active_bot(Some(&bot_id));
     }
 
     /// 【Winc <-> sai 互通】【在独立标签页中接入常驻 `sai daemon` Bot 会话】
-    /// 自动拉起或复用 `sai daemon`（无 `sai` 环境自动回退 Winc 内嵌回环网关），
+    /// 只连接本机共享服务，不从会话恢复动作启动 Bot，
     /// 并以 `"daemon"` 后端附着 `bot_<id>`，完整恢复持久化历史且与 `sai` TUI / 微信多端同屏同步。
     ///
     /// 参数:
@@ -115,7 +108,9 @@ impl App {
         let bot_id = profile.config.id.clone();
         // 【Agent】【打开对话】独立设置窗口关闭即销毁，由主编辑窗口创建或复用常驻标签
         if self.is_settings_window() {
-            self.link.shared.request(crate::winc::Request::OpenBotChat(bot_id));
+            self.link
+                .shared
+                .request(crate::winc::Request::OpenBotChat(bot_id));
             self.close_settings();
             return;
         }
@@ -133,7 +128,8 @@ impl App {
         // 2. 若前台或后台已有该常驻 Bot 的 daemon 标签，O(1) 直接切入无需重连
         if self.active_agent_backend_id() == "daemon"
             && (self.agent.transcript.session_id.as_deref() == Some(session_id.as_str())
-                || self.agent.pending_resume.as_deref() == Some(session_id.as_str()))
+                || (self.agent.connecting
+                    && self.agent.pending_resume.as_deref() == Some(session_id.as_str())))
         {
             self.exit_child_agent_view();
             self.agent.active_bot = Some((bot_id, bot_name));
@@ -181,7 +177,7 @@ impl App {
             self.agent.initialized_backends.remove("daemon");
         }
 
-        // 4. 驻留原普通对话标签并开启专属 Bot 标签页，标记在线状态并派发 LoadSession("bot_<id>")
+        // 4. 驻留原对话，打开专属标签并请求快照，在线状态以宿主查询为准
         self.open_new_backend_tab_state(
             &started_spec,
             Some(session_id.clone()),
@@ -191,32 +187,18 @@ impl App {
         self.agent.active_bot = Some((bot_id.clone(), bot_name.clone()));
         self.agent.transcript.title = Some(format!("Bot: {bot_name}"));
         self.sync_agent_worker_scope();
-        if let Some(entry) = self
-            .agent
-            .sidebar_bots
-            .iter_mut()
-            .find(|b| b.bot_id == bot_id)
-        {
-            entry.online = true;
-        }
 
         if !newly_started
             && self.agent.initialized_backends.contains("daemon")
             && let Some(host) = &self.agent.host
         {
-            let _ = host.send_to(
-                "daemon",
-                AcpCommand::LoadSession {
-                    session_id,
-                    cwd,
-                },
-            );
+            let _ = host.send_to("daemon", AcpCommand::LoadSession { session_id, cwd });
         }
 
         self.focus = Focus::Agent(super::AgentFocus::Composer);
         self.agent.push_toast(
             format!(
-                "已接入常驻 Bot「{bot_name}」({bot_id}) · 权限 {} · 与 sai / 微信实时互通",
+                "正在连接 Bot「{bot_name}」({bot_id}) · 权限 {} · 离线时请先在助手面板启动",
                 bot_mode_label_zh(profile.config.permission_mode)
             ),
             false,

@@ -13,7 +13,7 @@ pub(super) fn header(pane: &mut Pane<'_, '_>, st: &State, i: usize) {
     let (state, action, ink) = match job {
         Some(job) if job.stopping() => ("本轮结束后停止", None, pane.p.warning),
         Some(job) if job.watch => (
-            "本窗口值守中",
+            "后台值守中",
             Some(("停止值守", Run::Stop(i))),
             pane.p.git_added,
         ),
@@ -117,7 +117,7 @@ pub(super) fn draw(pane: &mut Pane<'_, '_>, st: &State, form: &RunForm) {
                 .hint("检查一次到期计划和审批，完成后停止")
                 .selected(!form.watch),
             Row::action(None, "持续值守", "", Hit::Run(Run::Watch(true)))
-                .hint("每 10 秒检查一次，关闭窗口后停止")
+                .hint("每 10 秒检查一次，关闭窗口后仍在后台值守")
                 .selected(form.watch),
         ],
     );
@@ -157,7 +157,7 @@ pub(super) fn draw(pane: &mut Pane<'_, '_>, st: &State, form: &RunForm) {
     pane.y += 10.0;
     pane.wrapped(
         if form.watch {
-            "离开本页后仍会值守。所有到期计划都会执行，包括之后启用的计划。"
+            "提交后由后台持续值守，关闭窗口不会停止。所有到期计划都会执行，包括之后启用的计划。"
         } else {
             "执行此助手的所有到期计划，包括已启用的巡检和记忆整理。"
         },

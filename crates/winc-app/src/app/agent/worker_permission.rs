@@ -161,7 +161,7 @@ fn reconcile(
         }
         return;
     }
-    if backend != "builtin" || permission.is_some() {
+    if permission.is_some() {
         *current = None;
         return;
     }
@@ -194,27 +194,33 @@ impl App {
             .elicitation
             .as_ref()
             .is_some_and(ElicitationModalState::is_review);
-        // 1. 【子代理】【隔离来源】守护进程快照仅展示状态，本地会话使用独立运行时快照
-        let local;
-        let workers = if backend == "daemon" && !self.agent.parallel_sessions.is_empty() {
-            local = self
-                .agent
-                .host
-                .as_ref()
-                .map(|host| host.local_worker_snapshots())
-                .unwrap_or_default();
-            &local
-        } else {
-            &self.agent.managed_workers
-        };
+        // 1. 【子代理】【按父会话隔离】当前前台和每个后台槽位分别读取自己父会话的快照，短 ID 不串台
+        let fg_sid = self.agent.transcript.session_id.clone();
+        let fg_workers = self.worker_snapshots_for_parent(&backend, fg_sid.as_deref());
+        let slot_workers: Vec<Vec<WorkerDetailSnapshot>> = self
+            .agent
+            .parallel_sessions
+            .values()
+            .map(|slot| {
+                self.worker_snapshots_for_parent(
+                    &slot.backend,
+                    slot.transcript.session_id.as_deref(),
+                )
+            })
+            .collect();
         reconcile(
             &backend,
-            self.agent.transcript.session_id.as_deref(),
-            workers,
+            fg_sid.as_deref(),
+            &fg_workers,
             self.agent.permission.as_ref(),
             &mut self.agent.elicitation,
         );
-        for slot in self.agent.parallel_sessions.values_mut() {
+        for (slot, workers) in self
+            .agent
+            .parallel_sessions
+            .values_mut()
+            .zip(slot_workers.iter())
+        {
             reconcile(
                 &slot.backend,
                 slot.transcript.session_id.as_deref(),
@@ -294,7 +300,7 @@ impl App {
                     self.agent.permission = None;
                 }
             }
-            Some(ReviewTarget::Local { worker, .. }) if backend == "builtin" => {
+            Some(ReviewTarget::Local { worker, .. }) if backend != "daemon" => {
                 let workers = &mut self.agent.managed_workers;
                 if let Some(index) = workers.iter().position(|w| {
                     owner(workers, w) == parent
@@ -302,7 +308,7 @@ impl App {
                             .as_ref()
                             .is_some_and(|req| matches_local(&el, w, req))
                 }) {
-                    host.answer_worker_permission(worker.clone(), el.req.rpc_id, option);
+                    host.answer_worker_permission(parent, worker.clone(), el.req.rpc_id, option);
                     workers[index].pending_permission = None;
                 }
             }

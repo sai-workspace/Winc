@@ -40,10 +40,11 @@ impl App {
         } else if let Some(path) = self.agent_models_path()
             && let Some(doc) = winc_agent::kernel::config_store::read_models_file(&path)
         {
-            self.agent.cached_code_mode = doc.tools.map_or(
-                winc_agent::kernel::tools::exposure::ToolMode::Direct,
-                |t| t.mode,
-            );
+            self.agent.cached_code_mode = doc
+                .tools
+                .map_or(winc_agent::kernel::tools::exposure::ToolMode::Direct, |t| {
+                    t.mode
+                });
             self.agent.code_mode_loaded = true;
             doc.acp.unwrap_or_default()
         } else {
@@ -324,7 +325,8 @@ impl App {
         let mut backend = self.active_agent_backend_id();
         // 1. 【Winc Agent】【新建对话】常驻 Bot 只有一条历史，新标签交给普通内核
         let from_bot = self.agent.active_bot.is_some() && backend == "daemon";
-        let need_start = from_bot || host_empty
+        let need_start = from_bot
+            || host_empty
             || self
                 .agent
                 .host
@@ -444,23 +446,30 @@ impl App {
                 self.request_redraw();
                 return;
             }
-            if let Some(existing_key) = self.find_latest_parked_tab_key_for_backend(&target_backend) {
+            if let Some(existing_key) = self.find_latest_parked_tab_key_for_backend(&target_backend)
+            {
                 self.activate_agent_tab_by_key(&existing_key);
                 let badge = winc_agent::backend_display_badge(&target_backend);
-                self.agent.push_toast(format!("已切换至 {badge} 标签页"), false);
+                self.agent
+                    .push_toast(format!("已切换至 {badge} 标签页"), false);
                 return;
             }
         }
 
         // 3. 在进程池中按需启动或复用目标后端（先启动再驻留旧标签，确保启动失败时原标签零损失）
+        // 1. 【Winc Agent】【保留原目录】恢复会话时记录原始目录，启动后端仍使用可用工作目录兜底
+        let original_resume_cwd = resume_cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
         #[allow(
             clippy::disallowed_methods,
             reason = "Agent 后端子进程在本机运行，需校验本机工作目录是否仍然存在"
         )]
-        let cwd = resume_cwd
+        let cwd = original_resume_cwd
             .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && Path::new(s).is_dir())
+            .filter(|s| Path::new(s).is_dir())
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| self.default_agent_cwd());
 
@@ -470,18 +479,18 @@ impl App {
         let Some(host) = &mut self.agent.host else {
             return;
         };
-        let (started_spec, newly_started) = match host.ensure_backend(cwd.clone(), Some(spec), launch)
-        {
-            Ok((_, started, newly)) => (started, newly),
-            Err(err) => {
-                host.set_active_backend(&prev_backend);
-                let badge = winc_agent::backend_display_badge(&target_backend);
-                self.agent
-                    .push_toast(format!("启动 {badge} 后端失败：{err}"), true);
-                self.request_redraw();
-                return;
-            }
-        };
+        let (started_spec, newly_started) =
+            match host.ensure_backend(cwd.clone(), Some(spec), launch) {
+                Ok((_, started, newly)) => (started, newly),
+                Err(err) => {
+                    host.set_active_backend(&prev_backend);
+                    let badge = winc_agent::backend_display_badge(&target_backend);
+                    self.agent
+                        .push_toast(format!("启动 {badge} 后端失败：{err}"), true);
+                    self.request_redraw();
+                    return;
+                }
+            };
         if newly_started {
             self.agent.initialized_backends.remove(&started_spec.label);
         }
@@ -496,15 +505,19 @@ impl App {
 
         // 5. 若该后端进程池已握手完成，立即下发 LoadSession 或 NewSession
         if !newly_started
-            && self.agent.initialized_backends.contains(&started_spec.label)
+            && self
+                .agent
+                .initialized_backends
+                .contains(&started_spec.label)
             && let Some(host) = &self.agent.host
         {
             if let Some(sid) = resume_session_id.clone() {
+                let load_cwd = original_resume_cwd.clone().unwrap_or_else(|| cwd.clone());
                 let _ = host.send_to(
                     &started_spec.label,
                     AcpCommand::LoadSession {
                         session_id: sid,
-                        cwd: cwd.clone(),
+                        cwd: load_cwd,
                     },
                 );
             } else {
@@ -553,7 +566,13 @@ impl App {
             .get(&spec.label)
             .cloned()
             .unwrap_or_else(|| spec.label.clone());
-        let trimmed_cwd = cwd.trim();
+        // 1. 【Winc Agent】【保留原目录】恢复已有会话时优先保留其原始工作目录，避免被当前编辑器目录覆盖
+        let effective_cwd = resume_cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| cwd.trim());
+        let trimmed_cwd = effective_cwd;
         self.agent.workspace_override =
             (!trimmed_cwd.is_empty()).then(|| PathBuf::from(trimmed_cwd));
         self.agent.last_cwd = (!trimmed_cwd.is_empty()).then(|| trimmed_cwd.to_owned());

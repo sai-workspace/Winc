@@ -1,7 +1,7 @@
 //! 【远程网关】【统一多会话 Daemon 后端适配】将本机常驻 `sai daemon`（`AttachClient` + WebSocket）
 //! 封装为标准 `sai_core::acp::BackendHandle`，供 `sai` TUI 与 Winc GUI 共同复用：
 //! 1. 单一后端实例支持多会话复用（任意 `bot_<id>` 常驻 Bot 会话、脱离 Worker 与托管会话）；
-//! 2. 附着 `bot_<id>` 时自动幂等上线对应 `BotActor` 并通过 `Snapshot` 完整回放历史上下文；
+//! 2. 附着 `bot_<id>` 仅订阅已登记会话，通过 `Snapshot` 回放历史，不自动上线 Bot；
 //! 3. 对本地已提交的用户消息自动做回声去重，同时实时呈现来自微信、TUI、Winc 或手机端的跨端输入；
 //! 4. 客户端断开或关闭前台仅回收本地 WebSocket 协程，绝不终止后台 `sai daemon` 与常驻 Bot。
 
@@ -103,16 +103,7 @@ async fn run_daemon_backend_loop(
                 if target_sid.is_empty() {
                     continue;
                 }
-                // 若为常驻 Bot 会话鍵，先幂等上线守护进程中的 BotActor（确保 IM 与持久化会话就绪）
-                if let Some(bot_id) = target_sid.strip_prefix("bot_")
-                    && !bot_id.trim().is_empty()
-                    && let Err(err) = client.start_bot(bot_id).await
-                {
-                    let _ = event_tx.send(AcpEvent::Error(format!(
-                        "启动常驻 Bot `{bot_id}` 失败：{err}"
-                    )));
-                    continue;
-                }
+                // 【常驻助手】【恢复订阅】历史加载不启动 Bot，启动只接受专门的运行控制请求
                 attach_ws_session(
                     &client,
                     &target_sid,
@@ -518,7 +509,19 @@ async fn attach_ws_session(
                 ServerSessionEvent::PermissionResolved { request_id }
                 | ServerSessionEvent::ElicitationResolved { request_id } => {
                     if let Ok(mut idx) = req_idx.lock() {
-                        idx.retain(|_, (_, rid)| rid != &request_id);
+                        // 【桌面宿主】【跨端裁决】还原注册时的原始编号，仅清除目标会话对应的表单
+                        idx.retain(|key, (sid, rid)| {
+                            if sid != &sid_owned || rid != &request_id {
+                                return true;
+                            }
+                            if let Ok(rpc_id) = serde_json::from_str(key) {
+                                let _ = tx_pump.send(AcpEvent::PermissionResolved {
+                                    session_id: sid_owned.clone(),
+                                    rpc_id,
+                                });
+                            }
+                            false
+                        });
                     }
                 }
                 ServerSessionEvent::Pong { .. } => {}

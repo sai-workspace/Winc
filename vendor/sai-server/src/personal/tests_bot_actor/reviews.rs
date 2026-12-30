@@ -19,7 +19,7 @@ async fn one_approval_survives_restart_and_runs_only_once() {
     guard.task_key = "test-task".into();
     let args = serde_json::json!({"command":"echo completed >> count.txt"});
     let BotPreflightOutcome::QueuedToInbox { item_id, .. } =
-        guard.preflight_tool("bot_chief", &BashTool, &args)
+        guard.preflight_tool("bot_chief", &BashTool::default(), &args)
     else {
         panic!("应等待审批")
     };
@@ -383,7 +383,7 @@ async fn separate_reviews_preserve_command_and_output_when_finishing_out_of_orde
     let request = |command: &str| {
         let args = serde_json::json!({"command": command});
         let BotPreflightOutcome::QueuedToInbox { item_id, .. } =
-            guard.preflight_tool("bot_chief", &BashTool, &args)
+            guard.preflight_tool("bot_chief", &BashTool::default(), &args)
         else {
             panic!("应等待审批");
         };

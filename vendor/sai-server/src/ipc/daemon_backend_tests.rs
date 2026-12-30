@@ -161,6 +161,7 @@ async fn daemon_backend_persists_across_client_detach_and_daemon_restart() {
         "收到微信消息，后台持续处理中。",
     ]));
     let (srv1, client1) = start_test_server(&root, llm1.clone()).await;
+    client1.start_bot("alpha").await.unwrap();
 
     let (ev_tx1, mut ev_rx1) = mpsc::unbounded_channel();
     let backend1 = spawn_daemon_backend(client1.clone(), ev_tx1);
@@ -342,6 +343,7 @@ async fn daemon_backend_persists_across_client_detach_and_daemon_restart() {
     // 5. 模拟守护进程完全重启：从磁盘 bots/alpha/session.jsonl 重新水合 SessionHub，新客户端仍可见完整历史
     let llm2 = Arc::new(FixedRepliesLlm::new(vec!["重启后继续服务。"]));
     let (srv2, client2) = start_test_server(&root, llm2).await;
+    client2.start_bot("alpha").await.unwrap();
     let (ev_tx3, mut ev_rx3) = mpsc::unbounded_channel();
     let backend3 = spawn_daemon_backend(client2, ev_tx3);
     let _ = ev_rx3.recv().await;
@@ -624,13 +626,14 @@ async fn native_bot_reviews_show_only_approved_executions() {
     for command in ["echo accepted >> allowed", "echo rejected >> denied"] {
         let args = serde_json::json!({"command": command});
         assert!(matches!(
-            guard.preflight_tool("bot_alpha", &BashTool, &args),
+            guard.preflight_tool("bot_alpha", &BashTool::default(), &args),
             BotPreflightOutcome::QueuedToInbox { .. }
         ));
     }
     let (server, client) =
         start_test_server(&root, Arc::new(FixedRepliesLlm::new(vec!["完成"]))).await;
     let (tx, mut rx) = mpsc::unbounded_channel();
+    client.start_bot("alpha").await.unwrap();
     let backend = spawn_daemon_backend(client, tx);
     backend.send(AcpCommand::LoadSession {
         session_id: "bot_alpha".into(),

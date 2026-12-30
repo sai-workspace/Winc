@@ -22,10 +22,7 @@ use crate::kernel::BuiltinLaunchConfig;
 use crate::kernel::ai::WireApi;
 use crate::kernel::discovery::{DiscoveredModel, DiscoveredProviderResult};
 use crate::model_logos::ModelLogoFetchResult;
-use crate::{
-    WorkerDetailSnapshot, WorkerHostBridge, WorkerRpcRequest, WorkerRuntimeEvent,
-    WorkerRuntimeHandle,
-};
+use crate::{WorkerHostBridge, WorkerRuntimeEvent, WorkerRuntimeHandle};
 use sai_core::WorkerRuntimeConfig;
 
 static SHARED_RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
@@ -140,6 +137,10 @@ pub(crate) struct ManagedBackend {
     pub(crate) spec: ResolvedAcpSpec,
     pub(crate) epoch: u64,
     pub(crate) driver: BackendDriver,
+    /// 是否由共享常驻服务托管（关闭窗口不向服务端发送停止请求）
+    pub(crate) shared: bool,
+    /// 【共享服务】【实例隔离】仅保存本代订阅实际使用的客户端，不根据短编号重新发现服务
+    pub(crate) binding: Option<Arc<OnceLock<sai_client::Client>>>,
 }
 
 /// 运行期多后端并发宿主管理器（维护按规范后端 ID 索引的进程池、当前前台后端与 Winc 唤醒闭包）。
@@ -165,6 +166,8 @@ pub struct AgentHost {
     pub(crate) host_mirror: Option<sai_server::ipc::host_bridge_client::HostBridgeClient>,
     /// 常驻 `daemon` Bot 会话的托管 Worker 增量同步与远端控制状态
     pub(crate) daemon_workers: crate::daemon_workers::DaemonWorkerSyncState,
+    /// 共享服务已就绪会话与按父会话隔离的 Worker 快照缓存
+    pub(crate) shared_state: crate::host_shared::SharedHostState,
 }
 
 impl AgentHost {
@@ -193,6 +196,7 @@ impl AgentHost {
             external_dir_scan_cancel: std::sync::Mutex::new(None),
             host_mirror: None,
             daemon_workers: crate::daemon_workers::DaemonWorkerSyncState::default(),
+            shared_state: crate::host_shared::SharedHostState::default(),
         }
     }
 
@@ -282,7 +286,10 @@ impl AgentHost {
     }
 
     /// 惰性启动统一 `WorkerRuntime`，使其事件流通过宿主通道推送并唤醒 GUI。
-    fn ensure_worker_runtime(&mut self, base_launch: &BuiltinLaunchConfig) -> Result<WorkerRuntimeHandle> {
+    fn ensure_worker_runtime(
+        &mut self,
+        base_launch: &BuiltinLaunchConfig,
+    ) -> Result<WorkerRuntimeHandle> {
         if let Some(existing) = &self.worker_runtime {
             existing.update_launch(base_launch.clone());
             return Ok(existing.clone());
@@ -303,106 +310,6 @@ impl AgentHost {
         });
         self.worker_runtime = Some(handle.clone());
         Ok(handle)
-    }
-
-    /// 返回当前作用域下全部托管 Worker 的轻量只读快照（`daemon` Bot 标签读取守护进程快照，本地标签读取进程内 `WorkerRuntime`）。
-    pub fn worker_snapshots(&self) -> Vec<WorkerDetailSnapshot> {
-        if self.daemon_workers.active_bot_id.is_some() {
-            return self.daemon_workers.snapshots();
-        }
-        self.local_worker_snapshots()
-    }
-
-    /// 返回进程内本地 `WorkerRuntime` 托管快照。
-    pub fn local_worker_snapshots(&self) -> Vec<WorkerDetailSnapshot> {
-        self.worker_runtime
-            .as_ref()
-            .map(WorkerRuntimeHandle::snapshots)
-            .unwrap_or_default()
-    }
-
-    /// 回复指定托管 Worker 挂起的人工权限审批请求（非阻塞，自动按作用域路由至守护进程或本地运行时）。
-    pub fn answer_worker_permission(
-        &self,
-        worker_id: String,
-        rpc_id: serde_json::Value,
-        option_id: Option<String>,
-    ) {
-        if self.try_answer_daemon_worker_permission(worker_id.clone(), option_id.clone()) {
-            return;
-        }
-        if let Some(wr) = &self.worker_runtime {
-            wr.answer_permission(worker_id, rpc_id, option_id);
-        }
-    }
-
-    /// 【宿主桥接】【追加指令】向 parent_session_id 所属的 target 投递 prompt，返回回执编号或目标失效错误
-    pub fn send_worker(
-        &self,
-        parent_session_id: &str,
-        target: String,
-        prompt: String,
-    ) -> Result<u64> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT_SEND: AtomicU64 = AtomicU64::new(1);
-        // 1. 【宿主桥接】【核对归属】禁止在守护进程和本地运行时之间回退到同名 Worker
-        let bot = crate::kernel::personal::extract_bot_id_from_session_key(parent_session_id);
-        if bot.as_deref().map(str::to_ascii_lowercase) != self.daemon_workers.active_bot_id
-            || !self.worker_snapshots().iter().any(|w| {
-                w.summary.worker_id == target
-                    && w.summary.parent_session_id == parent_session_id
-                    && w.summary.is_interactive()
-            })
-        {
-            anyhow::bail!("Worker 已关闭或已切换所属会话");
-        }
-        if prompt.trim().is_empty() {
-            anyhow::bail!("Worker 消息不能为空");
-        }
-        // 2. 【宿主桥接】【分发消息】只等待投递结果，回复经现有快照同步
-        let id = NEXT_SEND.fetch_add(1, Ordering::Relaxed);
-        self.dispatch_worker_action(
-            target.clone(),
-            WorkerRpcRequest::Send {
-                target,
-                prompt,
-                wait: false,
-                timeout_secs: None,
-            },
-            Some(id),
-        )?;
-        Ok(id)
-    }
-
-    /// 【宿主桥接】【合并改动】按 squash 和 keep 选项合并 target 的隔离工作区，结果经事件返回
-    pub fn merge_worker(&self, target: String, squash: bool, keep: bool) {
-        let _ = self.dispatch_worker_action(
-            target.clone(),
-            WorkerRpcRequest::Merge {
-                target,
-                squash,
-                keep,
-            },
-            None,
-        );
-    }
-
-    /// 【宿主桥接】【停止回合】取消 target 当前任务，结果经事件返回
-    pub fn cancel_worker(&self, target: String) {
-        let _ =
-            self.dispatch_worker_action(target.clone(), WorkerRpcRequest::Cancel { target }, None);
-    }
-
-    /// 【宿主桥接】【关闭会话】关闭 target 并清理关联工作区，结果经事件返回
-    pub fn close_worker(&self, target: String) {
-        let _ = self.dispatch_worker_action(
-            target.clone(),
-            WorkerRpcRequest::Close {
-                target: Some(target),
-                all: false,
-            },
-            None,
-        );
     }
 
     /// 获取最近一次启动参数覆盖项只读引用。
@@ -535,10 +442,10 @@ impl AgentHost {
         let wake = self.wake_coalesced_fn();
         let pump_backend = backend_id.clone();
 
-        // 2. 内置内核仅在主线程做 O(1) WorkerRuntime 句柄挂载，将 `HttpLlmClient::new()`（TLS/证书初始化）
-        //    与外置子进程 `Command::spawn` 全部下沉到后台 `spawn_blocking` 线程执行
+        // 2. 普通会话优先接入共享常驻服务；ephemeral 测试与自定义 local worker_bridge 保持本地独立运行
+        let use_shared = !cfg!(test) && !launch.ephemeral && launch.worker_bridge.is_none();
         let mut effective_launch = launch.clone();
-        if resolved.is_builtin && effective_launch.worker_bridge.is_none() {
+        if !use_shared && resolved.is_builtin && effective_launch.worker_bridge.is_none() {
             let wr = self.ensure_worker_runtime(&launch)?;
             effective_launch.worker_bridge = Some(Arc::new(wr) as Arc<dyn WorkerHostBridge>);
         }
@@ -546,47 +453,62 @@ impl AgentHost {
         let spawn_spec = resolved.clone();
         let acp_tx_spawn = acp_tx.clone();
         let acp_tx_err = acp_tx;
+        let binding = use_shared.then(|| Arc::new(OnceLock::new()));
+        let target = binding.clone();
         rt.spawn(async move {
-            let enter_handle = rt_handle.clone();
-            let started = rt_handle
-                .spawn_blocking(move || {
-                    let _enter = enter_handle.enter();
-                    if spawn_spec.is_builtin {
-                        BackendHandle::spawn_builtin(
-                            cwd,
-                            Vec::new(),
-                            effective_launch,
-                            acp_tx_spawn,
-                        )
-                    } else {
-                        BackendHandle::spawn_external_with_env(
-                            spawn_spec.program,
-                            spawn_spec.args,
-                            cwd,
-                            spawn_spec.env,
-                            acp_tx_spawn,
-                        )
-                    }
-                })
-                .await;
+            let started = if let Some(target) = target {
+                crate::host_shared::spawn_shared_backend(
+                    spawn_spec,
+                    &effective_launch,
+                    &cwd,
+                    acp_tx_spawn,
+                    &target,
+                )
+                .await
+            } else {
+                let enter_handle = rt_handle.clone();
+                rt_handle
+                    .spawn_blocking(move || {
+                        let _enter = enter_handle.enter();
+                        if spawn_spec.is_builtin {
+                            BackendHandle::spawn_builtin(
+                                cwd,
+                                Vec::new(),
+                                effective_launch,
+                                acp_tx_spawn,
+                            )
+                        } else {
+                            BackendHandle::spawn_external_with_env(
+                                spawn_spec.program,
+                                spawn_spec.args,
+                                cwd,
+                                spawn_spec.env,
+                                acp_tx_spawn,
+                            )
+                        }
+                    })
+                    .await
+                    .map_err(anyhow::Error::from)
+                    .and_then(|res| res.map_err(|err| anyhow::anyhow!("{err}")))
+            };
             let handle = match started {
-                Ok(Ok(handle)) => handle,
-                Ok(Err(err)) => {
+                Ok(handle) => handle,
+                Err(err) => {
                     let _ = acp_tx_err.send(AcpEvent::Error(format!("启动 Agent 后端失败：{err}")));
                     return;
                 }
-                Err(err) => {
-                    let _ = acp_tx_err.send(AcpEvent::Error(format!("后台启动 Agent 后端异常：{err}")));
-                    return;
-                }
             };
-            while let Some(cmd) = cmd_rx.recv().await {
-                if matches!(cmd, AcpCommand::Shutdown) {
-                    break;
+            if use_shared {
+                crate::host_shared::pump_shared_commands(handle, cmd_rx).await;
+            } else {
+                while let Some(cmd) = cmd_rx.recv().await {
+                    if matches!(cmd, AcpCommand::Shutdown) {
+                        break;
+                    }
+                    handle.send(cmd);
                 }
-                handle.send(cmd);
+                handle.shutdown().await;
             }
-            handle.shutdown().await;
         });
 
         rt.spawn(async move {
@@ -612,6 +534,8 @@ impl AgentHost {
                 spec: resolved.clone(),
                 epoch,
                 driver: BackendDriver::Queued(cmd_tx),
+                shared: use_shared,
+                binding,
             },
         ) {
             prev.driver.shutdown_async(rt);
@@ -672,12 +596,16 @@ impl AgentHost {
         let mut events = Vec::new();
         while let Ok(ev) = self.rx.try_recv() {
             match &ev {
-                AgentHostEvent::Acp { backend, epoch, .. } => {
-                    let alive = self
-                        .backends
-                        .get(backend)
-                        .is_some_and(|entry| entry.epoch == *epoch);
-                    if alive {
+                AgentHostEvent::Acp {
+                    backend,
+                    epoch,
+                    event,
+                } => {
+                    // 【共享服务】【代次核对】先丢弃旧连接事件，再更新会话归属和快照
+                    if let Some(entry) = self.backends.get(backend).filter(|e| e.epoch == *epoch) {
+                        if entry.binding.is_some() {
+                            self.shared_state.record(*epoch, event);
+                        }
                         events.push(ev);
                     }
                 }
@@ -708,6 +636,8 @@ impl AgentHost {
                 spec,
                 epoch,
                 driver: BackendDriver::Recording(tx),
+                shared: false,
+                binding: None,
             },
         );
         self.active_backend = key;

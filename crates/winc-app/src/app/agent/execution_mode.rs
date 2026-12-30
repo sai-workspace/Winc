@@ -106,6 +106,15 @@ impl App {
 
     /// 【Winc Agent】【权限恢复】仅在 backend 的 sid 就绪时恢复内核明确支持的偏好，无返回值。
     pub(super) fn restore_builtin_mode(&self, backend: &str, sid: &str) {
+        // 1. 【共享服务】【保留权限】共享会话权限由服务端/其他入口决定，恢复时不得被本地偏好重设
+        if self
+            .agent
+            .host
+            .as_ref()
+            .is_some_and(|host| host.is_shared_backend(backend) || host.is_shared_session(sid))
+        {
+            return;
+        }
         if self.uses_builtin_mode(backend)
             && let Some(pref) = self.agent.preferred_execution_mode.as_deref()
             && !self.agent.current_mode.eq_ignore_ascii_case(pref)

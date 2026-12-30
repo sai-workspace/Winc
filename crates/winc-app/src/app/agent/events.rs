@@ -9,8 +9,8 @@ mod poll;
 use winc_agent::acp::{AcpCommand, AcpEvent, SessionUpdate};
 use winc_agent::transcript::{QuestionRecord, short_id};
 
-use super::modals::{AgentModal, ElicitationModalState, PermissionModalState};
 use super::App;
+use super::modals::{AgentModal, ElicitationModalState, PermissionModalState};
 use crate::app::Focus;
 
 impl App {
@@ -160,7 +160,10 @@ impl App {
                         slot.async_turn_saw_usage = false;
                         slot.transcript.session_id = Some(session_id.clone());
                         slot.current_mode = current_mode.unwrap_or_default();
-                        super::execution_mode::sync_current(&config_options, &mut slot.current_mode);
+                        super::execution_mode::sync_current(
+                            &config_options,
+                            &mut slot.current_mode,
+                        );
                         slot.config_options = config_options;
                         slot.modes = modes;
                         if let Some(name) = current_model_name {
@@ -293,6 +296,20 @@ impl App {
                 self.agent.host_sessions_by_backend.insert(backend, list);
                 self.rebuild_recent_sessions_from_cache();
             }
+            // 【共享服务】【接管回合】登记服务端在途回合编号，不重新发送输入
+            AcpEvent::TurnJoined {
+                session_id,
+                prompt_id,
+            } => {
+                self.handle_agent_turn_joined(&backend, &session_id, prompt_id);
+            }
+            // 【共享服务】【同步子任务】按父会话隔离更新 Worker 快照与审批
+            AcpEvent::WorkerSnapshots {
+                session_id,
+                workers,
+            } => {
+                self.handle_agent_worker_snapshots(&backend, session_id, workers);
+            }
             AcpEvent::Update { session_id, update } => {
                 // 【临时预览】【会话归属】压缩进度和预测建议均须绑定真实会话，不能进入历史回放
                 let preview = matches!(
@@ -322,14 +339,29 @@ impl App {
                 let matches = |card: &PermissionModalState| {
                     card.req.session_id == session_id && card.req.rpc_id == rpc_id
                 };
-                if is_active_backend && self.agent.permission.as_ref().is_some_and(matches) {
-                    self.agent.permission = None;
+                let matches_form = |form: &ElicitationModalState| {
+                    !form.is_review()
+                        && form.req.session_id == session_id
+                        && form.req.rpc_id == rpc_id
+                };
+                if is_active_backend {
+                    if self.agent.permission.as_ref().is_some_and(matches) {
+                        self.agent.permission = None;
+                    }
+                    if self.agent.elicitation.as_ref().is_some_and(matches_form) {
+                        // 【共享服务】【跨端回答】仅关闭输入，等待工具真实结果更新问答记录
+                        self.clear_agent_elicitation_if_matches(None);
+                    }
                 }
                 if let Some(key) = self.find_parked_tab_key_by_session(&backend, &session_id)
                     && let Some(slot) = self.agent.parallel_sessions.get_mut(&key)
-                    && slot.permission.as_ref().is_some_and(matches)
                 {
-                    slot.permission = None;
+                    if slot.permission.as_ref().is_some_and(matches) {
+                        slot.permission = None;
+                    }
+                    if slot.elicitation.as_ref().is_some_and(matches_form) {
+                        slot.elicitation = None;
+                    }
                 }
                 self.sync_worker_questions();
             }
@@ -402,9 +434,12 @@ impl App {
                 self.agent.async_turn_saw_usage = false;
                 let model_label = self.turn_done_model_label();
                 self.agent.transcript.clear_compaction_preview();
-                self.agent
-                    .transcript
-                    .finish_prompt_turn(prompt_id, &model_label, &stop_reason, usage.as_ref());
+                self.agent.transcript.finish_prompt_turn(
+                    prompt_id,
+                    &model_label,
+                    &stop_reason,
+                    usage.as_ref(),
+                );
                 self.agent.context_requests = self.agent.context_requests.saturating_add(1);
                 let cur_used = self.agent.transcript.context_used;
                 let cur_window = self.agent.transcript.context_window;
@@ -458,8 +493,7 @@ impl App {
                     super::execution_mode::sync_current(&opts, &mut self.agent.current_mode);
                     self.agent.config_options = opts;
                     self.apply_agent_preferred_settings();
-                } else if let Some(slot_key) =
-                    self.find_latest_parked_tab_key_for_backend(&backend)
+                } else if let Some(slot_key) = self.find_latest_parked_tab_key_for_backend(&backend)
                     && let Some(slot) = self.agent.parallel_sessions.get_mut(&slot_key)
                 {
                     super::execution_mode::sync_current(&opts, &mut slot.current_mode);
@@ -589,10 +623,8 @@ impl App {
                                 pending.images,
                                 pending.image_chips,
                             );
-                            self.agent.push_toast(
-                                "已切换分支并发送新消息（原分支保留在 /tree）",
-                                false,
-                            );
+                            self.agent
+                                .push_toast("已切换分支并发送新消息（原分支保留在 /tree）", false);
                         } else {
                             let toast_msg = match nav.target_leaf_id.as_deref() {
                                 Some(leaf) => format!("已切换至分支节点 #{}", short_id(leaf)),
@@ -666,8 +698,7 @@ impl App {
                     self.agent.push_toast(reason.clone(), true);
                 } else {
                     let badge = winc_agent::backend_display_badge(&backend);
-                    self.agent
-                        .push_toast(format!("[{badge}] {reason}"), true);
+                    self.agent.push_toast(format!("[{badge}] {reason}"), true);
                 }
                 for slot in self.agent.parallel_sessions.values_mut() {
                     if winc_agent::canonical_backend_id(&slot.backend) == backend {

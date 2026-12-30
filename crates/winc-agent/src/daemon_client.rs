@@ -1,11 +1,8 @@
-//! 【Winc Agent】【本机常驻 Daemon Bot 控制客户端】通过 `~/.config/sai-agent/remote/server.lock`
-//! 探测并操作本机运行中的 `sai daemon`（支持无感拉起 `sai daemon --no-tunnel --loopback-only`），
-//! 为 Winc GUI 提供 Bot 实时在线状态查询、单 Bot 上线/下线以及 Worker 脱离互转接口。
+//! 【Winc Agent】【本机常驻服务 Bot 控制客户端】通过共享服务的 BotService 兼容接口
+//! 探测并操作本机运行中的 Bot，为 Winc GUI 提供实时在线状态查询、单 Bot 上线/下线以及
+//! Worker 脱离互转接口。
 
-use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -14,7 +11,6 @@ use sai_core::kernel::BuiltinLaunchConfig;
 use sai_core::kernel::personal::BotRoleMode;
 use sai_server::ipc::attach::AttachClient;
 use sai_server::personal::bot_actor::BotRuntimeStatus;
-use sai_server::{SaiServerConfig, SaiServerHandle};
 use tokio::time::timeout;
 
 #[cfg(test)]
@@ -22,48 +18,18 @@ mod tests;
 
 use crate::host::runtime;
 
-/// 当宿主机未独立安装 `sai` 可执行文件时，Winc 内嵌启动的本机回环常驻网关实例（供无 `sai` 环境兜底）。
-static EMBEDDED_SERVER: OnceLock<Mutex<Option<SaiServerHandle>>> = OnceLock::new();
-
-/// 按优先级定位本机 `sai` 可执行文件，避免桌面启动器未包含 `~/.local/bin` 导致拉起守护进程失败：
+/// 按优先级定位本机共享服务可执行文件：
 /// 1. 环境变量 `SAI_BIN` 显式路径；
-/// 2. 与当前 `winc` 可执行文件同目录的 `sai` / `sai.exe`；
-/// 3. 默认用户安装目录（`~/.local/bin/sai` 或 `%LOCALAPPDATA%\sai\sai.exe`）；
-/// 4. 回退 `PATH` 中的 `sai`。
+/// 2. 当前 Winc 可执行程序自身（由入口支持 `app-server serve` 子进程，无需安装全局 `sai`）。
 pub fn resolve_sai_binary() -> PathBuf {
-    let bin_name = if cfg!(windows) { "sai.exe" } else { "sai" };
     if let Some(raw) = std::env::var_os("SAI_BIN") {
         let p = PathBuf::from(raw);
         if p.is_file() {
             return p;
         }
     }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let sibling = dir.join(bin_name);
-        if sibling.is_file() {
-            return sibling;
-        }
-    }
-    #[cfg(not(windows))]
-    if let Some(home) = std::env::var_os("HOME") {
-        let local_bin = PathBuf::from(home)
-            .join(".local")
-            .join("bin")
-            .join(bin_name);
-        if local_bin.is_file() {
-            return local_bin;
-        }
-    }
-    #[cfg(windows)]
-    if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
-        let candidate = PathBuf::from(local_app).join("sai").join(bin_name);
-        if candidate.is_file() {
-            return candidate;
-        }
-    }
-    PathBuf::from(bin_name)
+    std::env::current_exe()
+        .unwrap_or_else(|_| PathBuf::from(if cfg!(windows) { "sai.exe" } else { "sai" }))
 }
 
 /// 守护进程返回的单个 Bot 实时运行态投影。
@@ -156,63 +122,27 @@ pub fn probe_daemon_sessions() -> Option<Vec<SessionSummary>> {
     })
 }
 
-/// 确保本机 `sai daemon`（或无 `sai` 安装时的 Winc 内嵌回环网关）运行并返回已验活的 [`AttachClient`]。
+/// 确保本机共享服务进程运行并返回兼容 BotService 的已验活 [`AttachClient`]。
 ///
 /// 参数:
-/// - `cwd`: 若需新拉起守护进程时使用的默认工作区目录
-/// - `launch`: 兜底内嵌网关时继承的内置内核配置
+/// - `cwd`: 若需拉起共享服务时使用的默认工作区目录
+/// - `launch`: 保持调用方签名的启动配置，共享进程由自身管理
 ///
 /// 返回:
-/// - 已通过 `/health` 校验的本机 [`AttachClient`]
+/// - 共享进程提供的本机 [`AttachClient`]
 pub(crate) async fn ensure_daemon_attach_client_async(
     cwd: PathBuf,
-    launch: BuiltinLaunchConfig,
+    _launch: BuiltinLaunchConfig,
 ) -> Result<AttachClient> {
-    // 1. 优先复用本机运行中的 sai daemon 或既有网关实例
-    if let Ok(client) = AttachClient::discover(None).await {
-        return Ok(client);
-    }
-
-    // 2. 尝试以独立后台进程拉起 `sai daemon --no-tunnel --loopback-only`（关闭 Winc 后后台仍持续在线）
-    let sai_bin = resolve_sai_binary();
-    let mut cmd = Command::new(&sai_bin);
-    cmd.args(["daemon", "--no-tunnel", "--loopback-only"])
-        .arg("--cwd")
-        .arg(&cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if cmd.spawn().is_ok() {
-        for _ in 0..48 {
-            tokio::time::sleep(Duration::from_millis(125)).await;
-            if let Ok(client) = AttachClient::discover(None).await {
-                return Ok(client);
-            }
-        }
-    }
-
-    // 3. 宿主机未安装 `sai` 时，在 Winc 进程内启动本机回环 `SaiServerHandle`（写 `server.lock` 仍可与后续 `sai` 互通）
-    let cfg = SaiServerConfig {
-        host_kind: "winc-embedded".to_owned(),
-        bind_addr: IpAddr::V4(Ipv4Addr::LOCALHOST),
-        port: 0,
-        enable_lan_relocate: false,
-        write_lock_file: true,
-        default_cwd: cwd,
-        default_backend: "builtin".to_owned(),
-        launch,
-        ..SaiServerConfig::default()
-    };
-    let handle = SaiServerHandle::start(cfg)
+    // 1. 【共享服务】【确保进程】先确保共享常驻后端可用（复用或按当前程序拉起）
+    let bin = resolve_sai_binary();
+    let _ = sai_client::Client::ensure(&bin, &cwd)
         .await
-        .context("拉起本机 sai daemon 失败，且启动 Winc 内嵌常驻网关失败")?;
-    let slot = EMBEDDED_SERVER.get_or_init(|| Mutex::new(None));
-    if let Ok(mut guard) = slot.lock() {
-        *guard = Some(handle);
-    }
+        .context("确保本机共享 Agent 服务失败")?;
+    // 2. 【共享服务】【发现接口】通过共享服务提供的 server.lock 找到 BotService 兼容连接
     AttachClient::discover(None)
         .await
-        .context("连接 Winc 内嵌常驻网关失败")
+        .context("连接本机共享服务 Bot 接口失败")
 }
 
 /// 【Winc Agent】【启动 Bot】传入 bot_id，复用聊天页面的服务发现和启动流程，返回会话标识。

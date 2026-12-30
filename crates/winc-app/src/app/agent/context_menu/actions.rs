@@ -567,9 +567,10 @@ impl App {
                         .managed_workers
                         .get(idx)
                         .map(|w| w.summary.worker_id.clone())
+                    && let Some(parent) = self.active_worker_parent_session_id()
                     && let Some(host) = &self.agent.host
                 {
-                    host.cancel_worker(wid);
+                    host.cancel_worker(&parent, wid);
                     self.request_redraw();
                 }
             }
@@ -580,9 +581,10 @@ impl App {
                         .managed_workers
                         .get(idx)
                         .map(|w| w.summary.worker_id.clone())
+                    && let Some(parent) = self.active_worker_parent_session_id()
                     && let Some(host) = &self.agent.host
                 {
-                    host.close_worker(wid);
+                    host.close_worker(&parent, wid);
                     self.request_redraw();
                 }
             }

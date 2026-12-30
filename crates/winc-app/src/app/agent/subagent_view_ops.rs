@@ -40,42 +40,43 @@ impl App {
             ChildViewHit::StopWorker => {
                 if let Some(ChildAgentViewSource::Worker { worker_id, .. }) =
                     self.agent.child_view.as_ref().map(|v| &v.source)
+                    && let Some(parent) = self.active_worker_parent_session_id()
                     && let Some(host) = &self.agent.host
                 {
-                    host.cancel_worker(worker_id.clone());
+                    host.cancel_worker(&parent, worker_id.clone());
                     self.request_redraw();
                 }
             }
             ChildViewHit::MergeWorker(squash) => {
                 if let Some(ChildAgentViewSource::Worker { worker_id, .. }) =
                     self.agent.child_view.as_ref().map(|v| &v.source)
+                    && let Some(parent) = self.active_worker_parent_session_id()
                     && let Some(host) = &self.agent.host
                 {
-                    host.merge_worker(worker_id.clone(), squash, false);
+                    host.merge_worker(&parent, worker_id.clone(), squash, false);
                     self.agent
                         .push_toast("正在合并 Worker Worktree 变更...", false);
                     self.request_redraw();
                 }
             }
             ChildViewHit::OpenWorktreeInIde => {
-                let wt_info = self
-                    .agent
-                    .child_view
-                    .as_ref()
-                    .and_then(|v| match &v.source {
-                        ChildAgentViewSource::Worker { worker_id, .. } => self
-                            .agent
-                            .managed_workers
-                            .iter()
-                            .find(|w| w.summary.worker_id == *worker_id)
-                            .and_then(|w| {
-                                w.summary
-                                    .worktree_path
-                                    .as_deref()
-                                    .map(|p| (w.summary.name.clone(), std::path::PathBuf::from(p)))
-                            }),
-                        _ => None,
-                    });
+                let wt_info =
+                    self.agent
+                        .child_view
+                        .as_ref()
+                        .and_then(|v| match &v.source {
+                            ChildAgentViewSource::Worker { worker_id, .. } => self
+                                .agent
+                                .managed_workers
+                                .iter()
+                                .find(|w| w.summary.worker_id == *worker_id)
+                                .and_then(|w| {
+                                    w.summary.worktree_path.as_deref().map(|p| {
+                                        (w.summary.name.clone(), std::path::PathBuf::from(p))
+                                    })
+                                }),
+                            _ => None,
+                        });
                 if let Some((w_name, wt_path)) = wt_info {
                     #[allow(
                         clippy::disallowed_methods,
@@ -85,7 +86,10 @@ impl App {
                     if exists {
                         self.open_folder_now(&wt_path);
                         self.agent.push_toast(
-                            format!("已接管 Worker `{w_name}` 的隔离 Worktree: {}", wt_path.display()),
+                            format!(
+                                "已接管 Worker `{w_name}` 的隔离 Worktree: {}",
+                                wt_path.display()
+                            ),
                             false,
                         );
                     } else {
@@ -128,11 +132,13 @@ impl App {
             self.request_redraw();
             return;
         };
-        match host.send_worker(
-            &worker.parent_session_id,
-            worker.worker_id.clone(),
-            prompt.clone(),
-        ) {
+        let parent = if host.is_shared_backend(&self.active_agent_backend_id()) {
+            self.active_worker_parent_session_id()
+                .unwrap_or_else(|| worker.parent_session_id.clone())
+        } else {
+            worker.parent_session_id.clone()
+        };
+        match host.send_worker(&parent, worker.worker_id.clone(), prompt.clone()) {
             Ok(id) => {
                 self.track_child_send(id, prompt);
                 if let Some(view) = &mut self.agent.child_view {
