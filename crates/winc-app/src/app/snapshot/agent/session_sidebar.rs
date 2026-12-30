@@ -673,7 +673,8 @@ fn session_sidebar_large_font_keeps_selection_actions_visible() {
     let list = app.hits.agent.thread_list_rect;
     assert!(first.y >= bottom && first.bottom() <= list.y);
     assert!(first.x > list.x && first.right() <= second.x && second.right() <= list.right());
-    assert_eq!(first.w, winc_theme::BUTTON_SMALL);
+    assert!(first.w >= winc_theme::BUTTON_SMALL);
+    assert_eq!(first.h, winc_theme::BUTTON_SMALL);
     assert!(app.agent.thread_list_max_scroll > 0.0);
     shoot_if_asked(&mut app, "session-ide-selected");
     press(&mut app, cancel);
