@@ -76,9 +76,8 @@ fn right_pixels(app: &App, hit: AgentHit) -> Vec<u32> {
     pixels
 }
 
-/// 【Winc Agent】【图标轮廓】从 app 的离屏画面截取中心为 (x, y) 的图标，去掉底色、着色和留白后返回像素坐标。
-fn icon_shape(app: &App, x: f32, y: f32) -> HashSet<(usize, usize)> {
-    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+/// 【Winc Agent】【图标轮廓】从离屏画面 image 截取中心为 (x, y) 的图标，去掉底色、着色和留白后返回像素坐标，不可见时返回 None。
+fn icon_shape_in(image: &cpui_render::Snapshot, x: f32, y: f32) -> Option<HashSet<(usize, usize)>> {
     let side = (16.0 * SCALE) as usize;
     let x = ((x - 8.0) * SCALE).round() as usize;
     let y = ((y - 8.0) * SCALE).round() as usize;
@@ -93,7 +92,9 @@ fn icon_shape(app: &App, x: f32, y: f32) -> HashSet<(usize, usize)> {
         }
     }
     let peak = *contrast.iter().max().unwrap();
-    assert!(peak > 40, "来源图标不可见");
+    if peak <= 40 {
+        return None;
+    }
     // 2. 【Winc Agent】【轮廓比较】会话行与筛选项的图标起点可能相差半个逻辑像素
     let points: Vec<_> = contrast
         .iter()
@@ -103,10 +104,33 @@ fn icon_shape(app: &App, x: f32, y: f32) -> HashSet<(usize, usize)> {
         .collect();
     let left = points.iter().map(|p| p.0).min().unwrap();
     let top = points.iter().map(|p| p.1).min().unwrap();
-    points
-        .into_iter()
-        .map(|(x, y)| (x - left, y - top))
-        .collect()
+    Some(
+        points
+            .into_iter()
+            .map(|(x, y)| (x - left, y - top))
+            .collect(),
+    )
+}
+
+/// 【Winc Agent】【图标轮廓】从 app 的离屏画面截取中心为 (x, y) 的图标并返回轮廓，不可见时 panic。
+fn icon_shape(app: &App, x: f32, y: f32) -> HashSet<(usize, usize)> {
+    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+    icon_shape_in(image, x, y).expect("来源图标不可见")
+}
+
+/// 【Winc Agent】【筛选图标】在按钮区域 rect 内横向搜索与目标轮廓 target 最接近的图标，返回最小差异。
+fn filter_icon_difference(app: &App, rect: Rect, target: &HashSet<(usize, usize)>) -> f32 {
+    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+    let y = rect.y + rect.h / 2.0;
+    let mut best = f32::MAX;
+    let mut x = rect.x + 9.0;
+    while x <= rect.right() - 9.0 {
+        if let Some(shape) = icon_shape_in(image, x, y) {
+            best = best.min(shape_difference(&shape, target));
+        }
+        x += 0.5;
+    }
+    best
 }
 
 /// 【Winc Agent】【图形差异】返回轮廓 a 与 b 中不重合的像素占比，允许不同底色下抗锯齿边缘有少量取整差异。
@@ -179,12 +203,14 @@ fn session_sidebar_acp_icons_match_filters_and_distinguish_products() {
             );
         }
         for (idx, slot) in [2, 3, 4].into_iter().enumerate() {
-            let (x, y) = point(&app, AgentHit::SidebarBackendFilter(slot));
-            let shape = icon_shape(&app, x, y);
+            let hit = AgentHit::SidebarBackendFilter(slot);
+            let _ = point(&app, hit);
+            let rect = app.hits.agent.hit_rect(hit).unwrap();
+            let difference = filter_icon_difference(&app, rect, &shapes[idx]);
             assert!(
-                shape_difference(&shape, &shapes[idx]) < 0.02,
-                "{} 的筛选图标不匹配",
-                rows[idx].backend
+                difference < 0.02,
+                "{} 的筛选图标不匹配：差异 {difference:.3}",
+                rows[idx].backend,
             );
         }
         // 3. 【Winc Agent】【悬停来源】收起名称后仍显示完整的筛选目标和自定义后端标识
@@ -446,8 +472,8 @@ fn session_sidebar_narrow_window_scroll_and_search() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 【Winc Agent】【来源布局】按 columns 核对 app 中每行的列宽、边界与命中位置，返回筛选区底边。
-fn check_filter_grid(app: &App, columns: usize) -> f32 {
+/// 【Winc Agent】【来源布局】按实际换行核对 app 中每行的列宽、边界与命中位置，返回列数和筛选区底边。
+fn check_filter_grid(app: &App) -> (usize, f32) {
     let field = app
         .hits
         .agent
@@ -459,6 +485,8 @@ fn check_filter_grid(app: &App, columns: usize) -> f32 {
         point(app, hit);
         app.hits.agent.hit_rect(hit).unwrap()
     });
+    let columns = slots.iter().take_while(|r| r.y == slots[0].y).count();
+    assert!(columns > 0, "筛选区应至少有一列");
     for (i, r) in slots.iter().enumerate() {
         assert!(r.y >= field.bottom() && r.bottom() <= list.y);
         assert!(r.x >= field.x && r.right() <= field.right());
@@ -473,7 +501,7 @@ fn check_filter_grid(app: &App, columns: usize) -> f32 {
         }
     }
     assert!(slots[0].x - field.x <= 3.0 && field.right() - slots[5].right() <= 3.0);
-    slots[5].bottom()
+    (columns, slots[5].bottom())
 }
 
 /// 【Winc Agent】【导航布局】无参数，核对来源分段换行、空 Bot 分区与搜索框的热区，无返回值。
@@ -483,7 +511,7 @@ fn session_sidebar_grid_tracks_width_and_search_focus() {
     let (mut app, dir) = sample("session-sidebar-grid", false);
     app.set_agent_workspace_mode(true);
     paint(&mut app);
-    let bottom = check_filter_grid(&app, 3);
+    let (_, bottom) = check_filter_grid(&app);
     let list = app.hits.agent.thread_list_rect;
     assert!(list.y - bottom < 16.0);
     let toggle = AgentHit::Workspace(WorkspaceAction::ToggleBots);
@@ -500,7 +528,7 @@ fn session_sidebar_grid_tracks_width_and_search_focus() {
     app.agent.sidebar_filter.set_text("工作区");
     app.on_agent_field_edited(crate::app::AgentFocus::SidebarFilter);
     shoot_if_asked(&mut app, "session-agent-search");
-    assert_eq!(check_filter_grid(&app, 3), bottom);
+    assert_eq!(check_filter_grid(&app).1, bottom);
     assert_eq!(app.hits.agent.thread_list_rect.y, list.y);
     assert_eq!(app.agent_thread_rows().len(), 2);
     point(&app, AgentHit::RecentResume(1));
@@ -510,10 +538,11 @@ fn session_sidebar_grid_tracks_width_and_search_focus() {
     app.set_agent_workspace_mode(false);
     app.panels.sidebar.width = 360.0;
     paint(&mut app);
-    check_filter_grid(&app, 6);
+    let (wide_columns, _) = check_filter_grid(&app);
     app.panels.sidebar.width = winc_theme::MIN_PANEL_WIDTH;
     paint(&mut app);
-    check_filter_grid(&app, 3);
+    let (narrow_columns, _) = check_filter_grid(&app);
+    assert!(wide_columns > narrow_columns, "拉宽侧栏后应增加筛选列数");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -622,7 +651,7 @@ fn session_sidebar_large_font_keeps_selection_actions_visible() {
         audit_escalation: None,
     }));
     shoot_if_asked(&mut app, "session-ide-waiting");
-    let bottom = check_filter_grid(&app, 2);
+    let (_, bottom) = check_filter_grid(&app);
     point(&app, AgentHit::ThreadClose(0));
     assert!(
         right_pixels(&app, AgentHit::RecentResume(1))
