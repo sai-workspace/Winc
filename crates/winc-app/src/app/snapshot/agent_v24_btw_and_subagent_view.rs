@@ -66,6 +66,7 @@ fn rich_worker_snapshot(worker_id: &str, name: &str, busy: bool) -> WorkerDetail
             diff_stat: None,
             exit_reason: None,
             artifact_path: None,
+            progress: None,
             last_reply: Some("子代理已完成校验".into()),
             last_error: None,
         },

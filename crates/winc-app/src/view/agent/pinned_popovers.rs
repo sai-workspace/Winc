@@ -90,7 +90,12 @@ pub(super) fn draw_hud_popover(
 
     let card_w = 336.0_f32.min((timeline_rect.w - 24.0).max(180.0));
     let row_h = if tab == 2 { 26.0 } else { 24.0 };
-    let card_h = (32.0 + row_count as f32 * row_h + 8.0).min((timeline_rect.h - 52.0).max(80.0));
+    let max_h = (timeline_rect.h - 52.0).max(80.0);
+    let base_h = 40.0 + row_count as f32 * row_h;
+    // 【Winc Agent】【协作进度】空间紧张时优先保留原有任务数和详情入口
+    let extra = worker_items.iter().take(row_count).filter(|r| r.note.is_some()).count();
+    let notes = ((max_h - base_h) / 18.0).max(0.0) as usize;
+    let card_h = (base_h + extra.min(notes) as f32 * 18.0).min(max_h);
     let card_x = popover_card_x(timeline_rect, bar, card_w);
     let card_y = (bar.bottom() + 6.0).round();
     let card = Rect::new(card_x, card_y, card_w, card_h);
@@ -174,15 +179,19 @@ pub(super) fn draw_hud_popover(
     }
 
     // Worker / 子代理 / 后台命令 / 并行后台线程列表
+    let mut remaining = notes;
     for item in worker_items.iter().take(8) {
-        if y + row_h > card.bottom() - 4.0 {
+        let note = item.note.as_deref().filter(|_| remaining > 0);
+        let height = if note.is_some() { row_h + 18.0 } else { row_h };
+        if y + height > card.bottom() - 4.0 {
             break;
         }
-        let row = Rect::new(card.x + 6.0, y, card.w - 12.0, row_h - 2.0);
+        let full = Rect::new(card.x + 6.0, y, card.w - 12.0, height - 2.0);
+        let row = Rect::new(full.x, full.y, full.w, row_h - 2.0);
         let cy = row.y + row.h / 2.0;
         let hov = item.hit.is_some_and(|h| hover == Some(h));
         if hov {
-            frame.rect_clipped(row, RADIUS_ROW, p.hover, card);
+            frame.rect_clipped(full, RADIUS_ROW, p.hover, card);
         }
         agent_icons::subagent_nodes(frame, (row.x + 10.0, cy), p.accent, card);
 
@@ -225,7 +234,9 @@ pub(super) fn draw_hud_popover(
             right_x -= 12.0;
         }
         if !item.badge.is_empty() {
-            let bw = ui::measure_pill_w(app, frame, &item.badge);
+            let limit = (right_x - row.x - 78.0).max(32.0);
+            let badge = truncate_end(frame, &item.badge, app.fonts.ui_small, limit - 14.0);
+            let bw = ui::measure_pill_w(app, frame, &badge);
             let (bg, bd, fg) = if item.urgent {
                 (
                     ui::tinted_surface(p.popup_bg, p.warning, 0.16),
@@ -235,7 +246,7 @@ pub(super) fn draw_hud_popover(
             } else {
                 (ui::soft_surface(p), Some(ui::soft_divider(p)), p.text_dim)
             };
-            ui::draw_pill_badge(app, frame, right_x - bw, cy, &item.badge, bg, bd, fg, card);
+            ui::draw_pill_badge(app, frame, right_x - bw, cy, &badge, bg, bd, fg, card);
             right_x -= bw + 6.0;
         }
         let max_w = (right_x - (row.x + 22.0)).max(24.0);
@@ -245,13 +256,20 @@ pub(super) fn draw_hud_popover(
         } else {
             ui_text_small(frame, app, row.x + 22.0, row, &txt, p.text, card);
         }
+        if let Some(note) = note {
+            remaining -= 1;
+            let line = Rect::new(row.x + 22.0, row.bottom() - 1.0, row.w - 28.0, 18.0);
+            let shown = truncate_end(frame, note, app.fonts.ui_small, line.w);
+            let ink = if item.urgent { p.warning } else { p.text_muted };
+            ui_text_small(frame, app, line.x, line, &shown, ink, card);
+        }
         if let Some(hit) = item.hit {
-            app.hits.agent.push(row.intersect(timeline_rect), hit);
+            app.hits.agent.push(full.intersect(timeline_rect), hit);
         }
         if let Some((vr, vhit)) = view_pill_rect {
             app.hits.agent.push(vr.intersect(timeline_rect), vhit);
         }
-        y += row_h;
+        y += height;
     }
 }
 
@@ -276,7 +294,21 @@ fn draw_goal_popover(
     let obj_lines = wrap_text_lines(frame, goal.objective.trim(), app.fonts.ui_small, card_w - 24.0);
     let visible_obj = obj_lines.len().clamp(1, 3);
     let has_budget = goal.token_budget.is_some_and(|b| b > 0);
-    let card_h = (34.0 + visible_obj as f32 * 17.0 + if has_budget { 34.0 } else { 22.0 } + 40.0)
+    let wake = if goal.status == ThreadGoalStatus::Sleeping {
+        goal.wake_at.map(|at| {
+            let (_, month, day, hour, minute, _) = crate::system::local_time_at(at.div_euclid(1000));
+            format!("预计唤醒  {month:02}-{day:02} {hour:02}:{minute:02}（本地时间）")
+        })
+    } else {
+        None
+    };
+    let reason = goal.wake_reason.as_deref().filter(|s| {
+        goal.status == ThreadGoalStatus::Sleeping && !s.trim().is_empty()
+    });
+    let sleep_rows = [wake.as_deref(), reason];
+    let rows_h = sleep_rows.iter().flatten().count() as f32 * 18.0;
+    let reserve = if has_budget { 74.0 } else { 62.0 };
+    let card_h = (35.0 + visible_obj as f32 * 17.0 + rows_h + reserve)
         .min((timeline_rect.h - 48.0).max(110.0));
     let card_x = popover_card_x(timeline_rect, bar, card_w);
     let card_y = (bar.bottom() + 6.0).round();
@@ -322,6 +354,16 @@ fn draw_goal_popover(
         let row = Rect::new(card.x + 12.0, y, card.w - 24.0, 17.0);
         ui_text_small(frame, app, row.x, row, line, p.text, card);
         y += 17.0;
+    }
+
+    for text in sleep_rows.into_iter().flatten() {
+        if y + 18.0 > card.bottom() - reserve {
+            break;
+        }
+        let row = Rect::new(card.x + 12.0, y, card.w - 24.0, 18.0);
+        let shown = truncate_end(frame, text, app.fonts.ui_small, row.w);
+        ui_text_small(frame, app, row.x, row, &shown, p.text_muted, card);
+        y += 18.0;
     }
 
     // 3. 用量统计与可选预算进度条
@@ -413,6 +455,7 @@ fn draw_goal_popover(
 struct LiveWorkerRow {
     label: String,
     badge: String,
+    note: Option<String>,
     urgent: bool,
     animated: bool,
     hit: Option<AgentHit>,
@@ -431,7 +474,10 @@ fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
                 "starting" => "启动中",
                 "running" => "运行中",
                 "waiting_permission" => "待审批",
-                "completed" | "idle" => "已完成",
+                "completed" => "已完成",
+                "idle" => "空闲",
+                "blocked" => "已阻塞",
+                "disconnected" => "连接中断",
                 "cancelled" => "已取消",
                 "error" => "失败",
                 other => other,
@@ -449,7 +495,8 @@ fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
         out.push(LiveWorkerRow {
             label,
             badge: format!("{status_lbl} · {backend_lbl}{files_suffix}"),
-            urgent: w.pending_permission.is_some(),
+            note: w.summary.progress.clone(),
+            urgent: w.pending_permission.is_some() || w.summary.status == "waiting_permission",
             animated: w.busy && w.pending_permission.is_none(),
             hit: Some(AgentHit::ChildView(ChildViewHit::OpenWorker(idx))),
             view_hit: Some(AgentHit::WorkerDetailOpen(idx)),
@@ -469,6 +516,7 @@ fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
         let open_hit = AgentHit::ChildView(ChildViewHit::OpenSubagent(agent.entry_id));
         out.push(LiveWorkerRow {
             label: agent.headline_styled(winc_agent::transcript::ToolLabelStyle::Zh),
+            note: None,
             badge: if running {
                 "子代理".into()
             } else {
@@ -487,6 +535,7 @@ fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
     for task in app.agent.background.running_tasks() {
         out.push(LiveWorkerRow {
             label: task.label.clone(),
+            note: None,
             badge: format!("后台 {}", format_duration(task.elapsed())),
             urgent: false,
             animated: true,
@@ -510,6 +559,7 @@ fn collect_live_workers(app: &App) -> Vec<LiveWorkerRow> {
             };
             out.push(LiveWorkerRow {
                 label: tab.title,
+                note: None,
                 badge,
                 urgent: waiting,
                 animated: !waiting,

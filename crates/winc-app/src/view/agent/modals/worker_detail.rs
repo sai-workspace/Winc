@@ -129,10 +129,28 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     // 3. 组装并绘制可滚实时对话/工具动态流
     let text_w = (stream_r.w - 24.0 - SCROLLBAR_THUMB).max(80.0);
     let mut rows: Vec<(String, Color)> = Vec::new();
+    // 【Winc Agent】【进度与阻塞】显示内核快照，不从自由文本推测授权或任务完成状态
+    let mut add = |label: &str, text: &str, ink| {
+        let safe = winc_agent::kernel::personal::redact_secrets(text);
+        let content = format!("{label}   {}", safe.split_whitespace().collect::<Vec<_>>().join(" "));
+        for line in wrap_text_lines(frame, &content, app.fonts.ui_small, text_w).iter() {
+            rows.push((line.clone(), ink));
+        }
+    };
+    if let Some(progress) = &snap.summary.progress {
+        add("计划进度", progress, p.accent);
+    }
+    if let Some(request) = &snap.pending_permission {
+        add("等待审批", &request.title, p.warning);
+    } else if let Some(error) = &snap.summary.last_error {
+        add("未完成原因", error, p.error);
+    } else if snap.recent_lines.is_empty() && let Some(reply) = &snap.summary.last_reply {
+        add("最近回复", reply, p.text);
+    }
     if let Some(stat) = snap.summary.diff_stat.as_deref().filter(|s| !s.is_empty()) {
         rows.push((format!("[Worktree 变更] {stat}"), p.git_added));
     }
-    if snap.recent_lines.is_empty() {
+    if snap.recent_lines.is_empty() && rows.is_empty() {
         rows.push((
             if snap.busy {
                 "Worker 正在初始化并等待首轮响应...".to_owned()
@@ -347,7 +365,10 @@ fn worker_status_meta(p: &Palette, status: &str, has_perm: bool) -> (&'static st
         "starting" => ("启动中", p.accent),
         "running" => ("运行中", p.accent),
         "waiting_permission" => ("等待审批", p.warning),
-        "completed" | "idle" => ("已完成", p.git_added),
+        "completed" => ("已完成", p.git_added),
+        "idle" => ("空闲", p.text_muted),
+        "blocked" => ("已阻塞", p.warning),
+        "disconnected" => ("连接中断", p.error),
         "cancelled" => ("已取消", p.text_dim),
         "error" => ("失败", p.error),
         _ => ("就绪", p.text_muted),

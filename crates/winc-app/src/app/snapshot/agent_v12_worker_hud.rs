@@ -43,6 +43,7 @@ fn sample_workers() -> Vec<WorkerDetailSnapshot> {
             diff_stat: None,
             exit_reason: None,
             artifact_path: None,
+            progress: Some("1/3 核对检查结果".into()),
             last_reply: None,
             last_error: None,
         },
@@ -113,6 +114,7 @@ fn sample_workers() -> Vec<WorkerDetailSnapshot> {
             diff_stat: Some("2 files changed, 48 insertions(+), 6 deletions(-)".into()),
             exit_reason: Some("completed".into()),
             artifact_path: None,
+            progress: Some("3/3".into()),
             last_reply: Some("已完成隔离 Worktree 改动并通过单元测试。".into()),
             last_error: None,
         },
@@ -165,6 +167,16 @@ fn worker_hud_and_detail_modal_cover_approval_and_worktree_merge() {
     );
     paint(&mut app);
 
+    shoot_if_asked(&mut app, "worker-hud-progress");
+    let with_progress = app.hits.agent.pinned_hud_card.unwrap().h;
+    for worker in &mut app.agent.managed_workers {
+        worker.summary.progress = None;
+    }
+    paint(&mut app);
+    assert!(app.hits.agent.pinned_hud_card.unwrap().h < with_progress);
+    app.agent.managed_workers = sample_workers();
+    paint(&mut app);
+
     let row0 = app
         .hits
         .agent
@@ -177,7 +189,7 @@ fn worker_hud_and_detail_modal_cover_approval_and_worktree_merge() {
 
     // 2. 点击第 0 项打开待审批 Worker 详情卡，验证停止按钮可见
     click(&mut app, (row0.x + row0.w / 2.0, row0.y + row0.h / 2.0));
-    paint(&mut app);
+    shoot_if_asked(&mut app, "worker-detail-progress");
     assert!(matches!(app.agent.modal, Some(AgentModal::WorkerDetail(_))));
     assert!(app.hits.agent.hit_rect(AgentHit::WorkerCancel).is_some());
     assert!(app.hits.agent.hit_rect(AgentHit::WorkerClose).is_some());
@@ -199,6 +211,42 @@ fn worker_hud_and_detail_modal_cover_approval_and_worktree_merge() {
     dark_app.handle_agent_worker_event(WorkerRuntimeEvent::SnapshotsChanged(sample_workers()));
     paint(&mut dark_app);
     assert!(dark_app.hits.agent.hit_rect(AgentHit::ElicitationOption(0)).is_some());
+}
+
+/// 【Winc Agent】【休眠目标】无参数，验证仅休眠时预留唤醒说明，暂停和终止入口保持可用。
+#[test]
+fn sleeping_goal_shows_wake_context_without_losing_controls() {
+    use winc_agent::acp::{ThreadGoal, ThreadGoalStatus};
+
+    let dir = sample_folder("agent-goal-wake");
+    let mut app = app_with(&dir, true);
+    app.agent.open = true;
+    app.agent.maximized = true;
+    app.agent.activated = true;
+    app.agent.transcript.session_id = Some("sess-main".into());
+    app.agent.transcript.push_user("跟进构建结果".into(), Vec::new());
+    app.agent.current_goal = Some(ThreadGoal {
+        goal_id: "follow-build".into(),
+        objective: "等待持续集成完成后检查构建报告".into(),
+        status: ThreadGoalStatus::Sleeping,
+        token_budget: Some(20_000),
+        tokens_used: 4300,
+        time_used_seconds: 25,
+        created_at: 0,
+        updated_at: 0,
+        wake_at: Some(1_800_000_000_000),
+        wake_reason: Some("等待下一次构建结果".into()),
+    });
+    app.agent.pinned_hud_tab = Some(3);
+    shoot_if_asked(&mut app, "sleeping-goal");
+    let sleeping = app.hits.agent.pinned_hud_card.unwrap();
+    for hit in [AgentHit::GoalPause, AgentHit::GoalStop] {
+        let r = app.hits.agent.hit_rect(hit).unwrap();
+        assert!(r.bottom() <= sleeping.bottom());
+    }
+    app.agent.current_goal.as_mut().unwrap().status = ThreadGoalStatus::Active;
+    paint(&mut app);
+    assert!(app.hits.agent.pinned_hud_card.unwrap().h < sleeping.h);
 }
 
 #[test]

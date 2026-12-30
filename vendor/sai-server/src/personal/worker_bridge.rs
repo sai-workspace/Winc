@@ -323,6 +323,7 @@ impl UnifiedWorkerBridge {
 
     fn adopted_to_summary(&self, a: &AdoptedSession) -> WorkerSummary {
         let detail = self.hub.inspect_live_session_detail(&a.session_id);
+        let progress = detail.as_ref().and_then(|d| d.progress.clone());
         let (status, model, live_reply, tool_calls_count) = match detail {
             Some(d) => {
                 let mapped = match d.activity.as_str() {
@@ -366,6 +367,7 @@ impl UnifiedWorkerBridge {
             diff_stat: None,
             exit_reason: None,
             artifact_path: None,
+            progress,
             last_reply: a.last_reply.clone().or(live_reply),
             last_error: None,
         }

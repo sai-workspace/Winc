@@ -269,6 +269,7 @@ impl SessionRegistryBridge for HubSessionBridgeAdapter {
             };
         };
         let detail = self.hub.inspect_live_session_detail(&target_sid);
+        let progress = detail.as_ref().and_then(|d| d.progress.clone());
         let (initial_status, initial_model, initial_reply, initial_user_prompt, initial_perm) =
             match detail {
                 Some(d) => {
@@ -604,6 +605,7 @@ impl SessionRegistryBridge for HubSessionBridgeAdapter {
                 diff_stat: None,
                 exit_reason: None,
                 artifact_path: None,
+                progress,
                 last_reply: initial_reply,
                 last_error: None,
             })),

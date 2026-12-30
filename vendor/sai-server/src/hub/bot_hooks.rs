@@ -11,6 +11,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use sai_core::acp::{AcpEvent, ConfigOption, PermissionRequest, SessionUpdate};
+use sai_core::kernel::personal::coordinator::plan_progress;
 use sai_core::transcript::{EntryKind, Transcript};
 use sai_core::worker::LiveSessionBrief;
 use sai_core::worker::runtime::DetachedWorkerTransfer;
@@ -37,6 +38,7 @@ pub struct LiveSessionDetail {
     pub activity: String,
     pub model: Option<String>,
     pub latest_reply: Option<String>,
+    pub progress: Option<String>,
     pub latest_user_prompt: Option<String>,
     pub pending_permission_id: Option<String>,
     pub tool_calls_count: usize,
@@ -348,6 +350,7 @@ impl SessionHub {
             activity: sess.activity_label().to_owned(),
             model: sess.current_model.clone(),
             latest_reply: sess.latest_reply_text(),
+            progress: plan_progress(&sess.transcript.latest_plan),
             latest_user_prompt: sess.latest_user_prompt_text(),
             pending_permission_id,
             tool_calls_count,
@@ -377,6 +380,7 @@ impl SessionHub {
                 activity: sess.activity_label().to_owned(),
                 model: sess.current_model.clone(),
                 latest_reply: sess.latest_reply_text(),
+                progress: plan_progress(&sess.transcript.latest_plan),
                 latest_user_prompt: sess.latest_user_prompt_text(),
                 pending_permission_id,
                 tool_calls_count,

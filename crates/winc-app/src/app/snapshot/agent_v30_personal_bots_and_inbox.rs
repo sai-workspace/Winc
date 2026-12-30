@@ -214,6 +214,7 @@ fn worker_worktree_one_click_ide_handoff_opens_isolated_folder() {
         tool_calls_count: 2,
         changed_files: vec!["main.rs".into()],
         diff_stat: Some("1 file changed".into()),
+        progress: None,
         last_reply: Some("已完成修复".into()),
         artifact_path: None,
         exit_reason: None,

@@ -340,6 +340,7 @@ async fn bot_supervisor_reconciles_crash_orphans_and_switches_session_worker() {
                 diff_stat: None,
                 exit_reason: None,
                 artifact_path: None,
+                progress: None,
                 last_reply: None,
                 last_error: None,
             }
