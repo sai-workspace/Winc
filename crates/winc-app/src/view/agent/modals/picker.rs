@@ -431,7 +431,7 @@ fn preferred_popover_width(picker: &AgentPickerState) -> f32 {
         AgentPickerKind::Effort => 216.0,
         AgentPickerKind::Width => 190.0,
         AgentPickerKind::Mode => 272.0,
-        AgentPickerKind::Backend => 316.0,
+        AgentPickerKind::Backend | AgentPickerKind::Prediction => 316.0,
         AgentPickerKind::Workspace => 316.0,
         AgentPickerKind::Session => 340.0,
     }
@@ -450,6 +450,7 @@ fn compact_picker_title(kind: AgentPickerKind, raw_title: &str) -> &str {
     match kind {
         AgentPickerKind::Width => "显示宽度",
         AgentPickerKind::Effort => "思考深度",
+        AgentPickerKind::Prediction => "输入预测模型",
         AgentPickerKind::Mode => "权限模式",
         AgentPickerKind::Backend => "执行后端",
         AgentPickerKind::Session => t!("agent-session-switch"),
@@ -462,6 +463,7 @@ fn search_placeholder(kind: AgentPickerKind) -> &'static str {
     match kind {
         AgentPickerKind::Session => "搜索历史对话…",
         AgentPickerKind::Workspace => "搜索工作区…",
+        AgentPickerKind::Prediction => "搜索模型或供应商…",
         _ => "过滤选项…",
     }
 }
@@ -515,7 +517,7 @@ fn compute_popover_rect(app: &App, kind: AgentPickerKind, card_w: f32, card_h: f
                 (win.x + (win.w - card_w) / 2.0, win.bottom() - card_h - 84.0)
             }
         }
-        AgentPickerKind::Backend => {
+        AgentPickerKind::Backend | AgentPickerKind::Prediction => {
             if let Some(anchor) = app.hits.agent.hit_rect(AgentHit::ComposerPickModel) {
                 (anchor.right() - card_w, anchor.y - card_h - 8.0)
             } else if let Some(c) = composer {

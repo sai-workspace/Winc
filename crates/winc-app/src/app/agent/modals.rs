@@ -44,6 +44,7 @@ impl PermissionModalState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AgentPickerKind {
     Width,
+    Prediction,
     Effort,
     Mode,
     Backend,
@@ -311,10 +312,16 @@ impl App {
     /// 打开指定类别的 Agent 通用下拉选择器（思考深度、模式、后端、会话历史、宽度等）。
     pub(crate) fn open_agent_picker(&mut self, kind: AgentPickerKind) {
         // 【Winc Agent】【会话菜单】已有标签和历史缓存足够展示列表，避免启动默认后端覆盖当前会话来源
-        if kind != AgentPickerKind::Session {
+        if !matches!(kind, AgentPickerKind::Session | AgentPickerKind::Prediction) {
             self.ensure_agent_started();
         }
         let (title, items): (String, Vec<AgentPickerItem>) = match kind {
+            AgentPickerKind::Prediction => {
+                let Some(items) = self.agent_prediction_items() else {
+                    return;
+                };
+                ("输入预测模型".into(), items)
+            }
             AgentPickerKind::Width => {
                 use winc_agent::prefs::DisplayWidth::{Full, Narrow, Wide};
                 let items = [Narrow, Wide, Full].into_iter().map(|width| AgentPickerItem {
@@ -418,6 +425,7 @@ impl App {
             }
             match picker.kind {
                 AgentPickerKind::Width => self.set_agent_width(&item.id),
+                AgentPickerKind::Prediction => self.handle_agent_prediction_command(&item.id),
                 AgentPickerKind::Effort => {
                     self.apply_agent_config_option("thought_level", &item.id);
                 }

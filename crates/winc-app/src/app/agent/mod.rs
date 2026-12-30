@@ -51,6 +51,7 @@ mod path_links_cache;
 mod path_links_parse;
 pub mod personal_panel;
 pub mod pointer;
+mod prediction;
 pub mod prompt_config_panel;
 pub mod scroll_fx;
 mod session_delete;
@@ -624,6 +625,7 @@ impl App {
         };
         BuiltinLaunchConfig {
             compaction_reports: true,
+            input_predictions: true,
             fallback_instruction_file: self.agent.prefs.instruction_file.as_ref().map(PathBuf::from),
             models_path: storage.models_path,
             sessions_dir: storage.sessions_dir,

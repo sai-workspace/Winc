@@ -120,6 +120,7 @@ impl App {
             )
         };
         self.agent.attached_contexts.retain(|c| c.label != label);
+        self.agent.transcript.dismiss_prediction();
         self.agent.attached_contexts.push(AttachedContext {
             label,
             line_range: lines,

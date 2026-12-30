@@ -200,7 +200,6 @@ pub(super) fn draw_composer(
         &pasted_labels,
         &app.agent.composer_committed_atoms,
     );
-    let mut composer = std::mem::take(&mut app.agent.composer);
     let total_lines = wrap.lines();
     let area = Rect::new(card.x + TEXT_INSET, y, area_w, area_h);
     let ph_raw = if app.agent.child_view.is_some() {
@@ -212,7 +211,24 @@ pub(super) fn draw_composer(
     } else {
         "有问题尽管问，@ 或 /"
     };
-    let ph = truncate_end(frame, ph_raw, app.fonts.ui, (area.w - 4.0).max(20.0));
+    // 1. 【输入预测】【绘制预览】给按键提示预留宽度，仅裁剪显示内容，不改动输入框和光标
+    let width = (area.w - 4.0).max(20.0);
+    let ph = if let Some(text) = app.visible_agent_prediction() {
+        let hint = if !focused || width < 72.0 {
+            ""
+        } else if width < 180.0 {
+            "   Tab"
+        } else {
+            "   Tab 接受"
+        };
+        let room = width - frame.measure(cpui_render::Font::ui(app.fonts.ui), hint);
+        let mut preview = truncate_end(frame, text, app.fonts.ui, room).into_owned();
+        preview.push_str(hint);
+        std::borrow::Cow::Owned(preview)
+    } else {
+        truncate_end(frame, ph_raw, app.fonts.ui, width)
+    };
+    let mut composer = std::mem::take(&mut app.agent.composer);
     let caret = draw_area_field_highlighted(
         app,
         frame,

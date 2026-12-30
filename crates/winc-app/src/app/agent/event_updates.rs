@@ -37,6 +37,9 @@ impl App {
     /// - `update`: ACP 会话增量更新载荷
     pub(super) fn handle_foreground_agent_update(&mut self, update: SessionUpdate) {
         match update {
+            SessionUpdate::InputPrediction { prompt_id, text } => {
+                self.receive_agent_prediction(prompt_id, text);
+            }
             SessionUpdate::UserMessageChunk {
                 text,
                 images,
@@ -330,8 +333,20 @@ impl App {
         let Some(slot) = self.agent.parallel_sessions.get_mut(&slot_key) else {
             return;
         };
-        slot.last_activity = Instant::now();
+        if !matches!(update, SessionUpdate::InputPrediction { .. }) {
+            slot.last_activity = Instant::now();
+        }
         match update {
+            SessionUpdate::InputPrediction { prompt_id, text } => {
+                if !slot.busy
+                    && !slot.connecting
+                    && slot.async_turn_last_event.is_none()
+                    && slot.active_bot.is_none()
+                    && slot.prompt_queue.is_empty()
+                {
+                    slot.transcript.receive_prediction(prompt_id, text);
+                }
+            }
             SessionUpdate::UserMessageChunk {
                 text,
                 images,
@@ -615,7 +630,7 @@ impl App {
         slot.async_turn_last_event = None;
         slot.async_turn_saw_usage = false;
         slot.transcript
-            .finish_turn(&model_label, stop_reason, usage);
+            .finish_prompt_turn(prompt_id, &model_label, stop_reason, usage);
         slot.background.on_prompt_finished(stop_reason);
         slot.context_requests = slot.context_requests.saturating_add(1);
         let cur_used = slot.transcript.context_used;

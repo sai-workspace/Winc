@@ -21,7 +21,18 @@ impl App {
     /// - `ev`: ACP 协议事件载荷
     pub(in crate::app) fn handle_agent_acp_event(&mut self, backend: &str, ev: AcpEvent) {
         let backend = winc_agent::canonical_backend_id(backend);
-        self.mirror_agent_acp_event(&backend, &ev);
+        // 1. 【输入预测】【限定来源】临时建议只回到本地输入框，不镜像到守护进程或参与历史回放
+        if let AcpEvent::Update {
+            update: SessionUpdate::InputPrediction { .. },
+            ..
+        } = &ev
+        {
+            if backend != "builtin" {
+                return;
+            }
+        } else {
+            self.mirror_agent_acp_event(&backend, &ev);
+        }
         let is_active_backend = self.active_agent_backend_id() == backend;
 
         match ev {
@@ -283,8 +294,12 @@ impl App {
                 self.rebuild_recent_sessions_from_cache();
             }
             AcpEvent::Update { session_id, update } => {
-                // 【上下文压缩】【会话归属】候选必须绑定真实会话，不接收空会话或恢复过程中的进度
-                let preview = matches!(update, SessionUpdate::CompactionProgress { .. });
+                // 【临时预览】【会话归属】压缩进度和预测建议均须绑定真实会话，不能进入历史回放
+                let preview = matches!(
+                    update,
+                    SessionUpdate::CompactionProgress { .. }
+                        | SessionUpdate::InputPrediction { .. }
+                );
                 if session_id.is_empty()
                     && (preview || matches!(update, SessionUpdate::CompactionReport(_)))
                 {
@@ -389,7 +404,7 @@ impl App {
                 self.agent.transcript.clear_compaction_preview();
                 self.agent
                     .transcript
-                    .finish_turn(&model_label, &stop_reason, usage.as_ref());
+                    .finish_prompt_turn(prompt_id, &model_label, &stop_reason, usage.as_ref());
                 self.agent.context_requests = self.agent.context_requests.saturating_add(1);
                 let cur_used = self.agent.transcript.context_used;
                 let cur_window = self.agent.transcript.context_window;
@@ -646,6 +661,7 @@ impl App {
                     self.agent.permission = None;
                     self.agent.elicitation = None;
                     self.agent.transcript.clear_compaction_preview();
+                    self.agent.transcript.dismiss_prediction();
                     self.agent.transcript.push_notice(reason.clone(), true);
                     self.agent.push_toast(reason.clone(), true);
                 } else {
@@ -663,6 +679,7 @@ impl App {
                         slot.permission = None;
                         slot.elicitation = None;
                         slot.transcript.clear_compaction_preview();
+                        slot.transcript.dismiss_prediction();
                         slot.transcript.push_notice(reason.clone(), true);
                     }
                 }

@@ -29,6 +29,7 @@ impl App {
                 self.agent.push_toast("已开启新会话线程", false);
             }
             "/connect" => self.open_agent_connect_wizard(),
+            "/predict" => self.handle_agent_prediction_command(rest),
             "/width" if rest.is_empty() => self.open_agent_picker(AgentPickerKind::Width),
             "/width" => self.set_agent_width(rest),
             "/bg-tools" | "/bg" if rest.is_empty() => self.background_agent_tools(),
@@ -129,7 +130,7 @@ impl App {
             }
             "/help" => {
                 self.agent.transcript.push_notice(
-                    "快捷键：Ctrl/Cmd+L 开关面板 · Ctrl/Cmd+K 内联编辑 · Shift+Enter 插话引导 · /bg-tools 转后台 · /connect 接入模型 · /tree 分支历史 · /goal 长程目标",
+                    "快捷键：Ctrl/Cmd+L 开关面板 · Ctrl/Cmd+K 内联编辑 · Shift+Enter 插话引导 · /bg-tools 转后台 · /connect 接入模型 · /predict 输入预测（Tab 接受，Esc 收起） · /tree 分支历史 · /goal 长程目标",
                     false,
                 );
             }

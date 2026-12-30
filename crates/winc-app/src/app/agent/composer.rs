@@ -13,6 +13,9 @@ use super::{AgentModal, App, Focus, QueuedPrompt};
 impl App {
     /// 当输入框文字、光标变化时同步原子占位文本/缩略图并刷新三触发（`/`、`#`、`@`）补全菜单。
     pub(crate) fn on_agent_composer_changed(&mut self) {
+        if self.agent.child_view.is_none() && !self.agent.composer.text().is_empty() {
+            self.agent.transcript.dismiss_prediction();
+        }
         self.sync_composer_atoms_and_images();
         self.refresh_agent_completion();
         self.request_redraw();
@@ -308,6 +311,7 @@ impl App {
             },
             super::AgentFocus::Composer => match &event.logical_key {
                 Key::Named(NamedKey::Escape) if self.exit_child_agent_view() => {}
+                Key::Named(NamedKey::Escape) if self.dismiss_agent_prediction() => {}
                 Key::Named(NamedKey::Escape) => {
                     if !self.dismiss_agent_completion() {
                         if self.agent.busy {
@@ -343,6 +347,7 @@ impl App {
                 Key::Named(NamedKey::Tab) if self.agent.completion_menu.is_some() => {
                     self.accept_agent_completion();
                 }
+                Key::Named(NamedKey::Tab) if self.accept_agent_prediction() => {}
                 Key::Named(NamedKey::Enter) => {
                     self.agent_composer_enter(shift || alt);
                 }
