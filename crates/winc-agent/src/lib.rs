@@ -22,6 +22,7 @@ mod host_tasks;
 pub mod image_bridge;
 pub mod model_logos;
 pub mod provider_store;
+pub mod schedule;
 pub mod session_delete;
 pub mod session_scan;
 

@@ -292,6 +292,8 @@ impl SaiServerHandle {
             personal_tick,
             personal_ev_tx,
         );
+        // 【Winc Agent】【执行归属】内嵌聊天服务只通知待办，不用进程默认目录抢先认领未选择的 Bot 计划
+        let dispatch_due = config.host_kind != "winc-embedded";
         let personal_executor = crate::personal::executor::AutomationExecutor::new(
             config.llm_override.clone(),
             config.launch.clone(),
@@ -303,7 +305,7 @@ impl SaiServerHandle {
             let mut last_pushed_id: Option<String> = None;
             while let Some(ev) = personal_ev_rx.recv().await {
                 match ev {
-                    PersonalRuntimeEvent::DueAutomation(due) => {
+                    PersonalRuntimeEvent::DueAutomation(due) if dispatch_due => {
                         personal_executor.dispatch_due(
                             Arc::clone(&personal_for_ev),
                             due,

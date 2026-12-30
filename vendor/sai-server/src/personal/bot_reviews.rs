@@ -116,7 +116,8 @@ impl BotReviews {
                     .ok();
                 let rows: Vec<_> = rows
                     .into_iter()
-                    .filter(|(item, _)| !item.is_worker_review())
+                    // 【Winc Agent】【审批归属】自动化审批只能由原目录的计划执行器认领，不能借用常驻聊天会话
+                    .filter(|(item, action)| !item.is_worker_review() && item.routine_id.is_none() && action.routine.is_none())
                     .filter(|(_, action)| cwd.as_ref() == Some(&action.cwd))
                     .collect();
                 // 2. 同步跨端状态，关闭已处理或过期的卡片
