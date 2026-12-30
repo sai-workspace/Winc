@@ -137,7 +137,18 @@ pub(super) fn draw_rail(app: &mut App, frame: &mut Frame<'_>, rail: Rect) -> Rec
                     agent_icons::status_dot(frame, (r.right() - 5.0, r.y + 5.0), 2.8, p.warning, r);
                 }
             }
-            Action::Schedule => icons::stroke(frame, icons::Icon::Calendar, at, ink, r),
+            Action::Schedule => {
+                icons::stroke(frame, icons::Icon::Calendar, at, ink, r);
+                if !app.agent.schedule_jobs.is_empty() {
+                    agent_icons::status_dot(
+                        frame,
+                        (r.right() - 5.0, r.y + 5.0),
+                        2.8,
+                        p.git_added,
+                        r,
+                    );
+                }
+            }
             Action::ManageBots => agent_icons::bot(frame, at, ink, r),
             Action::Usage => agent_icons::usage_chart(frame, at, ink, r),
             Action::Settings => icons::gear(frame, at, ink, r),

@@ -40,6 +40,10 @@ impl PersonalHubModalState {
     /// 【Winc Agent】【路由】切换子页后清空局部编辑状态，无参数和返回值。
     pub(super) fn reset_page(&mut self) {
         self.profile = ProfilePage::default();
+        self.run_form = None;
+        self.show_reports = false;
+        self.report_open = None;
+        self.review_id = None;
         self.field = None;
         self.draft = PlanDraft::default();
         self.expanded = None;
@@ -168,6 +172,7 @@ impl App {
                 }
             }
             H::Expand(i) => {
+                st.review_id = None;
                 st.confirm = None;
                 st.field = None;
                 st.create_focused = false;
@@ -175,6 +180,7 @@ impl App {
                 st.expanded = (st.expanded != Some(i)).then_some(i);
             }
             H::Cancel => {
+                st.review_id = None;
                 st.confirm = None;
                 st.field = None;
                 st.draft = PlanDraft::default();

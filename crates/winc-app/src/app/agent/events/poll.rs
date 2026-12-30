@@ -9,6 +9,7 @@ impl App {
         self.receive_bot_overview();
         self.receive_agent_usage();
         self.receive_hub_runtime();
+        self.receive_schedule_events();
         let Some(host) = &self.agent.host else {
             return;
         };

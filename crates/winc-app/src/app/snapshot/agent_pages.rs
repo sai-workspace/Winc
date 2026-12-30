@@ -1,5 +1,7 @@
 //! 【Winc Agent】【页面回归】用隔离档案验证工作区实际点击与数据持久化。
 
+mod schedule;
+
 use super::*;
 use crate::app::agent::{
     AgentFocus, AgentHit, AgentModal,
@@ -9,8 +11,8 @@ use crate::app::agent::{
     },
     workspace_mode::WorkspaceAction as W,
 };
-use winc_layout::Setting;
 use winc_agent::kernel::personal::{BotConfig, BotStore};
+use winc_layout::Setting;
 
 /// 【Winc Agent】【页面测试】按名称 name 创建隔离窗口，dark 指定暗色，返回窗口和仓储。
 fn fixture(name: &str, dark: bool) -> (App, BotStore) {

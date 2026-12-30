@@ -3,25 +3,28 @@
 mod bots;
 mod controls;
 mod editor;
+mod execution;
 mod inbox;
 mod profile;
+mod reports;
 mod schedules;
 mod settings;
 
 use crate::app::agent::personal_panel::{
-    HubAction as A, HubField as Field, HubLink, PersonalHit as Hit, PersonalHubModalState as State,
-    PersonalHubTab as Tab, PlanAction as Plan, Preference as Pref, Section as S, SettingKey,
-    Switch, bot_mode_label_zh, bot_role_label_zh,
+    Frequency, HubAction as A, HubField as Field, HubLink, PersonalHit as Hit,
+    PersonalHubModalState as State, PersonalHubTab as Tab, PlanAction as Plan, Preference as Pref,
+    ReviewAction as Review, RunAction as Run, Section as S, SettingKey, Switch, bot_mode_label_zh,
+    bot_role_label_zh,
 };
 use crate::app::agent::{AgentFocus, AgentHit, AgentModal};
 use crate::app::{App, Focus, Hover};
 use crate::field::TextField;
-use winc_theme::Palette;
 use crate::view::agent::ui;
 use crate::view::{
     ButtonRole, draw_action_button, draw_bar_field, truncate_end, ui_text, ui_text_small,
 };
 use cpui_render::{Color, Font, Frame, Rect};
+use winc_theme::Palette;
 
 /// 【Winc Agent】【功能页面】将 app 当前页绘制到 frame 的 card，兼容设置内嵌和独立弹窗，无返回值。
 pub(in crate::view::agent) fn draw(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
@@ -35,7 +38,7 @@ pub(in crate::view::agent) fn draw(app: &mut App, frame: &mut Frame<'_>, card: R
     let (title, hint) = match st.active_tab {
         Tab::Bots => ("Bot 管理", "管理常驻助手、工作区权限和启动方式"),
         Tab::Inbox => ("待处理", "查看审批内容、回答问题和处理建议"),
-        Tab::Schedule => ("自动化", "设置例行任务，查看下次执行时间"),
+        Tab::Schedule => ("自动化", "管理计划、本地执行和回执 · 时间均为 UTC"),
         Tab::Settings => ("设置", "调整输入、编辑器和工作区行为"),
     };
     let detail = st.active_tab == Tab::Bots && st.profile_index().is_some();
@@ -111,7 +114,24 @@ pub(in crate::view::agent) fn draw(app: &mut App, frame: &mut Frame<'_>, card: R
             pane.y += 10.0;
         }
     }
-    let footer = if st.status_note.is_some() { 32.0 } else { 0.0 };
+    // 【Winc Agent】【状态提示】短消息在底部换行，长错误进入滚动区，防止窄窗口截断原目录或审批结果
+    let note = st.status_note.as_ref().map(|(text, error)| {
+        let lines = crate::view::agent::markdown::wrap_text_lines(
+            pane.frame,
+            text,
+            pane.app.fonts.ui_small,
+            (body.w - 4.0).max(1.0),
+        );
+        (lines, if *error { p.error } else { p.git_added })
+    });
+    let footer = note.as_ref().map_or(0.0, |(lines, _)| {
+        let h = 11.0 + 21.0 * lines.len() as f32;
+        if h <= ((body.bottom() - pane.y) / 3.0).min(74.0) {
+            h
+        } else {
+            0.0
+        }
+    });
     let viewport = Rect::new(
         body.x,
         pane.y,
@@ -132,6 +152,12 @@ pub(in crate::view::agent) fn draw(app: &mut App, frame: &mut Frame<'_>, card: R
             ),
             y,
         };
+        if footer == 0.0
+            && let Some((text, error)) = &st.status_note
+        {
+            list.wrapped(text, if *error { p.error } else { p.git_added });
+            list.y += 6.0;
+        }
         match st.active_tab {
             Tab::Bots if detail => profile::draw(&mut list, &mut st),
             Tab::Bots => bots::draw(&mut list, &mut st),
@@ -156,13 +182,14 @@ pub(in crate::view::agent) fn draw(app: &mut App, frame: &mut Frame<'_>, card: R
         36.0,
         body,
     );
-    if let Some((note, error)) = &st.status_note {
-        pane.label(
-            Rect::new(body.x, viewport.bottom() + 4.0, body.w, 26.0),
-            note,
-            if *error { p.error } else { p.git_added },
-            true,
-        );
+    if let Some((lines, ink)) = note
+        && footer > 0.0
+    {
+        pane.y = viewport.bottom() + 5.0;
+        for line in lines.iter() {
+            let r = pane.row(21.0);
+            ui_text_small(pane.frame, pane.app, r.x, r, line, ink, body);
+        }
     }
     pane.app.agent.modal = Some(AgentModal::PersonalHub(st));
 }
@@ -211,6 +238,22 @@ impl Pane<'_, '_> {
     fn caption(&mut self, text: &str) {
         let r = self.row(22.0);
         self.label(r, text, self.p.text_muted, true);
+    }
+
+    /// 【Winc Agent】【多行详情】按实际字宽换行绘制 text，使用 ink 着色，保留原有分行和可滚动高度。
+    fn wrapped(&mut self, text: &str, ink: Color) {
+        let lines = crate::view::agent::markdown::wrap_text_lines(
+            self.frame,
+            text,
+            self.app.fonts.ui_small,
+            (self.clip.w - 4.0).max(1.0),
+        );
+        for line in lines.iter() {
+            let r = self.row(21.0);
+            if r.bottom() > self.clip.y && r.y < self.clip.bottom() {
+                ui_text_small(self.frame, self.app, r.x, r, line, ink, self.clip);
+            }
+        }
     }
 
     /// 【Winc Agent】【标题】绘制 text 为区块标题，无返回值。

@@ -140,6 +140,7 @@ windows-sys = { workspace = true, features = [
 arboard = { workspace = true, features = ["image-data"] }
 
 [dev-dependencies]
+winc-agent = { workspace = true, features = ["test-support"] }
 winc-backend = { workspace = true, features = ["test-support"] }
 winc-editor = { workspace = true, features = ["test-support"] }
 winc-search.workspace = true

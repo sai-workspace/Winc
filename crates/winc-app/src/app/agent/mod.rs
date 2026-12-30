@@ -382,6 +382,7 @@ pub struct AgentState {
     pub(crate) settings_subpage: Option<SettingsAgentSubpage>,
     /// 缓存的全局 `Needs You` 待处理条目数量（用于顶栏轻量徽标展示）。
     pub(crate) personal_inbox_pending: usize,
+    pub(crate) schedule_jobs: HashMap<String, winc_agent::schedule::ScheduleJob>,
     /// 当前对话绑定的活跃 Personal Bot（`(id, name)`，`None` 表示普通交互会话）。
     pub(crate) active_bot: Option<(String, String)>,
     /// 待在 `SessionReady` 后补发的 `__bind_bot__` 标识。
@@ -538,6 +539,7 @@ impl Default for AgentState {
             turn_touched_workspace: false,
             settings_subpage: None,
             personal_inbox_pending: 0,
+            schedule_jobs: HashMap::new(),
             active_bot: None,
             pending_bot_bind: None,
             sidebar_bots: Vec::new(),

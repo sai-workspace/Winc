@@ -1,4 +1,4 @@
-//! 【Winc Agent】【自动化】编辑 Bot 档案中的计划，共用守护进程调度器。
+//! 【Winc Agent】【自动化】编辑 Bot 档案中的计划，使用内核调度规则。
 
 use super::*;
 use winc_agent::kernel::personal::{AutomationKind, AutomationSpec, ScheduleSpec};
@@ -9,6 +9,9 @@ pub enum PlanAction {
     Cancel,
     Owner(usize),
     Weekdays(bool),
+    Interval,
+    Once,
+    CatchUp,
     Save,
     Edit(usize, usize),
     Toggle(usize, usize),
@@ -25,7 +28,78 @@ pub(crate) struct PlanDraft {
     pub(crate) title: TextField,
     pub(crate) prompt: TextField,
     pub(crate) time: TextField,
-    pub(crate) weekdays: bool,
+    pub(crate) frequency: Frequency,
+    pub(crate) catch_up: bool,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Frequency {
+    #[default]
+    Daily,
+    Weekdays,
+    Interval,
+    Once,
+}
+
+impl PlanDraft {
+    /// 【Winc Agent】【周期切换】设定频率 frequency；每天和工作日共用时刻，跨格式切换时不误用另一种时间值。
+    fn frequency(&mut self, frequency: Frequency) {
+        if self.frequency == frequency {
+            return;
+        }
+        match frequency {
+            Frequency::Interval => self.time.set_text("60"),
+            Frequency::Once => self.time.set_text(""),
+            _ if matches!(self.frequency, Frequency::Once | Frequency::Interval) => {
+                self.time.set_text("09:00")
+            }
+            _ => {}
+        }
+        self.frequency = frequency;
+    }
+
+    /// 【Winc Agent】【解析计划】读取当前周期和时间，返回内核触发规则或用户可修正的错误。
+    fn schedule(&self) -> Result<ScheduleSpec, &'static str> {
+        let raw = self.time.text().trim();
+        match self.frequency {
+            Frequency::Daily | Frequency::Weekdays => {
+                let (hour, minute) = raw
+                    .split_once(':')
+                    .filter(|(h, m)| {
+                        (1..=2).contains(&h.len())
+                            && m.len() == 2
+                            && h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit())
+                    })
+                    .and_then(|(h, m)| Some((h.parse::<u8>().ok()?, m.parse::<u8>().ok()?)))
+                    .filter(|&(h, m)| h < 24 && m < 60)
+                    .ok_or("请填写有效时间，例如 09:30")?;
+                Ok(ScheduleSpec::DailyAt {
+                    hour,
+                    minute,
+                    weekdays_only: self.frequency == Frequency::Weekdays,
+                })
+            }
+            Frequency::Interval => {
+                let minutes = raw
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|n| *n >= 5)
+                    .ok_or("间隔至少为 5 分钟，请填写整数")?;
+                Ok(ScheduleSpec::IntervalMinutes { minutes })
+            }
+            Frequency::Once => {
+                let invalid = "请填写有效的 UTC 日期与时间，例如 2027-01-15 09:30";
+                let (date, time) = raw.split_once(' ').ok_or(invalid)?;
+                let time = if time.len() == 5 {
+                    format!("{time}:00")
+                } else {
+                    time.into()
+                };
+                let at = format!("{date}T{time}Z").parse().map_err(|_| invalid)?;
+                Ok(ScheduleSpec::WakeAt { at })
+            }
+        }
+    }
 }
 
 impl PersonalHubModalState {
@@ -40,6 +114,7 @@ impl PersonalHubModalState {
                 };
                 let mut draft = PlanDraft {
                     open: true,
+                    catch_up: true,
                     owner: bot.config.id.clone(),
                     ..Default::default()
                 };
@@ -51,20 +126,36 @@ impl PersonalHubModalState {
                     let Some(item) = bot.config.automations.get(j) else {
                         return;
                     };
-                    let ScheduleSpec::DailyAt {
-                        hour,
-                        minute,
-                        weekdays_only,
-                    } = item.schedule
-                    else {
-                        return;
-                    };
+                    match &item.schedule {
+                        ScheduleSpec::DailyAt {
+                            hour,
+                            minute,
+                            weekdays_only,
+                        } => {
+                            draft.frequency = if *weekdays_only {
+                                Frequency::Weekdays
+                            } else {
+                                Frequency::Daily
+                            };
+                            draft.time.set_text(&format!("{hour:02}:{minute:02}"));
+                        }
+                        ScheduleSpec::IntervalMinutes { minutes } => {
+                            draft.frequency = Frequency::Interval;
+                            draft.time.set_text(&minutes.to_string());
+                        }
+                        ScheduleSpec::WakeAt { at } => {
+                            draft.frequency = Frequency::Once;
+                            draft
+                                .time
+                                .set_text(&at.format("%Y-%m-%d %H:%M:%S%.f").to_string());
+                        }
+                        ScheduleSpec::Event { .. } => return,
+                    }
+                    draft.catch_up = item.catch_up_on_wake;
                     draft.owner = bot.config.id.clone();
                     draft.editing = Some(item.id.clone());
                     draft.title.set_text(&item.title);
                     draft.prompt.set_text(&item.prompt);
-                    draft.time.set_text(&format!("{hour:02}:{minute:02}"));
-                    draft.weekdays = weekdays_only;
                 }
                 self.draft = draft;
                 self.field = Some(HubField::Title);
@@ -78,7 +169,14 @@ impl PersonalHubModalState {
                     self.draft.owner = bot.config.id.clone();
                 }
             }
-            P::Weekdays(value) => self.draft.weekdays = value,
+            P::Weekdays(value) => self.draft.frequency(if value {
+                Frequency::Weekdays
+            } else {
+                Frequency::Daily
+            }),
+            P::Interval => self.draft.frequency(Frequency::Interval),
+            P::Once => self.draft.frequency(Frequency::Once),
+            P::CatchUp => self.draft.catch_up = !self.draft.catch_up,
             P::Cancel => self.finish_plan(),
             P::Save => self.save_plan(),
             P::LookAround(i) | P::Upkeep(i) | P::Toggle(i, _) | P::Remove(i, _) => {
@@ -145,26 +243,12 @@ impl PersonalHubModalState {
             self.status_note = Some(("填写任务指令和不超过 96 字的名称".into(), true));
             return;
         }
-        let Some((hour, minute)) = draft
-            .time
-            .text()
-            .trim()
-            .split_once(':')
-            .filter(|(h, m)| {
-                (1..=2).contains(&h.len())
-                    && m.len() == 2
-                    && h.bytes().chain(m.bytes()).all(|b| b.is_ascii_digit())
-            })
-            .and_then(|(h, m)| Some((h.parse::<u8>().ok()?, m.parse::<u8>().ok()?)))
-            .filter(|&(h, m)| h < 24 && m < 60)
-        else {
-            self.status_note = Some(("请填写有效时间，例如 09:30".into(), true));
-            return;
-        };
-        let schedule = ScheduleSpec::DailyAt {
-            hour,
-            minute,
-            weekdays_only: draft.weekdays,
+        let schedule = match draft.schedule() {
+            Ok(s) => s,
+            Err(message) => {
+                self.status_note = Some((message.into(), true));
+                return;
+            }
         };
         if let Some(id) = &draft.editing {
             let Some(item) = cfg.automations.iter_mut().find(|t| &t.id == id) else {
@@ -172,6 +256,7 @@ impl PersonalHubModalState {
                 return;
             };
             item.schedule = schedule;
+            item.catch_up_on_wake = draft.catch_up;
             item.prompt = prompt.into();
             item.title = title.into();
         } else {
@@ -186,7 +271,7 @@ impl PersonalHubModalState {
                 schedule,
                 kind: AutomationKind::Routine,
                 enabled: true,
-                catch_up_on_wake: true,
+                catch_up_on_wake: draft.catch_up,
                 use_wake_gate: true,
                 last_run_at: None,
             });

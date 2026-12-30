@@ -6,6 +6,7 @@ use super::{App, UserEvent};
 use winc_agent::kernel::personal::{
     BotRuntimeScheduler, BotStore,
     items::{self, Item, Status},
+    redact_secrets,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,27 +28,16 @@ pub(crate) struct BotDetails {
 impl BotDetails {
     /// 【Winc Agent】【读取概览】从 scheduler 获取 id 对应的待处理、自动化和档案信息，返回当前 Bot 的摘要。
     pub(crate) fn read(scheduler: &BotRuntimeScheduler, id: &str) -> Self {
-        let inbox = match scheduler.inbox.list_pending_now(Some(id)) {
+        let pending = scheduler.inbox.list_pending_now(Some(id));
+        let inbox = match &pending {
             Ok(rows) => rows
-                .into_iter()
-                .filter(|row| row.bot_id == id)
-                .map(|row| (row.title, row.detail))
+                .iter()
+                .map(|row| (redact_secrets(&row.title), redact_secrets(&row.detail)))
                 .collect(),
             Err(_) => vec![("读取待处理列表失败".into(), "请刷新重试".into())],
         };
-        let schedule = match scheduler.list_up_next_now() {
-            Ok(rows) => rows
-                .into_iter()
-                .filter(|row| row.bot_id == id)
-                .map(|row| {
-                    (
-                        row.title,
-                        row.next_fire_at.format("%Y-%m-%d %H:%M UTC").to_string(),
-                    )
-                })
-                .collect(),
-            Err(_) => vec![("读取自动化列表失败".into(), "请刷新重试".into())],
-        };
+        let mut schedule = Vec::new();
+        let mut recent = Vec::new();
         let mut preferences = Default::default();
         let profile = scheduler
             .bots
@@ -56,6 +46,23 @@ impl BotDetails {
             .flatten()
             .map(|bot| {
                 let config = bot.config;
+                // 【Winc Agent】【计划概览】先显示最近回执，单次任务离开待执行队列后仍然可见
+                match super::personal_panel::Report::read(scheduler, &config) {
+                    Ok(rows) => {
+                        let pending = pending.as_deref().unwrap_or_default();
+                        recent = rows;
+                        for row in &recent {
+                            schedule.push((
+                                format!("{} · {}", row.status(pending), row.title),
+                                row.run
+                                    .scheduled_at
+                                    .format("计划时间  %m-%d %H:%M UTC")
+                                    .to_string(),
+                            ));
+                        }
+                    }
+                    Err(message) => schedule.push((message, "请刷新重试".into())),
+                }
                 preferences = config.preferences;
                 let backend = config
                     .model
@@ -69,6 +76,26 @@ impl BotDetails {
                 )
             })
             .unwrap_or_default();
+        match scheduler.list_up_next_now() {
+            Ok(rows) => schedule.extend(
+                rows.into_iter()
+                    .filter(|row| row.bot_id == id && !recent.iter().any(|r| r.covers(row)))
+                    .map(|row| {
+                        let label = if std::time::SystemTime::from(row.next_fire_at)
+                            <= std::time::SystemTime::now()
+                        {
+                            "到期"
+                        } else {
+                            "下次"
+                        };
+                        (
+                            row.title,
+                            format!("{label}  {}", row.next_fire_at.format("%m-%d %H:%M UTC")),
+                        )
+                    }),
+            ),
+            Err(_) => schedule.push(("读取自动化列表失败".into(), "请刷新重试".into())),
+        }
         Self {
             inbox,
             schedule,

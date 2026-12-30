@@ -1,58 +1,10 @@
 //! 【Winc Agent】【计划执行回归】以隔离档案、脚本模型和真实文件验证执行边界。
 
 use super::*;
-use sai_core::kernel::ai::*;
+
 use sai_core::kernel::personal::*;
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::sync::{mpsc as events, watch};
-
-struct WriteRequest;
-
-impl LlmClient for WriteRequest {
-    /// 【Winc Agent】【离线回复】按上下文 context 返回一次写入申请和结束消息，沿用 model 的协议，不联网。
-    fn stream<'a>(
-        &'a self,
-        model: &'a ModelSpec,
-        context: &'a LlmContext,
-        _: &'a StreamOptions,
-        _: Option<events::UnboundedSender<StreamDelta>>,
-        _: watch::Receiver<bool>,
-    ) -> StreamFuture<'a> {
-        let done = context
-            .messages
-            .iter()
-            .any(|m| matches!(m, LlmMessage::ToolResult { .. }));
-        Box::pin(async move {
-            let block = if done {
-                ContentBlock::Text {
-                    text: "已完成".into(),
-                }
-            } else {
-                ContentBlock::ToolCall {
-                    id: "call-write".into(),
-                    name: "write".into(),
-                    arguments: serde_json::json!({"path":"report.txt","content":"日报"}),
-                    raw_arguments: None,
-                }
-            };
-            AssistantMessage {
-                content: vec![block],
-                api: model.api,
-                provider: model.provider.clone(),
-                model: model.id.clone(),
-                usage: LlmUsage::default(),
-                stop_reason: if done {
-                    StopReason::Stop
-                } else {
-                    StopReason::ToolUse
-                },
-                error_message: None,
-                timestamp: 1,
-            }
-        })
-    }
-}
 
 struct Fixture {
     root: PathBuf,
@@ -104,19 +56,12 @@ impl Fixture {
 
     /// 【Winc Agent】【启动测试】传入 watch 值守模式和 cwd 目录，返回运行句柄，不使用用户配置。
     fn run(&self, watch: bool, cwd: &Path) -> ScheduleJob {
-        let launch = BuiltinLaunchConfig {
-            models_path: Some(self.root.join("models.json")),
-            personal_root: Some(self.root.join("state")),
-            ..Default::default()
-        };
-        ScheduleJob::spawn(
+        test_support::start(
             self.scheduler.clone(),
             self.config.clone(),
             cwd.to_owned(),
             watch,
-            launch,
             || {},
-            || Arc::new(WriteRequest),
         )
         .unwrap()
     }

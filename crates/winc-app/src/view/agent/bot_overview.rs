@@ -7,10 +7,10 @@ use crate::app::agent::{
 };
 use crate::app::{App, Hover};
 use crate::icons;
-use winc_theme::RADIUS_ROW;
 use crate::view::{center, truncate_end, ui_text, ui_text_small};
 use cpui_render::{Font, Frame, Rect};
 use winc_agent::kernel::personal::items::Status;
+use winc_theme::RADIUS_ROW;
 
 /// 【Winc Agent】【Bot 头像】按 bot 标识 id 选择主题颜色，在 frame 的 r 中显示 name 首字，无返回值。
 pub(super) fn avatar(app: &App, frame: &mut Frame<'_>, r: Rect, id: &str, name: &str) {
@@ -385,6 +385,18 @@ fn draw_activity(app: &mut App, frame: &mut Frame<'_>, list: Rect, id: &str, sec
             p.text_dim,
             list,
         );
+        if !pending {
+            let r = Rect::new(list.x, list.y + 28.0, list.w.min(112.0), 26.0);
+            let (label, action) = if inbox {
+                ("查看全部待处理", Action::Inbox)
+            } else {
+                ("管理自动化", Action::Schedule)
+            };
+            ui_text_small(frame, app, r.x + 3.0, r, label, p.accent, r);
+            app.hits
+                .agent
+                .push(r.intersect(list), AgentHit::Workspace(action));
+        }
         return;
     }
     let count = (((list.h - 36.0) / 51.0).floor() as usize).max(1);

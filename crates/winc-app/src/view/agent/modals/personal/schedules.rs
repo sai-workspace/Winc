@@ -14,46 +14,108 @@ pub(super) fn draw(pane: &mut Pane<'_, '_>, st: &mut State) {
         edit(pane, st);
         return;
     }
-    let head = pane.row(32.0);
-    pane.label(
-        Rect::new(head.x, head.y, head.w - 96.0, head.h),
-        &format!("{} 项已安排   ·   UTC", st.up_next.len()),
-        pane.p.text,
-        false,
-    );
-    pane.button(
-        Rect::new(head.right() - 92.0, head.y, 92.0, 28.0),
-        "新建任务",
-        Hit::Plan(Plan::New),
-        true,
-    );
-    if !st.daemon_online && !st.runtime_pending() {
-        pane.caption("守护进程未连接。启动后才能执行本机计划。");
+    if let Some(form) = &st.run_form {
+        execution::draw(pane, st, form);
+        return;
     }
+    let head = pane.row(36.0);
+    let narrow = head.w < 285.0;
+    let available = head.w - if narrow || st.show_reports { 0.0 } else { 98.0 };
+    let w = (available / 2.0).min(110.0);
+    let bar = Rect::new(head.x, head.y, w * 2.0, 30.0);
+    pane.frame
+        .rect_clipped(bar, 7.0, pane.p.group_bg, pane.clip);
+    for (i, label) in ["计划列表", "执行回执"].into_iter().enumerate() {
+        let r = Rect::new(bar.x + i as f32 * w, bar.y, w, bar.h);
+        let selected = (i == 1) == st.show_reports;
+        let hover = pane.hit(r, Hit::Run(Run::Reports(i == 1)));
+        if selected || hover {
+            pane.frame.rect_clipped(
+                r.inset(2.0, 2.0),
+                5.0,
+                if selected {
+                    pane.p.editor_bg
+                } else {
+                    pane.p.hover
+                },
+                pane.clip,
+            );
+        }
+        let width = pane.frame.measure(Font::ui(pane.app.fonts.ui), label);
+        let gap = ((w - width) / 2.0).max(2.0);
+        pane.label(
+            Rect::new(r.x + gap, r.y, w - gap, r.h),
+            label,
+            if selected {
+                pane.p.text
+            } else {
+                pane.p.text_muted
+            },
+            false,
+        );
+    }
+    if st.show_reports {
+        reports::draw(pane, st);
+        return;
+    }
+    if narrow {
+        pane.actions(&[("新建任务", Hit::Plan(Plan::New), true)]);
+    } else {
+        pane.button(
+            Rect::new(head.right() - 88.0, head.y, 88.0, 28.0),
+            "新建任务",
+            Hit::Plan(Plan::New),
+            true,
+        );
+    }
+    let due = st.up_next.iter().filter(|item| st.due(item)).count();
+    let watching = pane
+        .app
+        .agent
+        .schedule_jobs
+        .values()
+        .filter(|job| job.watch && !job.stopping())
+        .count();
+    pane.caption(&format!(
+        "已安排 {} 项   ·   到期 {due} 项   ·   值守中 {watching} 个 Bot",
+        st.up_next.len()
+    ));
     for (i, bot) in st.bots.iter().enumerate() {
         let cfg = &bot.config;
         pane.y += 8.0;
-        pane.title(&format!(
-            "{}   ·   {}",
-            cfg.name,
-            if cfg.enabled {
-                "已启用"
-            } else {
-                "Bot 已停用"
-            }
-        ));
+        execution::header(pane, st, i);
         let next = |id: &str| {
-            st.up_next
+            if !cfg.enabled {
+                return "Bot 已停用".into();
+            }
+            let last = st
+                .reports
+                .iter()
+                .find(|r| r.bot == cfg.id && r.run.automation_id == id);
+            let Some(item) = st
+                .up_next
                 .iter()
                 .find(|x| x.bot_id == cfg.id && x.automation_id == id)
-                .map(|s| {
-                    if s.catch_up_due {
-                        "等待补执行".to_string()
-                    } else {
-                        format!("下次 {}", s.next_fire_at.format("%m-%d %H:%M"))
-                    }
-                })
-                .unwrap_or_default()
+            else {
+                return last
+                    .map(|r| r.status(&st.inbox).to_owned())
+                    .unwrap_or_default();
+            };
+            if let Some(r) = last
+                && r.covers(item)
+            {
+                return r.status(&st.inbox).into();
+            }
+            let label = if st.due(item) {
+                if item.catch_up_due {
+                    "待补执行"
+                } else {
+                    "已到期"
+                }
+            } else {
+                "下次"
+            };
+            format!("{label} {}", item.next_fire_at.format("%m-%d %H:%M"))
         };
         for (j, item) in cfg.automations.iter().enumerate() {
             pane.divider();
@@ -98,7 +160,7 @@ pub(super) fn draw(pane: &mut Pane<'_, '_>, st: &mut State) {
                     Hit::Plan(Plan::Toggle(i, j)),
                     false,
                 )];
-                if matches!(item.schedule, ScheduleSpec::DailyAt { .. }) {
+                if !matches!(item.schedule, ScheduleSpec::Event { .. }) {
                     cmds.push(("编辑", Hit::Plan(Plan::Edit(i, j)), false));
                 }
                 cmds.push(("删除", remove, false));
@@ -108,7 +170,15 @@ pub(super) fn draw(pane: &mut Pane<'_, '_>, st: &mut State) {
         for (title, desc, on, action, id) in [
             (
                 "只读巡检",
-                format!("每 {} 小时", cfg.look_around.interval_hours),
+                format!(
+                    "{}每 {} 小时",
+                    if cfg.look_around.weekdays_only {
+                        "工作日"
+                    } else {
+                        ""
+                    },
+                    cfg.look_around.interval_hours.max(1)
+                ),
                 cfg.look_around.enabled,
                 Plan::LookAround(i),
                 "__look_around__",
@@ -127,7 +197,7 @@ pub(super) fn draw(pane: &mut Pane<'_, '_>, st: &mut State) {
             pane.label(line, title, pane.p.text, false);
             pane.label(
                 Rect::new(line.x, line.bottom(), line.w, 20.0),
-                &format!("{desc}   {}", next(id)),
+                &format!("{desc}   {}", if on { next(id) } else { "已暂停".into() }),
                 pane.p.text_muted,
                 true,
             );
@@ -178,7 +248,6 @@ fn edit(pane: &mut Pane<'_, '_>, st: &mut State) {
             &mut draft.prompt,
             "描述要执行的操作和预期结果",
         ),
-        ("执行时间（UTC）", Field::Time, &mut draft.time, "09:00"),
     ] {
         pane.y += 7.0;
         pane.caption(label);
@@ -192,20 +261,73 @@ fn edit(pane: &mut Pane<'_, '_>, st: &mut State) {
         );
     }
     pane.y += 8.0;
-    pane.caption("重复周期");
+    pane.caption("执行周期");
     let r = pane.row(32.0);
-    let w = (r.w / 2.0).min(114.0);
-    for (i, label) in ["每天", "仅工作日"].into_iter().enumerate() {
+    let w = (r.w / 4.0).min(104.0);
+    for (i, (label, action, frequency)) in [
+        ("每天", Plan::Weekdays(false), Frequency::Daily),
+        ("工作日", Plan::Weekdays(true), Frequency::Weekdays),
+        ("间隔", Plan::Interval, Frequency::Interval),
+        ("单次", Plan::Once, Frequency::Once),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         pane.tab(
             Rect::new(r.x + i as f32 * w, r.y, w, r.h),
             label,
-            Hit::Plan(Plan::Weekdays(i == 1)),
-            draft.weekdays == (i == 1),
+            Hit::Plan(action),
+            draft.frequency == frequency,
         );
     }
-    pane.y += 12.0;
-    if draft.editing.is_none() {
-        pane.caption("保存后启用。错过当天的执行时间时，守护进程会补执行一次。");
+    pane.y += 9.0;
+    let (label, hint) = match draft.frequency {
+        Frequency::Interval => ("间隔分钟数（至少 5 分钟）", "60"),
+        Frequency::Once => ("执行日期和时间（UTC）", "YYYY-MM-DD HH:MM"),
+        _ => ("执行时间（UTC）", "09:00"),
+    };
+    pane.caption(label);
+    let input = pane.row(32.0);
+    pane.input(
+        input,
+        &mut draft.time,
+        hint,
+        Hit::Action(A::Field(Field::Time)),
+        st.field == Some(Field::Time),
+    );
+    pane.y += 7.0;
+    if draft.frequency == Frequency::Once {
+        pane.wrapped(
+            "到期后只执行一次。已过期的任务会在下次检查时执行。",
+            pane.p.text_muted,
+        );
+    } else {
+        let row = pane.row(53.0);
+        pane.toggle(
+            row,
+            "错过后补执行",
+            "只补执行最近一次错过的计划",
+            draft.catch_up,
+            Hit::Plan(Plan::CatchUp),
+        );
+    }
+    pane.y += 8.0;
+    if pane
+        .app
+        .agent
+        .schedule_jobs
+        .get(&draft.owner)
+        .is_some_and(|job| job.watch && !job.stopping())
+    {
+        pane.wrapped(
+            "此 Bot 正在值守，保存后到期任务可能立即执行。",
+            pane.p.warning,
+        );
+    } else {
+        pane.wrapped(
+            "保存不会启动值守。请在计划列表中选择「本地执行」。",
+            pane.p.text_muted,
+        );
     }
     pane.actions(&[
         ("保存任务", Hit::Plan(Plan::Save), true),

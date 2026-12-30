@@ -3,12 +3,18 @@
 
 mod actions;
 mod editor;
+mod execution;
+mod reports;
+mod reviews;
+pub(crate) use execution::{RunAction, RunForm};
+pub(crate) use reports::Report;
+pub(crate) use reviews::ReviewAction;
 mod profile;
 pub(crate) use profile::{Preference, ProfilePage, Section, Switch};
 mod runtime;
 mod schedules;
 pub(crate) use actions::{HubAction, HubField, HubLink, SettingKey};
-pub(crate) use schedules::{PlanAction, PlanDraft};
+pub(crate) use schedules::{Frequency, PlanAction, PlanDraft};
 
 use std::collections::HashMap;
 #[cfg(test)]
@@ -68,6 +74,8 @@ impl PersonalHubTab {
 pub enum PersonalHit {
     Action(HubAction),
     Plan(PlanAction),
+    Run(RunAction),
+    Review(ReviewAction),
     Profile(Preference),
     /// 切换顶部分段标签（`0=Bots`, `1=Needs You`, `2=Up Next`）。
     SelectTab(u8),
@@ -116,6 +124,12 @@ pub(crate) struct PersonalHubModalState {
     pub(crate) probe_daemon: bool,
     pub(crate) inbox: Vec<NeedsYouItem>,
     pub(crate) up_next: Vec<UpNextItem>,
+    pub(crate) reports: Vec<Report>,
+    pub(crate) report_open: Option<usize>,
+    pub(crate) show_reports: bool,
+    pub(crate) run_form: Option<RunForm>,
+    pub(crate) review_id: Option<String>,
+    pub(crate) scopes: std::collections::BTreeMap<String, Vec<&'static str>>,
     pub(crate) scroll: f32,
     pub(crate) create_id: TextField,
     pub(crate) create_focused: bool,
@@ -161,6 +175,12 @@ impl PersonalHubModalState {
             probe_daemon,
             inbox: Vec::new(),
             up_next: Vec::new(),
+            reports: Vec::new(),
+            report_open: None,
+            show_reports: false,
+            run_form: None,
+            review_id: None,
+            scopes: Default::default(),
             scroll: 0.0,
             create_id: TextField::default(),
             create_focused: false,
@@ -197,6 +217,8 @@ impl PersonalHubModalState {
             Ok(list) => self.inbox = list,
             Err(err) => self.status_note = Some((format!("读取待处理请求失败: {err}"), true)),
         }
+        self.refresh_scopes();
+        self.refresh_reports();
         match self.scheduler.list_up_next_now() {
             Ok(list) => self.up_next = list,
             Err(err) => self.status_note = Some((format!("计算下次执行时间失败: {err}"), true)),
@@ -306,21 +328,6 @@ impl PersonalHubModalState {
                 self.status_note = Some((format!("Bot `{bot_id}` 暂无可回滚的记忆备份"), false));
             }
             Err(err) => self.status_note = Some((format!("回滚记忆失败: {err}"), true)),
-        }
-    }
-
-    /// 裁决第 `idx` 条待处理的 `Needs You` 条目。
-    pub(crate) fn resolve_inbox_item(&mut self, idx: usize, kind: InboxResolutionKind) {
-        let Some(item) = self.inbox.get(idx).cloned() else {
-            return;
-        };
-        let short = short_inbox_id(&item.id).to_owned();
-        match self.scheduler.inbox.resolve(&item.id, kind, "winc") {
-            Ok(updated) => {
-                self.refresh();
-                self.status_note = Some((format!("已处理 #{short}  {}", updated.title), false));
-            }
-            Err(err) => self.status_note = Some((format!("裁决失败: {err}"), true)),
         }
     }
 }
@@ -527,6 +534,7 @@ impl App {
         match action {
             PersonalHit::Profile(step) => self.profile_action(step, x, y),
             PersonalHit::Action(action) => self.handle_hub_action(action, x, y),
+            PersonalHit::Run(action) => self.handle_schedule_action(action),
             PersonalHit::Plan(action) => {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
                     st.plan_action(action);
@@ -546,7 +554,8 @@ impl App {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
                     st.active_tab = PersonalHubTab::from_slot(slot);
                     st.reset_page();
-                    st.scroll = 0.0;
+                    st.refresh();
+                    self.agent.personal_inbox_pending = st.inbox.len();
                     st.create_focused = false;
                 }
             }
@@ -609,29 +618,15 @@ impl App {
                     st.refresh_profile();
                 }
             }
-            PersonalHit::ApproveInbox(idx) => {
+            PersonalHit::ApproveInbox(_)
+            | PersonalHit::DenyInbox(_)
+            | PersonalHit::DismissInbox(_)
+            | PersonalHit::Review(_) => {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
-                    let kind = match st.inbox.get(idx).map(|i| &i.payload) {
-                        Some(NeedsYouKind::Suggestion { .. }) => {
-                            InboxResolutionKind::AcceptSuggestion
-                        }
-                        _ => InboxResolutionKind::ApproveOnce,
-                    };
-                    st.resolve_inbox_item(idx, kind);
+                    st.review(action);
                     self.agent.personal_inbox_pending = st.inbox.len();
                 }
-            }
-            PersonalHit::DenyInbox(idx) => {
-                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
-                    st.resolve_inbox_item(idx, InboxResolutionKind::Deny { reason: None });
-                    self.agent.personal_inbox_pending = st.inbox.len();
-                }
-            }
-            PersonalHit::DismissInbox(idx) => {
-                if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
-                    st.resolve_inbox_item(idx, InboxResolutionKind::Dismiss);
-                    self.agent.personal_inbox_pending = st.inbox.len();
-                }
+                self.refresh_bot_overview(true);
             }
             PersonalHit::Refresh => {
                 if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
