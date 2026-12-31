@@ -531,8 +531,18 @@ fn fix4_tree_visual_branches_and_navigation_replays_updates_without_blank() {
             used_tokens: 14_200,
             context_window: 200_000,
             current_mode: "accept-edits".into(),
-            model_name: Some("Claude Opus 4".into()),
-            config_options: Vec::new(),
+            model_name: Some("Next".into()),
+            config_options: vec![winc_agent::acp::ConfigOption {
+                id: "model".into(),
+                name: "Model".into(),
+                category: "model".into(),
+                current_value: "local/next".into(),
+                options: vec![winc_agent::acp::ConfigChoice {
+                    value: "local/next".into(),
+                    name: "Next".into(),
+                    description: String::new(),
+                }],
+            }],
         }),
     );
 
@@ -548,6 +558,9 @@ fn fix4_tree_visual_branches_and_navigation_replays_updates_without_blank() {
     assert_eq!(app.agent.transcript.context_used, 14_200);
     assert_eq!(app.agent.transcript.context_window, 200_000);
     assert_eq!(app.agent.current_mode, "accept-edits");
+    assert_eq!(app.current_agent_model_raw_id(), "local/next");
+    assert_eq!(app.current_agent_composer_model_label(), "Next");
+    assert_eq!(app.agent.fallback_model_name, "Next");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
