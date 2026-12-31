@@ -17,7 +17,14 @@ const LOCAL_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("compact", "智能压缩早期对话上下文并生成检查点"),
     ("bg-tools", "将当前会话正在执行的搜索和命令转到后台（/bg）"),
     ("btw", "发起不写入主上下文、不打断运行中回合的旁路追问 (/btw [问题])"),
-    ("goal", "设置或管理长程自治目标（Budget / Auto-Continue）"),
+    (
+        "goal",
+        "管理目标、Token 预算和连续轮次（--budget 500k --max-turns 12）",
+    ),
+    (
+        "persistent",
+        "当前会话的新任务自动建立目标（on / off / status）",
+    ),
     ("context", "查看上下文窗口占用、提示词缓存与分布详情"),
     ("stats", "查看本机用量统计、模型明细与估算费用"),
     ("system-prompt", "只读审查当前组装的系统提示词与工具暴露列表"),

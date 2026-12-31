@@ -181,6 +181,7 @@ fn fix3_top_right_hud_adapts_builtin_goal_and_workers_and_docked_header_buttons(
     // 1. 注入内置长程 Goal，并通过真实 ACP 事件路由注册内置后台命令、Worker 子代理与运行中的并行 Worker 标签
     app.agent.current_goal = Some(ThreadGoal {
         goal_id: "goal-01".into(),
+        continuation: Default::default(),
         objective: "重构渲染管线并确保全部 6 个 crate 零警告通过".into(),
         status: ThreadGoalStatus::Active,
         token_budget: Some(500_000),

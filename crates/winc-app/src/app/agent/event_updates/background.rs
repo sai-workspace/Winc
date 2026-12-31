@@ -238,7 +238,10 @@ impl App {
                     slot.transcript.record_context_usage(used, window);
                 }
             }
-            SessionUpdate::GoalUpdated(g) => slot.current_goal = g,
+            SessionUpdate::GoalUpdated(g) => {
+                slot.goal_observed = Instant::now();
+                slot.current_goal = g;
+            }
             SessionUpdate::RequestUsage(usage) => slot.transcript.apply_request_usage(&usage),
             SessionUpdate::ContextCompacted => slot.transcript.push_context_compaction(),
             SessionUpdate::CompactionReport(report) => {

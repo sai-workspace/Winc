@@ -63,9 +63,10 @@ fn tooltip_text(app: &App, hit: AgentHit) -> Option<String> {
         AgentHit::PinnedHudTab(2) => "查看运行中的内置 Worker、子代理与后台任务".to_owned(),
         AgentHit::PinnedHudTab(3) => {
             if let Some(goal) = &app.agent.current_goal {
-                format!("长程目标：{}（点击展开控制）", goal.objective)
+                let short: String = goal.objective.chars().take(90).collect();
+                format!("{} · {short}", super::goal_status::rounds(goal))
             } else {
-                "查看长程目标状态 (/goal)".to_owned()
+                "持续模式已开启，下一项普通任务将自动建立目标".to_owned()
             }
         }
         AgentHit::PickerItem(pos) => {

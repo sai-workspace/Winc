@@ -6,10 +6,8 @@
 //! - `/goal` 长程目标控制弹窗
 //! - `/system-prompt` 系统提示词与工具架构审查浮层
 
-use winc_agent::acp::{
-    AcpCommand, GoalCommandOp, PermissionRequest, SessionTreeSnapshot, SystemPromptSnapshot,
-    ThreadGoalStatus,
-};
+use super::goal::GoalModalState;
+use winc_agent::acp::{AcpCommand, PermissionRequest, SessionTreeSnapshot, SystemPromptSnapshot};
 
 use super::connect::ConnectModalState;
 pub(crate) use super::elicitation::ElicitationModalState;
@@ -242,16 +240,6 @@ impl AgentPickerState {
         }
         false
     }
-}
-
-/// `/goal` 长程自治目标设置弹窗状态。
-pub(crate) struct GoalModalState {
-    pub(crate) objective: TextField,
-    pub(crate) token_budget: TextField,
-    pub(crate) max_turns: TextField,
-    pub(crate) auto_continue: bool,
-    /// 当前编辑焦点的输入字段序号：`0=objective`, `1=token_budget`, `2=max_turns`。
-    pub(crate) focused_field: usize,
 }
 
 /// `/system-prompt` 提示词与工具架构审查浮层状态。
@@ -576,79 +564,6 @@ impl App {
         self.request_redraw();
     }
 
-    /// 打开 `/goal` 长程目标设置/管理弹窗。
-    pub(crate) fn open_agent_goal_modal(&mut self) {
-        let mut objective = TextField::default();
-        let mut budget = TextField::default();
-        let mut turns = TextField::default();
-        let auto = self
-            .agent
-            .current_goal
-            .as_ref()
-            .is_some_and(|g| matches!(g.status, ThreadGoalStatus::Active));
-        if let Some(g) = &self.agent.current_goal {
-            objective.set_text(&g.objective);
-            if let Some(b) = g.token_budget {
-                budget.set_text(&b.to_string());
-            }
-        }
-        turns.set_text("12");
-        self.agent.modal = Some(AgentModal::Goal(GoalModalState {
-            objective,
-            token_budget: budget,
-            max_turns: turns,
-            auto_continue: auto,
-            focused_field: 0,
-        }));
-        self.focus = Focus::Agent(super::AgentFocus::Modal);
-        self.reset_blink();
-        self.request_redraw();
-    }
-
-    /// 提交或管理 `/goal` 长程目标动作（新建、修改、暂停、恢复或清除）。
-    pub(crate) fn submit_agent_goal(&mut self, op: GoalCommandOp) {
-        let Some(sid) = self.agent.transcript.session_id.clone() else {
-            return;
-        };
-        let op = match op {
-            GoalCommandOp::Set { .. } => {
-                let (objective, budget) = match &self.agent.modal {
-                    Some(AgentModal::Goal(g)) => (
-                        g.objective.text().trim().to_string(),
-                        g.token_budget.text().trim().parse::<u64>().ok(),
-                    ),
-                    _ => (String::new(), None),
-                };
-                if objective.is_empty() {
-                    self.agent.push_toast("请填写自治目标描述", true);
-                    return;
-                }
-                if self.agent.current_goal.is_some() {
-                    GoalCommandOp::Edit {
-                        objective,
-                        token_budget: budget,
-                        status: ThreadGoalStatus::Active,
-                    }
-                } else {
-                    GoalCommandOp::Set {
-                        objective,
-                        token_budget: budget,
-                    }
-                }
-            }
-            other => other,
-        };
-        if let Some(host) = &self.agent.host {
-            host.send(AcpCommand::GoalOp {
-                session_id: sid,
-                op,
-            });
-        }
-        self.agent.modal = None;
-        self.focus = Focus::Agent(super::AgentFocus::Composer);
-        self.request_redraw();
-    }
-
     /// 打开 `/system-prompt` 审查弹窗。
     pub(crate) fn open_agent_system_prompt_modal(&mut self, snapshot: SystemPromptSnapshot) {
         self.agent.modal = Some(AgentModal::Inspector(InspectorModalState {
@@ -684,7 +599,7 @@ impl App {
         match &mut self.agent.modal {
             Some(AgentModal::ModelPicker(p)) => p.focused_field_mut(),
             Some(AgentModal::Picker(p)) => p.focused_field_mut(),
-            Some(AgentModal::Goal(g)) => match g.focused_field {
+            Some(AgentModal::Goal(g)) if !g.confirming => match g.focused_field {
                 1 => Some(&mut g.token_budget),
                 2 => Some(&mut g.max_turns),
                 _ => Some(&mut g.objective),

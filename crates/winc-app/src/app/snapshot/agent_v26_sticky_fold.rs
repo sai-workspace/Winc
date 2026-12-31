@@ -238,6 +238,7 @@ fn sticky_fold_stacks_under_prompt_for_long_tool_and_hud_avoids_both() {
     app.agent.expanded_tools.insert(2002);
     app.agent.current_goal = Some(ThreadGoal {
         goal_id: "goal-v26".into(),
+        continuation: Default::default(),
         objective: "验证双吸顶栏与 HUD 避让".into(),
         status: ThreadGoalStatus::Complete,
         token_budget: None,

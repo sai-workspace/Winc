@@ -484,6 +484,16 @@ impl App {
                         self.connect_save_editor(false);
                         return;
                     }
+                    Key::Named(NamedKey::Enter)
+                        if shift
+                            && matches!(
+                                &self.agent.modal,
+                                Some(AgentModal::Goal(g)) if g.focused_field == 0 && !g.confirming
+                            ) =>
+                    {
+                        self.edit_field(|f| f.insert("\n"));
+                        return;
+                    }
                     Key::Named(NamedKey::Enter) if !shift => {
                         match &self.agent.modal {
                             Some(AgentModal::Connect(_)) => {
@@ -535,11 +545,12 @@ impl App {
                                 }
                                 return;
                             }
-                            Some(AgentModal::Goal(_)) => {
-                                self.submit_agent_goal(winc_agent::acp::GoalCommandOp::Set {
-                                    objective: String::new(),
-                                    token_budget: None,
-                                });
+                            Some(AgentModal::Goal(form)) => {
+                                if form.confirming {
+                                    self.return_to_goal_editor();
+                                } else {
+                                    self.submit_agent_goal(false);
+                                }
                                 return;
                             }
                             Some(AgentModal::Jev(_)) => {
@@ -577,64 +588,7 @@ impl App {
                             _ => {}
                         }
                     }
-                    Key::Named(NamedKey::Tab) => {
-                        if let Some(AgentModal::ModelPicker(p)) = &mut self.agent.modal
-                            && p.on_tab()
-                        {
-                            self.request_redraw();
-                            return;
-                        }
-                        if let Some(AgentModal::PersonalHub(st)) = &mut self.agent.modal {
-                            st.step_field(shift);
-                            self.request_redraw();
-                            return;
-                        }
-                        if let Some(AgentModal::Jev(st)) = &mut self.agent.modal {
-                            st.focused = st.focused.step(shift);
-                            self.reset_blink();
-                            self.request_redraw();
-                            return;
-                        }
-                        if let Some(AgentModal::Web(st)) = &mut self.agent.modal {
-                            st.focused = st.focused.step(shift);
-                            self.reset_blink();
-                            self.request_redraw();
-                            return;
-                        }
-                        if let Some(AgentModal::Connect(st)) = &mut self.agent.modal
-                            && let Some(ed) = &mut st.editor
-                        {
-                            ed.step_focus(shift);
-                            self.reset_blink();
-                            self.request_redraw();
-                            return;
-                        }
-                        if let Some(AgentModal::AcpConfig(st)) = &mut self.agent.modal {
-                            st.step_focus(shift);
-                            self.reset_blink();
-                            self.request_redraw();
-                            return;
-                        }
-                        if let Some(AgentModal::PromptConfig(st)) = &mut self.agent.modal {
-                            st.focused = st.focused.toggle();
-                            self.reset_blink();
-                            self.request_redraw();
-                            return;
-                        }
-                        if let Some(AgentModal::Memory(st)) = &mut self.agent.modal
-                            && st.editor.is_some()
-                        {
-                            st.focused = match st.focused {
-                                super::memory_panel::MemoryFocusField::EditorName => {
-                                    super::memory_panel::MemoryFocusField::EditorBody
-                                }
-                                _ => super::memory_panel::MemoryFocusField::EditorName,
-                            };
-                            self.reset_blink();
-                            self.request_redraw();
-                            return;
-                        }
-                    }
+                    Key::Named(NamedKey::Tab) if self.step_modal_field(shift) => return,
                     Key::Named(NamedKey::ArrowUp)
                         if self.pointer.modifiers.alt_key()
                             && self.move_agent_model_order_selected(-1) =>

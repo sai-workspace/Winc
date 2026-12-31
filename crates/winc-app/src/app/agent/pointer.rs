@@ -1,6 +1,6 @@
 //! Agent 面板、侧栏线程列表、补全弹窗、浮层与 Ctrl/Cmd+K 内联编辑的鼠标交互逻辑。
 
-use winc_agent::acp::GoalCommandOp;
+use winc_agent::acp::ThreadGoalStatus;
 
 use super::modals::AgentModal;
 use super::{AgentHit, App, Focus};
@@ -92,6 +92,9 @@ impl App {
             }
             AgentHit::SidebarDeleteSelected => self.request_delete_sidebar_selected_sessions(),
             AgentHit::SidebarClearSelection => self.clear_sidebar_session_selection(),
+            AgentHit::PinnedHudTab(3) if self.agent.current_goal.is_none() => {
+                self.open_agent_goal_modal()
+            }
             AgentHit::PinnedHudTab(tab) => {
                 let next = if self.agent.pinned_hud_tab == Some(tab) {
                     None
@@ -417,21 +420,14 @@ impl App {
                     self.request_redraw();
                 }
             }
-            AgentHit::GoalStart => self.submit_agent_goal(GoalCommandOp::Set {
-                objective: String::new(),
-                token_budget: None,
-            }),
-            AgentHit::GoalPause => {
-                self.submit_agent_goal(GoalCommandOp::UpdateStatus(
-                    winc_agent::acp::ThreadGoalStatus::Paused,
-                ));
-            }
-            AgentHit::GoalResume => {
-                self.submit_agent_goal(GoalCommandOp::UpdateStatus(
-                    winc_agent::acp::ThreadGoalStatus::Active,
-                ));
-            }
-            AgentHit::GoalStop => self.submit_agent_goal(GoalCommandOp::Clear),
+            AgentHit::GoalPersistent => self.agent_persistent(""),
+            AgentHit::GoalNew => self.new_agent_goal(),
+            AgentHit::GoalStart => self.submit_agent_goal(false),
+            AgentHit::GoalConfirm => self.submit_agent_goal(true),
+            AgentHit::GoalBack => self.return_to_goal_editor(),
+            AgentHit::GoalPause => self.control_agent_goal(Some(ThreadGoalStatus::Paused)),
+            AgentHit::GoalResume => self.control_agent_goal(Some(ThreadGoalStatus::Active)),
+            AgentHit::GoalStop => self.control_agent_goal(None),
             AgentHit::InspectorTab(show_tools) => {
                 if let Some(AgentModal::Inspector(ins)) = &mut self.agent.modal
                     && ins.show_tools != show_tools

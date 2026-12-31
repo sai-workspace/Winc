@@ -1,7 +1,7 @@
 //! 【Winc Agent】【右键菜单条目构建】按 [`AgentMenuTarget`] 生成贴合上下文的原生菜单项与启用态，
 //! 复用 Winc 通用命令（剪贴板/路径/终端/关闭）并补充 Agent 全场景高频能力。
 
-use winc_agent::acp::ThreadGoalStatus;
+use winc_agent::kernel::goal::display;
 use winc_agent::transcript::EntryKind;
 
 use super::timeline_ops::{
@@ -590,13 +590,16 @@ impl App {
             item(Cmd::GoalConfig, true),
             item(Cmd::CopyGoal, !goal.objective.trim().is_empty()),
         ];
-        if !goal.status.is_terminal() {
+        if let Some(next) = display::toggle(goal.status) {
             menu.push(Separator);
-            if goal.status == ThreadGoalStatus::Paused {
-                menu.push(item(Cmd::GoalResume, true));
-            } else {
-                menu.push(item(Cmd::GoalPause, true));
-            }
+            menu.push(item(
+                if next.is_active() {
+                    Cmd::GoalResume
+                } else {
+                    Cmd::GoalPause
+                },
+                true,
+            ));
         }
         menu.push(Separator);
         menu.push(item(Cmd::GoalStop, true));

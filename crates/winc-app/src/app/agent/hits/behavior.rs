@@ -44,6 +44,10 @@ impl AgentHit {
                 | Self::TreeConfirm
                 | Self::GoalField(_)
                 | Self::GoalAutoToggle
+                | Self::GoalPersistent
+                | Self::GoalNew
+                | Self::GoalConfirm
+                | Self::GoalBack
                 | Self::GoalStart
                 | Self::GoalPause
                 | Self::GoalResume

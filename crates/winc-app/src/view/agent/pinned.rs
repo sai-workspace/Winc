@@ -3,8 +3,8 @@
 use cpui_render::{Font, Frame, Rect};
 
 use super::icons as agent_icons;
-use super::pinned_popovers::{draw_hud_popover, goal_status_meta};
 use super::ui;
+use super::{goal_status, pinned_popovers::draw_hud_popover};
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
@@ -64,6 +64,7 @@ fn count_live_workers(app: &App) -> (usize, usize, usize, usize, usize) {
 pub(super) fn has_floating_hud(app: &App) -> bool {
     let (managed, _, sub, bg, tabs) = count_live_workers(app);
     app.agent.current_goal.is_some()
+        || goal_status::persistent_on(app)
         || !app.agent.transcript.latest_plan.is_empty()
         || (managed + sub + bg + tabs) > 0
 }
@@ -80,7 +81,7 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
         return;
     }
 
-    let has_goal = app.agent.current_goal.is_some();
+    let has_goal = app.agent.current_goal.is_some() || goal_status::persistent_on(app);
     let plan_total = app.agent.transcript.latest_plan.len();
     let plan_done = app
         .agent
@@ -125,16 +126,10 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
 
     // 1. 【时间线】【悬浮状态】计算目标、计划和后台任务各自的显示宽度
     let mut chips: Vec<HudChip> = Vec::with_capacity(3);
-    if let Some(goal) = &app.agent.current_goal {
-        let (st_lbl, _) = goal_status_meta(p, goal.status);
-        let lbl = if let Some(budget) = goal.token_budget.filter(|&b| b > 0) {
-            let pct = ((goal.tokens_used as f64 / budget as f64) * 100.0)
-                .clamp(0.0, 100.0)
-                .round() as u32;
-            format!("目标 · {st_lbl} {pct}%")
-        } else {
-            format!("目标 · {st_lbl}")
-        };
+    if has_goal {
+        let compact = timeline_rect.w < 340.0
+            || (timeline_rect.w < 490.0 && (plan_total > 0 || live_count > 0));
+        let lbl = goal_status::chip(app, compact);
         let w = frame.measure(font, &lbl) + 28.0;
         chips.push(HudChip {
             tab: 3,
@@ -235,7 +230,7 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
                     .agent
                     .current_goal
                     .as_ref()
-                    .map(|g| goal_status_meta(p, g.status).1)
+                    .map(|g| goal_status::color(p, g.status))
                     .unwrap_or(p.accent);
                 agent_icons::goal_target(frame, (r.x + 11.0, rcy), goal_col, r);
                 let txt = truncate_end(frame, &chip.label, app.fonts.ui_small, (r.w - 22.0).max(12.0));
@@ -243,7 +238,7 @@ pub(super) fn draw_floating_hud(app: &mut App, frame: &mut Frame<'_>, timeline_r
                     .agent
                     .current_goal
                     .as_ref()
-                    .is_some_and(|g| g.status.is_active())
+                    .is_some_and(|g| g.status.is_active() && goal_status::started(app).is_some())
                 {
                     ui::draw_shimmer_text(app, frame, r.x + 21.0, r, &txt, p.text_dim, p.text, r);
                 } else {

@@ -252,6 +252,7 @@ impl App {
                 }
             }
             SessionUpdate::GoalUpdated(goal) => {
+                self.agent.goal_observed = std::time::Instant::now();
                 self.agent.current_goal = goal;
             }
             SessionUpdate::RequestUsage(usage) => {

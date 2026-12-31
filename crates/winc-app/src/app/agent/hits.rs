@@ -273,8 +273,16 @@ pub enum AgentHit {
     TreeConfirm,
     /// `/goal` 输入字段切换（`0=target, 1=budget, 2=turns`）。
     GoalField(u8),
-    /// `/goal` 切换自动续跑开关。
+    /// 新建目标后是否立即开始，关闭时仅保存为暂停。
     GoalAutoToggle,
+    /// 独立切换当前会话的持续模式。
+    GoalPersistent,
+    /// 准备新建独立目标，保留现有目标直至确认。
+    GoalNew,
+    /// 显式确认替换已有目标。
+    GoalConfirm,
+    /// 从替换确认页返回草稿。
+    GoalBack,
     /// `/goal` 启动目标。
     GoalStart,
     /// `/goal` 暂停目标。

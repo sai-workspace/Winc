@@ -64,7 +64,11 @@ pub(super) fn compute_modal_placement(app: &App, kind: ModalKind) -> ModalPlacem
     }
 
     // 3. 工作区与配置对话框：宽屏落于 main_area 光学居中；窄停靠栏自动提升至窗口居中避免被挤压
-    let (target_w, target_h) = dialog_target_size(kind);
+    let (target_w, target_h) = match &app.agent.modal {
+        Some(crate::app::agent::AgentModal::Goal(g)) if g.confirming => (452.0, 296.0),
+        Some(crate::app::agent::AgentModal::Goal(g)) if g.replace => (472.0, 350.0),
+        _ => dialog_target_size(kind),
+    };
     let fits_main = main.w >= target_w + 48.0 && main.h >= target_h + 72.0;
 
     if fits_main {
@@ -138,7 +142,7 @@ fn dialog_target_size(kind: ModalKind) -> (f32, f32) {
         ModalKind::Memory => (740.0, 560.0),
         ModalKind::Inspector => (660.0, 500.0),
         ModalKind::Tree => (540.0, 484.0),
-        ModalKind::Goal => (480.0, 384.0),
+        ModalKind::Goal => (472.0, 410.0),
         ModalKind::WorkerDetail => (580.0, 486.0),
         ModalKind::Btw => (620.0, 500.0),
         ModalKind::PersonalHub => (660.0, 520.0),

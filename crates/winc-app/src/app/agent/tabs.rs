@@ -193,6 +193,7 @@ impl App {
             prompt_queue: std::mem::take(&mut self.agent.prompt_queue),
             pending_prompts: std::mem::take(&mut self.agent.in_flight_prompts),
             current_goal: self.agent.current_goal.take(),
+            goal_observed: self.agent.goal_observed,
             async_turn_last_event: self.agent.async_turn_last_event.take(),
             async_turn_saw_usage: std::mem::take(&mut self.agent.async_turn_saw_usage),
             changed_files: std::mem::take(&mut self.agent.changed_files),
@@ -279,6 +280,7 @@ impl App {
         self.agent.prompt_queue = slot.prompt_queue;
         self.agent.in_flight_prompts = slot.pending_prompts;
         self.agent.current_goal = slot.current_goal;
+        self.agent.goal_observed = slot.goal_observed;
         self.agent.async_turn_last_event = slot.async_turn_last_event;
         self.agent.async_turn_saw_usage = slot.async_turn_saw_usage;
         self.agent.changed_files = slot.changed_files;

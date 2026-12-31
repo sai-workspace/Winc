@@ -346,6 +346,7 @@ fn agent_inputs_queue_hud_and_image_viewer_offer_full_context_menus() {
     app.agent.busy = false;
     app.agent.current_goal = Some(ThreadGoal {
         goal_id: "g-v20".into(),
+        continuation: Default::default(),
         objective: "验证右键目标 HUD 操作".into(),
         status: ThreadGoalStatus::Active,
         token_budget: None,

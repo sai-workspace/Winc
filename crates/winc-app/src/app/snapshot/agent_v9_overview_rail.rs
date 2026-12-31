@@ -404,6 +404,7 @@ fn sticky_top_user_prompt_floats_when_scrolled_past_and_jumps_back_cleanly() {
     //     - 宽屏桌面（1920px）右侧留白充足时，HUD 收拢到正文阅读列右侧（紧邻吸顶条右缘而非窗口最右侧）且不遮挡正文
     app.agent.current_goal = Some(winc_agent::acp::ThreadGoal {
         goal_id: "goal-v9-align".into(),
+        continuation: Default::default(),
         objective: "核验悬浮 HUD 收拢至正文右侧留白".into(),
         status: winc_agent::acp::ThreadGoalStatus::Complete,
         token_budget: None,
@@ -537,6 +538,7 @@ fn sticky_top_user_prompt_floats_when_scrolled_past_and_jumps_back_cleanly() {
     shoot_v9(&mut dark_app, "agent-v9-sticky-prompt-dark");
     dark_app.agent.current_goal = Some(winc_agent::acp::ThreadGoal {
         goal_id: "goal-v9-dark".into(),
+        continuation: Default::default(),
         objective: "暗色宽屏核验悬浮 HUD 右侧留白对齐".into(),
         status: winc_agent::acp::ThreadGoalStatus::Complete,
         token_budget: None,

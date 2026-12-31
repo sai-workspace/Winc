@@ -1,8 +1,10 @@
 //! 【Winc Agent】【右上角悬浮状态详情浮窗】承接执行计划、内置 Worker（子代理 + 后台命令 + 并行线程）
 //! 与长程目标（Goal）三类右上角胶囊展开后的详情卡片渲染与快捷控制。
 
-use cpui_render::{Color, Frame, Rect};
-use winc_agent::acp::{ThreadGoal, ThreadGoalStatus};
+use super::goal_status;
+use cpui_render::{Frame, Rect};
+use winc_agent::acp::ThreadGoalStatus;
+use winc_agent::kernel::goal::display;
 use winc_agent::transcript::format_duration;
 
 use super::icons as agent_icons;
@@ -12,8 +14,8 @@ use crate::app::agent::subagent_view::{ChildViewHit, ResolvedChildTarget};
 use crate::app::agent::AgentHit;
 use crate::app::{App, Hover};
 use crate::icons::{self, Direction};
-use winc_theme::{Palette, RADIUS_ROW};
-use crate::view::{ButtonRole, draw_action_button, truncate_end, ui_text_small};
+use crate::view::{truncate_end, ui_text_small};
+use winc_theme::RADIUS_ROW;
 
 /// 计算悬浮状态详情浮窗的水平起点：右侧留白充足时与胶囊左缘齐平（不遮挡正文列），
 /// 右侧空间不足时回退至与胶囊右缘齐平并贴靠时间线右边界。
@@ -31,19 +33,6 @@ fn popover_card_x(timeline_rect: Rect, bar: Rect, card_w: f32) -> f32 {
         bar.x.max(timeline_rect.x + 10.0).round()
     } else {
         (bar.right() - card_w).max(timeline_rect.x + 10.0).round()
-    }
-}
-
-/// 返回目标状态对应的中文展示标签与语义配色。
-pub(super) fn goal_status_meta(p: &Palette, status: ThreadGoalStatus) -> (&'static str, Color) {
-    match status {
-        ThreadGoalStatus::Active => ("运行中", p.accent),
-        ThreadGoalStatus::Sleeping => ("休眠待唤醒", p.text_muted),
-        ThreadGoalStatus::Paused => ("已暂停", p.warning),
-        ThreadGoalStatus::Blocked => ("已阻塞", p.warning),
-        ThreadGoalStatus::UsageLimited => ("限流等待", p.warning),
-        ThreadGoalStatus::BudgetLimited => ("预算耗尽", p.warning),
-        ThreadGoalStatus::Complete => ("已完成", p.git_added),
     }
 }
 
@@ -273,47 +262,56 @@ pub(super) fn draw_hud_popover(
     }
 }
 
-/// 在右上角胶囊栏正下方绘制内置长程目标（Goal）详情浮窗及暂停/恢复/编辑/终止快捷操作。
-fn draw_goal_popover(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    timeline_rect: Rect,
-    bar: Rect,
-) {
-    let Some(goal): Option<ThreadGoal> = app.agent.current_goal.clone() else {
+/// 【Winc Agent】【目标详情】在 app 当前 frame 的 bar 下方显示目标与有效操作，限制在 `timeline_rect` 内。
+fn draw_goal_popover(app: &mut App, frame: &mut Frame<'_>, timeline_rect: Rect, bar: Rect) {
+    let Some(goal) = &app.agent.current_goal else {
         return;
     };
-    let palette = std::sync::Arc::clone(&app.palette);
-    let p = &*palette;
-    let hover = match app.pointer.hover {
-        Hover::Agent(h) => Some(h),
-        _ => None,
-    };
+    let p = &*app.palette;
+    let w = 360.0_f32.min(timeline_rect.w - 20.0);
+    let y = bar.bottom() + 6.0;
+    let available = timeline_rect.bottom() - y - 6.0;
+    if available < 38.0 {
+        return;
+    }
 
-    let card_w = 344.0_f32.min((timeline_rect.w - 24.0).max(200.0));
-    let obj_lines = wrap_text_lines(frame, goal.objective.trim(), app.fonts.ui_small, card_w - 24.0);
-    let visible_obj = obj_lines.len().clamp(1, 3);
-    let has_budget = goal.token_budget.is_some_and(|b| b > 0);
-    let wake = if goal.status == ThreadGoalStatus::Sleeping {
-        goal.wake_at.map(|at| {
-            let (_, month, day, hour, minute, _) = crate::system::local_time_at(at.div_euclid(1000));
-            format!("预计唤醒  {month:02}-{day:02} {hour:02}:{minute:02}（本地时间）")
-        })
+    // 1. 【Winc Agent】【目标详情】长文本只排版开头，完整正文可在多行编辑器查看
+    let preview: String = goal.objective.chars().take(320).collect();
+    let lines = wrap_text_lines(frame, preview.trim(), app.fonts.ui_small, w - 24.0);
+    let mut rows: Vec<_> = lines
+        .iter()
+        .take(3)
+        .map(|s| (s.to_owned(), p.text))
+        .collect();
+    if (lines.len() > 3 || preview.len() < goal.objective.len())
+        && let Some((last, _)) = rows.last_mut()
+    {
+        last.push('…');
+    }
+    rows.push((goal_status::rounds(goal), p.text_muted));
+    if goal.status == ThreadGoalStatus::Sleeping {
+        if let Some(at) = goal.wake_at {
+            let (_, m, d, h, min, _) = crate::system::local_time_at(at.div_euclid(1000));
+            rows.push((
+                format!("预计唤醒  {m:02}-{d:02} {h:02}:{min:02}（本地时间）"),
+                p.text_muted,
+            ));
+        }
+        if let Some(reason) = &goal.wake_reason
+            && !reason.trim().is_empty()
+        {
+            rows.push((reason.clone(), p.text_muted));
+        }
+    }
+    rows.push((display::hint(goal, false).to_owned(), p.text_muted));
+    let header = if goal.token_budget.is_some() {
+        31.0
     } else {
-        None
+        20.0
     };
-    let reason = goal.wake_reason.as_deref().filter(|s| {
-        goal.status == ThreadGoalStatus::Sleeping && !s.trim().is_empty()
-    });
-    let sleep_rows = [wake.as_deref(), reason];
-    let rows_h = sleep_rows.iter().flatten().count() as f32 * 18.0;
-    let reserve = if has_budget { 74.0 } else { 62.0 };
-    let card_h = (35.0 + visible_obj as f32 * 17.0 + rows_h + reserve)
-        .min((timeline_rect.h - 48.0).max(110.0));
-    let card_x = popover_card_x(timeline_rect, bar, card_w);
-    let card_y = (bar.bottom() + 6.0).round();
-    let card = Rect::new(card_x, card_y, card_w, card_h);
-
+    let header = header + if w - 24.0 < 320.0 { 20.0 } else { 0.0 };
+    let height = (header + 60.0 + rows.len() as f32 * 19.0).min(available);
+    let card = Rect::new(popover_card_x(timeline_rect, bar, w), y, w, height);
     ui::draw_elevated_card(
         frame,
         card,
@@ -325,130 +323,25 @@ fn draw_goal_popover(
     );
     app.hits.agent.pinned_hud_card = Some(card);
 
-    // 1. 头部：目标标题 + 语义状态徽标
-    let (status_lbl, status_col) = goal_status_meta(p, goal.status);
-    let head = Rect::new(card.x + 12.0, card.y + 6.0, card.w - 24.0, 20.0);
-    ui_text_small(frame, app, head.x, head, "长程自治目标 (/goal)", p.text_dim, card);
-    let sw = ui::measure_pill_w(app, frame, status_lbl);
-    ui::draw_pill_badge(
-        app,
-        frame,
-        head.right() - sw,
-        head.y + 10.0,
-        status_lbl,
-        ui::tinted_surface(p.popup_bg, status_col, 0.14),
-        Some(status_col.alpha(0.32)),
-        status_col,
-        card,
-    );
-    frame.rect_clipped(
-        Rect::new(card.x + 1.0, card.y + 29.0, card.w - 2.0, 1.0),
-        0.0,
-        ui::soft_divider(p),
-        card,
-    );
-
-    // 2. 目标正文摘要（至多 3 行）
-    let mut y = card.y + 35.0;
-    for line in obj_lines.iter().take(3) {
-        let row = Rect::new(card.x + 12.0, y, card.w - 24.0, 17.0);
-        ui_text_small(frame, app, row.x, row, line, p.text, card);
-        y += 17.0;
+    // 2. 【Winc Agent】【目标详情】底部操作始终可见，空间不足时先省略说明
+    let inner = card.inset(12.0, 7.0);
+    let foot = Rect::new(inner.x, inner.bottom() - 24.0, inner.w, 24.0);
+    let head = Rect::new(inner.x, inner.y, inner.w, header);
+    if head.bottom() + 4.0 <= foot.y {
+        goal_status::summary(app, frame, head, goal);
     }
-
-    for text in sleep_rows.into_iter().flatten() {
-        if y + 18.0 > card.bottom() - reserve {
+    let mut y = head.bottom() + 8.0;
+    for (text, ink) in rows {
+        if y + 19.0 > foot.y - 3.0 {
             break;
         }
-        let row = Rect::new(card.x + 12.0, y, card.w - 24.0, 18.0);
-        let shown = truncate_end(frame, text, app.fonts.ui_small, row.w);
-        ui_text_small(frame, app, row.x, row, &shown, p.text_muted, card);
-        y += 18.0;
+        goal_status::line(app, frame, Rect::new(inner.x, y, inner.w, 19.0), &text, ink);
+        y += 19.0;
     }
-
-    // 3. 用量统计与可选预算进度条
-    y += 4.0;
-    let stat_txt = if let Some(budget) = goal.token_budget.filter(|&b| b > 0) {
-        let pct = ((goal.tokens_used as f64 / budget as f64) * 100.0).clamp(0.0, 100.0).round() as u32;
-        format!(
-            "已耗 {} / {} tokens ({pct}%) · {}s",
-            winc_agent::transcript::format_short(goal.tokens_used),
-            winc_agent::transcript::format_short(budget),
-            goal.time_used_seconds
-        )
-    } else {
-        format!(
-            "已耗 {} tokens · {}s",
-            winc_agent::transcript::format_short(goal.tokens_used),
-            goal.time_used_seconds
-        )
-    };
-    let stat_r = Rect::new(card.x + 12.0, y, card.w - 24.0, 16.0);
-    let stat_shown = truncate_end(frame, &stat_txt, app.fonts.ui_small, stat_r.w);
-    ui_text_small(frame, app, stat_r.x, stat_r, &stat_shown, p.text_dim, card);
-    y += 18.0;
-
-    if let Some(budget) = goal.token_budget.filter(|&b| b > 0) {
-        let frac = (goal.tokens_used as f32 / budget as f32).clamp(0.0, 1.0);
-        let bar_r = Rect::new(card.x + 12.0, y + 2.0, card.w - 24.0, 4.5);
-        ui::draw_progress_bar(frame, bar_r, frac, ui::soft_surface(p), status_col, card);
-    }
-
-    // 4. 底部快捷控制按钮：暂停/恢复、编辑配置、终止目标（自适应字号防裁切）
-    let btn_y = card.bottom() - 32.0;
-    let btn_h = 24.0;
-    let (toggle_hit, toggle_lbl) = if goal.status == ThreadGoalStatus::Paused {
-        (AgentHit::GoalResume, "恢复")
-    } else {
-        (AgentHit::GoalPause, "暂停")
-    };
-    let btn_ws = ui::fit_inline_button_widths(
-        &[
-            ui::action_button_w(app, frame, "终止", 52.0),
-            ui::action_button_w(app, frame, toggle_lbl, 52.0),
-            ui::action_button_w(app, frame, "配置", 52.0),
-        ],
-        (card.w - 24.0).max(120.0),
-        6.0,
-        false,
-    );
-    let edit_r = Rect::new(card.right() - 12.0 - btn_ws[2], btn_y, btn_ws[2], btn_h);
-    draw_action_button(
-        app,
-        frame,
-        edit_r,
-        "配置",
-        ButtonRole::Primary,
-        true,
-        hover == Some(AgentHit::HeaderGoal),
-    );
-    app.hits.agent.push(edit_r.intersect(timeline_rect), AgentHit::HeaderGoal);
-
-    let toggle_r = Rect::new(edit_r.x - 6.0 - btn_ws[1], btn_y, btn_ws[1], btn_h);
-    draw_action_button(
-        app,
-        frame,
-        toggle_r,
-        toggle_lbl,
-        ButtonRole::Normal,
-        !goal.status.is_terminal(),
-        hover == Some(toggle_hit),
-    );
-    if !goal.status.is_terminal() {
-        app.hits.agent.push(toggle_r.intersect(timeline_rect), toggle_hit);
-    }
-
-    let stop_r = Rect::new(card.x + 12.0, btn_y, btn_ws[0], btn_h);
-    draw_action_button(
-        app,
-        frame,
-        stop_r,
-        "终止",
-        ButtonRole::Destructive,
-        true,
-        hover == Some(AgentHit::GoalStop),
-    );
-    app.hits.agent.push(stop_r.intersect(timeline_rect), AgentHit::GoalStop);
+    let mut buttons = vec![(AgentHit::GoalStop, "清除")];
+    buttons.extend(goal_status::toggle(goal.status));
+    buttons.push((AgentHit::HeaderGoal, "管理"));
+    goal_status::actions(app, frame, foot, &buttons);
 }
 
 /// 运行中 Worker / 子代理 / 后台命令 / 并行标签的统一展示条目。

@@ -269,6 +269,7 @@ fn code_mode_goal_async_turn_settles_and_folds_exec_and_nested_tools_into_worked
     app.agent.busy = false;
     app.agent.current_goal = Some(ThreadGoal {
         goal_id: "g-cm-1".into(),
+        continuation: Default::default(),
         objective: "tooltest/agent-tool-full-sweep.md".into(),
         status: ThreadGoalStatus::Active,
         token_budget: None,
@@ -400,6 +401,7 @@ fn code_mode_goal_async_turn_settles_and_folds_exec_and_nested_tools_into_worked
             session_id: "cm-goal-1".into(),
             update: SessionUpdate::GoalUpdated(Some(ThreadGoal {
                 goal_id: "g-cm-1".into(),
+                continuation: Default::default(),
                 objective: "tooltest/agent-tool-full-sweep.md".into(),
                 status: ThreadGoalStatus::Complete,
                 token_budget: None,
@@ -546,6 +548,7 @@ fn goal_turn_started_renders_chapter_badges_splits_worked_folds_and_opens_goal_m
     app.agent.transcript.title = Some("Goal 每轮起点标记验证".into());
     app.agent.current_goal = Some(ThreadGoal {
         goal_id: "g-rounds-1".into(),
+        continuation: Default::default(),
         objective: "修复全量测试并验证构建".into(),
         status: ThreadGoalStatus::Active,
         token_budget: Some(200_000),

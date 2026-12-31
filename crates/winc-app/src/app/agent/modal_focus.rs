@@ -5,6 +5,42 @@ use super::modals::AgentModal;
 use crate::app::Focus;
 
 impl App {
+    /// 【Winc Agent】【移动焦点】按 reverse 指定方向切换浮层字段，返回本次 Tab 是否已处理。
+    pub(super) fn step_modal_field(&mut self, reverse: bool) -> bool {
+        match &mut self.agent.modal {
+            Some(AgentModal::Goal(st)) if !st.confirming => {
+                st.focused_field = (st.focused_field + if reverse { 2 } else { 1 }) % 3;
+            }
+            Some(AgentModal::ModelPicker(p)) => {
+                if !p.on_tab() {
+                    return false;
+                }
+            }
+            Some(AgentModal::PersonalHub(st)) => st.step_field(reverse),
+            Some(AgentModal::Jev(st)) => st.focused = st.focused.step(reverse),
+            Some(AgentModal::Web(st)) => st.focused = st.focused.step(reverse),
+            Some(AgentModal::Connect(st)) => {
+                let Some(ed) = &mut st.editor else {
+                    return false;
+                };
+                ed.step_focus(reverse);
+            }
+            Some(AgentModal::AcpConfig(st)) => st.step_focus(reverse),
+            Some(AgentModal::PromptConfig(st)) => st.focused = st.focused.toggle(),
+            Some(AgentModal::Memory(st)) if st.editor.is_some() => {
+                use super::memory_panel::MemoryFocusField::{EditorBody, EditorName};
+                st.focused = if st.focused == EditorName {
+                    EditorBody
+                } else {
+                    EditorName
+                };
+            }
+            _ => return false,
+        }
+        self.reset_blink();
+        self.request_redraw();
+        true
+    }
     /// 移动当前列表类 Agent 浮层的激活行游标。
     pub(in crate::app) fn step_agent_modal_cursor(&mut self, delta: isize) -> bool {
         match &mut self.agent.modal {
@@ -44,7 +80,7 @@ impl App {
                 AgentModal::Connect(st) => st.contains_field_point(x, y),
                 AgentModal::ModelPicker(p) => p.contains_field_point(x, y),
                 AgentModal::Picker(p) => p.contains_field_point(x, y),
-                AgentModal::Goal(g) => {
+                AgentModal::Goal(g) if !g.confirming => {
                     g.objective.view.area.contains(x, y)
                         || g.token_budget.view.area.contains(x, y)
                         || g.max_turns.view.area.contains(x, y)

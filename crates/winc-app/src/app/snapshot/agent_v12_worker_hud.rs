@@ -227,6 +227,7 @@ fn sleeping_goal_shows_wake_context_without_losing_controls() {
     app.agent.transcript.push_user("跟进构建结果".into(), Vec::new());
     app.agent.current_goal = Some(ThreadGoal {
         goal_id: "follow-build".into(),
+        continuation: Default::default(),
         objective: "等待持续集成完成后检查构建报告".into(),
         status: ThreadGoalStatus::Sleeping,
         token_budget: Some(20_000),
@@ -240,7 +241,7 @@ fn sleeping_goal_shows_wake_context_without_losing_controls() {
     app.agent.pinned_hud_tab = Some(3);
     shoot_if_asked(&mut app, "sleeping-goal");
     let sleeping = app.hits.agent.pinned_hud_card.unwrap();
-    for hit in [AgentHit::GoalPause, AgentHit::GoalStop] {
+    for hit in [AgentHit::GoalResume, AgentHit::GoalStop] {
         let r = app.hits.agent.hit_rect(hit).unwrap();
         assert!(r.bottom() <= sleeping.bottom());
     }

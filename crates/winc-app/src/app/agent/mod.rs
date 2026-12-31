@@ -32,12 +32,14 @@ pub mod external_completion;
 pub mod focus;
 pub mod fold_state;
 pub mod git_branch;
+mod goal;
 pub mod history_edit;
 mod history_edit_input;
 pub mod hits;
 pub mod ide_bridge;
 pub mod image_viewer;
 pub mod jev_panel;
+mod launch;
 pub mod memory_panel;
 mod modal_focus;
 pub mod modals;
@@ -87,7 +89,7 @@ use winc_agent::acp::{
 use winc_agent::background::BackgroundTracker;
 use winc_agent::completion::{CompletionCache, CompletionMenu};
 use winc_agent::subagent::Tracker as SubagentTracker;
-use winc_agent::{AgentHost, AgentPrefs, BuiltinLaunchConfig, QueuedMode, Transcript, WincAiBridge};
+use winc_agent::{AgentHost, AgentPrefs, QueuedMode, Transcript};
 use winc_preview::image::Pixels;
 
 use super::animation::{Clock, SIDEBAR_ANIMATION};
@@ -270,6 +272,7 @@ pub struct AgentState {
     pub(crate) todo_call_ids: HashSet<String>,
     /// 当前会话绑定的长程自治目标（`/goal`）。
     pub(crate) current_goal: Option<ThreadGoal>,
+    pub(crate) goal_observed: Instant,
     /// 异步续跑（后台完成后唤醒空转会话）的最近活动时间戳。
     pub(crate) async_turn_last_event: Option<Instant>,
     pub(crate) async_turn_saw_usage: bool,
@@ -487,6 +490,7 @@ impl Default for AgentState {
             subagents: SubagentTracker::default(),
             todo_call_ids: HashSet::new(),
             current_goal: None,
+            goal_observed: Instant::now(),
             async_turn_last_event: None,
             async_turn_saw_usage: false,
             fold_state: fold_state::TimelineFoldState::default(),
@@ -599,42 +603,6 @@ impl App {
     /// 返回当前是否允许用户点击状态栏按钮切换 Agent 停靠栏。
     pub(crate) fn agent_button(&self) -> bool {
         self.agent_enabled()
-    }
-
-    /// 返回当前 Winc 实例读写 `models.json` 的权威路径（兼容无 `sai` 独立安装与 Windows 便携版）。
-    pub(crate) fn agent_models_path(&self) -> Option<PathBuf> {
-        connect::store_path::resolve_winc_models_path()
-    }
-
-    /// 由 Winc 的 `ai.*` 设置、Agent 偏好与统一配置路径组装内置内核启动配置。
-    pub(crate) fn agent_launch_config(&self) -> BuiltinLaunchConfig {
-        let storage = connect::store_path::resolve_winc_launch_storage_paths();
-        let winc_bridge = if self.config.agent_bridge_winc_ai != Some(false) {
-            Some(WincAiBridge {
-                protocol: self.config.ai_protocol.map(|p| p.key().to_string()),
-                base_url: self.config.ai_base_url.clone(),
-                api_key: self.config.ai_api_key.clone(),
-                model: self.config.ai_model.clone(),
-                headers: self
-                    .config
-                    .ai_headers
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect(),
-            })
-        } else {
-            None
-        };
-        BuiltinLaunchConfig {
-            compaction_reports: true,
-            input_predictions: true,
-            fallback_instruction_file: self.agent.prefs.instruction_file.as_ref().map(PathBuf::from),
-            models_path: storage.models_path,
-            sessions_dir: storage.sessions_dir,
-            memories_dir: storage.memories_dir,
-            winc_bridge,
-            ..BuiltinLaunchConfig::default()
-        }
     }
 
     /// 切换右侧 Agent 停靠栏打开/关闭状态；打开时自动将焦点移入多行输入框。

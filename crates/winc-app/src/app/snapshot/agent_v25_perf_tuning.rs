@@ -64,6 +64,7 @@ fn animation_idle_gates_and_close_agent_prevent_background_redraw_loops() {
     app.agent.busy = false;
     app.agent.current_goal = Some(ThreadGoal {
         goal_id: "g-1".into(),
+        continuation: Default::default(),
         objective: "完成性能调优".into(),
         status: ThreadGoalStatus::Active,
         token_budget: Some(100_000),

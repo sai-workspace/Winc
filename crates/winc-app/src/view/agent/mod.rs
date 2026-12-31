@@ -15,6 +15,7 @@ pub(crate) mod composer_tray;
 pub(crate) mod drawers;
 mod question_card;
 pub(crate) mod entry_rows;
+mod goal_status;
 pub(crate) mod goal_turn_row;
 pub(crate) mod header;
 pub(crate) mod history_edit_card;

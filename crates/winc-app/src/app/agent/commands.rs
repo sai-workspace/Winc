@@ -91,14 +91,8 @@ impl App {
             "/schedule" | "/up-next" => {
                 self.open_agent_personal_hub(super::personal_panel::PersonalHubTab::Schedule);
             }
-            "/goal" => {
-                if rest.is_empty() {
-                    self.open_agent_goal_modal();
-                } else {
-                    // 带参数直接作为内核 /goal 指令执行
-                    self.send_raw_command_to_backend(trimmed);
-                }
-            }
+            "/goal" if self.active_agent_is_builtin() => self.agent_goal_command(rest),
+            "/persistent" if self.active_agent_is_builtin() => self.agent_persistent(rest),
             "/skills" => {
                 if rest.is_empty() {
                     self.open_agent_skills_modal();

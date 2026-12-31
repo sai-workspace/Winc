@@ -2,6 +2,7 @@
 //! 覆盖 Cursor 右侧停靠栏、Codex 双栏最大化、侧栏线程切换、`/` `#` `@` 补全、
 //! 富文本 Markdown 代码块复制/插入、原生 `DiffView`、`ToolImage` 解码预览、抽屉及 `Ctrl/Cmd+K` 内联编辑。
 
+mod goal;
 mod prediction;
 mod session_actions;
 mod session_sidebar;
@@ -19,14 +20,12 @@ use super::*;
 use crate::app::agent::connect::{ConnectModalState, ProvidersView};
 use crate::app::agent::ConnectHit;
 use crate::app::agent::modals::{
-    ElicitationModalState, GoalModalState, InspectorModalState, PermissionModalState,
-    TreeViewerState,
+    ElicitationModalState, InspectorModalState, PermissionModalState, TreeViewerState,
 };
 use crate::app::agent::{
     AgentHit, AgentModal, AgentPickerKind, DEFAULT_AGENT_WIDTH, QueuedPrompt,
 };
 use crate::app::Focus;
-use crate::field::TextField;
 use winc_layout::SidebarView;
 
 fn sample_png_base64() -> String {
@@ -465,13 +464,7 @@ fn connect_wizard_drawers_modals_and_inline_quick_edit() {
     shoot_if_asked(&mut app, "agent-tree");
     let _ = app.close_agent_modal();
 
-    app.agent.modal = Some(AgentModal::Goal(GoalModalState {
-        objective: TextField::default(),
-        token_budget: TextField::default(),
-        max_turns: TextField::default(),
-        auto_continue: true,
-        focused_field: 0,
-    }));
+    app.open_agent_goal_modal();
     shoot_if_asked(&mut app, "agent-goal");
     let _ = app.close_agent_modal();
 
